@@ -2,12 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import { Volume2, VolumeX } from 'lucide-react';
 import { isSoundMuted, setSoundMuted, subscribeSoundMuted } from '../utils/sound';
 import {
+  playRadarAwpShot,
   playRadarC4Beep,
   playRadarCrackle,
   playRadarDefuse,
   playRadarDetonation,
   playRadarFire,
   playRadarGunfire,
+  playRadarPlant,
   playRadarSmoke,
 } from '../utils/radarSound';
 
@@ -304,14 +306,18 @@ type Agent = {
 
 type Marker = { id: string; x: number; y: number; side: Side; name: string };
 type Ring = { id: string; x: number; y: number; at: number; side: Side };
-type Tracer = { id: string; from: Point; to: Point; side: Side; type: 'front' | 'flank' | 'angle'; miss?: boolean; at: number };
+type Weapon = 'AWP' | 'AK-47' | 'M4A1-S' | 'Desert Eagle' | 'USP-S' | 'Glock-18' | 'Knife';
+type Tracer = { id: string; from: Point; to: Point; side: Side; type: 'front' | 'flank' | 'angle'; miss?: boolean; at: number; weapon?: Weapon };
+type Kill = { id: string; killer: string; victim: string; killerSide: Side; victimSide: Side; weapon: Weapon; at: number };
 type Smoke = { id: string; x: number; y: number; radius: number; at: number; until: number };
 type Fire = { id: string; x: number; y: number; radius: number; at: number; until: number };
 type Flash = { id: string; x: number; y: number; at: number; until: number };
 type Clutch = { side: Side; name: string; enemies: number } | null;
-type C4 = { x: number; y: number; site: 'A' | 'B'; at: number } | null;
+type C4 = { x: number; y: number; site: 'A' | 'B'; at: number; plantedElapsed: number } | null;
 type RadarState = {
   tick: number;
+  /** Game-clock milliseconds elapsed in this radar round (speed-scaled). */
+  roundElapsed: number;
   agents: Agent[];
   markers: Marker[];
   rings: Ring[];
@@ -324,10 +330,20 @@ type RadarState = {
   postPlant: 'A' | 'B' | null;
   /** Active defuse attempt: who is on the bomb and when it completes. */
   defuse: { agentId: string; until: number } | null;
+  kills: Kill[];
   fakeUsed: boolean;
   clutch: Clutch;
   event: string;
   respawnAt: number | null;
+};
+
+const ROUND_MS = 115_000;
+const C4_FUSE_MS = 40_000;
+const DEFUSE_MS = 1_200;
+const MAX_KILLS = 5;
+const formatClock = (ms: number): string => {
+  const total = Math.max(0, Math.ceil(ms / 1000));
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
 };
 
 const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));
@@ -340,6 +356,21 @@ const turnToward = (current: number, target: number, maxStep: number): number =>
 };
 
 const powerOf = (agent: Agent): number => agent.aim * 0.55 + agent.ovr * 0.3 + agent.rfl * 0.15 + (agent.role === 'AWPer' ? 11 : 0);
+
+/** Weapon flavour for the kill feed; the AWP is the only loud sniper crack. */
+const weaponFor = (agent: Agent, type: Tracer['type']): Weapon => {
+  if (agent.role === 'AWPer' && Math.random() < 0.86) return 'AWP';
+  if (type === 'flank' && Math.random() < 0.12) return 'Knife';
+  if (agent.side === 't') return Math.random() < 0.84 ? 'AK-47' : 'Glock-18';
+  return Math.random() < 0.82 ? 'M4A1-S' : 'USP-S';
+};
+
+function WeaponGlyph({ weapon }: { weapon: Weapon }) {
+  if (weapon === 'Knife') return <svg viewBox="0 0 24 12" aria-hidden="true"><path d="M3 9l12-6 5 1-8 5z" /><path d="M3 9l3 2" /></svg>;
+  if (weapon === 'AWP') return <svg viewBox="0 0 24 12" aria-hidden="true"><path d="M2 6h15" /><path d="M13 3v6" /><path d="M18 6h4" /><path d="M7 6v3" /></svg>;
+  if (weapon === 'Desert Eagle' || weapon === 'USP-S' || weapon === 'Glock-18') return <svg viewBox="0 0 24 12" aria-hidden="true"><path d="M3 4h11v3H9l-2 4H4z" /><path d="M14 5h4" /></svg>;
+  return <svg viewBox="0 0 24 12" aria-hidden="true"><path d="M2 4h14l3 2-2 3h-5l-2 2H7L6 8H2z" /><path d="M8 8v3" /><path d="M18 6h4" /></svg>;
+}
 
 const laneForRole = (role: string): Lane => role === 'IGL' ? 'mid' : role === 'Entry' || role === 'AWPer' ? 'A' : 'B';
 
@@ -406,6 +437,7 @@ const createRadarRound = (map: RadarMap, ours: RadarDuelist[], theirs: RadarDuel
   ];
   return {
     tick: 0,
+    roundElapsed: 0,
     agents,
     markers: [],
     rings: [],
@@ -416,6 +448,7 @@ const createRadarRound = (map: RadarMap, ours: RadarDuelist[], theirs: RadarDuel
     c4: null,
     postPlant: null,
     defuse: null,
+    kills: [],
     fakeUsed: false,
     clutch: null,
     event: 'Radar online. Vision cones active — utility and role perks enabled.',
@@ -446,7 +479,7 @@ const canSee = (viewer: Agent, target: Agent, smokes: Smoke[], now: number): boo
   return !smokes.some((smoke) => pointSegmentDistance({ x: smoke.x, y: smoke.y }, viewer, target) < smoke.radius);
 };
 
-const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], theirs: RadarDuelist[], economy: RadarEconomy, tactic: RadarTactic, swapSides = false): RadarState => {
+const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], theirs: RadarDuelist[], economy: RadarEconomy, tactic: RadarTactic, swapSides = false, elapsedMs = 250): RadarState => {
   const now = Date.now();
   if (state.respawnAt !== null) {
     if (now < state.respawnAt) return state;
@@ -455,6 +488,8 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
 
   const agents = state.agents.map((agent) => ({ ...agent, alert: agent.alert ? { ...agent.alert } : null }));
   const tick = state.tick + 1;
+  const roundElapsed = state.roundElapsed + Math.max(0, elapsedMs);
+  let kills = [...state.kills];
   const rings = state.rings.filter((ring) => now - ring.at < 1500);
   const tracers = state.tracers.filter((tracer) => now - tracer.at < 850);
   const markers = [...state.markers];
@@ -531,8 +566,8 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
       if (agent.side === 't' && !c4) {
         const site = agent.lane === 'B' ? 'B' : 'A';
         const sitePoint = map.sites[site];
-        c4 = { x: sitePoint.x, y: sitePoint.y, site, at: now };
-        event = `C4 PLANTED at ${site} · defenders rotating to retake.`;
+        c4 = { x: sitePoint.x, y: sitePoint.y, site, at: now, plantedElapsed: roundElapsed };
+        event = `C4 PLANTED at ${site} · 0:40 fuse · defenders rotating to retake.`;
       }
     }
     if (agent.alertUntil > now && agent.alert) {
@@ -631,14 +666,22 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
     });
   });
 
-  // Retake execution: a CT that reaches the bomb starts the defuse; survivors
-  // of the T side hold the site around it. The radar round resolves on a
-  // completed defuse or on the C4 timer, so it can never stall post-plant.
+  // Regulation time expires only when the bomb was never planted: a live C4
+  // always plays out its 40-second fuse, even after every T is eliminated.
+  if (!c4 && roundElapsed >= ROUND_MS) {
+    event = 'TIME EXPIRED · no plant · Counter-Terrorists take the round.';
+    return { tick, roundElapsed, agents, markers, rings, tracers, smokes, fires, flashes, c4, postPlant, defuse, kills, fakeUsed, clutch, event, respawnAt: now + 1600 };
+  }
+
+  // Retake execution: a CT that reaches the bomb starts the fast 1.2s defuse.
+  // Post-plant eliminations never end the round early — only the defuse or the
+  // C4 fuse does — so surviving CTs can still win a 0vN retake.
   if (c4) {
     const planted = c4;
-    if (now - planted.at > 45000) {
-      event = `C4 DETONATED at ${planted.site} · the Terrorists hold the site.`;
-      return { tick, agents, markers, rings, tracers, smokes, fires, flashes, c4, postPlant, defuse: null, fakeUsed, clutch, event, respawnAt: now + 1600 };
+    const fuseLeft = Math.max(0, C4_FUSE_MS - (roundElapsed - planted.plantedElapsed));
+    if (fuseLeft <= 0) {
+      event = `C4 DETONATED at ${planted.site} · the Terrorists take the round.`;
+      return { tick, roundElapsed, agents, markers, rings, tracers, smokes, fires, flashes, c4, postPlant, defuse: null, kills, fakeUsed, clutch, event, respawnAt: now + 1600 };
     }
     if (postPlant === planted.site) {
       const defuser = agents.find((agent) => agent.alive && agent.side === 'ct' && distance(agent, planted) < 3.6);
@@ -647,11 +690,11 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
         defuser.moving = false;
         defuser.path = [{ x: defuser.x, y: defuser.y }];
         defuser.waypoint = 1;
-        if (!defuse || defuse.agentId !== defuser.id) defuse = { agentId: defuser.id, until: now + 3200 };
+        if (!defuse || defuse.agentId !== defuser.id) defuse = { agentId: defuser.id, until: now + DEFUSE_MS };
         const left = Math.max(0, defuse.until - now);
         if (left <= 0) {
           event = `C4 DEFUSED! ${defuser.name} completes the retake for the CT side.`;
-          return { tick, agents, markers, rings, tracers, smokes, fires, flashes, c4, postPlant, defuse: null, fakeUsed, clutch, event, respawnAt: now + 1600 };
+          return { tick, roundElapsed, agents, markers, rings, tracers, smokes, fires, flashes, c4, postPlant, defuse: null, kills, fakeUsed, clutch, event, respawnAt: now + 1600 };
         }
         event = `DEFUSE on ${planted.site} · ${defuser.name} on the bomb · ${(left / 1000).toFixed(1)}s left.`;
       } else {
@@ -683,6 +726,7 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
       let winner: Agent;
       let loser: Agent;
       let type: Tracer['type'];
+      let weapon: Weapon;
 
       if (ctSees && tSees) {
         const antiEco = tactic === 'Defensive / Anti-Eco' && economy.theirs === 'Eco' ? 7 : 0;
@@ -693,9 +737,10 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
         winner = ctWins ? pair.ct : pair.t;
         loser = ctWins ? pair.t : pair.ct;
         type = 'front';
+        weapon = weaponFor(winner, type);
         pair.ct.nextShotAt = now + pair.ct.rechamberMs;
         pair.t.nextShotAt = now + pair.t.rechamberMs;
-        tracers.push({ id: `${now}-win-${winner.id}`, from: { x: winner.x, y: winner.y }, to: { x: loser.x, y: loser.y }, side: winner.side, type, at: now });
+        tracers.push({ id: `${now}-win-${winner.id}`, from: { x: winner.x, y: winner.y }, to: { x: loser.x, y: loser.y }, side: winner.side, type, weapon, at: now });
         tracers.push({ id: `${now}-miss-${loser.id}`, from: { x: loser.x, y: loser.y }, to: { x: winner.x, y: winner.y }, side: loser.side, type, miss: true, at: now });
       } else {
         const attacker = ctSees ? pair.ct : pair.t;
@@ -707,8 +752,9 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
         winner = attackerWins ? attacker : victim;
         loser = attackerWins ? victim : attacker;
         type = behind ? 'flank' : 'angle';
+        weapon = weaponFor(winner, type);
         attacker.nextShotAt = now + attacker.rechamberMs;
-        tracers.push({ id: `${now}-${winner.id}`, from: { x: winner.x, y: winner.y }, to: { x: loser.x, y: loser.y }, side: winner.side, type, at: now });
+        tracers.push({ id: `${now}-${winner.id}`, from: { x: winner.x, y: winner.y }, to: { x: loser.x, y: loser.y }, side: winner.side, type, weapon, at: now });
         event = behind
           ? `${winner.name} catches ${loser.name} from behind · FLANK.`
           : `${winner.name} punishes ${loser.name} outside their cone.`;
@@ -716,6 +762,15 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
 
       loser.alive = false;
       markers.push({ id: `${now}-${loser.id}`, x: loser.x, y: loser.y, side: loser.side, name: loser.name });
+      kills = [{
+        id: `${now}-${loser.id}-feed`,
+        killer: winner.name,
+        victim: loser.name,
+        killerSide: winner.side,
+        victimSide: loser.side,
+        weapon,
+        at: now,
+      }, ...kills].slice(0, MAX_KILLS);
 
       if (type === 'front') {
         event = pair.ct.holding || pair.t.holding
@@ -730,16 +785,21 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
         else if (tAlive.length === 1 && ctAlive.length > 1) clutch = { side: 't', name: tAlive[0].name, enemies: ctAlive.length };
       }
 
-      if (!ctAlive.length || !tAlive.length) {
+      // After the plant, wiping the T side does NOT end the round: the live C4
+      // keeps ticking until a CT defuses it or it detonates.
+      if (!ctAlive.length || (!tAlive.length && !c4)) {
         const hero = ctAlive[0] ?? tAlive[0];
         if (clutch && hero && clutch.side === hero.side) {
           event = `1v${clutch.enemies} CLUTCH! ${hero.name} closes it out.`;
+        } else if (!ctAlive.length) {
+          event = c4 ? `ALL CTs DOWN · ${c4.site} site lost · the C4 is still live.` : 'Round lost · defenders eliminated.';
         } else {
-          event = ctAlive.length ? 'Round secured · all attackers eliminated.' : 'Round lost · defenders eliminated.';
+          event = 'Round secured · all attackers eliminated.';
         }
         respawnAt = now + 1500;
         return {
           tick,
+          roundElapsed,
           agents,
           markers,
           rings,
@@ -750,6 +810,7 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
           c4,
           postPlant,
           defuse,
+          kills,
           fakeUsed,
           clutch,
           event,
@@ -760,7 +821,7 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
     }
   }
 
-  return { tick, agents, markers, rings, tracers, smokes, fires, flashes, c4, postPlant, defuse, fakeUsed, clutch, event, respawnAt };
+  return { tick, roundElapsed, agents, markers, rings, tracers, smokes, fires, flashes, c4, postPlant, defuse, kills, fakeUsed, clutch, event, respawnAt };
 };
 
 export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused, speed, broadcast, economy, tactic, swapSides = false, onRoundEnd }: {
@@ -801,8 +862,9 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
   useEffect(() => {
     if (paused) return;
     const interval = speed >= 4 ? 60 : speed === 2 ? 125 : 250;
+    const gameStep = Math.round(interval * speed);
     const timer = window.setInterval(() => {
-      const next = advanceRadar(stateRef.current, MAPS[mapId], rosterRef.current.ours, rosterRef.current.theirs, economyRef.current, tacticRef.current, swapSides);
+      const next = advanceRadar(stateRef.current, MAPS[mapId], rosterRef.current.ours, rosterRef.current.theirs, economyRef.current, tacticRef.current, swapSides, gameStep);
       stateRef.current = next;
       setState(next);
     }, interval);
@@ -836,8 +898,11 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
 
   useEffect(() => {
     if (!paused) {
-      const fresh = state.tracers.filter((tracer) => !seenTracers.current.has(tracer.id)).length;
-      if (fresh) playRadarGunfire(fresh);
+      const fresh = state.tracers.filter((tracer) => !seenTracers.current.has(tracer.id));
+      const awpShots = fresh.filter((tracer) => tracer.weapon === 'AWP').length;
+      const rifleShots = fresh.length - awpShots;
+      if (rifleShots) playRadarGunfire(rifleShots);
+      if (awpShots) playRadarAwpShot();
     }
     seenTracers.current = new Set(state.tracers.map((tracer) => tracer.id));
   }, [state.tracers, paused]);
@@ -859,13 +924,19 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
 
   const c4At = state.c4?.at ?? null;
   const c4Site = state.c4?.site ?? null;
+  const c4Key = state.c4 ? `${state.c4.site}:${state.c4.at}` : null;
+  const lastC4Key = useRef<string | null>(null);
+  useEffect(() => {
+    if (!paused && c4Key && lastC4Key.current !== c4Key) playRadarPlant();
+    lastC4Key.current = c4Key;
+  }, [c4Key, paused]);
   useEffect(() => {
     if (c4At === null || paused || state.respawnAt !== null) return;
     let stopped = false;
     let timer = 0;
     const schedule = (): void => {
       if (stopped) return;
-      const remaining = Math.max(0, c4At + 45000 - Date.now());
+      const remaining = Math.max(0, c4At + C4_FUSE_MS - Date.now());
       playRadarC4Beep();
       // Tempo climbs from ~1.1s down to ~0.14s as the timer runs out.
       const interval = Math.max(140, Math.min(1100, remaining / 32));
@@ -884,6 +955,8 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
   }, [state.event, paused]);
 
   const now = Date.now();
+  const roundRemaining = Math.max(0, ROUND_MS - state.roundElapsed);
+  const c4Remaining = state.c4 ? Math.max(0, C4_FUSE_MS - (state.roundElapsed - state.c4.plantedElapsed)) : 0;
   return (
     <div className="radar-shell">
       <div className="radar-topline">
@@ -895,6 +968,20 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
         <button className="sound-toggle radar-sound-toggle" onClick={toggleRadarMute} title={muted ? 'Radar sound off – click to unmute' : 'Radar sound on – click to mute'} aria-label={muted ? 'Unmute radar sound' : 'Mute radar sound'} aria-pressed={muted}>{muted ? <VolumeX size={13} /> : <Volume2 size={13} />}</button>
       </div>
       <div className="radar-map-wrap">
+        <div className={`radar-clock ${state.c4 ? 'is-c4' : ''}`} role="timer" aria-live="off">
+          {state.c4
+            ? <b>💣 C4 · {formatClock(c4Remaining)}</b>
+            : <><span>ROUND</span><b>{formatClock(roundRemaining)}</b></>}
+        </div>
+        <div className="radar-kill-feed" aria-live="polite">
+          {state.kills.map((kill) => (
+            <div className={`radar-feed-kill from-${kill.killerSide}`} key={kill.id}>
+              <b>{kill.killer}</b>
+              <span className={`radar-feed-weapon ${kill.weapon === 'AWP' ? 'is-awp' : ''}`} title={kill.weapon}><WeaponGlyph weapon={kill.weapon} /></span>
+              <b className="victim">{kill.victim}</b>
+            </div>
+          ))}
+        </div>
         <svg className="radar-svg" viewBox="0 0 100 100" role="img" aria-label={`${map.name} tactical radar`}>
           <defs>
             <radialGradient id="radar-vignette" cx="50%" cy="50%" r="72%">
@@ -1020,7 +1107,7 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
               </g>
             ))}
           </g>
-          <g className="radar-compass" transform="translate(93 8)">
+          <g className="radar-compass" transform="translate(5 8)">
             <path d="M0 -3L1.6 2H-1.6Z" />
             <text textAnchor="middle" y="5.4">N</text>
           </g>

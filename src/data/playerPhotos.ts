@@ -63,6 +63,58 @@ export const PRO_PORTRAITS: Record<string, string> = {
   tN1R: photo('https://dropguidecs2.com/assets/player-illustrations/portraits-20261024/tn1r-768.webp'),
   PR: photo('https://dropguidecs2.com/assets/player-illustrations/portraits-20261024/pr-768.webp'),
   device: photo('https://dropguidecs2.com/assets/optimized/dev1ce-69f6beff-640.webp'),
+  chopper: photo('https://dropguidecs2.com/assets/player-illustrations/chopper-portrait-v2.webp'),
+  magixx: photo('https://dropguidecs2.com/assets/player-illustrations/magixx-portrait-v2.webp'),
+  jL: photo('https://dropguidecs2.com/assets/player-illustrations/jl-portrait-v2.webp'),
+  iM: photo('https://dropguidecs2.com/assets/player-illustrations/im-portrait-v2.webp'),
+  w0nderful: photo('https://dropguidecs2.com/assets/player-illustrations/w0nderful-portrait-v2.webp'),
+  malbsMd: photo('https://dropguidecs2.com/assets/player-illustrations/portraits-20261024/malbsmd-768.webp'),
+  Snax: photo('https://dropguidecs2.com/assets/player-illustrations/snax.webp'),
+  HeavyGod: photo('https://dropguidecs2.com/assets/player-illustrations/portraits-20261024/heavygod-768.webp'),
+  NertZ: photo('https://dropguidecs2.com/assets/player-illustrations/nertz-portrait-v2.webp'),
+  sunPayus: photo('https://dropguidecs2.com/assets/player-illustrations/sunpayus-portrait-v2.webp'),
+  Wicadia: photo('https://dropguidecs2.com/assets/player-illustrations/portraits-20261024/wicadia-768.webp'),
+  MAJ3R: photo('https://dropguidecs2.com/assets/player-illustrations/maj3r-portrait-v2.webp'),
+  woxic: photo('https://dropguidecs2.com/assets/player-illustrations/woxic-portrait-v2.webp'),
+  NAF: photo('https://dropguidecs2.com/assets/player-illustrations/naf-portrait-v2.webp'),
+  skullz: photo('https://csdb.gg/images/players/skullz.webp'),
+  insani: photo('https://dropguidecs2.com/assets/player-illustrations/portraits-20261024/insani-768.webp'),
+  biguzera: photo('https://dropguidecs2.com/assets/player-illustrations/portraits-20261024/biguzera-768.webp'),
+  snow: photo('https://dropguidecs2.com/assets/player-illustrations/portraits-20261024/snow-768.webp'),
+  dgt: photo('https://dropguidecs2.com/assets/player-illustrations/portraits-20261024/dgt-768.webp'),
+  try: photo('https://dropguidecs2.com/assets/player-illustrations/portraits-20261024/try-768.webp'),
+  exit: photo('https://csdb.gg/images/players/exit.webp'),
+  Vexite: photo('https://csdb.gg/images/players/vexite.webp'),
+  liazz: photo('https://csdb.gg/images/players/liazz.webp'),
+  Dexter: photo('https://csdb.gg/images/players/dexter.webp'),
+  JamYoung: photo('https://dropguidecs2.com/assets/player-illustrations/portraits-20261024/jamyoung-768.webp'),
+  Jee: photo('https://dropguidecs2.com/assets/player-illustrations/portraits-20261024/jee-768.webp'),
+  Mercury: photo('https://dropguidecs2.com/assets/player-illustrations/portraits-20261024/mercury-768.webp'),
+  z4kr: photo('https://dropguidecs2.com/assets/player-illustrations/portraits-20261024/z4kr-768.webp'),
+  Brollan: photo('https://dropguidecs2.com/assets/player-illustrations/brollan-portrait-v2.webp'),
+  siuhy: photo('https://dropguidecs2.com/assets/player-illustrations/siuhy-portrait-v2.webp'),
+  gla1ve: photo('https://dropguidecs2.com/assets/player-illustrations/gla1ve-portrait-v2.webp'),
+  blameF: photo('https://dropguidecs2.com/assets/player-illustrations/blamef-portrait-v2.webp'),
+  k0nfig: photo('https://csdb.gg/images/players/k0nfig.webp'),
+  hallzerk: photo('https://dropguidecs2.com/assets/player-illustrations/portraits-20261024/hallzerk-768.webp'),
+  Grim: photo('https://dropguidecs2.com/assets/player-illustrations/portraits-20261024/grim-768.webp'),
+  JT: photo('https://dropguidecs2.com/assets/player-illustrations/portraits-20261024/jt-768.webp'),
+  floppy: photo('https://csdb.gg/images/players/floppy.webp'),
+  oSee: photo('https://csdb.gg/images/players/osee.webp'),
+  HObbit: photo('https://dropguidecs2.com/assets/player-illustrations/hobbit-portrait-v2.webp'),
+  electronic: photo('https://dropguidecs2.com/assets/player-illustrations/electronic-portrait-v2.webp'),
+  Perfecto: photo('https://dropguidecs2.com/assets/player-illustrations/perfecto-portrait-v2.webp'),
+  Boombl4: photo('https://dropguidecs2.com/assets/player-illustrations/portraits-20261024/boombl4-768.webp'),
+  FL1T: photo('https://dropguidecs2.com/assets/player-illustrations/portraits-20261024/fl1t-768.webp'),
+  fame: photo('https://dropguidecs2.com/assets/player-illustrations/portraits-20261024/fame-768.webp'),
+  n0rb3r7: photo('https://dropguidecs2.com/assets/player-illustrations/portraits-20261024/n0rb3r7-768.webp'),
+  ICY: photo('https://csdb.gg/images/players/icy.webp'),
+  B1ad3: photo('https://dropguidecs2.com/assets/player-illustrations/portraits-20261024/b1ad3-768.webp'),
+  zonic: photo('https://dropguidecs2.com/assets/player-illustrations/portraits-20261024/zonic-768.webp'),
+  maaRaa: photo('https://shot.band/esports/portraits/new-f39bf1df-049d-4170-874c-4cf7e5a68989-c62688f2b38e-720.webp'),
+  XTQZZZ: photo('https://dropguidecs2.com/assets/player-illustrations/portraits-20261024/xtqzzz-768.webp'),
+  groove: photo('https://shot.band/esports/portraits/105-groove-ce293a14e8c3-720.webp'),
+  sycrone: photo('https://dropguidecs2.com/assets/player-illustrations/portraits-20261024/sycrone-768.webp'),
 };
 
 /** The 2026 roster / ratings used to replace the legacy seed rows. */
@@ -119,7 +171,14 @@ const PRO_BY_NAME = new Map(PRO_PLAYERS_2026.map((player) => [player.name.toLowe
 
 export const proOverrideFor = (name: string): ProPlayer2026 | undefined => PRO_BY_NAME.get(name.trim().toLowerCase());
 
-export const proPortraitFor = (name: string): string | undefined => PRO_PORTRAITS[name] ?? PRO_PORTRAITS[PRO_PLAYERS_2026.find((player) => player.name.toLowerCase() === name.trim().toLowerCase())?.name ?? ''];
+const PRO_PORTRAIT_BY_LOWER = new Map(Object.entries(PRO_PORTRAITS).map(([name, url]) => [name.toLowerCase(), url]));
+
+export const proPortraitFor = (name: string): string | undefined => {
+  const key = name.trim();
+  return PRO_PORTRAITS[key]
+    ?? PRO_PORTRAIT_BY_LOWER.get(key.toLowerCase())
+    ?? PRO_PORTRAITS[PRO_PLAYERS_2026.find((player) => player.name.toLowerCase() === key.toLowerCase())?.name ?? ''];
+};
 
 /** Transform the legacy 50–96 seed into the 40–97 progression ladder. */
 export const scaleLegacyOvr = (ovr: number): number => {

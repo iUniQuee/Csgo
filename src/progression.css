@@ -145,8 +145,8 @@
   position: relative;
   display: flex;
   width: 100%;
-  max-width: 180px;
-  aspect-ratio: .72;
+  max-width: 186px;
+  aspect-ratio: .68;
   flex-direction: column;
   align-items: center;
   justify-content: center;
@@ -177,11 +177,12 @@
   position: relative;
   z-index: 1;
   display: flex;
-  width: 3.8rem;
-  height: 3.8rem;
+  width: 4.2rem;
+  height: 4.2rem;
   align-items: center;
   justify-content: center;
-  margin-top: .6rem;
+  overflow: hidden;
+  margin-top: .55rem;
   border: 2px solid rgba(196, 181, 253, .55);
   border-radius: 50%;
   background: rgba(139, 92, 246, .18);
@@ -190,6 +191,7 @@
   font-weight: 900;
   letter-spacing: .03em;
 }
+.coach-portrait-img { width: 100%; height: 100%; object-fit: cover; object-position: center 16%; border-radius: inherit; }
 .coach-card-slot strong { position: relative; z-index: 1; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: .55rem; color: #f8fafc; font-size: .86rem; font-weight: 900; }
 .coach-card-slot small { position: relative; z-index: 1; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: .18rem; color: #94a3b8; font-size: 9px; font-weight: 700; }
 .coach-card-effect { position: relative; z-index: 1; margin-top: .45rem; border: 1px solid rgba(167, 139, 250, .25); border-radius: 999px; background: rgba(139, 92, 246, .12); padding: .22rem .38rem; color: #c4b5fd; font-size: 7px; font-weight: 900; letter-spacing: .03em; }
@@ -233,6 +235,7 @@
   flex: none;
   align-items: center;
   justify-content: center;
+  overflow: hidden;
   border: 1px solid rgba(196, 181, 253, .45);
   border-radius: 50%;
   background: rgba(139, 92, 246, .14);
@@ -318,8 +321,9 @@
 .coach-collectible {
   position: relative;
   display: flex;
-  min-height: 196px;
   width: 100%;
+  max-width: 186px;
+  aspect-ratio: .68;
   flex-direction: column;
   align-items: center;
   justify-content: center;
@@ -341,17 +345,18 @@
     linear-gradient(160deg, #2b2438, #1a1b2b 62%, #111827);
 }
 .coach-collectible.tier-bronze { border-color: rgba(251, 146, 60, .35); }
-.coach-collectible.compact { min-height: 168px; padding: .6rem .5rem; }
+.coach-collectible.compact { padding: .6rem .5rem; }
 .coach-collectible-top { display: flex; width: 100%; align-items: flex-start; justify-content: space-between; color: #a5b4fc; font-size: 7px; font-weight: 900; letter-spacing: .1em; }
 .coach-collectible-top b { color: #ddd6fe; font-size: 1.2rem; line-height: .9; letter-spacing: 0; }
 .coach-collectible.tier-icon .coach-collectible-top b { color: #fde68a; }
 .coach-collectible-avatar {
   display: flex;
-  height: 2.6rem;
-  width: 2.6rem;
+  height: 3rem;
+  width: 3rem;
   flex: none;
   align-items: center;
   justify-content: center;
+  overflow: hidden;
   margin-top: .35rem;
   border: 1px solid rgba(196, 181, 253, .45);
   border-radius: 999px;
@@ -371,7 +376,7 @@
 .pack-coach-pull { margin-top: 1.5rem; border-top: 1px solid rgba(167, 139, 250, .3); padding-top: 1rem; text-align: center; }
 .pack-coach-pull > p { margin-top: .3rem; color: #94a3b8; font-size: .72rem; }
 .pack-coach-cards { display: flex; flex-wrap: wrap; justify-content: center; gap: .7rem; margin-top: .75rem; }
-.pack-coach-cards .coach-collectible { width: 164px; }
+.pack-coach-cards .coach-collectible { width: 186px; }
 
 .coach-market-listing .market-card-visual .coach-collectible { max-width: 152px; }
 .coach-market-listing .market-listing-line span { color: #c4b5fd; }

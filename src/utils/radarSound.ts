@@ -101,7 +101,8 @@ function tone(
 
 /**
  * Crisp rifle/pistol report for tracer fire. `count` is the number of fresh
- * tracers in the tick; heavy AWP cracks are sprinkled in for variety.
+ * tracers in the tick. The AWP is deliberately separate so its crack only
+ * punctuates actual sniper kills, not every generic rifle exchange.
  */
 export function playRadarGunfire(count = 1): void {
   const ctx = ready();
@@ -109,13 +110,23 @@ export function playRadarGunfire(count = 1): void {
   const shots = Math.min(3, Math.max(1, Math.floor(count)));
   for (let index = 0; index < shots; index += 1) {
     const start = ctx.currentTime + index * 0.045;
-    const awp = Math.random() < 0.12;
-    const pistol = !awp && Math.random() < 0.24;
-    const peak = (awp ? 0.2 : pistol ? 0.085 : 0.13) * (0.85 + Math.random() * 0.3);
-    noiseHit(ctx, start, awp ? 0.16 : pistol ? 0.065 : 0.1, peak, 'bandpass', awp ? 760 : pistol ? 2600 : 1500, 0.9);
-    tone(ctx, start, awp ? 0.18 : 0.09, awp ? 150 : 210, 58, peak * 0.75, 'triangle');
+    const pistol = Math.random() < 0.24;
+    const peak = (pistol ? 0.085 : 0.13) * (0.85 + Math.random() * 0.3);
+    noiseHit(ctx, start, pistol ? 0.065 : 0.1, peak, 'bandpass', pistol ? 2600 : 1500, 0.9);
+    tone(ctx, start, 0.09, pistol ? 240 : 210, 58, peak * 0.75, 'triangle');
     if (!pistol) noiseHit(ctx, start + 0.008, 0.05, peak * 0.32, 'highpass', 2400, 0.7);
   }
+}
+
+/** One distinct, tight AWP crack for a confirmed sniper kill. */
+export function playRadarAwpShot(): void {
+  const ctx = ready();
+  if (!ctx) return;
+  const start = ctx.currentTime;
+  noiseHit(ctx, start, 0.14, 0.2, 'highpass', 1300, 0.7);
+  noiseHit(ctx, start, 0.085, 0.16, 'bandpass', 760, 0.9);
+  tone(ctx, start, 0.22, 165, 42, 0.24, 'triangle');
+  tone(ctx, start + 0.01, 0.035, 1500, 700, 0.045, 'square');
 }
 
 /** Airy whoosh + hiss as a smoke grenade blooms on the radar. */
@@ -150,6 +161,16 @@ export function playRadarCrackle(): void {
   for (let index = 0; index < 2; index += 1) {
     noiseHit(ctx, start + Math.random() * 0.2, 0.03, 0.028 + Math.random() * 0.03, 'bandpass', 1600 + Math.random() * 1800, 1.6);
   }
+}
+
+/** Clean two-note plant confirmation before the fuse beeps begin. */
+export function playRadarPlant(): void {
+  const ctx = ready();
+  if (!ctx) return;
+  const start = ctx.currentTime;
+  tone(ctx, start, 0.11, 620, 620, 0.07, 'square');
+  tone(ctx, start + 0.12, 0.16, 880, 880, 0.075, 'square');
+  noiseHit(ctx, start + 0.12, 0.035, 0.05, 'highpass', 3200, 1.2);
 }
 
 /** The iconic ~735 Hz C4 pulse. */

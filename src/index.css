@@ -2687,3 +2687,159 @@ body { -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
     animation: none !important;
   }
 }
+
+/* ── CS2 radar clock, kill feed and compact round history ───────────── */
+.arena-live-grid { grid-template-columns: minmax(0, 1fr); }
+.radar-map-wrap { padding-top: 1.9rem; }
+.radar-clock {
+  position: absolute;
+  top: .45rem;
+  left: 50%;
+  z-index: 5;
+  display: flex;
+  align-items: baseline;
+  gap: .45rem;
+  transform: translateX(-50%);
+  border: 1px solid rgba(148, 163, 184, .32);
+  border-radius: .45rem;
+  background: rgba(2, 6, 23, .82);
+  padding: .22rem .65rem;
+  box-shadow: 0 6px 18px rgba(2, 6, 23, .55);
+  backdrop-filter: blur(5px);
+  pointer-events: none;
+}
+.radar-clock span {
+  font-size: .46rem;
+  font-weight: 900;
+  letter-spacing: .16em;
+  color: #94a3b8;
+}
+.radar-clock b {
+  font-family: 'Rajdhani', 'Inter', sans-serif;
+  font-size: .92rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 900;
+  letter-spacing: .05em;
+  color: #e2e8f0;
+}
+.radar-clock.is-c4 {
+  border-color: rgba(248, 113, 113, .7);
+  background: rgba(69, 10, 10, .9);
+  animation: radarC4Clock 1s ease-in-out infinite;
+}
+.radar-clock.is-c4 b { color: #fca5a5; }
+@keyframes radarC4Clock {
+  0%, 100% { box-shadow: 0 0 0 rgba(239, 68, 68, 0); border-color: rgba(248, 113, 113, .45); }
+  50% { box-shadow: 0 0 20px rgba(239, 68, 68, .5); border-color: rgba(248, 113, 113, .95); }
+}
+.radar-kill-feed {
+  position: absolute;
+  top: .45rem;
+  right: .5rem;
+  z-index: 5;
+  display: flex;
+  width: min(42%, 255px);
+  flex-direction: column;
+  gap: .2rem;
+  pointer-events: none;
+}
+.radar-feed-kill {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: .34rem;
+  overflow: hidden;
+  border-radius: .3rem;
+  background: linear-gradient(90deg, rgba(2, 6, 23, .12), rgba(2, 6, 23, .8));
+  padding: .16rem .35rem;
+  animation: radarFeedIn .22s ease-out;
+}
+.radar-feed-kill b {
+  max-width: 42%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: .54rem;
+  font-weight: 800;
+  color: #bfdbfe;
+}
+.radar-feed-kill.from-t b { color: #fdba74; }
+.radar-feed-kill b.victim { color: #cbd5e1; }
+.radar-feed-kill:nth-child(n+4) { opacity: .58; }
+.radar-feed-kill:nth-child(n+6) { display: none; }
+.radar-feed-weapon {
+  display: inline-flex;
+  height: 13px;
+  width: 22px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  color: #cbd5e1;
+}
+.radar-feed-weapon svg {
+  height: 9px;
+  width: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.35;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.radar-feed-weapon.is-awp { color: #67e8f9; filter: drop-shadow(0 0 4px rgba(34, 211, 238, .65)); }
+@keyframes radarFeedIn { from { transform: translateX(18px); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+
+.arena-round-history {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  margin-top: .6rem;
+  overflow: hidden;
+  border: 1px solid rgba(51, 65, 85, .75);
+  border-radius: .65rem;
+  background: rgba(30, 41, 59, .55);
+  padding: .38rem .5rem;
+}
+.arena-round-history-label {
+  flex: none;
+  font-size: .46rem;
+  font-weight: 900;
+  letter-spacing: .14em;
+  color: #64748b;
+}
+.arena-round-history-strip {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: .28rem;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.arena-round-history-strip::-webkit-scrollbar { display: none; }
+.arena-history-pill {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: .16rem;
+  border: 1px solid rgba(148, 163, 184, .22);
+  border-radius: .3rem;
+  padding: .1rem .28rem;
+  font-size: .48rem;
+  font-weight: 800;
+  color: #94a3b8;
+}
+.arena-history-pill b { font-weight: 900; color: #cbd5e1; }
+.arena-history-pill i { font-style: normal; font-weight: 900; }
+.arena-history-pill.win { border-color: rgba(52, 211, 153, .34); background: rgba(52, 211, 153, .09); }
+.arena-history-pill.win i { color: #6ee7b7; }
+.arena-history-pill.loss { border-color: rgba(248, 113, 113, .28); background: rgba(248, 113, 113, .07); }
+.arena-history-pill.loss i { color: #fca5a5; }
+.arena-round-history-empty { font-size: .5rem; color: #475569; }
+.market-card-visual .coach-collectible { width: 100%; max-width: 152px; margin: 0 auto; }
+
+@media (max-width: 720px) {
+  .radar-map-wrap { padding-top: 2.2rem; }
+  .radar-kill-feed { width: 46%; }
+  .radar-feed-kill b { font-size: .48rem; }
+  .radar-clock b { font-size: .78rem; }
+  .arena-round-history-label { display: none; }
+}
