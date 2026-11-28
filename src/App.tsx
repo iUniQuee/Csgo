@@ -32,7 +32,8 @@ import { loadCloudProfile, saveCloudProfile } from './services/profileService';
 import { isSupabaseConfigured } from './services/supabase';
 import { fetchMonthlyRoster, fallbackRosterSync, monthYearLabel, syncStateFromRoster, type MonthlyRoster, type RosterSyncState } from './services/rosterService';
 import { authErrorMessage, authService, type AuthSession } from './services/authService';
-import { advanceEcoState, DIVISION_BANDS, ecoTeamById, ecoTeamsInDivision, readEcoState, saveEcoState, teamAvgOvr, teamRoster, teamTier, WORLD_PLAYERS, type EcoState, type EcoTeam, type OvrRange } from './ecosystem';
+import { advanceEcoState, ecoTeamById, ecoTeamsInDivision, readEcoState, saveEcoState, teamAvgOvr, teamRoster, teamTier, WORLD_PLAYERS, type EcoState, type EcoTeam, type OvrRange } from './ecosystem';
+import { PRO_PLAYERS_2026, proOverrideFor, proPortraitFor, rarityForOvr, scaleLegacyOvr, serialFor, type RarityBand } from './data/playerPhotos';
 import {
   ArrowLeftRight,
   BadgeCheck,
@@ -103,6 +104,13 @@ type PlayerCard = {
   sns: number;
   clt: number;
   tier: Tier;
+  /** Verified pro portrait; the card falls back to its silhouette when absent. */
+  portrait?: string;
+  /** Collectible stamp such as #042/100, #07/50 or 1 OF 1. */
+  serial?: string;
+  rarity?: RarityBand;
+  oneOfOne?: boolean;
+  era?: boolean;
 };
 type OwnedCard = PlayerCard & { instanceId: string; level: number; xp?: number };
 /** Supabase connection state shown in the header: live cloud save, syncing, or local mode. */
@@ -154,8 +162,9 @@ const economyForRound = (round: number): RoundEconomy => {
 };
 const economyPower = (round: EconomyRound): number => round === 'Eco' ? -8 : round === 'Force Buy' ? -3 : round === 'Pistol' ? -2 : 0;
 const withEconomy = (value: number, delta: number): number => Math.max(50, Math.min(99, value + delta));
-type PackId = 'bronze' | 'silver' | 'gold' | 'major' | 'daily' | 'awp' | 'rifle' | 'asia' | 'igl' | 'special';
-type DropRow = [Tier, number];
+type PackId = 'daily' | 'starter' | 'prime' | 'wonderkid' | 'legend';
+type DropKey = Tier | 'Era' | 'One of One';
+type DropRow = [DropKey, number];
 type PackDefinition = { id: PackId; name: string; price: number; tier: Tier; art: string; tagline: string; description: string; odds: string; count: number; badge?: string; color?: string; soft?: string; bulk?: boolean };
 type MatchForm = { result: 'W' | 'L'; us: number; them: number; opponent: string };
 type CareerStats = { matches: number; wins: number; mapCounts: Record<string, number>; recent: MatchForm[] };
@@ -225,7 +234,9 @@ const divisionMeta: { name: string; reward: number }[] = [
 // OVR bands mirror the real 1,195-player database, so every division's clubs
 // (real or filler) sit in one coherent, monotonic strength ladder.
 const divisions: Division[] = divisionMeta.map((meta, index) => {
-  const [ovrMin, ovrMax] = DIVISION_BANDS[index] ?? [58, 60];
+  // Smooth 42–46 (Division 1) to 92–96 (Division 15) ladder.
+  const ovrMin = Math.round(42 + (index * 50) / 14);
+  const ovrMax = Math.min(96, ovrMin + 4);
   return { ...meta, ovrMin, ovrMax, ovr: Math.round((ovrMin + ovrMax) / 2) };
 });
 
@@ -262,6 +273,25 @@ const rankVars = (palette: RoadmapPalette): React.CSSProperties => ({
 
 const leagueMatchdays = 24;
 const ecoRanges: OvrRange[] = divisions.map((item) => ({ min: item.ovrMin, max: item.ovrMax }));
+const divisionBand = (division: number): [number, number] => {
+  const item = divisions[Math.max(0, Math.min(divisions.length - 1, division))];
+  return [item.ovrMin, item.ovrMax];
+};
+/** Rescales saved/seed ecosystem clubs onto the 42–96 ladder and seeds live records for all 15 divisions. */
+const normalizeEcoTeams = (teams: EcoTeam[], now = Date.now()): EcoTeam[] => {
+  const seasonSeed = `eco-${monthKeyOf(now)}`;
+  // Before the day's first :30 slot, seed one matchday so no division ever shows 0 0 0 0 0.
+  const seededNow = completedSlotsToday(now) > 0 ? now : slotStartOfDay(dayStartOf(now), 0) + 60000;
+  return teams.map((team) => {
+    const [min, max] = divisionBand(team.division);
+    // Only rescale legacy rows that sit outside their new band; already-normalized
+    // saves must not be fed through the ladder again on every 15s clock tick.
+    const needsScale = team.ovr < min || team.ovr > max;
+    const ovr = Math.max(min, Math.min(max, needsScale ? scaleLegacyOvr(team.ovr) : team.ovr));
+    const [seeded] = seedBotStats([{ ...team, kind: 'bot' as const, ovr }], team.division, seededNow, seasonSeed);
+    return { ...team, ovr, played: seeded.played, wins: seeded.wins, losses: seeded.losses, points: seeded.points, roundDiff: seeded.roundDiff, form: seeded.form ?? team.form };
+  });
+};
 let ecoSnapshot: EcoTeam[] = readEcoState(ecoRanges).teams;
 
 const ecoIdOf = (team: LeagueTeam): string => team.id.replace(/-d\d+-z\d+$/, '');
@@ -739,31 +769,45 @@ function settleLiveLeagueSlot(league: LeagueState, slotStart: number, teamRating
 
 const roles: Role[] = ['Entry', 'AWPer', 'IGL', 'Rifler', 'Lurker'];
 const tiers: Tier[] = ['Bronze', 'Silver', 'Gold', 'Star', 'Icon', 'Wonderkid', 'TOTW', 'Major MVP'];
+const TRADE_RARITIES = ['Common', 'Uncommon', 'Rare', 'Epic', 'Legendary', 'Mythic', '1 of 1'] as const;
+type TradeRarity = typeof TRADE_RARITIES[number];
+const tradeRarityFor = (card: OwnedCard): TradeRarity => {
+  const rarity = card.rarity ?? rarityForOvr(card.ovr);
+  if (rarity === 'Wonderkid' || rarity === 'Era') return 'Epic';
+  if (rarity === 'TOTW') return 'Legendary';
+  if (rarity === 'Major MVP') return 'Mythic';
+  return rarity;
+};
+const nextTradeRarity = (rarity: TradeRarity): TradeRarity | null => {
+  const index = TRADE_RARITIES.indexOf(rarity);
+  return index < 0 || index >= TRADE_RARITIES.length - 1 ? null : TRADE_RARITIES[index + 1];
+};
 const tierConfig: Record<Tier, { color: string; soft: string; price: number; sell: number; subtitle: string }> = {
-  Bronze: { color: '#a9784a', soft: 'rgba(169,120,74,.14)', price: 500, sell: 50, subtitle: 'Academy rookie' },
-  Silver: { color: '#c3cbd9', soft: 'rgba(195,203,217,.14)', price: 900, sell: 150, subtitle: 'Tier-2 professional' },
-  Gold: { color: '#f5c451', soft: 'rgba(245,196,81,.14)', price: 1500, sell: 500, subtitle: 'Tier-1 star' },
-  Star: { color: '#d98cff', soft: 'rgba(217,140,255,.14)', price: 0, sell: 2500, subtitle: 'Walkout elite' },
-  Icon: { color: '#55e8ef', soft: 'rgba(85,232,239,.14)', price: 0, sell: 7500, subtitle: 'Major legend' },
-  Wonderkid: { color: '#34f5c5', soft: 'rgba(52,245,197,.16)', price: 0, sell: 800, subtitle: 'Rising prodigy' },
-  TOTW: { color: '#ffd76a', soft: 'rgba(255,215,106,.16)', price: 0, sell: 1200, subtitle: 'Team of the Week' },
-  'Major MVP': { color: '#c084fc', soft: 'rgba(192,132,252,.18)', price: 0, sell: 4000, subtitle: 'Major MVP edition' },
+  Bronze: { color: '#a9784a', soft: 'rgba(169,120,74,.14)', price: 500, sell: 60, subtitle: 'Common rookie' },
+  Silver: { color: '#c3cbd9', soft: 'rgba(195,203,217,.14)', price: 900, sell: 350, subtitle: 'Uncommon pro' },
+  Gold: { color: '#f5c451', soft: 'rgba(245,196,81,.14)', price: 1500, sell: 3500, subtitle: 'Rare starter' },
+  Star: { color: '#d98cff', soft: 'rgba(217,140,255,.14)', price: 0, sell: 8000, subtitle: 'Epic walkout' },
+  Icon: { color: '#55e8ef', soft: 'rgba(85,232,239,.14)', price: 0, sell: 16000, subtitle: 'Legendary /100' },
+  Wonderkid: { color: '#34f5c5', soft: 'rgba(52,245,197,.16)', price: 0, sell: 8000, subtitle: 'Rising prodigy' },
+  TOTW: { color: '#ffd76a', soft: 'rgba(255,215,106,.16)', price: 0, sell: 16000, subtitle: 'Team of the Week' },
+  'Major MVP': { color: '#c084fc', soft: 'rgba(192,132,252,.18)', price: 0, sell: 32000, subtitle: 'Mythic edition' },
 };
 const MARKET_PRICE_RANGES: Record<Tier, [number, number]> = {
-  Bronze: [100, 250],
-  Silver: [350, 800],
-  Gold: [1200, 3500],
-  Wonderkid: [2000, 5000],
-  TOTW: [3500, 7500],
-  Star: [6000, 15000],
-  'Major MVP': [12000, 25000],
-  Icon: [20000, 50000],
+  Bronze: [100, 500],
+  Silver: [900, 3500],
+  Gold: [8000, 30000],
+  Wonderkid: [35000, 65000],
+  TOTW: [65000, 120000],
+  Star: [35000, 65000],
+  'Major MVP': [120000, 250000],
+  Icon: [65000, 120000],
 };
 const marketPriceRange = (tier: Tier): [number, number] => MARKET_PRICE_RANGES[tier] ?? MARKET_PRICE_RANGES.Gold;
 /** Rolls a tier-appropriate price, nudged by OVR and rounded to a clean 50-coin step. */
-const marketPriceFor = (tier: Tier, ovr = 70): number => {
+const marketPriceFor = (tier: Tier, ovr = 70, oneOfOne = false): number => {
+  if (oneOfOne) return 500000 + Math.floor(Math.random() * 9) * 50000;
   const [min, max] = marketPriceRange(tier);
-  const quality = Math.min(1, Math.max(0, (ovr - 50) / 49));
+  const quality = Math.min(1, Math.max(0, (ovr - 50) / 47));
   const position = Math.min(1, Math.max(0, 0.12 + quality * 0.72 + (Math.random() - 0.5) * 0.24));
   return Math.round((min + (max - min) * position) / 50) * 50;
 };
@@ -786,9 +830,9 @@ const avatarDetails: Record<Avatar, { label: string; icon: ReactNode; color: str
 
 const roleFromEco = (role: string): Role => (role === 'Support' ? 'Lurker' : role) as Role;
 const tierFromOvr = (ovr: number): Tier =>
-  ovr >= 90 ? 'Icon' : ovr >= 85 ? 'Star' : ovr >= 75 ? 'Gold' : ovr >= 65 ? 'Silver' : 'Bronze';
+  ovr >= 90 ? 'Major MVP' : ovr >= 87 ? 'Icon' : ovr >= 80 ? 'Star' : ovr >= 68 ? 'Gold' : ovr >= 55 ? 'Silver' : 'Bronze';
 
-// 1,200 real players across 240 real clubs (elite, silver and bronze databases).
+// 1,200 real players across 240 real clubs, rescaled to the 40–97 progression ladder.
 const playerSeed: Array<[string, string, string, Role, number, Tier]> = WORLD_PLAYERS.map((player) => [
   player.name,
   player.team,
@@ -798,7 +842,7 @@ const playerSeed: Array<[string, string, string, Role, number, Tier]> = WORLD_PL
   tierFromOvr(player.ovr),
 ]);
 
-const database: PlayerCard[] = playerSeed.map(([name, team, country, role, ovr, tier], index) => ({
+const seededDatabase: PlayerCard[] = playerSeed.map(([name, team, country, role, ovr, tier], index) => ({
   id: `player-${index + 1}`,
   name, team, country, role, ovr, tier,
   aim: Math.min(99, ovr + (index % 5) - 2),
@@ -807,13 +851,63 @@ const database: PlayerCard[] = playerSeed.map(([name, team, country, role, ovr, 
   clt: Math.min(99, ovr + ((index * 4) % 5) - 2),
 }));
 
+const seededNames = new Set(seededDatabase.map((card) => card.name.trim().toLowerCase()));
+const extraPros: PlayerCard[] = PRO_PLAYERS_2026
+  .filter((player) => !seededNames.has(player.name.trim().toLowerCase()))
+  .map((player, index) => ({
+    id: `pro-${player.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${index + 1}`,
+    name: player.name,
+    team: player.team,
+    country: player.country,
+    role: player.role,
+    ovr: player.ovr,
+    aim: Math.min(99, player.ovr + 2),
+    rfl: Math.min(99, player.ovr + 1),
+    sns: Math.min(99, player.ovr + 1),
+    clt: Math.min(99, player.ovr),
+    tier: tierFromOvr(player.ovr),
+  }));
+
+const bestSeedByName = new Map<string, PlayerCard>();
+[...seededDatabase, ...extraPros].forEach((card) => {
+  const key = card.name.trim().toLowerCase();
+  const current = bestSeedByName.get(key);
+  if (!current || card.ovr > current.ovr) bestSeedByName.set(key, card);
+});
+
+const database: PlayerCard[] = [...seededDatabase, ...extraPros].map((card, index) => {
+  const override = proOverrideFor(card.name);
+  const isLeadCard = bestSeedByName.get(card.name.trim().toLowerCase())?.id === card.id;
+  const ovr = override && isLeadCard ? override.ovr : scaleLegacyOvr(card.ovr);
+  const shift = ovr - card.ovr;
+  const tier = tierFromOvr(ovr);
+  return {
+    ...card,
+    team: override && isLeadCard ? override.team : card.team,
+    country: override && isLeadCard ? override.country : card.country,
+    role: override && isLeadCard ? override.role : card.role,
+    ovr,
+    tier,
+    aim: Math.min(99, Math.max(1, card.aim + shift)),
+    rfl: Math.min(99, Math.max(1, card.rfl + shift)),
+    sns: Math.min(99, Math.max(1, card.sns + shift)),
+    clt: Math.min(99, Math.max(1, card.clt + shift)),
+    portrait: proPortraitFor(card.name),
+    rarity: rarityForOvr(ovr),
+    oneOfOne: ovr >= 95,
+    serial: serialFor(ovr, index * 37 + 11),
+  };
+});
+
 const emptySquad: Record<Role, string> = { Entry: '', AWPer: '', IGL: '', Rifler: '', Lurker: '' };
 
-/** The 240 real clubs of the card database, each with its five players. */
+/** The 240 real clubs of the card database, each with its five best players. */
 const CLUB_GROUPS: Array<{ name: string; players: PlayerCard[] }> = (() => {
   const groups = new Map<string, PlayerCard[]>();
   database.forEach((card) => { const list = groups.get(card.team); if (list) list.push(card); else groups.set(card.team, [card]); });
-  return [...groups.entries()].map(([name, players]) => ({ name, players })).sort((a, b) => a.name.localeCompare(b.name));
+  return [...groups.entries()]
+    .map(([name, players]) => ({ name, players: [...players].sort((left, right) => right.ovr - left.ovr).slice(0, 5) }))
+    .sort((a, b) => a.name.localeCompare(b.name));
 })();
 const CLUB_COMPLETION_TARGET = 5;
 const CLUB_COMPLETION_REWARD = 5000;
@@ -843,6 +937,10 @@ function applyMonthlyRoster(roster: MonthlyRoster): number {
     card.clt = Number.isFinite(Number(entry.clt)) ? clampStat(Number(entry.clt)) : clampStat(card.clt + shift);
     if (typeof entry.team === 'string' && knownTeams.has(entry.team)) card.team = entry.team;
     card.tier = tierFromOvr(ovr);
+    card.rarity = rarityForOvr(ovr);
+    card.oneOfOne = ovr >= 95;
+    card.serial = serialFor(ovr, card.name.length * 29 + 3);
+    card.portrait = proPortraitFor(card.name) ?? card.portrait;
     applied += 1;
   }
 
@@ -864,12 +962,12 @@ const refreshOwnedCard = (card: OwnedCard): OwnedCard => {
   if (isSpecialTier(card.tier)) return card;
   const base = database.find((item) => item.id === card.id);
   if (!base) return card;
-  return { ...card, team: base.team, country: base.country, role: base.role, tier: base.tier, ovr: base.ovr, aim: base.aim, rfl: base.rfl, sns: base.sns, clt: base.clt };
+  return { ...card, team: base.team, country: base.country, role: base.role, tier: base.tier, ovr: base.ovr, aim: base.aim, rfl: base.rfl, sns: base.sns, clt: base.clt, portrait: base.portrait, rarity: base.rarity, serial: base.serial, oneOfOne: base.oneOfOne };
 };
 
 const createStarterCards = (): OwnedCard[] => {
   return roles.map((role) => {
-    const academy = database.filter((card) => card.tier === 'Bronze' && card.role === role && card.ovr >= 58 && card.ovr <= 62);
+    const academy = database.filter((card) => card.tier === 'Bronze' && card.role === role && card.ovr >= 40 && card.ovr <= 54);
     const pool = academy.length ? academy : database.filter((card) => card.tier === 'Bronze' && card.role === role);
     const card = pool[Math.floor(Math.random() * pool.length)] ?? pickCard(database.filter((item) => item.tier === 'Bronze'));
     return { ...card, instanceId: `starter-${randomId()}-${card.id}`, level: 1 };
@@ -889,22 +987,22 @@ const cardFromSnapshot = (snapshot: Record<string, unknown>, prefix: string): Ow
   return {
     id, name, team: typeof snapshot.team === 'string' ? snapshot.team : 'Free agent', country: typeof snapshot.country === 'string' ? snapshot.country : '',
     role, tier, ovr, aim: stat(snapshot.aim, ovr), rfl: stat(snapshot.rfl, ovr), sns: stat(snapshot.sns, ovr), clt: stat(snapshot.clt, ovr),
+    portrait: typeof snapshot.portrait === 'string' ? snapshot.portrait : proPortraitFor(name),
+    serial: typeof snapshot.serial === 'string' ? snapshot.serial : undefined,
+    rarity: typeof snapshot.rarity === 'string' ? snapshot.rarity as RarityBand : rarityForOvr(ovr),
+    oneOfOne: Boolean(snapshot.oneOfOne) || ovr >= 95,
+    era: Boolean(snapshot.era),
     instanceId: `${prefix}-${randomId()}-${id}`, level: cardLevel(Number(snapshot.level)), xp: cardXp(Number(snapshot.xp)),
   };
 };
 const dropTables: Record<PackId, DropRow[]> = {
-  daily: [['Bronze', 75], ['Silver', 22], ['Gold', 3]],
-  bronze: [['Bronze', 70], ['Silver', 27], ['Gold', 3]],
-  silver: [['Bronze', 25], ['Silver', 58], ['Gold', 15], ['Wonderkid', 2]],
-  gold: [['Silver', 30], ['Gold', 55], ['Wonderkid', 8], ['Star', 5], ['TOTW', 2]],
-  awp: [['Gold', 55], ['TOTW', 20], ['Star', 20], ['Icon', 5]],
-  rifle: [['Gold', 55], ['TOTW', 20], ['Star', 20], ['Icon', 5]],
-  asia: [['Gold', 60], ['Wonderkid', 20], ['Star', 15], ['Major MVP', 5]],
-  igl: [['Gold', 55], ['TOTW', 20], ['Star', 20], ['Icon', 5]],
-  major: [['Gold', 40], ['Star', 35], ['Major MVP', 17], ['Icon', 8]],
-  special: [['Wonderkid', 45], ['TOTW', 35], ['Star', 14], ['Major MVP', 6]],
+  daily: [['Bronze', 75], ['Silver', 22], ['Gold', 2.9], ['Star', 0.1]],
+  starter: [['Bronze', 60], ['Silver', 32], ['Gold', 7.5], ['Star', 0.5]],
+  prime: [['Silver', 45], ['Gold', 44], ['Star', 8.5], ['TOTW', 2], ['Icon', 0.5]],
+  wonderkid: [['Gold', 40], ['Wonderkid', 32], ['Era', 22], ['Icon', 5], ['Major MVP', 1]],
+  legend: [['Gold', 32.5], ['Star', 32.5], ['Icon', 25], ['Major MVP', 8.5], ['Major MVP', 1.45], ['One of One', 0.05]],
 };
-const rollTier = (table: DropRow[]): Tier => {
+const rollTier = (table: DropRow[]): DropKey => {
   const total = table.reduce((sum, [, weight]) => sum + weight, 0);
   let roll = Math.random() * total;
   for (const [tier, weight] of table) { if (roll < weight) return tier; roll -= weight; }
@@ -944,77 +1042,62 @@ const countdownLabel = (ms: number): string => {
 };
 
 const packDefinitions: PackDefinition[] = [
-  { id: 'bronze', name: 'Bronze Pack', price: 400, tier: 'Bronze', art: 'BRONZE', tagline: 'Academy talent', description: 'A reliable starting point: Bronze rookies with a real shot at a Silver upgrade.', odds: '70% Bronze · 27% Silver · 3% Gold', count: 3, bulk: true },
-  { id: 'silver', name: 'Silver Pack', price: 900, tier: 'Silver', art: 'SILVER', tagline: 'Mid-table value', description: 'Three cards with a strong Silver base and a genuine Gold chase.', odds: '25% Bronze · 58% Silver · 15% Gold · 2% Wonderkid', count: 3, badge: 'VALUE PICK', color: '#cbd5e1', soft: 'rgba(203,213,225,.14)', bulk: true },
-  { id: 'gold', name: 'Gold Pack', price: 1800, tier: 'Gold', art: 'GOLD', tagline: 'Established star', description: 'Tier-1 talent with a clean Silver floor and a shot at a walkout.', odds: '30% Silver · 55% Gold · 8% Wonderkid · 5% Star · 2% TOTW', count: 3, badge: 'MOST POPULAR', bulk: true },
-  { id: 'major', name: 'Major Legend Pack', price: 12000, tier: 'Icon', art: 'MAJOR', tagline: 'Major legend', description: 'Only the biggest names from the biggest stage.', odds: '40% Gold · 35% Star · 17% Major MVP · 8% Icon', count: 3 },
-  { id: 'daily', name: 'Daily Free Pack', price: 0, tier: 'Gold', art: 'FREE', tagline: 'Every 24 hours', description: 'Two free cards daily, with Silver and better always possible.', odds: '75% Bronze · 22% Silver · 3% Gold', count: 2, badge: 'FREE DAILY', color: '#34d399', soft: 'rgba(52,211,153,.14)' },
-  { id: 'awp', name: 'AWPer & Sniper Pack', price: 2500, tier: 'Star', art: 'AWP', tagline: 'Snipers only', description: 'Three dedicated AWPers. Chase m0NESY, ZywOo, sh1ro or broky.', odds: '55% Gold · 20% TOTW · 20% Star · 5% Icon', count: 3, badge: 'ROLE GUARANTEE', color: '#22d3ee', soft: 'rgba(34,211,238,.14)' },
-  { id: 'rifle', name: 'Rifler & Entry Pack', price: 2500, tier: 'Gold', art: 'RIFLE', tagline: 'Riflers & Entry', description: 'Three riflers or entry fraggers built to open every site.', odds: '55% Gold · 20% TOTW · 20% Star · 5% Icon', count: 3, badge: 'ROLE GUARANTEE', color: '#f97316', soft: 'rgba(249,115,22,.14)' },
-  { id: 'igl', name: 'IGL & Support Pack', price: 2500, tier: 'Star', art: 'IGL', tagline: 'In-game leaders', description: 'Three in-game leaders and support minds: bLitz, Aleksib, karrigan, apEX and more.', odds: '55% Gold · 20% TOTW · 20% Star · 5% Icon', count: 3, badge: 'ROLE GUARANTEE', color: '#38bdf8', soft: 'rgba(56,189,248,.14)' },
-  { id: 'asia', name: 'Asian & Regional Masters', price: 2200, tier: 'Star', art: 'ASIA', tagline: 'Chemistry boost', description: 'Weighted toward The MongolZ and regional talent for instant links.', odds: '60% Gold · 20% Wonderkid · 15% Star · 5% Major MVP', count: 3, badge: 'REGIONAL', color: '#a78bfa', soft: 'rgba(167,139,250,.14)' },
-  { id: 'special', name: 'Wonderkid & TOTW Pack', price: 4500, tier: 'Wonderkid', art: 'SPECIAL', tagline: 'Special editions', description: 'Three cards weighted toward Special Editions: Wonderkids, TOTW standouts and Major MVPs.', odds: '45% Wonderkid · 35% TOTW · 14% Star · 6% Major MVP', count: 3, badge: 'SPECIAL EDITION', color: '#34f5c5', soft: 'rgba(52,245,197,.16)' },
+  { id: 'daily', name: 'Daily Free Pack', price: 0, tier: 'Gold', art: 'FREE', tagline: 'Every 24 hours', description: 'Two free cards daily, with a rare Epic walkout always possible.', odds: '75% Common · 22% Uncommon · 2.9% Rare · 0.1% Epic', count: 2, badge: 'FREE DAILY', color: '#34d399', soft: 'rgba(52,211,153,.14)' },
+  { id: 'starter', name: 'Starter Pack', price: 1000, tier: 'Bronze', art: 'STARTER', tagline: 'Build the base', description: 'Three cards to start a club: a deep Common base with a real Epic chase.', odds: '60% Common · 32% Uncommon · 7.5% Rare · 0.5% Epic', count: 3, badge: 'BEST VALUE', color: '#cbd5e1', soft: 'rgba(203,213,225,.14)' },
+  { id: 'prime', name: 'Gold Prime Pack', price: 4500, tier: 'Gold', art: 'PRIME', tagline: 'Prime talent', description: 'Three cards weighted to Uncommon and Rare starters, with a Legendary /100 chase.', odds: '45% Uncommon · 44% Rare · 8.5% Epic · 2% TOTW · 0.5% Legendary /100', count: 3, badge: 'MOST POPULAR', color: '#facc15', soft: 'rgba(250,204,21,.14)' },
+  { id: 'wonderkid', name: 'Wonderkid & Era Pack', price: 12000, tier: 'Wonderkid', art: 'WONDER', tagline: 'Special editions', description: 'Three cards built around Wonderkids (2× match XP) and Era icons, with a Mythic /50 ceiling.', odds: '40% Rare · 32% Wonderkid · 22% Era · 5% Legendary /100 · 1% Mythic /50', count: 3, badge: 'SPECIAL EDITION', color: '#34f5c5', soft: 'rgba(52,245,197,.16)' },
+  { id: 'legend', name: 'Major & 1-of-1 Legend Pack', price: 35000, tier: 'Major MVP', art: 'LEGEND', tagline: 'The summit', description: 'Five cards. The only pack with a shot at a 1 OF 1 HLTV #1 or Hall of Fame card.', odds: '65% Rare/Epic · 25% Legendary /100 · 8.5% Mythic /50 · 1.45% Major MVP · 0.05% 1 OF 1', count: 5, badge: 'CHASE PACK', color: '#f43f5e', soft: 'rgba(244,63,94,.16)' },
 ];
-// Packs are shown cheapest first, so the free daily pack always leads the grid.
+// Packs are shown cheapest first, so the free daily pack always leads the row.
 const packCatalog: PackDefinition[] = [...packDefinitions].sort((left, right) => left.price - right.price);
 
 const pickCard = (pool: PlayerCard[]): PlayerCard => pool[Math.floor(Math.random() * pool.length)];
 const toPackCard = (card: PlayerCard): PackCard => ({ ...card, instanceId: `${randomId()}-${card.id}`, level: 1, revealed: false });
 /** Builds a Special Edition from a base database player, stamping its tier and edition boosts. */
-const specialCard = (tier: SpecialTier): PackCard => {
-  const pool = tier === 'Major MVP'
-    ? database.filter((card) => card.ovr >= 82)
-    : tier === 'TOTW'
-      ? database.filter((card) => card.ovr >= 76)
-      : database.filter((card) => card.ovr >= 55 && card.ovr <= 74);
-  const base = pickCard(pool.length ? pool : database);
+const specialCard = (tier: SpecialTier | 'Era' | 'One of One'): PackCard => {
   const cap = (value: number): number => Math.min(99, Math.max(1, value));
+  if (tier === 'One of One') {
+    const elite = database.filter((card) => card.ovr >= 92);
+    const base = pickCard(elite.length ? elite : database);
+    const ovr = 95 + Math.floor(Math.random() * 3);
+    return toPackCard({ ...base, tier: 'Major MVP', ovr, aim: cap(ovr + 2), rfl: cap(ovr + 1), sns: cap(ovr + 1), clt: cap(ovr + 2), rarity: '1 of 1', oneOfOne: true, serial: '1 OF 1' });
+  }
   if (tier === 'Major MVP') {
-    // Championship edition: +3 OVR above the base card and stronger all-round stats.
-    return toPackCard({ ...base, tier, ovr: cap(base.ovr + 3), aim: cap(base.aim + 3), rfl: cap(base.rfl + 2), sns: cap(base.sns + 2), clt: cap(base.clt + 3) });
+    const pool = database.filter((card) => card.ovr >= 87);
+    const base = pickCard(pool.length ? pool : database);
+    const ovr = Math.min(93, Math.max(90, base.ovr + 2));
+    return toPackCard({ ...base, tier: 'Major MVP', ovr, aim: cap(base.aim + 3), rfl: cap(base.rfl + 2), sns: cap(base.sns + 2), clt: cap(base.clt + 3), rarity: 'Major MVP', oneOfOne: false, era: false, serial: serialFor(ovr, base.name.length * 13 + 7) });
   }
   if (tier === 'TOTW') {
-    // Weekly standout: boosted AIM and CLT on top of the base card.
-    return toPackCard({ ...base, tier, aim: cap(base.aim + 7), clt: cap(base.clt + 7), sns: cap(base.sns + 3) });
+    const pool = database.filter((card) => card.ovr >= 86);
+    const base = pickCard(pool.length ? pool : database);
+    const ovr = Math.min(89, Math.max(87, base.ovr));
+    return toPackCard({ ...base, tier: 'TOTW', ovr, rarity: 'TOTW', oneOfOne: false, era: false, aim: cap(base.aim + 7), clt: cap(base.clt + 7), sns: cap(base.sns + 3), serial: serialFor(ovr, base.name.length * 17 + 3) });
   }
-  // Wonderkid: a young prodigy entering the card pool at 72-77 OVR.
-  const ovr = 72 + Math.floor(Math.random() * 6);
-  return toPackCard({ ...base, tier, ovr, aim: cap(ovr + 3), rfl: cap(ovr + 1), sns: cap(ovr + 2), clt: cap(ovr + 1) });
+  if (tier === 'Era') {
+    const pool = database.filter((card) => card.ovr >= 78);
+    const base = pickCard(pool.length ? pool : database);
+    const ovr = 80 + Math.floor(Math.random() * 7);
+    return toPackCard({ ...base, tier: 'Star', ovr, aim: cap(ovr + 2), rfl: cap(ovr + 1), sns: cap(ovr + 1), clt: cap(ovr + 2), rarity: 'Era', era: true, oneOfOne: false, serial: serialFor(ovr, base.name.length * 19 + 5) });
+  }
+  const pool = database.filter((card) => card.ovr >= 55 && card.ovr <= 74);
+  const base = pickCard(pool.length ? pool : database);
+  const ovr = 80 + Math.floor(Math.random() * 7);
+  return toPackCard({ ...base, tier, ovr, aim: cap(ovr + 3), rfl: cap(ovr + 1), sns: cap(ovr + 2), clt: cap(ovr + 1), rarity: 'Wonderkid', oneOfOne: false, era: false, serial: serialFor(ovr, base.name.length * 23 + 9) });
 };
-const randomTierCard = (tier: Tier): PackCard => {
-  if (isSpecialTier(tier)) return specialCard(tier);
+const randomTierCard = (tier: DropKey): PackCard => {
+  if (tier === 'Era' || tier === 'One of One' || isSpecialTier(tier as Tier)) return specialCard(tier as SpecialTier | 'Era' | 'One of One');
   const options = database.filter((card) => card.tier === tier);
   return toPackCard(pickCard(options.length ? options : database));
 };
-const rankedTiers: Tier[] = ['Major MVP', 'TOTW', 'Wonderkid', 'Icon', 'Star', 'Gold', 'Silver', 'Bronze'];
-const bestTierCard = (pool: PlayerCard[], tier: Tier): PackCard => {
-  if (isSpecialTier(tier)) return specialCard(tier);
-  for (let index = Math.max(0, rankedTiers.indexOf(tier)); index < rankedTiers.length; index += 1) {
-    const options = pool.filter((card) => card.tier === rankedTiers[index]);
-    if (options.length) return toPackCard(pickCard(options));
-  }
-  return randomTierCard(tier);
-};
-const roleTierCard = (wanted: Role[], table: DropRow[]): PackCard => bestTierCard(database.filter((card) => wanted.includes(card.role)), rollTier(table));
-const mongolzPool = database.filter((card) => card.team === 'The MongolZ' || card.country === 'MN');
-const regionalPool = database.filter((card) => card.tier !== 'Bronze' && ['MN', 'RU', 'UA', 'LT', 'FI', 'LV', 'EE', 'BA', 'IL'].includes(card.country));
-const regionalCard = (table: DropRow[]): PackCard => {
-  const tier = rollTier(table);
-  const preferred = (Math.random() < 0.7 ? mongolzPool : regionalPool).filter((card) => card.tier === tier);
-  return preferred.length ? toPackCard(pickCard(preferred)) : randomTierCard(tier);
-};
 const boostedTable = (table: DropRow[], luckPct: number): DropRow[] => luckPct > 0
-  ? table.map(([tier, weight]) => [tier, tier === 'Star' || tier === 'Icon' ? weight * (1 + luckPct / 100) : weight] as DropRow)
+  ? table.map(([tier, weight]) => [tier, tier === 'Gold' || tier === 'Star' || tier === 'Icon' || tier === 'Major MVP' ? weight * (1 + luckPct / 100) : weight] as DropRow)
   : table;
 const generatePack = (id: PackId, forceIcon = false, luckPct = 0): PackCard[] => {
   const table = boostedTable(dropTables[id], luckPct);
-  let cards: PackCard[];
-  if (id === 'awp') cards = [0, 1, 2].map(() => roleTierCard(['AWPer'], table));
-  else if (id === 'rifle') cards = [0, 1, 2].map(() => roleTierCard(['Entry', 'Rifler'], table));
-  else if (id === 'igl') cards = [0, 1, 2].map(() => roleTierCard(['IGL'], table));
-  else if (id === 'asia') cards = [0, 1, 2].map(() => regionalCard(table));
-  else cards = Array.from({ length: id === 'daily' ? 2 : 3 }, () => randomTierCard(rollTier(table)));
-  if (forceIcon) cards[0] = randomTierCard('Icon');
+  const count = id === 'daily' ? 2 : id === 'legend' ? 5 : 3;
+  const cards = Array.from({ length: count }, () => randomTierCard(rollTier(table)));
+  if (forceIcon) cards[0] = specialCard('Major MVP');
   return cards;
 };
 
@@ -1052,7 +1135,7 @@ function App() {
   const [seasonNotice, setSeasonNotice] = useState<{ season: number; from: number; to: number; coins: number; packs: number } | null>(null);
   const [lastActiveAt, setLastActiveAt] = useState(() => Date.now());
   const [rosterSync, setRosterSync] = useState<RosterSyncState>(fallbackRosterSync);
-  const [ecosystem, setEcosystem] = useState<EcoState>(() => readEcoState(ecoRanges));
+  const [ecosystem, setEcosystem] = useState<EcoState>(() => { const loaded = readEcoState(ecoRanges); return { ...loaded, teams: normalizeEcoTeams(loaded.teams) }; });
   const leagueRef = useRef(league);
   const ecoRef = useRef(ecosystem);
   // Timestamp of the save that existed before this session started hydrating it.
@@ -1107,9 +1190,10 @@ function App() {
     // The pre-auth save belongs to whoever signs in first; later accounts start fresh.
     if (legacySave) localStorage.removeItem(SAVE_KEY);
     const ecoLoaded = readEcoState(ecoRanges, now);
-    ecoSnapshot = ecoLoaded.teams;
-    ecoRef.current = ecoLoaded;
-    setEcosystem(ecoLoaded);
+    const normalizedEco = { ...ecoLoaded, teams: normalizeEcoTeams(ecoLoaded.teams, now) };
+    ecoSnapshot = normalizedEco.teams;
+    ecoRef.current = normalizedEco;
+    setEcosystem(normalizedEco);
     if (!saved) { setLastActiveAt(now); setShowCreation(true); setHydrated(true); return; }
     const data = JSON.parse(saved) as SaveData;
     localSaveAtRef.current = Number(data.savedAt) || 0;
@@ -1151,7 +1235,7 @@ function App() {
           // Season close pays the division's placement prize, then the top promotion
           // seats move up. Only clubs outside the promotion seats take the soft reset.
           coinsEarned += seasonPayout(divisions[division].reward, place);
-          bonusCards.push(...generatePack(place <= 3 ? 'major' : 'gold'));
+          bonusCards.push(...generatePack(place <= 3 ? 'legend' : 'prime'));
           if (movement.promoted) division = Math.min(divisions.length - 1, division + 1);
           else if (!promotionZone) division = Math.max(0, division - rolloverDrop(division));
           season += 1;
@@ -1343,8 +1427,13 @@ function App() {
   const applyLeague = useCallback((next: LeagueState): void => { leagueRef.current = next; setLeague(next); }, []);
   const syncEcosystem = useCallback((now: number): void => {
     const before = ecoRef.current;
-    const after = advanceEcoState(before, now, ecoRanges);
-    if (after !== before) {
+    const advanced = advanceEcoState(before, now, ecoRanges);
+    const after = { ...advanced, teams: normalizeEcoTeams(advanced.teams, now) };
+    const changed = after.teams.some((team, index) => {
+      const previous = before.teams[index];
+      return !previous || previous.ovr !== team.ovr || previous.played !== team.played || previous.points !== team.points;
+    });
+    if (changed) {
       ecoRef.current = after;
       ecoSnapshot = after.teams;
       setEcosystem(after);
@@ -1623,10 +1712,22 @@ function App() {
   };
   const quickSell = (card: OwnedCard): void => {
     const multiplier = 1 + perkValues.quickSellPct / 100;
-    const value = Math.round(tierConfig[card.tier].sell * multiplier);
+    const value = Math.round((card.oneOfOne ? 100000 : tierConfig[card.tier].sell) * multiplier);
     setCoins((current) => current + value); setOwned((current) => current.filter((item) => item.instanceId !== card.instanceId));
     setSquad((current) => Object.fromEntries(Object.entries(current).map(([role, id]) => [role, id === card.instanceId ? '' : id])) as Record<Role, string>);
     setToast(`${card.name} sold for ${value.toLocaleString()} coins`);
+  };
+  const tradeUpCards = (cards: OwnedCard[]): void => {
+    if (cards.length !== 10) return;
+    const rarity = tradeRarityFor(cards[0]);
+    if (cards.some((card) => tradeRarityFor(card) !== rarity)) { setToast('Trade-Up needs 10 cards of the same rarity.'); return; }
+    const next = nextTradeRarity(rarity);
+    if (!next) { setToast('1 OF 1 cards are already the highest rarity.'); return; }
+    const reward = next === '1 of 1' ? specialCard('One of One') : randomTierCard(({ Common: 'Bronze', Uncommon: 'Silver', Rare: 'Gold', Epic: 'Star', Legendary: 'Icon', Mythic: 'Major MVP' } as Record<string, DropKey>)[next]);
+    const consumed = new Set(cards.map((card) => card.instanceId));
+    setOwned((current) => [...current.filter((card) => !consumed.has(card.instanceId)), reward]);
+    setSquad((current) => Object.fromEntries(Object.entries(current).map(([role, id]) => [role, consumed.has(id) ? '' : id])) as Record<Role, string>);
+    setToast(`Trade-Up complete: 10 ${rarity} cards → ${reward.name} (${next} · OVR ${reward.ovr}).`);
   };
   const upgradeCard = (card: OwnedCard): void => {
     const currentLevel = cardLevel(card.level);
@@ -1718,7 +1819,7 @@ function App() {
       generated.push(...cards);
       if (id !== 'daily') {
         if (guarantee) pityHit = true;
-        pity = cards.some((card) => card.tier === 'Icon') ? 0 : pity + 1;
+        pity = cards.some((card) => card.tier === 'Major MVP' || card.oneOfOne) ? 0 : pity + 1;
       }
     }
     const cardsForClub = generated.map((card) => { const copy = { ...card, level: cardLevel(card.level) }; delete copy.revealed; return copy; });
@@ -1726,7 +1827,7 @@ function App() {
     else {
       setCoins((current) => current - totalPrice);
       setIconPity(pity);
-      setToast(`${quantity > 1 ? `${quantity}× ` : ''}${definition.name} secured. ${generated.length} cards added to My Club.${pityHit ? ' ICON PITY TRIGGERED!' : ` Pity ${pity}/${PITY_LIMIT}.`}`);
+      setToast(`${quantity > 1 ? `${quantity}× ` : ''}${definition.name} secured. ${generated.length} cards added to My Club.${pityHit ? ' MYTHIC PITY TRIGGERED!' : ` Pity ${pity}/${PITY_LIMIT}.`}`);
     }
     setOwned((current) => [...current, ...cardsForClub]);
     setNewCardIds((current) => [...current, ...cardsForClub.map((card) => card.instanceId)]);
@@ -1752,7 +1853,7 @@ function App() {
       <div className="ultimate-content">
         {page === 'squad' && <SquadPage owned={owned} squad={squad} setSquad={updateSquad} teamRating={teamRating} chemistry={chemistry} perks={perks} tactChemBonus={perkValues.chemistry} profile={profile} onGoClub={() => setPage('club')} rosterSync={rosterSync} />}
         {page === 'store' && <StorePage coins={coins} level={level} dailyReadyAt={dailyReadyAt} iconPity={iconPity} onBuyPack={purchasePack} rosterSync={rosterSync} />}
-        {page === 'club' && <ClubPage owned={owned} squad={squad} setSquad={updateSquad} newCardIds={newCardIds} badge={profile.badge} claimedClubs={claimedClubs} onClaimClub={claimClubMilestone} onEquipBadge={equipClubBadge} onSell={quickSell} onUpgrade={upgradeCard} />}
+        {page === 'club' && <ClubPage owned={owned} squad={squad} setSquad={updateSquad} newCardIds={newCardIds} badge={profile.badge} claimedClubs={claimedClubs} onClaimClub={claimClubMilestone} onEquipBadge={equipClubBadge} onSell={quickSell} onUpgrade={upgradeCard} onTradeUp={tradeUpCards} />}
         {page === 'market' && <MarketPage userId={cloudUserId} coins={coins} owned={owned} squad={squad} onList={listOnMarket} onBuy={buyMarketCard} onCancel={cancelMarketListing} onClaim={claimMarketSale} />}
         {page === 'arena' && <ArenaPage userId={cloudUserId} teamRating={teamRating} chemistry={chemistry} perks={perks} teamName={profile.teamName} emblem={profile.emblem} accent={profile.accent} league={league} setLeague={applyLeague} onWin={awardArenaWin} onMvpBonus={awardMvpBonus} squad={squadDuelists} ecosystem={ecosystem.teams} scrimWins={quests.day === dayKeyOf(Date.now()) ? quests.scrimWins : 0} scrimsPlayed={quests.day === dayKeyOf(Date.now()) ? quests.scrims : 0} onScrimmage={resolveScrimmage} onCareerMatch={recordCareerMatch} recentForm={career.recent} liveSlotRef={liveSlotRef} />}
         {page === 'profile' && <ProfilePage profile={profile} setProfile={setProfile} managerXp={managerXp} trophies={league.trophies} career={career} />}
@@ -2058,12 +2159,15 @@ function FutCard({ card, compact = false, onClick, locked = false, isNew = false
   const level = cardLevel(card.level);
   const xp = cardXp(card.xp);
   const maxed = level === CARD_MAX_LEVEL;
-  const edition = isSpecialTier(card.tier) ? card.tier === 'Major MVP' ? 'MVP' : card.tier === 'TOTW' ? 'TOTW' : 'WK' : '';
+  const [portraitFailed, setPortraitFailed] = useState(false);
+  useEffect(() => { setPortraitFailed(false); }, [card.portrait]);
+  const edition = isSpecialTier(card.tier) ? card.tier === 'Major MVP' ? 'MVP' : card.tier === 'TOTW' ? 'TOTW' : 'WK' : card.era ? 'ERA' : '';
   return <button className={`fut-card tier-${tierSlug(card.tier)} ${compact ? 'compact' : ''} ${locked ? 'locked' : ''} ${!locked && power.ovr >= 99 ? 'maxed' : ''}`} onClick={onClick} style={{ '--tier-color': config.color, '--tier-soft': config.soft } as React.CSSProperties}>
     <span className="card-shield" aria-hidden="true" />
     <span className="card-shine" aria-hidden="true" />
     {isNew && <span className="new-card-badge">NEW</span>}
     {edition && <span className={`card-edition-tag edition-${tierSlug(card.tier)}`}>{edition}</span>}
+    {!locked && card.serial && <span className={`card-serial ${card.oneOfOne ? 'one-of-one' : ''}`}>{card.serial}</span>}
     <span className="card-body">
       <span className="card-top">
         <span className="card-ovr-block"><b className="card-ovr">{locked ? '?' : power.ovr}</b><i>OVR</i></span>
@@ -2072,10 +2176,11 @@ function FutCard({ card, compact = false, onClick, locked = false, isNew = false
       </span>
       <span className="card-portrait">
         {locked ? <LockKeyhole size={compact ? 25 : 34} /> : <>
+          {card.portrait && !portraitFailed && <img className="card-pro-photo" src={card.portrait} alt="" loading="lazy" onError={() => setPortraitFailed(true)} />}
           <span className="card-watermark" aria-hidden="true"><CountryFlag code={card.country} /></span>
           <PlayerSilhouette compact={compact} />
           <span className="country-flag" title={card.country}><CountryFlag code={card.country} /></span>
-          <span className="card-portrait-mark">{card.tier === 'Major MVP' ? <Trophy size={compact ? 15 : 19} /> : card.tier === 'TOTW' ? <Star size={compact ? 15 : 19} /> : card.tier === 'Wonderkid' ? <Sparkles size={compact ? 15 : 19} /> : card.tier === 'Icon' ? <Crown size={compact ? 15 : 19} /> : <Shield size={compact ? 15 : 19} />}</span>
+          <span className="card-portrait-mark">{!card.portrait || portraitFailed ? <b>{clubMonogram(card.team)}</b> : card.tier === 'Major MVP' ? <Trophy size={compact ? 15 : 19} /> : card.tier === 'TOTW' ? <Star size={compact ? 15 : 19} /> : card.tier === 'Wonderkid' ? <Sparkles size={compact ? 15 : 19} /> : card.tier === 'Icon' ? <Crown size={compact ? 15 : 19} /> : <Shield size={compact ? 15 : 19} />}</span>
         </>}
       </span>
       <span className="card-name">{locked ? 'UNOWNED' : card.name}</span>
@@ -2113,6 +2218,11 @@ const toInspectCard = (value: unknown): InspectCard | null => {
     rfl: num(raw.rfl, ovr),
     sns: num(raw.sns, ovr),
     clt: num(raw.clt, ovr),
+    portrait: typeof raw.portrait === 'string' ? raw.portrait : proPortraitFor(typeof raw.name === 'string' ? raw.name : ''),
+    serial: typeof raw.serial === 'string' ? raw.serial : undefined,
+    rarity: typeof raw.rarity === 'string' ? raw.rarity as RarityBand : rarityForOvr(ovr),
+    oneOfOne: Boolean(raw.oneOfOne) || ovr >= 95,
+    era: Boolean(raw.era),
     level: Math.round(Number(raw.level)) || 1,
     xp: Math.round(Number(raw.xp)) || 0,
   };
@@ -2139,9 +2249,9 @@ function CardInspectModal({ card, onClose, action }: { card: InspectCard; onClos
       <button className="overlay-close" onClick={onClose} aria-label="Close card details"><X size={18} /></button>
       <div className="card-inspect-card"><FutCard card={card} /></div>
       <div className="card-inspect-body">
-        <div className="eyebrow orange">{card.tier.toUpperCase()} · {roleLabel(card.role)} · OVR {power.ovr}</div>
+        <div className="eyebrow orange">{card.rarity ?? rarityForOvr(power.ovr)} · {roleLabel(card.role)} · OVR {power.ovr}</div>
         <h2>{card.name}</h2>
-        <div className="card-inspect-meta"><span><Shield size={12} /> {card.team || 'Free agent'}</span><span><Globe size={12} /> {region}</span></div>
+        <div className="card-inspect-meta"><span><Shield size={12} /> {card.team || 'Free agent'}</span><span><Globe size={12} /> {region}</span>{card.serial && <span className={card.oneOfOne ? 'serial-stamp one-of-one' : 'serial-stamp'}>{card.serial}</span>}</div>
         {editionNote && <div className={`card-edition-perk tier-${tierSlug(card.tier)}`}>{editionNote}</div>}
         <div className="card-inspect-stats">{stats.map((stat) => <span key={stat.key}><small>{stat.label}</small><b>{stat.value}</b></span>)}</div>
         <div className="card-inspect-level">
@@ -2167,10 +2277,10 @@ function StorePage({ coins, level, dailyReadyAt, iconPity, onBuyPack, rosterSync
   const dailyReady = remaining === 0;
   const pityProgress = Math.min(100, Math.round((iconPity / PITY_LIMIT) * 100));
   return <>
-    <PageTitle eyebrow="TRANSFER MARKET" title="Store / Packs" subtitle="Every pack is saved to My Club the moment you open it. Packs hold 2 or 3 cards." action={<HltvSyncBadge sync={rosterSync} />} />
+    <PageTitle eyebrow="TRANSFER MARKET" title="Store / Packs" subtitle="Five focused packs, from the free daily to the 1-of-1 chase. Every card is saved to My Club instantly." action={<HltvSyncBadge sync={rosterSync} />} />
     {discountPct > 0 && <div className="vip-strip"><Percent size={15} /><strong>MANAGER STORE DISCOUNT</strong><span>Level {level} manager: every pack is {Math.round(discountPct * 100)}% cheaper ({storeDiscountLabel(level)}).</span></div>}
-    <div className="pity-strip"><Crown size={15} /><strong>ICON PITY</strong><div className="pity-meter"><i style={{ width: `${pityProgress}%` }} /></div><span>{iconPity} / {PITY_LIMIT} paid packs without an Icon · Icon guaranteed on pack {PITY_LIMIT + 1}</span></div>
-    <div className="pack-grid">
+    <div className="pity-strip"><Crown size={15} /><strong>MYTHIC PITY</strong><div className="pity-meter"><i style={{ width: `${pityProgress}%` }} /></div><span>{iconPity} / {PITY_LIMIT} paid packs without a Mythic · Major MVP guaranteed on pack {PITY_LIMIT + 1}</span></div>
+    <div className="pack-grid pack-grid-five">
       {packCatalog.map((pack) => {
         const price = Math.round(pack.price * (1 - discountPct));
         const cooling = pack.id === 'daily' && !dailyReady;
@@ -2231,7 +2341,7 @@ function PackProduct({ pack, price, discountPct, disabled, bulkDisabled, cooldow
   const accent = pack.color ?? config.color;
   const soft = pack.soft ?? config.soft;
   const isDaily = pack.id === 'daily';
-  const symbol = isDaily ? <Gift size={36} /> : pack.id === 'special' ? <Sparkles size={36} /> : pack.id === 'awp' ? <Crosshair size={36} /> : pack.id === 'rifle' ? <Swords size={36} /> : pack.id === 'igl' ? <Users size={36} /> : pack.id === 'asia' ? <Globe size={36} /> : pack.id === 'silver' ? <Shield size={36} /> : pack.tier === 'Bronze' ? <Medal size={36} /> : pack.tier === 'Gold' ? <Trophy size={36} /> : <Crown size={36} />;
+  const symbol = isDaily ? <Gift size={36} /> : pack.id === 'starter' ? <Shield size={36} /> : pack.id === 'prime' ? <Trophy size={36} /> : pack.id === 'wonderkid' ? <Sparkles size={36} /> : <Crown size={36} />;
   return <div className={`pack-product ${pack.badge === 'MOST POPULAR' ? 'featured' : ''} ${isDaily ? 'daily-pack' : ''}`} style={{ '--pack-color': accent, '--pack-soft': soft } as React.CSSProperties}>
     {pack.badge && <div className="featured-label">{pack.badge}</div>}
     <div className="pack-art"><div className="pack-glow" /><PackFoil pack={pack} icon={symbol} /><strong>{pack.art}</strong><span>PLAYER PACK · {pack.count} CARDS</span></div>
@@ -2249,8 +2359,8 @@ function PackProduct({ pack, price, discountPct, disabled, bulkDisabled, cooldow
   </div>;
 }
 
-function ClubPage({ owned, squad, setSquad, newCardIds, badge, claimedClubs, onClaimClub, onEquipBadge, onSell, onUpgrade }: { owned: OwnedCard[]; squad: Record<Role, string>; setSquad: (squad: Record<Role, string>) => void; newCardIds: string[]; badge?: string; claimedClubs: string[]; onClaimClub: (team: string) => void; onEquipBadge: (team?: string) => void; onSell: (card: OwnedCard) => void; onUpgrade: (card: OwnedCard) => void }) {
-  const [view, setView] = useState<'owned' | 'catalog' | 'teams'>('owned');
+function ClubPage({ owned, squad, setSquad, newCardIds, badge, claimedClubs, onClaimClub, onEquipBadge, onSell, onUpgrade, onTradeUp }: { owned: OwnedCard[]; squad: Record<Role, string>; setSquad: (squad: Record<Role, string>) => void; newCardIds: string[]; badge?: string; claimedClubs: string[]; onClaimClub: (team: string) => void; onEquipBadge: (team?: string) => void; onSell: (card: OwnedCard) => void; onUpgrade: (card: OwnedCard) => void; onTradeUp: (cards: OwnedCard[]) => void }) {
+  const [view, setView] = useState<'owned' | 'catalog' | 'teams' | 'trade'>('owned');
   const [tierFilter, setTierFilter] = useState<Tier | 'All'>('All');
   const [roleFilter, setRoleFilter] = useState<Role | 'All'>('All');
   const [query, setQuery] = useState('');
@@ -2270,7 +2380,42 @@ function ClubPage({ owned, squad, setSquad, newCardIds, badge, claimedClubs, onC
   const ownedIds = new Set(owned.map((card) => card.id));
   const completedClubs = CLUB_GROUPS.filter((club) => club.players.every((player) => ownedIds.has(player.id))).length;
   const copies = (card: OwnedCard): number => owned.filter((item) => item.id === card.id).length;
-  return <><PageTitle eyebrow="YOUR COLLECTION" title="My Club" subtitle={view === 'owned' ? `${owned.length} player cards collected across every card tier.` : view === 'teams' ? `Complete a real club's five-man roster to claim its badge and 5,000 coins.` : `Explore every player available in the ${database.length}-card database.`} action={<div className="club-tabs"><button className={view === 'owned' ? 'active' : ''} onClick={() => setView('owned')}>My Owned Cards <span>{owned.length}</span></button><button className={view === 'catalog' ? 'active' : ''} onClick={() => setView('catalog')}>All Players Catalog <span>{database.length}</span></button><button className={view === 'teams' ? 'active' : ''} onClick={() => setView('teams')}>Teams <span>{completedClubs}/{CLUB_GROUPS.length}</span></button></div>} />{view === 'owned' ? <><div className="club-toolbar"><div className="search-box"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search player..." /></div><Filter size={14} className="text-slate-500" /><div className="pill-row">{(['All', 'Major MVP', 'TOTW', 'Wonderkid', 'Icon', 'Star', 'Gold', 'Silver', 'Bronze'] as (Tier | 'All')[]).map((tier) => <button key={tier} className={`filter-pill ${tierFilter === tier ? 'active' : ''}`} onClick={() => setTierFilter(tier)}>{tier}<span>{tier === 'All' ? owned.length : owned.filter((card) => card.tier === tier).length}</span></button>)}</div><div className="pill-row">{(['All', ...roles] as (Role | 'All')[]).map((role) => <button key={role} className={`filter-pill ${roleFilter === role ? 'active' : ''}`} onClick={() => setRoleFilter(role)}>{role === 'Lurker' ? 'Support' : role}</button>)}</div></div>{filtered.length ? <div className="club-grid">{filtered.map((card) => <div className="club-item" key={card.instanceId}>{isUpgrade(card) && <span className="upgrade-badge">▲ UPGRADE</span>}<FutCard card={card} isNew={newCardIds.includes(card.instanceId)} onClick={() => setInspect(card)} /><div className="club-actions"><button onClick={() => addToSquad(card)} className={Object.values(squad).includes(card.instanceId) ? 'active' : ''}>{Object.values(squad).includes(card.instanceId) ? <BadgeCheck size={14} /> : <Shield size={14} />} {Object.values(squad).includes(card.instanceId) ? 'In Squad' : 'Add to Squad'}</button>{copies(card) > 1 && cardLevel(card.level) < CARD_MAX_LEVEL && <button onClick={() => onUpgrade(card)} className="upgrade-button"><TrendingUp size={13} /> Upgrade (Lvl +1)<b>×{copies(card)}</b></button>}<button onClick={() => setSellTarget(card)} className="sell-button"><Coins size={13} /> Quick Sell +{tierConfig[card.tier].sell.toLocaleString()}</button></div></div>)}</div> : <div className="empty-club"><Box size={32} /><h3>No cards found</h3><p>Try another filter or open a pack to grow your club.</p></div>}</> : view === 'teams' ? <TeamsPanel owned={owned} badge={badge} claimedClubs={claimedClubs} onClaim={onClaimClub} onEquip={onEquipBadge} /> : <Catalog ownedIds={ownedIds} newCardIds={newCardIds} />}{sellTarget && <div className="league-overlay" onClick={() => setSellTarget(null)}><div className="confirm-modal" onClick={(event) => event.stopPropagation()}><div className="eyebrow orange">QUICK SELL</div><h3>Quick Sell {sellTarget.name}?</h3><p>{sellTarget.tier} · {sellTarget.role} · OVR {sellTarget.ovr}. This card leaves your club permanently.</p><strong className="confirm-value">+{tierConfig[sellTarget.tier].sell.toLocaleString()} Coins</strong><div className="confirm-actions"><button className="league-ghost" onClick={() => setSellTarget(null)}>Cancel</button><button className="primary-button" onClick={() => { onSell(sellTarget); setSellTarget(null); }}><Coins size={14} /> Quick Sell</button></div></div></div>}{inspect && <CardInspectModal card={inspect} onClose={() => setInspect(null)} action={{ label: Object.values(squad).includes(inspect.instanceId) ? 'In Squad' : 'Add to Squad', disabled: Object.values(squad).includes(inspect.instanceId), onClick: () => { addToSquad(inspect); setInspect(null); } }} />}</>;
+  return <><PageTitle eyebrow="YOUR COLLECTION" title="My Club" subtitle={view === 'owned' ? `${owned.length} player cards collected across every card tier.` : view === 'teams' ? `Complete a real club's five-man roster to claim its badge and 5,000 coins.` : view === 'trade' ? 'Exchange 10 cards of the same rarity for 1 guaranteed card of the next rarity.' : `Explore every player available in the ${database.length}-card database.`} action={<div className="club-tabs"><button className={view === 'owned' ? 'active' : ''} onClick={() => setView('owned')}>My Owned Cards <span>{owned.length}</span></button><button className={view === 'trade' ? 'active' : ''} onClick={() => setView('trade')}>Trade-Up <span>10 → 1</span></button><button className={view === 'catalog' ? 'active' : ''} onClick={() => setView('catalog')}>All Players Catalog <span>{database.length}</span></button><button className={view === 'teams' ? 'active' : ''} onClick={() => setView('teams')}>Teams <span>{completedClubs}/{CLUB_GROUPS.length}</span></button></div>} />{view === 'owned' ? <><div className="club-toolbar"><div className="search-box"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search player..." /></div><Filter size={14} className="text-slate-500" /><div className="pill-row">{(['All', 'Major MVP', 'TOTW', 'Wonderkid', 'Icon', 'Star', 'Gold', 'Silver', 'Bronze'] as (Tier | 'All')[]).map((tier) => <button key={tier} className={`filter-pill ${tierFilter === tier ? 'active' : ''}`} onClick={() => setTierFilter(tier)}>{tier}<span>{tier === 'All' ? owned.length : owned.filter((card) => card.tier === tier).length}</span></button>)}</div><div className="pill-row">{(['All', ...roles] as (Role | 'All')[]).map((role) => <button key={role} className={`filter-pill ${roleFilter === role ? 'active' : ''}`} onClick={() => setRoleFilter(role)}>{role === 'Lurker' ? 'Support' : role}</button>)}</div></div>{filtered.length ? <div className="club-grid">{filtered.map((card) => <div className="club-item" key={card.instanceId}>{isUpgrade(card) && <span className="upgrade-badge">▲ UPGRADE</span>}<FutCard card={card} isNew={newCardIds.includes(card.instanceId)} onClick={() => setInspect(card)} /><div className="club-actions"><button onClick={() => addToSquad(card)} className={Object.values(squad).includes(card.instanceId) ? 'active' : ''}>{Object.values(squad).includes(card.instanceId) ? <BadgeCheck size={14} /> : <Shield size={14} />} {Object.values(squad).includes(card.instanceId) ? 'In Squad' : 'Add to Squad'}</button>{copies(card) > 1 && cardLevel(card.level) < CARD_MAX_LEVEL && <button onClick={() => onUpgrade(card)} className="upgrade-button"><TrendingUp size={13} /> Upgrade (Lvl +1)<b>×{copies(card)}</b></button>}<button onClick={() => setSellTarget(card)} className="sell-button"><Coins size={13} /> Quick Sell +{(card.oneOfOne ? 100000 : tierConfig[card.tier].sell).toLocaleString()}</button></div></div>)}</div> : <div className="empty-club"><Box size={32} /><h3>No cards found</h3><p>Try another filter or open a pack to grow your club.</p></div>}</> : view === 'teams' ? <TeamsPanel owned={owned} badge={badge} claimedClubs={claimedClubs} onClaim={onClaimClub} onEquip={onEquipBadge} /> : view === 'trade' ? <TradeUpPanel owned={owned} onTradeUp={onTradeUp} /> : <Catalog ownedIds={ownedIds} newCardIds={newCardIds} />}{sellTarget && <div className="league-overlay" onClick={() => setSellTarget(null)}><div className="confirm-modal" onClick={(event) => event.stopPropagation()}><div className="eyebrow orange">QUICK SELL</div><h3>Quick Sell {sellTarget.name}?</h3><p>{sellTarget.tier} · {sellTarget.role} · OVR {sellTarget.ovr}. This card leaves your club permanently.</p><strong className="confirm-value">+{(sellTarget.oneOfOne ? 100000 : tierConfig[sellTarget.tier].sell).toLocaleString()} Coins</strong><div className="confirm-actions"><button className="league-ghost" onClick={() => setSellTarget(null)}>Cancel</button><button className="primary-button" onClick={() => { onSell(sellTarget); setSellTarget(null); }}><Coins size={14} /> Quick Sell</button></div></div></div>}{inspect && <CardInspectModal card={inspect} onClose={() => setInspect(null)} action={{ label: Object.values(squad).includes(inspect.instanceId) ? 'In Squad' : 'Add to Squad', disabled: Object.values(squad).includes(inspect.instanceId), onClick: () => { addToSquad(inspect); setInspect(null); } }} />}</>;
+}
+
+function TradeUpPanel({ owned, onTradeUp }: { owned: OwnedCard[]; onTradeUp: (cards: OwnedCard[]) => void }) {
+  const [rarity, setRarity] = useState<TradeRarity>('Common');
+  const [selected, setSelected] = useState<string[]>([]);
+  const pool = owned.filter((card) => tradeRarityFor(card) === rarity).sort((left, right) => right.ovr - left.ovr || left.name.localeCompare(right.name));
+  const selectedCards = pool.filter((card) => selected.includes(card.instanceId));
+  const next = nextTradeRarity(rarity);
+  const toggle = (card: OwnedCard): void => {
+    if (!next) return;
+    setSelected((current) => current.includes(card.instanceId)
+      ? current.filter((id) => id !== card.instanceId)
+      : current.length >= 10 ? current : [...current, card.instanceId]);
+  };
+  const changeRarity = (value: TradeRarity): void => { setRarity(value); setSelected([]); };
+  return <div className="tradeup-view">
+    <div className="tradeup-hero">
+      <div><div className="eyebrow orange">TRADE-UP CONTRACT</div><h3>10 same-rarity cards → 1 guaranteed upgrade</h3><p>Pick any 10 cards from one rarity band. The contract consumes them and returns one card from the next tier — no duplicates required.</p></div>
+      <div className="tradeup-flow"><span>{rarity}</span><b>10×</b><i>→</i><b>1×</b><span>{next ?? 'MAX'}</span></div>
+    </div>
+    <div className="tradeup-rarities">{TRADE_RARITIES.map((entry) => {
+      const count = owned.filter((card) => tradeRarityFor(card) === entry).length;
+      return <button key={entry} className={`filter-pill ${rarity === entry ? 'active' : ''}`} onClick={() => changeRarity(entry)}>{entry}<span>{count}</span></button>;
+    })}</div>
+    <div className="tradeup-status"><span><b>{selectedCards.length}</b> / 10 selected</span><span>{next ? `Reward: 1 guaranteed ${next} card` : '1 OF 1 is the summit — no higher tier'}</span></div>
+    {pool.length ? <div className="club-grid tradeup-grid">{pool.map((card) => {
+      const picked = selected.includes(card.instanceId);
+      return <div className={`club-item tradeup-item ${picked ? 'selected' : ''}`} key={card.instanceId}>
+        {picked && <span className="tradeup-check">{selected.indexOf(card.instanceId) + 1}</span>}
+        <FutCard card={card} onClick={() => toggle(card)} />
+        <div className="club-actions"><button className={picked ? 'active' : ''} onClick={() => toggle(card)}>{picked ? 'Selected' : 'Select for Trade-Up'}</button></div>
+      </div>;
+    })}</div> : <div className="empty-club"><Box size={32} /><h3>No {rarity} cards</h3><p>Open packs or trade up from a lower rarity to build this band.</p></div>}
+    <div className="tradeup-actions"><button className="primary-button" disabled={selectedCards.length !== 10 || !next} onClick={() => { onTradeUp(selectedCards); setSelected([]); }}>Exchange 10 {rarity} cards{next ? ` for 1 ${next}` : ''}</button><button className="league-ghost" disabled={!selected.length} onClick={() => setSelected([])}>Clear selection</button></div>
+  </div>;
 }
 
 function Catalog({ ownedIds, newCardIds }: { ownedIds: Set<string>; newCardIds: string[] }) {
@@ -2349,7 +2494,7 @@ const createBotListing = (): MarketListing => {
     sellerClub: BOT_MARKET_CLUBS[Math.floor(Math.random() * BOT_MARKET_CLUBS.length)] ?? 'AI Manager FC',
     cardId: card.id,
     card: { ...card, level: 1, xp: 0 },
-    price: marketPriceFor(card.tier, card.ovr),
+    price: marketPriceFor(card.tier, card.ovr, card.oneOfOne),
     status: 'open',
     buyerId: null,
     claimed: false,
@@ -2502,7 +2647,7 @@ function MarketPage({ userId, coins, owned, squad, onList, onBuy, onCancel, onCl
           <div className="market-card-visual"><FutCard card={card} compact />{starting && <span className="market-owned-badge in-club"><BadgeCheck size={11} /> IN CLUB</span>}</div>
           <div className="market-listing-line"><span>{card.tier} · {roleLabel(card.role)}</span><b>OVR {card.ovr}</b></div>
           <div className="market-seller"><span>QUICK SELL VALUE</span><strong>{tierConfig[card.tier].sell.toLocaleString()}</strong></div>
-          <button className="primary-button" disabled={starting} onClick={(event) => { event.stopPropagation(); setSellTarget(card); setPrice(String(marketPriceFor(card.tier, card.ovr))); }}>{starting ? 'In your squad' : 'Choose price'}</button>
+          <button className="primary-button" disabled={starting} onClick={(event) => { event.stopPropagation(); setSellTarget(card); setPrice(String(marketPriceFor(card.tier, card.ovr, card.oneOfOne))); }}>{starting ? 'In your squad' : 'Choose price'}</button>
         </div>;
       })}</div> : <div className="empty-club"><Box size={32} /><h3>No cards to sell</h3><p>Open a pack or complete a league day to find surplus players.</p></div>}
     </> : <>
@@ -2827,7 +2972,7 @@ function ArenaPage({ userId, teamRating, chemistry, perks, league, setLeague, on
     finishRef.current(state.score.us > state.score.them, state.score);
   }, [live, result, simForRound]);
 
-  useEffect(() => { if (!live || paused || result) return; const timer = window.setInterval(playRound, speed === 2 ? 650 : 1400); return () => window.clearInterval(timer); }, [live, paused, result, speed, playRound]);
+  // No scoreboard clock: playRound is invoked by the radar's onRoundEnd callback only.
 
   const findChallengers = (term: string): void => {
     if (!userId) { setChallengeResults([]); return; }
@@ -3169,7 +3314,7 @@ function ArenaLive({ opponent, score, round, roundLog, ourSide, feed, alive, pau
       </div>
       <div className="mr12-track-foot"><span>CT HALF · R1–12</span><span>HALF-TIME SIDE SWAP</span><span>T HALF · R13–24</span></div>
     </div>
-    <div className="arena-live-grid"><div><TacticalRadar mapId={radarMap} ours={lineup} theirs={opponentRoster} opponentName={opponent.name} round={round} paused={paused} speed={speed} broadcast={broadcast} economy={economy} tactic={tactic} swapSides={ourSide === 't'} /><div className="arena-controls"><button onClick={onPause} className="control-button">{paused ? <Play size={14} fill="currentColor" /> : <span>Ⅱ</span>} {paused ? 'Play' : 'Pause'}</button>{broadcast && <span className="broadcast-controls"><span className="broadcast-dot" /> LIVE · 1x speed</span>}<button onClick={() => setSpeed(speed === 2 ? 1 : 2)} className={`control-button ${speed === 2 ? 'selected' : ''}`}><Zap size={14} /> 2x Speed</button><button onClick={onRound} className="control-button">Skip Round <ChevronRight size={14} /></button><button onClick={onSkip} className="control-button accent">Skip to Result <Trophy size={14} /></button></div></div><div className="arena-feed"><div className="feed-title"><span>ROUND FEED</span><i>LIVE</i></div>{feed.map((line, index) => <div className={`arena-feed-line ${index === 0 ? 'latest' : ''}`} key={`${line.text}-${index}`}><span />{line.tag && <b className={`feed-tag ${line.tag.toLowerCase()}`}>{line.tag}</b>}{line.text}</div>)}</div></div>{result && <div className="arena-result"><div className={result === 'win' ? 'result-icon win' : 'result-icon loss'}>{result === 'win' ? <Trophy size={28} /> : <Shield size={28} />}</div><div className="eyebrow">MATCH COMPLETE · MR12</div><h2>{result === 'win' ? 'VICTORY' : 'DEFEAT'}</h2><p>{resultNote || (result === 'win' ? `You beat ${opponent.name} ${score.us}–${score.them} and earned ${opponent.reward.toLocaleString()} coins.` : `${opponent.name} takes the map ${score.them}–${score.us}. Rebuild and try again.`)}</p><button className="primary-button" onClick={onExit}>Return to Arena <ChevronRight size={15} /></button></div>}</div>;
+    <div className="arena-live-grid"><div><TacticalRadar mapId={radarMap} ours={lineup} theirs={opponentRoster} opponentName={opponent.name} round={round} paused={paused} speed={speed} broadcast={broadcast} economy={economy} tactic={tactic} swapSides={ourSide === 't'} onRoundEnd={onRound} /><div className="arena-controls"><button onClick={onPause} className="control-button">{paused ? <Play size={14} fill="currentColor" /> : <span>Ⅱ</span>} {paused ? 'Play' : 'Pause'}</button>{broadcast && <span className="broadcast-controls"><span className="broadcast-dot" /> LIVE · {speed}x speed</span>}<button onClick={() => setSpeed(speed === 1 ? 2 : speed === 2 ? 4 : 1)} className={`control-button ${speed > 1 ? 'selected' : ''}`}><Zap size={14} /> {speed}x Speed</button><button onClick={onSkip} className="control-button accent">Skip to Result <Trophy size={14} /></button></div></div><div className="arena-feed"><div className="feed-title"><span>ROUND FEED</span><i>LIVE</i></div>{feed.map((line, index) => <div className={`arena-feed-line ${index === 0 ? 'latest' : ''}`} key={`${line.text}-${index}`}><span />{line.tag && <b className={`feed-tag ${line.tag.toLowerCase()}`}>{line.tag}</b>}{line.text}</div>)}</div></div>{result && <div className="arena-result"><div className={result === 'win' ? 'result-icon win' : 'result-icon loss'}>{result === 'win' ? <Trophy size={28} /> : <Shield size={28} />}</div><div className="eyebrow">MATCH COMPLETE · MR12</div><h2>{result === 'win' ? 'VICTORY' : 'DEFEAT'}</h2><p>{resultNote || (result === 'win' ? `You beat ${opponent.name} ${score.us}–${score.them} and earned ${opponent.reward.toLocaleString()} coins.` : `${opponent.name} takes the map ${score.them}–${score.us}. Rebuild and try again.`)}</p><button className="primary-button" onClick={onExit}>Return to Arena <ChevronRight size={15} /></button></div>}</div>;
 }
 
 function ProfilePage({ profile, setProfile, managerXp, trophies, career }: { profile: Profile; setProfile: (profile: Profile) => void; managerXp: number; trophies: LeagueTrophy[]; career: CareerStats }) {

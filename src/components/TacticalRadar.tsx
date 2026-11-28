@@ -763,7 +763,7 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
   return { tick, agents, markers, rings, tracers, smokes, fires, flashes, c4, postPlant, defuse, fakeUsed, clutch, event, respawnAt };
 };
 
-export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused, speed, broadcast, economy, tactic, swapSides = false }: {
+export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused, speed, broadcast, economy, tactic, swapSides = false, onRoundEnd }: {
   mapId: RadarMapId;
   ours: RadarDuelist[];
   theirs: RadarDuelist[];
@@ -775,6 +775,8 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
   economy: RadarEconomy;
   tactic: RadarTactic;
   swapSides?: boolean;
+  /** Fires exactly once when this radar round resolves (elimination, defuse or C4). */
+  onRoundEnd?: () => void;
 }) {
   const map = MAPS[mapId];
   const rosterKey = `${ours.map((player) => player.name).join('|')}::${theirs.map((player) => player.name).join('|')}::${swapSides ? 'swap' : 'normal'}`;
@@ -794,17 +796,26 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
     const fresh = createRadarRound(MAPS[mapId], rosterRef.current.ours, rosterRef.current.theirs, swapSides);
     stateRef.current = fresh;
     setState(fresh);
-  }, [mapId, rosterKey, swapSides]);
+  }, [mapId, rosterKey, swapSides, round]);
 
   useEffect(() => {
     if (paused) return;
+    const interval = speed >= 4 ? 30 : speed === 2 ? 60 : 115;
     const timer = window.setInterval(() => {
       const next = advanceRadar(stateRef.current, MAPS[mapId], rosterRef.current.ours, rosterRef.current.theirs, economyRef.current, tacticRef.current, swapSides);
       stateRef.current = next;
       setState(next);
-    }, speed === 2 ? 230 : 380);
+    }, interval);
     return () => window.clearInterval(timer);
   }, [mapId, paused, speed, swapSides]);
+
+  // The scoreboard is driven by the radar, never by a separate match timer.
+  const settledRound = useRef<number | null>(null);
+  useEffect(() => {
+    if (state.respawnAt === null || settledRound.current === round) return;
+    settledRound.current = round;
+    onRoundEnd?.();
+  }, [state.respawnAt, round, onRoundEnd]);
 
   // Keep the radar header toggle in sync with the app-wide mute flag.
   const [muted, setMuted] = useState(isSoundMuted);

@@ -2341,3 +2341,111 @@ body { -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
     padding-bottom: calc(.3rem + env(safe-area-inset-bottom));
   }
 }
+
+/* ==== 2026 pro portraits, serial stamps, five-pack row and Trade-Up ==== */
+.card-pro-photo {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 16%;
+  border-radius: inherit;
+  filter: saturate(1.05) contrast(1.03);
+}
+.card-portrait::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(2,6,23,0) 45%, rgba(2,6,23,.42) 100%);
+}
+.card-serial {
+  position: absolute;
+  right: .55rem;
+  top: 2.5rem;
+  z-index: 12;
+  border-radius: 9999px;
+  border: 1px solid rgba(255,255,255,.4);
+  background: rgba(2,6,23,.62);
+  padding: .1rem .38rem;
+  font-size: 7px;
+  font-weight: 900;
+  letter-spacing: .08em;
+  color: #f8fafc;
+  line-height: 1.4;
+  backdrop-filter: blur(4px);
+}
+.card-serial.one-of-one {
+  border-color: rgba(251,191,36,.9);
+  background: linear-gradient(135deg, rgba(251,191,36,.95), rgba(244,63,94,.9));
+  color: #111827;
+  box-shadow: 0 0 12px rgba(251,191,36,.6);
+}
+.serial-stamp {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 9999px;
+  border: 1px solid rgba(148,163,184,.45);
+  background: rgba(15,23,42,.75);
+  padding: .1rem .45rem;
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: .08em;
+  color: #e2e8f0;
+}
+.serial-stamp.one-of-one {
+  border-color: rgba(251,191,36,.9);
+  background: linear-gradient(135deg, #fbbf24, #f43f5e);
+  color: #111827;
+}
+
+.pack-grid-five { grid-template-columns: repeat(5, minmax(0, 1fr)) !important; }
+@media (max-width: 1100px) { .pack-grid-five { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; } }
+@media (max-width: 900px) { .pack-grid-five { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; } }
+@media (max-width: 600px) { .pack-grid-five { grid-template-columns: 1fr !important; } }
+
+.tradeup-view { margin-top: 1.25rem; }
+.tradeup-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.5rem;
+  border-radius: 1rem;
+  border: 1px solid rgba(251,146,60,.24);
+  background: linear-gradient(120deg, rgba(251,146,60,.09), rgba(30,41,59,.34));
+  padding: 1.25rem 1.4rem;
+}
+.tradeup-hero h3 { margin-top: .35rem; color: #fff; font-size: 1.15rem; font-weight: 900; }
+.tradeup-hero p { margin-top: .4rem; max-width: 46rem; color: #94a3b8; font-size: .78rem; line-height: 1.6; }
+.tradeup-flow { display: flex; align-items: center; gap: .55rem; white-space: nowrap; }
+.tradeup-flow span { color: #cbd5e1; font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: .08em; }
+.tradeup-flow b { color: #fdba74; font-size: 1.2rem; font-weight: 900; }
+.tradeup-flow i { color: #64748b; font-style: normal; font-size: 1.2rem; }
+.tradeup-rarities { display: flex; flex-wrap: wrap; gap: .45rem; margin-top: 1rem; }
+.tradeup-status { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem; margin: 1rem 0 .75rem; color: #94a3b8; font-size: .72rem; font-weight: 700; }
+.tradeup-status b { color: #fdba74; font-size: 1rem; }
+.tradeup-item { position: relative; border-radius: 18px; }
+.tradeup-item.selected { outline: 2px solid #fb923c; outline-offset: 3px; box-shadow: 0 0 24px rgba(251,146,60,.3); }
+.tradeup-check {
+  position: absolute;
+  left: .5rem;
+  top: .5rem;
+  z-index: 15;
+  display: flex;
+  height: 1.5rem;
+  min-width: 1.5rem;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  background: #fb923c;
+  color: #111827;
+  font-size: 10px;
+  font-weight: 900;
+  box-shadow: 0 4px 10px rgba(0,0,0,.4);
+}
+.tradeup-actions { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid rgba(51,65,85,.7); }
+@media (max-width: 640px) { .tradeup-hero { flex-direction: column; align-items: flex-start; } }
+.card-portrait-mark b { font-size: 10px; font-weight: 900; letter-spacing: .04em; line-height: 1; }
