@@ -135,6 +135,8 @@ type OwnedCard = PlayerCard & {
   /** Club name + crest stamped onto the card at creation. */
   myProClub?: string;
   myProCrest?: EmblemId;
+  /** Client-compressed 256×256 data URL uploaded by the manager. */
+  myProPhoto?: string;
   myProDrill?: MyProDrillState;
   myProClutches?: number;
   myProPicks?: number;
@@ -235,6 +237,39 @@ const MY_PRO_DRILL_KILLS = 20;
 const MY_PRO_DRILL_XP = 250;
 const MY_PRO_FODDER_MIN = 40;
 const MY_PRO_FODDER_MAX = 67;
+const MY_PRO_PHOTO_SIZE = 256;
+const MY_PRO_PHOTO_MAX_BYTES = 12 * 1024 * 1024;
+/** Crop to a square and re-encode locally; the saved string is a small WebP/JPEG data URL. */
+const compressMyProPhoto = (file: File): Promise<string> => new Promise((resolve, reject) => {
+  if (!file.type.startsWith('image/')) { reject(new Error('image')); return; }
+  if (file.size > MY_PRO_PHOTO_MAX_BYTES) { reject(new Error('size')); return; }
+  const objectUrl = URL.createObjectURL(file);
+  const image = new Image();
+  image.onload = () => {
+    try {
+      const side = Math.min(image.naturalWidth, image.naturalHeight);
+      const sourceX = Math.max(0, (image.naturalWidth - side) / 2);
+      const sourceY = Math.max(0, (image.naturalHeight - side) / 2);
+      const canvas = document.createElement('canvas');
+      canvas.width = MY_PRO_PHOTO_SIZE;
+      canvas.height = MY_PRO_PHOTO_SIZE;
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('canvas');
+      context.imageSmoothingEnabled = true;
+      context.imageSmoothingQuality = 'high';
+      context.drawImage(image, sourceX, sourceY, side, side, 0, 0, MY_PRO_PHOTO_SIZE, MY_PRO_PHOTO_SIZE);
+      const webp = canvas.toDataURL('image/webp', 0.82);
+      resolve(webp.startsWith('data:image/webp') ? webp : canvas.toDataURL('image/jpeg', 0.84));
+    } catch (error) {
+      reject(error);
+    } finally {
+      URL.revokeObjectURL(objectUrl);
+    }
+  };
+  image.onerror = () => { URL.revokeObjectURL(objectUrl); reject(new Error('decode')); };
+  image.src = objectUrl;
+});
+type MyProPhotoChange = (photo: string | null) => void;
 const myProFodderXp = (ovr: number): number => 60 + (Math.max(MY_PRO_FODDER_MIN, Math.min(MY_PRO_FODDER_MAX, ovr)) - MY_PRO_FODDER_MIN) * 9;
 const myProTraitRules: Array<{ id: MyProTrait; field: 'wins' | 'myProClutches' | 'kills' | 'myProPicks'; target: number }> = [
   { id: 'Tactical Genius', field: 'wins', target: 100 },
@@ -2288,6 +2323,15 @@ function App() {
     if (result.newTraits.length) notices.push(`🏅 ${result.newTraits.join(' · ')}`);
     if (notices.length) setToast(`${pro.name} · ${notices.join(' · ')} · +${gained} XP`);
   }, [t]);
+  const updateMyProPhoto = (photo: string | null): void => {
+    const current = myProRef.current;
+    if (!current) return;
+    const next: OwnedCard = { ...current, myProPhoto: photo || undefined };
+    myProRef.current = next;
+    setOwned((cards) => cards.map((card) => card.myPro ? next : card));
+    setLiveInspect((card) => card?.myPro ? { ...card, myProPhoto: photo || undefined } : card);
+    setToast(photo ? t('MY PRO photo updated') : t('MY PRO photo removed'));
+  };
   const createMyPro = (input: { nickname: string; country: string; role: Role; style: Avatar }): void => {
     if (level < MY_PRO_MIN_LEVEL) { setToast(t('Manager LV 5 unlocks MY PRO.')); return; }
     if (myProRef.current) { setToast(t('You already created your MY PRO card.')); return; }
@@ -2623,12 +2667,12 @@ function App() {
       <Header profile={profile} coins={coins} cloud={cloudSync} quests={quests} onOpenQuests={() => setQuestsOpen(true)} quizDone={quizDone} onOpenQuiz={() => setQuizOpen(true)} onLogout={handleLogout} />
       <LiveDropsTicker ownDrops={cloudUserId ? myLiveDrops : []} onInspect={(snapshot) => { setLiveInspectOnly(true); setLiveInspect(toInspectCard(snapshot)); }} onServerAlert={setServerAlert} />
       <div className="ultimate-content">
-        {page === 'squad' && <SquadPage owned={owned} squad={squad} setSquad={updateSquad} coachCard={coachCard} setCoachCard={setCoachCard} ownedCoaches={COACHES.filter((coach) => ownedCoaches.includes(coach.id))} tactic={tactic} setTactic={setTactic} teamRating={teamRating} chemistry={chemistry} perks={perks} tactChemBonus={perkValues.chemistry} profile={profile} onGoClub={() => setPage('club')} rosterSync={rosterSync} myPro={myProCard} managerLevel={level} onCreateMyPro={() => setMyProOpen(true)} onInspectMyPro={() => { if (myProCard) { setLiveInspectOnly(false); setLiveInspect(myProCard); } }} onAbsorbMyPro={() => setMyProAbsorbOpen(true)} />}
+        {page === 'squad' && <SquadPage owned={owned} squad={squad} setSquad={updateSquad} coachCard={coachCard} setCoachCard={setCoachCard} ownedCoaches={COACHES.filter((coach) => ownedCoaches.includes(coach.id))} tactic={tactic} setTactic={setTactic} teamRating={teamRating} chemistry={chemistry} perks={perks} tactChemBonus={perkValues.chemistry} profile={profile} onGoClub={() => setPage('club')} rosterSync={rosterSync} myPro={myProCard} managerLevel={level} onCreateMyPro={() => setMyProOpen(true)} onInspectMyPro={() => { if (myProCard) { setLiveInspectOnly(false); setLiveInspect(myProCard); } }} onAbsorbMyPro={() => setMyProAbsorbOpen(true)} onMyProPhotoChange={updateMyProPhoto} />}
         {page === 'store' && <StorePage coins={coins} level={level} dailyReadyAt={dailyReadyAt} onBuyPack={purchasePack} rosterSync={rosterSync} />}
         {page === 'club' && <ClubPage coins={coins} owned={owned} squad={squad} coachCard={coachCard} setSquad={updateSquad} newCardIds={newCardIds} badge={profile.badge} claimedClubs={claimedClubs} onClaimClub={claimClubMilestone} onEquipBadge={equipClubBadge} onSell={quickSell} onUpgrade={upgradeCard} onTradeUp={tradeUpCards} />}
         {page === 'market' && <MarketPage userId={cloudUserId} coins={coins} owned={owned} ownedCoaches={ownedCoaches} squad={squad} onList={listOnMarket} onBuy={buyMarketCard} onCancel={cancelMarketListing} onClaim={claimMarketSale} />}
         {page === 'arena' && <ArenaPage userId={cloudUserId} teamRating={teamRating} chemistry={chemistry} perks={perks} teamName={profile.teamName} emblem={profile.emblem} accent={profile.accent} league={league} setLeague={applyLeague} onWin={awardArenaWin} onMvpBonus={awardMvpBonus} squad={squadDuelists} ecosystem={ecosystem.teams} scrimWins={quests.day === dayKeyOf(Date.now()) ? quests.scrimWins : 0} scrimsPlayed={quests.day === dayKeyOf(Date.now()) ? quests.scrims : 0} onScrimmage={resolveScrimmage} onCareerMatch={recordCareerMatch} recentForm={career.recent} liveSlotRef={liveSlotRef} onOpenQuiz={() => setQuizOpen(true)} quizDone={quizDone} tactic={tactic} setTactic={setTactic} />}
-        {page === 'profile' && <ProfilePage profile={profile} setProfile={setProfile} managerXp={managerXp} trophies={league.trophies} career={career} myPro={myProCard} onCreateMyPro={() => setMyProOpen(true)} onInspectMyPro={() => { if (myProCard) { setLiveInspectOnly(false); setLiveInspect(myProCard); } }} onAbsorbMyPro={() => setMyProAbsorbOpen(true)} />}
+        {page === 'profile' && <ProfilePage profile={profile} setProfile={setProfile} managerXp={managerXp} trophies={league.trophies} career={career} myPro={myProCard} onCreateMyPro={() => setMyProOpen(true)} onInspectMyPro={() => { if (myProCard) { setLiveInspectOnly(false); setLiveInspect(myProCard); } }} onAbsorbMyPro={() => setMyProAbsorbOpen(true)} onMyProPhotoChange={updateMyProPhoto} />}
       </div>
     </main>
     <MobileTabBar page={page} setPage={setPage} />
@@ -2648,7 +2692,7 @@ function App() {
       <div className="server-alert-copy"><span>🏆 SERVER ALERT:</span><strong>{serverAlert.puller} {t('just pulled')} {serverDropLabel(serverAlert)} {serverAlert.cardName}!</strong><small>{serverAlert.clubName} · {serverAlert.serial}</small></div>
       <X size={16} />
     </div>}
-    {liveInspect && <CardInspectModal card={liveInspect} onClose={() => setLiveInspect(null)} inspectOnly={liveInspectOnly} />}
+    {liveInspect && <CardInspectModal card={liveInspect} onClose={() => setLiveInspect(null)} inspectOnly={liveInspectOnly} onPhotoChange={liveInspect.myPro ? updateMyProPhoto : undefined} />}
     <GlobalChat managerName={profile.nickname || t('Manager')} clubName={clubLabel(profile.teamName)} remote={Boolean(cloudUserId)} />
   </div>;
 }
@@ -3053,7 +3097,7 @@ function SquadPickerModal({ role, cards, activeId, onSelect, onClose }: { role: 
   </div></ModalPortal>;
 }
 
-function SquadPage({ owned, squad, setSquad, coachCard, setCoachCard, ownedCoaches, tactic, setTactic, teamRating, chemistry, perks, tactChemBonus, profile, onGoClub, rosterSync, myPro, managerLevel, onCreateMyPro, onInspectMyPro, onAbsorbMyPro }: { owned: OwnedCard[]; squad: Record<Role, string>; setSquad: (squad: Record<Role, string>) => void; coachCard: string; setCoachCard: (id: string) => void; ownedCoaches: CoachCard[]; tactic: Tactic; setTactic: (tactic: Tactic) => void; teamRating: number; chemistry: number; perks: Perk[]; tactChemBonus: number; profile: Profile; onGoClub: () => void; rosterSync: RosterSyncState; myPro: OwnedCard | null; managerLevel: number; onCreateMyPro: () => void; onInspectMyPro: () => void; onAbsorbMyPro: () => void }) {
+function SquadPage({ owned, squad, setSquad, coachCard, setCoachCard, ownedCoaches, tactic, setTactic, teamRating, chemistry, perks, tactChemBonus, profile, onGoClub, rosterSync, myPro, managerLevel, onCreateMyPro, onInspectMyPro, onAbsorbMyPro, onMyProPhotoChange }: { owned: OwnedCard[]; squad: Record<Role, string>; setSquad: (squad: Record<Role, string>) => void; coachCard: string; setCoachCard: (id: string) => void; ownedCoaches: CoachCard[]; tactic: Tactic; setTactic: (tactic: Tactic) => void; teamRating: number; chemistry: number; perks: Perk[]; tactChemBonus: number; profile: Profile; onGoClub: () => void; rosterSync: RosterSyncState; myPro: OwnedCard | null; managerLevel: number; onCreateMyPro: () => void; onInspectMyPro: () => void; onAbsorbMyPro: () => void; onMyProPhotoChange: MyProPhotoChange }) {
   const { t } = useI18n();
   const chemAimPct = chemistry > 0 ? Math.ceil(chemistry / 20) : 0;
   const equippedCoach = coachFor(coachCard) ?? STARTER_COACH;
@@ -3096,7 +3140,7 @@ function SquadPage({ owned, squad, setSquad, coachCard, setCoachCard, ownedCoach
       </div>
       <div className="squad-emblem" style={{ '--emblem-color': avatarDetails[profile.avatar].color } as React.CSSProperties}>{avatarDetails[profile.avatar].icon}<span>{clubMonogram(profile.teamName)}</span></div>
     </div>
-    <MyProPanel card={myPro} managerLevel={managerLevel} onCreate={onCreateMyPro} onInspect={onInspectMyPro} onAbsorb={onAbsorbMyPro} />
+    <MyProPanel card={myPro} managerLevel={managerLevel} onCreate={onCreateMyPro} onInspect={onInspectMyPro} onAbsorb={onAbsorbMyPro} onPhotoChange={onMyProPhotoChange} />
     <div className="section-row">
       <div><div className="eyebrow">{t('STARTING FIVE + COACH')}</div><h3>{t('Active Lineup • 5 Roles + Coach')}</h3></div>
     </div>
@@ -3107,7 +3151,7 @@ function SquadPage({ owned, squad, setSquad, coachCard, setCoachCard, ownedCoach
     <PreMatchTactics tactic={tactic} onChange={setTactic} />
     {benchCards.length > 0 && <><div className="section-row bench-heading"><div><div className="eyebrow">{t('BENCH · STRONGEST FIRST')}</div><h3>{t('Reserves')}</h3></div><button className="outline-button" onClick={onGoClub}>{t('Manage club')} <ChevronRight size={14} /></button></div><div className="squad-bench">{benchCards.map((card) => <div className="bench-item" key={card.instanceId}>{isUpgrade(card) && <span className="upgrade-badge">▲ UPGRADE</span>}<FutCard card={card} compact onClick={() => setInspect(card)} /></div>)}</div></>}
     <div className="squad-tip"><Sparkles size={16} /><span><strong>{t('Squad tip:')}</strong> {t('Stack same pro team links for the strongest boost, then same country, then shared region')} ({t('Europe/CIS')} · {t('Asia-Pacific')} · {t('Americas')}). {t('Every 90+ Icon links green with anyone. Your equipped head coach adds')} <strong>+{equippedCoach.chemBonus} {t('Chemistry')}</strong> and <strong>+{equippedCoach.tacticalBonus} {t('Tactical OVR')}</strong> — {t('elite coaches drop from packs or the Transfer Market.')}</span></div>
-    {inspect && <CardInspectModal card={inspect} onClose={() => setInspect(null)} action={squadIds.has(inspect.instanceId) ? { label: t('Remove from Squad'), onClick: () => { setSquad({ ...squad, [inspect.role]: '' }); setInspect(null); } } : { label: t('Add to Squad'), onClick: () => { setSquad({ ...squad, [inspect.role]: inspect.instanceId }); setInspect(null); } }} />}
+    {inspect && <CardInspectModal card={inspect} onClose={() => setInspect(null)} onPhotoChange={inspect.myPro ? onMyProPhotoChange : undefined} action={squadIds.has(inspect.instanceId) ? { label: t('Remove from Squad'), onClick: () => { setSquad({ ...squad, [inspect.role]: '' }); setInspect(null); } } : { label: t('Add to Squad'), onClick: () => { setSquad({ ...squad, [inspect.role]: inspect.instanceId }); setInspect(null); } }} />}
     {coachOpen && <CoachPickerModal coaches={ownedCoaches} selected={equippedCoach} onSelect={(coach) => { if (ownedCoaches.some((ownedCoach) => ownedCoach.id === coach.id)) setCoachCard(coach.id); setCoachOpen(false); }} onClose={() => setCoachOpen(false)} />}
     {pickerRole && <SquadPickerModal role={pickerRole} cards={owned.filter((card) => card.role === pickerRole)} activeId={squad[pickerRole]} onSelect={(card) => { setSquad({ ...squad, [pickerRole]: card.instanceId }); setPickerRole(null); }} onClose={() => setPickerRole(null)} />}
   </>;
@@ -3145,7 +3189,34 @@ function SquadSlot({ role, card, onOpenPicker, onRemove, onInspect }: { role: Ro
   </button>}<div className="slot-label">{t(roleLabel(role))}</div></div>;
 }
 
-function MyProPanel({ card, managerLevel, onCreate, onInspect, onAbsorb }: { card: OwnedCard | null; managerLevel: number; onCreate: () => void; onInspect: () => void; onAbsorb?: () => void }) {
+function MyProPhotoButton({ photo, onChange, className = '' }: { photo?: string; onChange: MyProPhotoChange; className?: string }) {
+  const { t } = useI18n();
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const pick = async (event: React.ChangeEvent<HTMLInputElement>): Promise<void> => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setBusy(true);
+    setError('');
+    try {
+      onChange(await compressMyProPhoto(file));
+    } catch (reason) {
+      setError(reason instanceof Error && reason.message === 'size' ? t('Choose an image under 12 MB.') : t('That image could not be read. Try a JPG, PNG or WebP.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <div className={`mypro-photo-actions ${className}`}>
+    <input ref={inputRef} className="mypro-photo-input" type="file" accept="image/*" onChange={(event) => void pick(event)} />
+    <button type="button" className="outline-button mypro-photo-button" disabled={busy} onClick={() => inputRef.current?.click()}>📷 {busy ? t('Processing photo...') : photo ? t('Change Photo') : 'Upload Photo / Зураг оруулах'}</button>
+    {photo && !busy && <button type="button" className="league-ghost mypro-photo-remove" onClick={() => onChange(null)}>{t('Remove photo')}</button>}
+    {error && <small className="mypro-photo-error">{error}</small>}
+  </div>;
+}
+
+function MyProPanel({ card, managerLevel, onCreate, onInspect, onAbsorb, onPhotoChange }: { card: OwnedCard | null; managerLevel: number; onCreate: () => void; onInspect: () => void; onAbsorb?: () => void; onPhotoChange?: MyProPhotoChange }) {
   const { t } = useI18n();
   const unlocked = managerLevel >= MY_PRO_MIN_LEVEL;
   const rank = card ? myProRankForXp(card.myProXp) : 0;
@@ -3176,6 +3247,7 @@ function MyProPanel({ card, managerLevel, onCreate, onInspect, onAbsorb }: { car
           const active = traits.includes(rule.id);
           return <span key={rule.id} className={active ? 'active' : ''} title={`${t(rule.id)} · ${Math.min(rule.target, value)}/${rule.target}`}><i>{active ? '★' : '○'}</i>{t(rule.id)}<b>{Math.min(rule.target, value)}/{rule.target}</b></span>;
         })}</div>
+        {onPhotoChange && <MyProPhotoButton photo={card.myProPhoto} onChange={onPhotoChange} />}
         <div className="mypro-actions"><button type="button" className="primary-button mypro-action" onClick={onInspect}>{t('View My Pro')}</button>{onAbsorb && <button type="button" className="outline-button mypro-absorb" onClick={onAbsorb}>{t('Absorb Fodder')}</button>}</div>
       </> : <>
         <h3>{unlocked ? t('Create My Pro') : t('MY PRO')}</h3>
@@ -3262,7 +3334,7 @@ function MyProAbsorbModal({ owned, squad, onAbsorb, onClose }: { owned: OwnedCar
   </div></ModalPortal>;
 }
 
-function FutCard({ card, compact = false, onClick, locked = false, isNew = false }: { card: PlayerCard & { level?: number; xp?: number; myPro?: boolean; myProXp?: number; myProStyle?: Avatar; myProClub?: string; myProCrest?: EmblemId }; compact?: boolean; onClick?: () => void; locked?: boolean; isNew?: boolean }) {
+function FutCard({ card, compact = false, onClick, locked = false, isNew = false }: { card: PlayerCard & { level?: number; xp?: number; myPro?: boolean; myProXp?: number; myProStyle?: Avatar; myProClub?: string; myProCrest?: EmblemId; myProPhoto?: string }; compact?: boolean; onClick?: () => void; locked?: boolean; isNew?: boolean }) {
   const { t } = useI18n();
   const config = tierConfig[card.tier];
   const power = cardPower(card);
@@ -3273,11 +3345,12 @@ function FutCard({ card, compact = false, onClick, locked = false, isNew = false
   const proInRank = isMyPro ? myProXpInRank(card.myProXp) : 0;
   const proNeed = myProRankCost(proRank + 1);
   const maxed = level === CARD_MAX_LEVEL;
+  const myProFrame = isMyPro ? power.ovr <= 59 ? 'mypro-frame-bronze' : power.ovr <= 69 ? 'mypro-frame-silver' : power.ovr <= 79 ? 'mypro-frame-sapphire' : power.ovr <= 87 ? 'mypro-frame-amethyst' : power.ovr <= 94 ? 'mypro-frame-gold' : power.ovr <= 98 ? 'mypro-frame-crimson' : 'mypro-frame-prismatic' : '';
   const [portraitFailed, setPortraitFailed] = useState(false);
-  useEffect(() => { setPortraitFailed(false); }, [card.portrait]);
+  useEffect(() => { setPortraitFailed(false); }, [card.portrait, card.myProPhoto]);
   const edition = isSpecialTier(card.tier) ? card.tier === 'Major MVP' ? 'MVP' : card.tier === 'TOTW' ? 'TOTW' : 'WK' : card.era ? 'ERA' : '';
   const serialFrame = card.oneOfOne || card.rarity === '1 of 1' || card.serial === '1 OF 1' ? 'is-one-of-one' : card.serial?.endsWith('/50') ? 'is-mythic' : card.serial?.endsWith('/100') ? 'is-legendary' : '';
-  return <button className={`fut-card tier-${tierSlug(card.tier)} ${card.era ? 'is-era' : ''} ${serialFrame} ${isMyPro ? 'is-mypro' : ''} ${compact ? 'compact' : ''} ${locked ? 'locked' : ''} ${!locked && power.ovr >= 99 ? 'maxed' : ''}`} onClick={onClick} style={{ '--tier-color': config.color, '--tier-soft': config.soft } as React.CSSProperties}>
+  return <button className={`fut-card tier-${tierSlug(card.tier)} ${card.era ? 'is-era' : ''} ${serialFrame} ${isMyPro ? `is-mypro ${myProFrame}` : ''} ${compact ? 'compact' : ''} ${locked ? 'locked' : ''} ${!locked && power.ovr >= 99 ? 'maxed' : ''}`} onClick={onClick} style={{ '--tier-color': config.color, '--tier-soft': config.soft } as React.CSSProperties}>
     <span className="card-shield" aria-hidden="true" />
     <span className="card-shine" aria-hidden="true" />
     {isNew && <span className="new-card-badge">{t('NEW')}</span>}
@@ -3292,14 +3365,16 @@ function FutCard({ card, compact = false, onClick, locked = false, isNew = false
         {locked ? <LockKeyhole size={compact ? 25 : 34} /> : <>
           {isMyPro ? <>
             <span className="mypro-card-glow" aria-hidden="true" />
-            <span className="mypro-card-avatar" style={{ color: avatarDetails[card.myProStyle ?? 'falcon'].color }}>{avatarDetails[card.myProStyle ?? 'falcon'].icon}</span>
+            {card.myProPhoto && !portraitFailed
+              ? <img className="mypro-card-photo" src={card.myProPhoto} alt="" onError={() => setPortraitFailed(true)} />
+              : <span className="mypro-card-avatar" style={{ color: avatarDetails[card.myProStyle ?? 'falcon'].color }}>{avatarDetails[card.myProStyle ?? 'falcon'].icon}</span>}
           </> : <>
             {card.portrait && !portraitFailed && <img className="card-pro-photo" src={card.portrait} alt="" loading="lazy" onError={() => setPortraitFailed(true)} />}
             <span className="card-watermark" aria-hidden="true"><CountryFlag code={card.country} /></span>
             <PlayerSilhouette compact={compact} />
           </>}
           <span className="country-flag" title={card.country}><CountryFlag code={card.country} /></span>
-          <span className="card-portrait-mark">{isMyPro ? <b>MY PRO</b> : !card.portrait || portraitFailed ? <b>{clubMonogram(card.team)}</b> : card.tier === 'Major MVP' ? <Trophy size={compact ? 15 : 19} /> : card.tier === 'TOTW' ? <Star size={compact ? 15 : 19} /> : card.tier === 'Wonderkid' ? <Sparkles size={compact ? 15 : 19} /> : card.tier === 'Icon' ? <Crown size={compact ? 15 : 19} /> : <Shield size={compact ? 15 : 19} />}</span>
+          {!isMyPro && <span className="card-portrait-mark">{!card.portrait || portraitFailed ? <b>{clubMonogram(card.team)}</b> : card.tier === 'Major MVP' ? <Trophy size={compact ? 15 : 19} /> : card.tier === 'TOTW' ? <Star size={compact ? 15 : 19} /> : card.tier === 'Wonderkid' ? <Sparkles size={compact ? 15 : 19} /> : card.tier === 'Icon' ? <Crown size={compact ? 15 : 19} /> : <Shield size={compact ? 15 : 19} />}</span>}
         </>}
       </span>
       <span className="card-name">{locked ? t('UNOWNED') : card.name}</span>
@@ -3312,7 +3387,7 @@ function FutCard({ card, compact = false, onClick, locked = false, isNew = false
   </button>;
 }
 
-type InspectCard = PlayerCard & { level?: number; xp?: number; kills?: number; wins?: number; myPro?: boolean; myProXp?: number; myProStyle?: Avatar; myProClub?: string; myProCrest?: EmblemId };
+type InspectCard = PlayerCard & { level?: number; xp?: number; kills?: number; wins?: number; myPro?: boolean; myProXp?: number; myProStyle?: Avatar; myProClub?: string; myProCrest?: EmblemId; myProPhoto?: string };
 
 /** Market listings store a partial card snapshot, so rebuild a safe card shape before inspecting it. */
 const toInspectCard = (value: unknown): InspectCard | null => {
@@ -3353,15 +3428,18 @@ const toInspectCard = (value: unknown): InspectCard | null => {
     myProStyle: typeof raw.myProStyle === 'string' ? raw.myProStyle as Avatar : undefined,
     myProClub: typeof raw.myProClub === 'string' ? raw.myProClub : undefined,
     myProCrest: typeof raw.myProCrest === 'string' ? raw.myProCrest as EmblemId : undefined,
+    myProPhoto: typeof raw.myProPhoto === 'string' && raw.myProPhoto.startsWith('data:image/') ? raw.myProPhoto : undefined,
   };
 };
 
-function CardInspectModal({ card, onClose, action, inspectOnly = false }: { card: InspectCard; onClose: () => void; action?: { label: string; onClick: () => void; disabled?: boolean }; inspectOnly?: boolean }) {
+function CardInspectModal({ card, onClose, action, inspectOnly = false, onPhotoChange }: { card: InspectCard; onClose: () => void; action?: { label: string; onClick: () => void; disabled?: boolean }; inspectOnly?: boolean; onPhotoChange?: MyProPhotoChange }) {
   const { t } = useI18n();
   const power = cardPower(card);
   const level = cardLevel(card.level);
   const maxed = level >= CARD_MAX_LEVEL;
   const isMyPro = Boolean(card.myPro);
+  const [photo, setPhoto] = useState(card.myProPhoto);
+  useEffect(() => { setPhoto(card.myProPhoto); }, [card.myProPhoto]);
   const proRank = isMyPro ? myProRankForXp(card.myProXp) : 0;
   const proInRank = isMyPro ? myProXpInRank(card.myProXp) : 0;
   const proNeed = myProRankCost(proRank + 1);
@@ -3382,12 +3460,13 @@ function CardInspectModal({ card, onClose, action, inspectOnly = false }: { card
   return <ModalPortal><div className="league-overlay card-inspect-overlay" onClick={onClose}>
     <div className="card-inspect-modal" role="dialog" aria-modal="true" aria-label={`${card.name} card details`} onClick={(event) => event.stopPropagation()}>
       <button className="overlay-close" onClick={onClose} aria-label="Close card details"><X size={18} /></button>
-      <div className="card-inspect-card"><FutCard card={card} /></div>
+      <div className="card-inspect-card"><FutCard card={{ ...card, myProPhoto: photo }} /></div>
       <div className="card-inspect-body">
         <div className="eyebrow orange">{t(card.rarity ?? rarityForOvr(power.ovr))} · {t(roleLabel(card.role))} · OVR {power.ovr}</div>
         {inspectOnly && <div className="card-inspect-lock">🔎 {t('INSPECT ONLY')} · {t('This card belongs to another manager. Upgrade and transfer actions are hidden.')}</div>}
         <h2>{card.name}</h2>
         <div className="card-inspect-meta"><span><Shield size={12} /> {card.team || t('Free agent')}</span><span><Globe size={12} /> {region}</span>{card.serial && <span className={card.oneOfOne ? 'serial-stamp one-of-one' : 'serial-stamp'}>{card.serial}</span>}</div>
+        {!inspectOnly && isMyPro && onPhotoChange && <MyProPhotoButton photo={photo} onChange={(next) => { setPhoto(next ?? undefined); onPhotoChange(next); }} className="card-inspect-photo" />}
         {editionNote && <div className={`card-edition-perk tier-${tierSlug(card.tier)}`}>{editionNote}</div>}
         <div className="card-inspect-stats">{stats.map((stat) => <span key={stat.key}><small>{stat.label}</small><b>{stat.value}</b></span>)}</div>
         {!inspectOnly && (isMyPro ? <div className="card-inspect-level mypro-inspect-level">
@@ -4090,7 +4169,7 @@ function ArenaPage({ userId, teamRating, chemistry, perks, league, setLeague, on
   const [challengeTerm, setChallengeTerm] = useState('');
   const [challengeResults, setChallengeResults] = useState<ChallengeManager[] | null>(null);
   const [challengeBusy, setChallengeBusy] = useState(false);
-  const [challengeSeries, setChallengeSeries] = useState<{ opponent: ChallengeManager; rounds: Array<{ round: number; usWon: boolean; usAlive: number; themAlive: number; mvp: string }>; us: number; them: number } | null>(null);
+  const [challengeSeries, setChallengeSeries] = useState<{ opponent: ChallengeManager; rounds: Array<{ round: number; usWon: boolean; usAlive: number; themAlive: number; mvp: string }>; us: number; them: number; practice?: boolean } | null>(null);
   const [scoreboard, setScoreboard] = useState<MatchScoreboard | null>(null);
   const [radarMap, setRadarMap] = useState<RadarMapId>(() => pickRadarMap());
   const [highlight, setHighlight] = useState<MatchHighlight>(null);
@@ -4321,9 +4400,14 @@ function ArenaPage({ userId, teamRating, chemistry, perks, league, setLeague, on
       rounds.push({ round: index, usWon: sim.usWon, usAlive: sim.usAlive, themAlive: sim.themAlive, mvp: sim.mvp });
       if (sim.usWon) us += 1; else them += 1;
     }
-    setChallengeSeries({ opponent, rounds, us, them });
-    onScrimmage(us > them, false);
-    onCareerMatch(us > them, radarMap, { us, them }, opponent.clubName);
+    // After the daily 5/5 allowance the friend series is practice only: no
+    // scrimmage counter, coins, Manager XP or MY PRO XP are awarded.
+    const practice = scrimLimitReached;
+    setChallengeSeries({ opponent, rounds, us, them, practice });
+    if (!practice) {
+      onScrimmage(us > them, false);
+      onCareerMatch(us > them, radarMap, { us, them }, opponent.clubName);
+    }
     if (us > them) playSound('win');
   };
   const closeChallenge = (): void => { setChallengeOpen(false); setChallengeSeries(null); setChallengeResults(null); setChallengeTerm(''); };
@@ -4331,6 +4415,7 @@ function ArenaPage({ userId, teamRating, chemistry, perks, league, setLeague, on
     {challengeSeries ? <>
       <div className="eyebrow orange">{t('FRIEND CHALLENGE · BEST OF 3')}</div>
       <h2>{challengeSeries.us > challengeSeries.them ? t('You won the series.') : t('Your friend took the series.')}</h2>
+      {challengeSeries.practice && <div className="challenge-practice-note">🛡 {t('Daily Scrim Limit Reached')} · {t('Practice match — 0 Coins · 0 Manager XP · 0 MY PRO XP')} · {t('Practice only · rewards resume after the daily reset')}</div>}
       <div className="challenge-scoreline"><div className="challenge-side"><span className="team-emblem"><ClubCrest seed={teamName} size={28} /></span><strong>{clubLabel(teamName)}</strong><small>OVR {teamRating || '--'}</small></div><b className="challenge-series-score">{challengeSeries.us} <i>:</i> {challengeSeries.them}</b><div className="challenge-side"><span className="team-emblem"><ClubCrest seed={challengeSeries.opponent.clubName} size={28} /></span><strong>{challengeSeries.opponent.clubName}</strong><small>{challengeSeries.opponent.managerName} · OVR {challengeSeries.opponent.ovr}</small></div></div>
       <div className="challenge-rounds">{challengeSeries.rounds.map((item) => <div key={item.round} className={`challenge-round ${item.usWon ? 'won' : 'lost'}`}><span>{t('MAP')} {item.round}</span><strong>{item.usWon ? t('ROUND WON') : t('ROUND LOST')}</strong><small>{t('survivors')} {item.usAlive}—{item.themAlive} · MVP {item.mvp}</small></div>)}</div>
       {challengeSeries.opponent.roster.length > 0 && <div className="challenge-opponent-roster"><span>{t('THEIR ACTIVE FIVE')}</span><div>{challengeSeries.opponent.roster.map((spot) => <span key={`${spot.name}-${spot.role}`}><b>{spot.name}</b><small>{t(roleLabel(spot.role))} · {spot.ovr}</small></span>)}</div></div>}
@@ -4339,6 +4424,7 @@ function ArenaPage({ userId, teamRating, chemistry, perks, league, setLeague, on
       <div className="eyebrow orange">{t('FRIEND CHALLENGE · INSTANT BO3')}</div>
       <h2>{t('Find a real club to face.')}</h2>
       <p className="challenge-sub">{t("Search any manager's Club Name. Their active five plays you immediately in a Best-of-3 radar series — friendly rules, daily paid-win cap applies.")}</p>
+      {scrimLimitReached && <div className="challenge-practice-note">🛡 {t('Daily Scrim Limit Reached')} · {t('Practice match — 0 Coins · 0 Manager XP · 0 MY PRO XP')}</div>}
       {!userId ? <div className="challenge-offline"><Globe size={20} /><span>{t('Connect Supabase and sign in to challenge real managers. League, packs and AI scrimmages are unaffected.')}</span></div> : <>
         <form className="challenge-search" onSubmit={(event) => { event.preventDefault(); findChallengers(challengeTerm); }}><Search size={15} /><input autoFocus value={challengeTerm} onChange={(event) => setChallengeTerm(event.target.value)} placeholder={t('Search club name...')} /><button type="submit" className="primary-button">{challengeBusy ? t('Searching...') : t('Search')}</button></form>
         <div className="challenge-results">{challengeResults === null ? <div className="challenge-empty">{challengeBusy ? t('Looking up clubs...') : t('Type a club name or press Search for the top clubs.')}</div> : challengeResults.length ? challengeResults.map((manager) => <div className="challenge-row" key={manager.userId}>
@@ -4657,7 +4743,7 @@ function ArenaLive({ opponent, score, round, roundLog, ourSide, alive, paused, s
     <div className="arena-live-grid"><div><TacticalRadar mapId={radarMap} ours={lineup} theirs={opponentRoster} opponentName={opponent.name} round={round} paused={paused || Boolean(result)} speed={speed} broadcast={broadcast} economy={economy} tactic={tactic} swapSides={ourSide === 't'} onRoundEnd={onRound} /><div className="arena-round-history"><span className="arena-round-history-label">{t('ROUND HISTORY')}</span><div className="arena-round-history-strip">{roundLog.length === 0 ? <span className="arena-round-history-empty">{t('R1')} — · {t('R2')} —</span> : roundLog.slice(-16).map((entry) => <span key={entry.round} className={`arena-history-pill ${entry.usWon ? 'win' : 'loss'}`} title={`Round ${entry.round} · ${entry.us}:${entry.them}`}><b>R{entry.round}</b><i>{entry.usWon ? 'W' : 'L'}</i></span>)}</div></div><div className="arena-controls"><button onClick={onPause} className="control-button">{paused ? <Play size={14} fill="currentColor" /> : <span>Ⅱ</span>} {paused ? t('Play') : t('Pause')}</button>{broadcast && <span className="broadcast-controls"><span className="broadcast-dot" /> {t('LIVE')} · {speed}x {t('speed')}</span>}<button onClick={() => setSpeed(speed === 1 ? 2 : speed === 2 ? 4 : 1)} className={`control-button ${speed > 1 ? 'selected' : ''}`}><Zap size={14} /> {speed}x {t('Speed')}</button><button onClick={onSkip} className="control-button accent">{t('Skip to Result')} <Trophy size={14} /></button></div></div></div>{result && <div className="arena-result"><div className={result === 'win' ? 'result-icon win' : 'result-icon loss'}>{result === 'win' ? <Trophy size={28} /> : <Shield size={28} />}</div><div className="eyebrow">{t('MATCH COMPLETE · MR12')}</div><h2>{result === 'win' ? t('VICTORY') : t('DEFEAT')}</h2><p>{resultNote || (result === 'win' ? `${t('You beat')} ${opponent.name} ${score.us}–${score.them} ${t('and earned')} ${opponent.reward.toLocaleString()} ${t('coins')}.` : `${opponent.name} ${t('takes the map')} ${score.them}–${score.us}. ${t('Rebuild and try again.')}`)}</p><button className="primary-button" onClick={onExit}>{t('Return to Arena')} <ChevronRight size={15} /></button></div>}</div>;
 }
 
-function ProfilePage({ profile, setProfile, managerXp, trophies, career, myPro, onCreateMyPro, onInspectMyPro, onAbsorbMyPro }: { profile: Profile; setProfile: (profile: Profile) => void; managerXp: number; trophies: LeagueTrophy[]; career: CareerStats; myPro: OwnedCard | null; onCreateMyPro: () => void; onInspectMyPro: () => void; onAbsorbMyPro: () => void }) {
+function ProfilePage({ profile, setProfile, managerXp, trophies, career, myPro, onCreateMyPro, onInspectMyPro, onAbsorbMyPro, onMyProPhotoChange }: { profile: Profile; setProfile: (profile: Profile) => void; managerXp: number; trophies: LeagueTrophy[]; career: CareerStats; myPro: OwnedCard | null; onCreateMyPro: () => void; onInspectMyPro: () => void; onAbsorbMyPro: () => void; onMyProPhotoChange: MyProPhotoChange }) {
   const { t } = useI18n();
   const totalMatches = career.matches;
   const winRate = totalMatches > 0 ? Math.round((career.wins / totalMatches) * 100) : 0;
@@ -4697,7 +4783,7 @@ function ProfilePage({ profile, setProfile, managerXp, trophies, career, myPro, 
         </div>
       </div>
       <div className="profile-settings">
-        <MyProPanel card={myPro} managerLevel={level} onCreate={onCreateMyPro} onInspect={onInspectMyPro} onAbsorb={onAbsorbMyPro} />
+        <MyProPanel card={myPro} managerLevel={level} onCreate={onCreateMyPro} onInspect={onInspectMyPro} onAbsorb={onAbsorbMyPro} onPhotoChange={onMyProPhotoChange} />
         <div className="career-card">
           <div className="career-card-head"><div><div className="eyebrow orange">{t('CAREER STATISTICS')}</div><h3>{t('Manager record')}</h3></div><Trophy size={22} /></div>
           <div className="career-grid">

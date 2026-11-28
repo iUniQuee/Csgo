@@ -619,3 +619,142 @@
 .squad-slot > .coach-card-slot > .coach-card-top span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .squad-slot > .coach-card-slot > .coach-card-top b { flex: none; margin-left: auto; }
 .squad-slot > .coach-card-slot > strong { max-width: 100%; }
+
+/* ── MY PRO: OVR-evolving frames + uploaded portrait ───────────────────── */
+.fut-card.is-mypro.mypro-frame-bronze {
+  --frame-metal: linear-gradient(135deg, #fff0d9 0%, #d99a57 24%, #ffe2b8 48%, #9c5f2a 72%, #e0a96d 100%);
+  --frame-edge: rgba(255, 231, 199, .95);
+  --frame-line: rgba(255, 238, 211, .95);
+  --frame-line-2: rgba(88, 47, 17, .55);
+  --frame-glow: rgba(217, 154, 87, .42);
+  --frame-glow-strong: rgba(245, 190, 122, .7);
+  --card-surface: linear-gradient(160deg, #fff4e5 0%, #eac9a7 52%, #c58e59 100%);
+  --mypro-aura: rgba(217, 154, 87, .55);
+}
+.fut-card.is-mypro.mypro-frame-silver {
+  --frame-metal: linear-gradient(135deg, #ffffff 0%, #aeb9c9 22%, #f8fafc 46%, #5e7188 70%, #d7e2ee 100%);
+  --frame-edge: rgba(255, 255, 255, .98);
+  --frame-line: rgba(255, 255, 255, .98);
+  --frame-line-2: rgba(30, 41, 59, .42);
+  --frame-glow: rgba(148, 163, 184, .46);
+  --frame-glow-strong: rgba(226, 232, 240, .8);
+  --card-surface: linear-gradient(160deg, #f8fafc 0%, #d7e2ee 48%, #aebccc 100%);
+  --mypro-aura: rgba(186, 230, 253, .7);
+}
+.fut-card.is-mypro.mypro-frame-sapphire {
+  --frame-metal: linear-gradient(135deg, #dbeafe 0%, #38bdf8 20%, #1d4ed8 43%, #bfdbfe 65%, #0ea5e9 100%);
+  --frame-edge: rgba(191, 219, 254, .98);
+  --frame-line: rgba(224, 242, 254, .98);
+  --frame-line-2: rgba(30, 64, 175, .78);
+  --frame-glow: rgba(37, 99, 235, .5);
+  --frame-glow-strong: rgba(56, 189, 248, .82);
+  --card-surface: linear-gradient(160deg, #eff6ff 0%, #bfdbfe 46%, #60a5fa 100%);
+  --mypro-aura: rgba(56, 189, 248, .7);
+}
+.fut-card.is-mypro.mypro-frame-amethyst {
+  --frame-metal: linear-gradient(135deg, #f3d4ff 0%, #a855f7 22%, #fbe8ff 45%, #6d28d9 68%, #c084fc 100%);
+  --frame-edge: rgba(240, 217, 255, .98);
+  --frame-line: rgba(245, 232, 255, .98);
+  --frame-line-2: rgba(76, 29, 149, .64);
+  --frame-glow: rgba(168, 85, 247, .52);
+  --frame-glow-strong: rgba(216, 180, 254, .82);
+  --card-surface: linear-gradient(160deg, #faf5ff 0%, #e9d5ff 48%, #c084fc 100%);
+  --mypro-aura: rgba(192, 132, 252, .72);
+}
+.fut-card.is-mypro.mypro-frame-gold {
+  --frame-metal: linear-gradient(135deg, #fffbe6 0%, #f5c451 18%, #fff6c9 40%, #a67c00 62%, #5b4207 82%, #ffe9a8 100%);
+  --frame-edge: rgba(255, 246, 201, .98);
+  --frame-line: rgba(255, 250, 220, .98);
+  --frame-line-2: rgba(91, 66, 7, .7);
+  --frame-glow: rgba(212, 175, 55, .55);
+  --frame-glow-strong: rgba(255, 215, 106, .85);
+  --card-surface: linear-gradient(160deg, #fffdf2 0%, #ffe9a8 46%, #e0b84c 100%);
+  --mypro-aura: rgba(255, 215, 106, .8);
+}
+.fut-card.is-mypro.mypro-frame-crimson {
+  --frame-metal: linear-gradient(135deg, #fecdd3 0%, #e11d48 20%, #9d174d 42%, #a21caf 64%, #7e22ce 82%, #f0abfc 100%);
+  --frame-edge: rgba(254, 205, 211, .98);
+  --frame-line: rgba(255, 228, 230, .98);
+  --frame-line-2: rgba(76, 5, 25, .72);
+  --frame-glow: rgba(225, 29, 72, .52);
+  --frame-glow-strong: rgba(192, 38, 211, .82);
+  --card-surface: linear-gradient(160deg, #fff1f2 0%, #fecdd3 45%, #db2777 100%);
+  --mypro-aura: rgba(244, 63, 94, .78);
+}
+.fut-card.is-mypro {
+  border-color: transparent;
+  background: var(--frame-metal);
+  animation: none;
+  box-shadow: 0 0 0 1px var(--frame-edge), 0 0 0 2px rgba(2, 6, 23, .58), 0 0 26px var(--frame-glow-strong), 0 14px 28px rgba(0, 0, 0, .45);
+}
+.fut-card.is-mypro::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: inset 0 0 22px var(--mypro-aura, rgba(251, 191, 36, .45));
+  animation: myproFramePulse 3.2s ease-in-out infinite;
+}
+@keyframes myproFramePulse {
+  0%, 100% { opacity: .55; }
+  50% { opacity: 1; }
+}
+.fut-card.is-mypro.mypro-frame-prismatic {
+  --frame-metal: linear-gradient(120deg, #ff004c 0%, #ffb300 16%, #63ff00 33%, #00ffe1 50%, #0077ff 66%, #b400ff 83%, #ff004c 100%);
+  --frame-edge: rgba(255, 255, 255, .98);
+  --frame-line: rgba(255, 255, 255, .98);
+  --frame-line-2: rgba(15, 23, 42, .5);
+  --frame-glow: rgba(255, 255, 255, .45);
+  --frame-glow-strong: rgba(255, 255, 255, .7);
+  --card-surface: linear-gradient(135deg, #fff9ef 0%, #e0f2fe 26%, #f3e8ff 52%, #fce7f3 76%, #fef9c3 100%);
+  --mypro-aura: rgba(255, 255, 255, .85);
+  background-size: 300% 300%;
+  animation: myproPrismShift 5.5s ease-in-out infinite;
+}
+.fut-card.is-mypro.mypro-frame-prismatic::after {
+  background: conic-gradient(from 0deg, rgba(255, 0, 76, .34), rgba(255, 179, 0, .24), rgba(99, 255, 0, .3), rgba(0, 255, 225, .3), rgba(0, 119, 255, .32), rgba(180, 0, 255, .3), rgba(255, 0, 76, .34));
+  mix-blend-mode: screen;
+  animation: myproPrismSpin 8s linear infinite;
+}
+@keyframes myproPrismShift {
+  0%, 100% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+}
+@keyframes myproPrismSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+.fut-card .card-portrait .mypro-card-photo {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
+  object-position: center top;
+}
+.fut-card .card-portrait .mypro-card-glow { z-index: 0; }
+.fut-card .card-portrait .mypro-card-avatar { z-index: 2; }
+
+/* Compact MY PRO thumbnail: no duplicate pill, readable role, clean spacing. */
+.fut-card.compact.is-mypro .card-body { gap: .2rem; }
+.fut-card.compact.is-mypro .card-top { gap: .1rem; align-items: flex-start; }
+.fut-card.compact.is-mypro .card-rarity-icon { display: none; }
+.fut-card.compact.is-mypro .card-role { flex: 0 0 auto; max-width: none; overflow: visible; white-space: nowrap; font-size: 6px; letter-spacing: .04em; padding: .1rem .24rem; }
+.fut-card.compact.is-mypro .card-body .card-name { margin: 0 0 3px; line-height: 1.12; }
+.fut-card.compact.is-mypro .card-body .card-team { margin-top: 0; font-size: 7px; line-height: 1.25; }
+
+/* MY PRO photo picker */
+.mypro-photo-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-top: .55rem; }
+.mypro-photo-input { display: none; }
+.mypro-photo-button { padding: .4rem .6rem; font-size: 8px; font-weight: 900; }
+.mypro-photo-button:disabled { opacity: .6; cursor: wait; }
+.mypro-photo-remove { padding: .4rem .55rem; font-size: 8px; }
+.mypro-photo-error { flex-basis: 100%; font-size: 8px; line-height: 1.4; color: #fda4af; }
+.card-inspect-photo { margin-top: .7rem; }
+
+/* Friend challenge practice notice after the 5/5 daily cap. */
+.challenge-practice-note { margin-top: .7rem; border: 1px solid rgba(251, 191, 36, .38); border-radius: .55rem; background: rgba(251, 191, 36, .08); padding: .5rem .65rem; font-size: 9px; font-weight: 800; line-height: 1.5; color: #fde68a; }
