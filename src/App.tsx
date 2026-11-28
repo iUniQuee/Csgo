@@ -1574,6 +1574,7 @@ function App() {
   const [myLiveDrops, setMyLiveDrops] = useState<LiveDrop[]>([]);
   const [serverAlert, setServerAlert] = useState<LiveDrop | null>(null);
   const [liveInspect, setLiveInspect] = useState<InspectCard | null>(null);
+  const [liveInspectOnly, setLiveInspectOnly] = useState(true);
   const [coachCard, setCoachCard] = useState(STARTER_COACH_ID);
   const [ownedCoaches, setOwnedCoaches] = useState<string[]>([STARTER_COACH_ID]);
   const [tactic, setTactic] = useState<Tactic>('Slow Default');
@@ -2617,14 +2618,14 @@ function App() {
     <Sidebar page={page} setPage={setPage} profile={profile} league={league} />
     <main className="ultimate-main">
       <Header profile={profile} coins={coins} cloud={cloudSync} quests={quests} onOpenQuests={() => setQuestsOpen(true)} quizDone={quizDone} onOpenQuiz={() => setQuizOpen(true)} onLogout={handleLogout} />
-      <LiveDropsTicker ownDrops={cloudUserId ? myLiveDrops : []} onInspect={(snapshot) => setLiveInspect(toInspectCard(snapshot))} onServerAlert={setServerAlert} />
+      <LiveDropsTicker ownDrops={cloudUserId ? myLiveDrops : []} onInspect={(snapshot) => { setLiveInspectOnly(true); setLiveInspect(toInspectCard(snapshot)); }} onServerAlert={setServerAlert} />
       <div className="ultimate-content">
-        {page === 'squad' && <SquadPage owned={owned} squad={squad} setSquad={updateSquad} coachCard={coachCard} setCoachCard={setCoachCard} ownedCoaches={COACHES.filter((coach) => ownedCoaches.includes(coach.id))} tactic={tactic} setTactic={setTactic} teamRating={teamRating} chemistry={chemistry} perks={perks} tactChemBonus={perkValues.chemistry} profile={profile} onGoClub={() => setPage('club')} rosterSync={rosterSync} myPro={myProCard} managerLevel={level} onCreateMyPro={() => setMyProOpen(true)} onInspectMyPro={() => { if (myProCard) setLiveInspect(myProCard); }} onAbsorbMyPro={() => setMyProAbsorbOpen(true)} />}
+        {page === 'squad' && <SquadPage owned={owned} squad={squad} setSquad={updateSquad} coachCard={coachCard} setCoachCard={setCoachCard} ownedCoaches={COACHES.filter((coach) => ownedCoaches.includes(coach.id))} tactic={tactic} setTactic={setTactic} teamRating={teamRating} chemistry={chemistry} perks={perks} tactChemBonus={perkValues.chemistry} profile={profile} onGoClub={() => setPage('club')} rosterSync={rosterSync} myPro={myProCard} managerLevel={level} onCreateMyPro={() => setMyProOpen(true)} onInspectMyPro={() => { if (myProCard) { setLiveInspectOnly(false); setLiveInspect(myProCard); } }} onAbsorbMyPro={() => setMyProAbsorbOpen(true)} />}
         {page === 'store' && <StorePage coins={coins} level={level} dailyReadyAt={dailyReadyAt} onBuyPack={purchasePack} rosterSync={rosterSync} />}
         {page === 'club' && <ClubPage coins={coins} owned={owned} squad={squad} setSquad={updateSquad} newCardIds={newCardIds} badge={profile.badge} claimedClubs={claimedClubs} onClaimClub={claimClubMilestone} onEquipBadge={equipClubBadge} onSell={quickSell} onUpgrade={upgradeCard} onTradeUp={tradeUpCards} />}
         {page === 'market' && <MarketPage userId={cloudUserId} coins={coins} owned={owned} ownedCoaches={ownedCoaches} squad={squad} onList={listOnMarket} onBuy={buyMarketCard} onCancel={cancelMarketListing} onClaim={claimMarketSale} />}
         {page === 'arena' && <ArenaPage userId={cloudUserId} teamRating={teamRating} chemistry={chemistry} perks={perks} teamName={profile.teamName} emblem={profile.emblem} accent={profile.accent} league={league} setLeague={applyLeague} onWin={awardArenaWin} onMvpBonus={awardMvpBonus} squad={squadDuelists} ecosystem={ecosystem.teams} scrimWins={quests.day === dayKeyOf(Date.now()) ? quests.scrimWins : 0} scrimsPlayed={quests.day === dayKeyOf(Date.now()) ? quests.scrims : 0} onScrimmage={resolveScrimmage} onCareerMatch={recordCareerMatch} recentForm={career.recent} liveSlotRef={liveSlotRef} onOpenQuiz={() => setQuizOpen(true)} quizDone={quizDone} tactic={tactic} setTactic={setTactic} />}
-        {page === 'profile' && <ProfilePage profile={profile} setProfile={setProfile} managerXp={managerXp} trophies={league.trophies} career={career} myPro={myProCard} onCreateMyPro={() => setMyProOpen(true)} onInspectMyPro={() => { if (myProCard) setLiveInspect(myProCard); }} onAbsorbMyPro={() => setMyProAbsorbOpen(true)} />}
+        {page === 'profile' && <ProfilePage profile={profile} setProfile={setProfile} managerXp={managerXp} trophies={league.trophies} career={career} myPro={myProCard} onCreateMyPro={() => setMyProOpen(true)} onInspectMyPro={() => { if (myProCard) { setLiveInspectOnly(false); setLiveInspect(myProCard); } }} onAbsorbMyPro={() => setMyProAbsorbOpen(true)} />}
       </div>
     </main>
     <MobileTabBar page={page} setPage={setPage} />
@@ -2643,7 +2644,7 @@ function App() {
       <div className="server-alert-copy"><span>🏆 SERVER ALERT:</span><strong>{serverAlert.puller} {t('just pulled')} {serverDropLabel(serverAlert)} {serverAlert.cardName}!</strong><small>{serverAlert.clubName} · {serverAlert.serial}</small></div>
       <X size={16} />
     </div>}
-    {liveInspect && <CardInspectModal card={liveInspect} onClose={() => setLiveInspect(null)} inspectOnly />}
+    {liveInspect && <CardInspectModal card={liveInspect} onClose={() => setLiveInspect(null)} inspectOnly={liveInspectOnly} />}
     <GlobalChat managerName={profile.nickname || t('Manager')} clubName={clubLabel(profile.teamName)} remote={Boolean(cloudUserId)} />
   </div>;
 }
