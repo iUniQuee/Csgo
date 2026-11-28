@@ -826,6 +826,13 @@ const MN_EXTRA: Record<string, string> = {
   'CLUTCH': 'КЛАТЧ',
   'Freeze': 'Хөлдөөсөн',
   'daily scrims': 'өдрийн найрсаг тоглолт',
+  'Pre-Season · Calibration': 'Урьдчилсан улирал · Калибровк',
+  'Pre-Season': 'Урьдчилсан улирал',
+  'Close Editor': 'Засахыг хаах',
+  'Edit Profile': 'Засах',
+  'MANAGER IDENTITY': 'МЕНЕЖЕРИЙН ТАНЬТАЙ БАЙДАЛ',
+  'CLUB CREST': 'КЛУБЫН СҮЛД',
+  'Save': 'Хадгалах',
 };
 
 type I18nValue = {

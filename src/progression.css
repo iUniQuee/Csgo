@@ -460,3 +460,38 @@
   from { opacity: 0; transform: translateY(10px) scale(.98); }
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
+
+/* Special edition tags sit beneath the OVR block, clear of the role pill. */
+.card-ovr-block .card-edition-tag {
+  position: static;
+  left: auto;
+  top: auto;
+  transform: none;
+  align-self: flex-start;
+  margin-top: .16rem;
+  white-space: nowrap;
+}
+
+/* Compact Profile overview + editor hidden behind the Edit Profile toggle. */
+.profile-card-eyebrow { align-self: stretch; text-align: left; margin-bottom: .9rem; }
+.profile-crest-card {
+  display: flex; align-items: center; gap: 1rem; margin-top: 1rem;
+  border-radius: .9rem; border: 1px solid rgba(51,65,85,.8);
+  background: rgba(15,23,42,.45); padding: 1rem 1.1rem;
+}
+.profile-crest-emblem {
+  display: flex; align-items: center; justify-content: center;
+  width: 64px; height: 64px; flex: none; border-radius: 1rem;
+  border: 1px solid rgba(251,146,60,.28); background: rgba(251,146,60,.08);
+}
+.profile-crest-card strong { display: block; margin-top: .25rem; color: #fff; font-size: .92rem; }
+.profile-crest-card small { display: flex; align-items: center; gap: .35rem; margin-top: .3rem; color: #94a3b8; font-size: .7rem; }
+.profile-accent-dot { display: inline-block; width: 10px; height: 10px; border-radius: 999px; border: 1px solid rgba(255,255,255,.35); }
+.profile-edit-panel { margin-top: 1.25rem; border-top: 1px solid rgba(51,65,85,.8); padding-top: 1.25rem; }
+.profile-edit-actions { display: flex; justify-content: flex-end; gap: .6rem; margin-top: 1.25rem; }
+.profile-edit-actions .profile-save { margin-top: 0; }
+@media (max-width: 640px) {
+  .profile-edit-toggle { width: 100%; justify-content: center; }
+  .profile-edit-actions { flex-direction: column-reverse; }
+  .profile-edit-actions button { width: 100%; justify-content: center; }
+}
