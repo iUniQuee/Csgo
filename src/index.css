@@ -3355,3 +3355,143 @@ body { -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
   .level-reward-row { grid-template-columns: 46px minmax(0, 1fr) 16px; }
   .level-reward-coins { grid-column: 2; font-size: .52rem; }
 }
+
+/* ── Trade-Up fusion reveal, role picker, protected-card cleanup ────────── */
+.tradeup-check {
+  left: auto;
+  right: .55rem;
+  top: -.5rem;
+}
+.squad-picker-modal {
+  position: relative;
+  width: min(94vw, 900px);
+  max-height: 92vh;
+  overflow: auto;
+  border: 1px solid rgba(148, 163, 184, .26);
+  border-radius: 1.25rem;
+  background:
+    radial-gradient(circle at 100% 0%, rgba(251, 146, 60, .1), transparent 32%),
+    #172231;
+  padding: 1.5rem;
+  box-shadow: 0 30px 90px rgba(2, 6, 23, .75);
+}
+.squad-picker-modal h2 { margin: .2rem 0 .25rem; color: #fff; font-size: 1.3rem; }
+.squad-picker-lead { margin: 0; color: #94a3b8; font-size: .7rem; }
+.squad-picker-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(142px, 1fr)); gap: .8rem; margin-top: 1rem; }
+.squad-picker-item { display: flex; flex-direction: column; gap: .45rem; border: 1px solid rgba(71, 85, 105, .55); border-radius: 1rem; background: rgba(15, 23, 42, .42); padding: .42rem; }
+.squad-picker-item.selected { border-color: rgba(251, 146, 60, .72); box-shadow: 0 0 0 1px rgba(251, 146, 60, .25); }
+.squad-picker-item .fut-card { width: 100%; max-width: 170px; margin: 0 auto; }
+.squad-picker-equip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(71, 85, 105, .6);
+  border-radius: .4rem;
+  background: rgba(30, 41, 59, .85);
+  padding: .45rem .35rem;
+  color: #cbd5e1;
+  font-size: .58rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+}
+.squad-picker-equip:hover, .squad-picker-equip.active { border-color: rgba(251, 146, 60, .6); color: #fdba74; }
+.squad-picker-equip.active { background: rgba(251, 146, 60, .12); }
+.squad-picker-modal .empty-club { min-height: 240px; }
+
+.tradeup-reveal-modal {
+  position: relative;
+  width: min(94vw, 620px);
+  max-height: 94vh;
+  overflow: auto;
+  border: 1px solid rgba(251, 146, 60, .42);
+  border-radius: 1.3rem;
+  background:
+    radial-gradient(circle at 50% 12%, rgba(251, 146, 60, .13), transparent 40%),
+    linear-gradient(160deg, #1a2433, #0d1522 75%);
+  padding: 1.5rem;
+  text-align: center;
+  box-shadow: 0 0 80px rgba(251, 146, 60, .12), 0 30px 100px rgba(2, 6, 23, .85);
+}
+.tradeup-reveal-modal h2 { margin: .35rem 0 .2rem; color: #fff; font-size: 1.4rem; font-weight: 900; }
+.tradeup-reveal-stage {
+  position: relative;
+  display: flex;
+  min-height: 350px;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  margin-top: .75rem;
+  border: 1px solid rgba(251, 146, 60, .16);
+  border-radius: 1rem;
+  background: radial-gradient(circle, rgba(251, 146, 60, .09), transparent 64%);
+}
+.tradeup-reveal-rays {
+  position: absolute;
+  width: 410px;
+  height: 410px;
+  border-radius: 999px;
+  background: conic-gradient(from 0deg, transparent 0 7%, rgba(251, 146, 60, .18) 7% 9%, transparent 9% 19%, rgba(251, 191, 36, .13) 19% 21%, transparent 21% 100%);
+  opacity: .28;
+  animation: tradeupRaysSpin 8s linear infinite;
+  pointer-events: none;
+}
+.tradeup-reveal-core {
+  width: 84px;
+  height: 84px;
+  border: 1px solid rgba(253, 186, 116, .85);
+  border-radius: 999px;
+  background: radial-gradient(circle at 38% 32%, #fff7ed, #fb923c 34%, #7c2d12 76%);
+  box-shadow: 0 0 24px rgba(251, 146, 60, .95), 0 0 72px rgba(251, 146, 60, .55);
+  animation: tradeupCorePulse .7s ease-in-out infinite alternate;
+}
+.tradeup-reveal-stage.is-revealed .tradeup-reveal-core { animation: none; opacity: 0; transform: scale(2.5); transition: transform .4s ease-out, opacity .4s ease-out; }
+.tradeup-reveal-stage.is-revealed .tradeup-reveal-rays { opacity: .62; }
+.tradeup-fuse-cards { position: absolute; inset: 0; pointer-events: none; }
+.tradeup-fuse-card {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  display: flex;
+  width: 46px;
+  height: 60px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(253, 186, 116, .68);
+  border-radius: .45rem;
+  background: linear-gradient(150deg, rgba(251, 146, 60, .25), rgba(15, 23, 42, .92));
+  color: #fff7ed;
+  opacity: 0;
+  transform: translate(calc(-50% + var(--x)), calc(-50% + var(--y))) scale(.72);
+  animation: tradeupFuse 1.35s cubic-bezier(.2, .8, .2, 1) forwards;
+}
+.tradeup-fuse-card b { font-size: .8rem; font-weight: 900; }
+.tradeup-fuse-card small { margin-top: .12rem; color: #fdba74; font-size: .42rem; font-weight: 900; letter-spacing: .06em; }
+.tradeup-reward-reveal { position: relative; z-index: 3; display: flex; flex-direction: column; align-items: center; gap: .65rem; animation: tradeupRewardIn .6s cubic-bezier(.2, .8, .2, 1) both; }
+.tradeup-reward-reveal .fut-card { width: 176px; }
+.tradeup-reward-label { border: 1px solid rgba(251, 191, 36, .4); border-radius: 999px; background: rgba(251, 191, 36, .1); padding: .28rem .65rem; color: #fde68a; font-size: .56rem; font-weight: 900; letter-spacing: .1em; }
+.tradeup-confetti { position: absolute; inset: -120px -130px; pointer-events: none; }
+.tradeup-confetti i { position: absolute; left: 50%; top: 45%; width: 5px; height: 14px; border-radius: 2px; background: #fbbf24; opacity: 0; animation: tradeupConfetti 1.15s ease-out both; animation-delay: calc(var(--i) * 42ms); }
+.tradeup-confetti i:nth-child(3n) { background: #34d399; }
+.tradeup-confetti i:nth-child(3n + 1) { background: #fb7185; }
+.tradeup-reveal-copy { margin: .75rem 0 0; color: #94a3b8; font-size: .72rem; line-height: 1.5; }
+.tradeup-reveal-close { margin-top: 1rem; }
+@keyframes tradeupFuse {
+  0% { opacity: 0; transform: translate(calc(-50% + var(--x)), calc(-50% + var(--y))) scale(.72); }
+  18% { opacity: 1; }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(.12); filter: blur(2px); }
+}
+@keyframes tradeupCorePulse { from { transform: scale(.92); } to { transform: scale(1.08); } }
+@keyframes tradeupRaysSpin { to { transform: rotate(360deg); } }
+@keyframes tradeupRewardIn { from { opacity: 0; transform: scale(.72) translateY(14px); } to { opacity: 1; transform: scale(1) translateY(0); } }
+@keyframes tradeupConfetti {
+  0% { opacity: 1; transform: translate(0, 0) rotate(0deg); }
+  100% { opacity: 0; transform: translate(var(--x), var(--y)) rotate(var(--r)); }
+}
+@media (max-width: 560px) {
+  .tradeup-reveal-stage { min-height: 300px; }
+  .tradeup-reveal-rays { width: 330px; height: 330px; }
+  .tradeup-reveal-modal { padding: 1.1rem; }
+  .squad-picker-modal { padding: 1.1rem; }
+}

@@ -472,7 +472,6 @@ const MN_EXTRA: Record<string, string> = {
   'Pity': 'Баталгаа',
   'Player cards collected across every card tier.': 'Бүх картын түвшинд цуглуулсан тоглогчийн карт.',
   "Complete a real club's five-man roster to claim its badge and 5,000 coins.": 'Бодит клубын таван тоглогчийг бүрдүүлж, сүлд болон 5,000 зоос авна уу.',
-  'Exchange 10 cards of the same rarity for 1 guaranteed card of the next rarity.': 'Ижил ховор байдлын 10 картыг дараагийн ховор байдлын 1 баталгаатай картаар солино.',
   'Explore every player available in the': 'Боломжтой бүх тоглогчийг үзээрэй:',
   'card database.': 'картын сан.',
   'Try another filter or open a pack to grow your club.': 'Өөр шүүлтүүр сонгох эсвэл багц нээж клубаа өсгөөрэй.',
@@ -912,6 +911,13 @@ const MN_EXTRA: Record<string, string> = {
   'Manager XP': 'Менежерийн XP',
   'Challenge lost': 'Сорилт хожигдлоо',
   'Scrimmage lost': 'Найрсаг тоглолт хожигдлоо',
+  'Fusing contract...': 'Гэрээг нэгтгэж байна...',
+  'Contract forged': 'Гэрээ бүрдлээ',
+  'Ten cards are converging into one guaranteed upgrade.': 'Арван карт нэгдэж, баталгаатай нэг сайжруулалт болж байна.',
+  'Choose an owned card for this role.': 'Энэ байрлалд тохирох өөрийн картыг сонгоно уу.',
+  'No owned cards for this role.': 'Энэ байрлалд тохирох өөрийн карт байхгүй.',
+  'Active lineup and coach cards cannot be sold.': 'Идэвхтэй бүрэлдэхүүн болон дасгалжуулагчийн картыг зарж болохгүй.',
+  'Active lineup, coach and MY PRO cards cannot be traded.': 'Идэвхтэй бүрэлдэхүүн, дасгалжуулагч болон MY PRO картыг солилцох боломжгүй.',
   'OVR': 'OVR',
 };
 
