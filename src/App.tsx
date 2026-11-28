@@ -3391,7 +3391,7 @@ function MyProPhotoButton({ photo, onChange, className = '' }: { photo?: string;
   };
   return <div className={`mypro-photo-actions ${className}`}>
     <input ref={inputRef} className="mypro-photo-input" type="file" accept="image/*" onChange={(event) => void pick(event)} />
-    <button type="button" className="outline-button mypro-photo-button" disabled={busy} onClick={() => inputRef.current?.click()}>📷 {busy ? t('Processing photo...') : photo ? t('Change Photo') : 'Upload Photo / Зураг оруулах'}</button>
+    <button type="button" className="outline-button mypro-photo-button" disabled={busy} onClick={() => inputRef.current?.click()}>📷 {busy ? t('Processing photo...') : photo ? t('Change Photo') : t('Upload Photo')}</button>
     {photo && !busy && <button type="button" className="league-ghost mypro-photo-remove" onClick={() => onChange(null)}>{t('Remove photo')}</button>}
     {error && <small className="mypro-photo-error">{error}</small>}
   </div>;
@@ -3554,7 +3554,7 @@ function FutCard({ card, compact = false, onClick, locked = false, isNew = false
             <span className="mypro-card-glow" aria-hidden="true" />
             {card.myProPhoto && !portraitFailed
               ? <img className="mypro-card-photo" src={card.myProPhoto} alt="" onError={() => setPortraitFailed(true)} />
-              : <span className="mypro-card-avatar" style={{ color: avatarDetails[card.myProStyle ?? 'falcon'].color }}>{avatarDetails[card.myProStyle ?? 'falcon'].icon}</span>}
+              : <PlayerSilhouette compact={compact} />}
           </> : <>
             {card.portrait && !portraitFailed && <img className="card-pro-photo" src={card.portrait} alt="" loading="lazy" onError={() => setPortraitFailed(true)} />}
             <span className="card-watermark" aria-hidden="true"><CountryFlag code={card.country} /></span>

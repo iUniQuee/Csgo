@@ -879,6 +879,7 @@ const MN_EXTRA: Record<string, string> = {
   'Country': 'Улс',
   'Role': 'Үүрэг',
   'Portrait style': 'Хөргийн загвар',
+  'Upload Photo': 'Зураг оруулах',
   'Change Photo': 'Зургийг солих',
   'Remove photo': 'Зургийг хасах',
   'Processing photo...': 'Зургийг боловсруулж байна...',

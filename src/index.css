@@ -3213,10 +3213,43 @@ body { -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
 
 .fut-card.is-mypro { border-color: #fbbf24; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .32), 0 0 24px rgba(251, 191, 36, .4), 0 14px 28px rgba(0, 0, 0, .4); }
 .mypro-card-glow { position: absolute; inset: 12%; border-radius: 50%; background: radial-gradient(circle, rgba(251, 191, 36, .32), transparent 70%); filter: blur(4px); }
-.mypro-card-avatar { position: relative; z-index: 2; display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; filter: drop-shadow(0 4px 10px rgba(0, 0, 0, .55)); }
-.mypro-card-avatar svg { width: 56%; height: 56%; }
-.fut-card.compact .mypro-card-avatar svg { width: 52%; height: 52%; }
-.card-body .card-level.mypro-card-level { flex-direction: column; gap: 1px; border-color: rgba(251, 191, 36, .55); background: rgba(69, 46, 8, .92); color: #fde68a; padding: .12rem .4rem; }
+/* MY PRO portrait box: the headset silhouette has to fill the box on its own,
+   because a photo-less card has no <img> to give the box its height. */
+.fut-card.is-mypro .card-body .card-portrait {
+  min-height: 42px;
+  flex: 1 1 auto;
+  border-color: rgba(251, 191, 36, .45);
+  background: linear-gradient(180deg, rgba(255, 255, 255, .52), rgba(251, 191, 36, .18) 58%, rgba(2, 6, 23, .14));
+}
+.fut-card.is-mypro .card-portrait > .player-silhouette { color: rgba(2, 6, 23, .4); }
+.fut-card.is-mypro .mypro-card-glow { inset: 20%; opacity: .8; }
+
+/* Keep the MY PRO stamp inside the portrait corner, clear of the nickname row. */
+.fut-card.is-mypro > .card-serial {
+  top: 2.55rem;
+  right: .45rem;
+  left: auto;
+  transform: none;
+  border-color: rgba(251, 191, 36, .8);
+  background: rgba(69, 46, 8, .92);
+  color: #fde68a;
+  font-size: 6px;
+  padding: .07rem .34rem;
+  box-shadow: 0 0 8px rgba(251, 191, 36, .32);
+}
+
+/* Name, club and sub-stats keep their full height so the nickname never clips. */
+.fut-card.is-mypro .card-body { gap: .16rem; }
+.fut-card.is-mypro .card-body .card-name { flex: 0 0 auto; min-height: 14px; line-height: 14px; font-size: .78rem; }
+.fut-card.is-mypro .card-body .card-level.mypro-card-level { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.fut-card.compact.is-mypro .card-body .card-name { min-height: 12px; line-height: 12px; font-size: .7rem; }
+.fut-card.compact.is-mypro .card-body .card-portrait { min-height: 34px; }
+.fut-card.compact.is-mypro .card-body .card-level.mypro-card-level { flex-direction: row; gap: .16rem; padding: .04rem .28rem; }
+.fut-card.compact.is-mypro .card-body .card-level.mypro-card-level i { display: none; }
+.fut-card.compact.is-mypro .card-body .card-stats { font-size: 6px; }
+.fut-card.is-mypro .card-body .card-team { flex: 0 0 auto; min-height: 11px; }
+.fut-card.is-mypro .card-body .card-stats { flex: 0 0 auto; }
+.card-body .card-level.mypro-card-level { flex: 0 0 auto; flex-direction: row; gap: .22rem; margin-top: .1rem; border-color: rgba(251, 191, 36, .55); background: rgba(69, 46, 8, .92); color: #fde68a; padding: .06rem .38rem; line-height: 1.3; }
 .card-body .card-level.mypro-card-level span { font-size: 6px; letter-spacing: .07em; }
 .card-body .card-level.mypro-card-level i { color: #fbbf24; font-size: 6px; }
 
