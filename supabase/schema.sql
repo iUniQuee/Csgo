@@ -17,6 +17,7 @@ create table if not exists public.profiles (
   owned_cards   jsonb       not null default '[]'::jsonb,
   active_squad  jsonb       not null default '{}'::jsonb,
   daily_quests  jsonb       not null default '{}'::jsonb,
+  save_data     jsonb       not null default '{}'::jsonb,
   club_badge    text        not null default '',
   claimed_clubs jsonb       not null default '[]'::jsonb,
   emblem        text        not null default 'shield',
@@ -26,6 +27,7 @@ create table if not exists public.profiles (
 );
 
 -- Existing installs: add the club-completion columns without dropping data.
+alter table public.profiles add column if not exists save_data jsonb not null default '{}'::jsonb;
 alter table public.profiles add column if not exists club_badge text not null default '';
 alter table public.profiles add column if not exists claimed_clubs jsonb not null default '[]'::jsonb;
 alter table public.profiles add column if not exists emblem text not null default 'shield';

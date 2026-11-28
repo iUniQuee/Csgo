@@ -182,7 +182,7 @@ const normalizeCareer = (value?: Partial<CareerStats>): CareerStats => ({
     : {},
   recent: normalizeForm(value?.recent),
 });
-type SaveData = { profile: Profile; coins: number; owned: OwnedCard[]; squad: Record<Role, string>; page: Page; newCardIds: string[]; managerXp: number; league?: LeagueState; dailyClaimAt?: number; rewardedLevel?: number; lastActiveAt?: number; quests?: QuestState; claimedClubs?: string[]; career?: CareerStats };
+type SaveData = { profile: Profile; coins: number; owned: OwnedCard[]; squad: Record<Role, string>; page: Page; newCardIds: string[]; managerXp: number; league?: LeagueState; dailyClaimAt?: number; rewardedLevel?: number; lastActiveAt?: number; quests?: QuestState; claimedClubs?: string[]; career?: CareerStats; savedAt?: number };
 type PackCard = OwnedCard & { revealed?: boolean };
 type Division = { name: string; ovr: number; ovrMin: number; ovrMax: number; reward: number };
 type LeagueTrophy = { season: number; division: string; place: number };
@@ -1028,6 +1028,7 @@ function App() {
   const [session, setSession] = useState<AuthSession | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [cloudSync, setCloudSync] = useState<CloudSync>(isSupabaseConfigured ? 'idle' : 'off');
+  const [cloudReadyFor, setCloudReadyFor] = useState<string | null>(null);
   const [profile, setProfile] = useState<Profile>(createProfile);
   const [coins, setCoins] = useState(2500);
   const [owned, setOwned] = useState<OwnedCard[]>([]);
@@ -1054,6 +1055,10 @@ function App() {
   const [ecosystem, setEcosystem] = useState<EcoState>(() => readEcoState(ecoRanges));
   const leagueRef = useRef(league);
   const ecoRef = useRef(ecosystem);
+  // Timestamp of the save that existed before this session started hydrating it.
+  // The local autosave rewrites localStorage immediately, so this ref preserves
+  // the value needed to compare against the cloud row without a race.
+  const localSaveAtRef = useRef(0);
   ecoRef.current = ecosystem;
   leagueRef.current = league;
   const questsRef = useRef(quests);
@@ -1093,6 +1098,7 @@ function App() {
   // Each signed-in manager gets their own club save, with the legacy single save migrated.
   useEffect(() => {
     resetClub();
+    localSaveAtRef.current = 0;
     if (!session) { setHydrated(false); return; }
     const now = Date.now();
     const perUserSave = localStorage.getItem(`${SAVE_KEY}:${session.userId}`);
@@ -1106,6 +1112,7 @@ function App() {
     setEcosystem(ecoLoaded);
     if (!saved) { setLastActiveAt(now); setShowCreation(true); setHydrated(true); return; }
     const data = JSON.parse(saved) as SaveData;
+    localSaveAtRef.current = Number(data.savedAt) || 0;
     const savedXp = data.managerXp ?? 0;
     let nextCoins = data.coins ?? 2500;
     let nextXp = savedXp;
@@ -1185,27 +1192,102 @@ function App() {
 
   useEffect(() => {
     if (!hydrated || showCreation || !session) return;
-    const data: SaveData = { profile, coins, owned, squad, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, lastActiveAt, quests, claimedClubs, career };
+    const data: SaveData = { profile, coins, owned, squad, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, lastActiveAt, quests, claimedClubs, career, savedAt: Date.now() };
     localStorage.setItem(`${SAVE_KEY}:${session.userId}`, JSON.stringify(data));
-  }, [hydrated, showCreation, session?.userId, profile, coins, owned, squad, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, lastActiveAt, quests, claimedClubs, career]);
+  }, [hydrated, showCreation, session?.userId, profile, coins, owned, squad, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, quests, claimedClubs, career]);
 
   // Only Supabase-backed sessions own cloud rows; local fallback accounts stay device-only.
   const cloudUserId = session && session.provider !== 'local' && isSupabaseConfigured ? session.userId : null;
 
-  // Cloud restore: a manager signing in on a new device has no local save, so the
-  // Supabase `profiles` row rebuilds the club, collection and daily quests.
+  // Cloud restore: hydrate the newest full snapshot on sign-in or a new device.
   useEffect(() => {
     if (!hydrated || !cloudUserId) return;
     const userId = cloudUserId;
     let active = true;
     void loadCloudProfile(userId).then((remote) => {
-      if (!active || !remote) return;
-      // A save written on this device is newer than the row we just fetched: keep
-      // it, and let the autosave below push it back up instead of clobbering it.
-      let hasLocalSave = true;
-      try { hasLocalSave = Boolean(localStorage.getItem(`${SAVE_KEY}:${userId}`)); } catch { /* storage unavailable */ }
-      if (hasLocalSave) { setCloudSync('synced'); return; }
-      const today = dayKeyOf(Date.now());
+      if (!active) return;
+      if (!remote) { setCloudReadyFor(userId); return; }
+      // If this device was offline and has newer changes, keep them and let the
+      // autosave below push them back up instead of clobbering the local club.
+      const localSavedAt = localSaveAtRef.current;
+      if (localSavedAt > 0 && localSavedAt >= remote.updatedAt) {
+        setCloudSync('synced');
+        setCloudReadyFor(userId);
+        return;
+      }
+      const now = Date.now();
+      const today = dayKeyOf(now);
+      const snapshot = remote.saveData && typeof remote.saveData === 'object' && !Array.isArray(remote.saveData)
+        ? remote.saveData as Partial<SaveData>
+        : null;
+
+      if (snapshot && snapshot.profile && Array.isArray(snapshot.owned)) {
+        const savedProfile = snapshot.profile;
+        const avatar = (Object.keys(avatarDetails) as Avatar[]).includes(savedProfile.avatar) ? savedProfile.avatar : 'falcon';
+        const restoredEmblem = EMBLEMS.find((item) => item.id === savedProfile.emblem)?.id ?? 'shield';
+        const cards = snapshot.owned
+          .filter((card): card is OwnedCard => Boolean(card) && typeof (card as OwnedCard).instanceId === 'string')
+          .map((card) => refreshOwnedCard({ ...card, level: cardLevel(card.level) }));
+        const restoredSquad = { ...emptySquad };
+        roles.forEach((role) => { const id = snapshot.squad?.[role]; if (typeof id === 'string') restoredSquad[role] = id; });
+        const savedQuests = snapshot.quests;
+        const restoredQuests: QuestState = savedQuests && savedQuests.day === today
+          ? { ...createQuestState(today), ...savedQuests, claimed: Array.isArray(savedQuests.claimed) ? savedQuests.claimed : [] }
+          : createQuestState(today);
+        const savedLeague = snapshot.league;
+        const fallbackDivision = Math.min(divisions.length - 1, Math.max(0, Math.floor(Number(remote.division) || 0)));
+        let restoredLeague: LeagueState = savedLeague && (savedLeague.teams?.length ?? 0) >= 16
+          ? {
+            ...savedLeague,
+            division: Math.max(0, Math.min(divisions.length - 1, Math.floor(Number(savedLeague.division) || 0))),
+            zone: 0,
+            zoneCount: 1,
+            monthKey: savedLeague.monthKey ?? monthKeyOf(now),
+          }
+          : { ...createSeason(fallbackDivision, 1, savedLeague?.trophies ?? []), zone: 0, zoneCount: 1 };
+        restoredLeague = reconcileLeagueTeams(restoredLeague, ecoRef.current.teams);
+        if (!restoredLeague.lastSlotAt) restoredLeague = { ...restoredLeague, lastSlotAt: now };
+        const restoredCareer = snapshot.career ? normalizeCareer(snapshot.career) : createCareer();
+        const xp = Math.max(0, Math.floor(Number(snapshot.managerXp ?? remote.xp) || 0));
+        leagueRef.current = restoredLeague;
+        questsRef.current = restoredQuests;
+        setProfile({
+          ...savedProfile,
+          nickname: savedProfile.nickname || remote.managerName,
+          teamName: savedProfile.teamName || remote.clubName,
+          avatar,
+          perk: SLOT1_PERKS.includes(savedProfile.perk) ? savedProfile.perk : 'Tactical Genius',
+          perk2: savedProfile.perk2 && SLOT2_PERKS.includes(savedProfile.perk2) ? savedProfile.perk2 : undefined,
+          badge: savedProfile.badge || (remote.clubBadge || undefined),
+          emblem: restoredEmblem,
+          accent: savedProfile.accent || remote.accent || DEFAULT_ACCENT,
+        });
+        setCoins(Math.max(0, Math.floor(Number(snapshot.coins ?? remote.coins) || 0)));
+        setOwned(cards);
+        setSquad(restoredSquad);
+        setPage(snapshot.page ?? 'squad');
+        setNewCardIds(Array.isArray(snapshot.newCardIds) ? snapshot.newCardIds.filter((id): id is string => typeof id === 'string') : []);
+        setManagerXp(xp);
+        setRewardedLevel(Math.max(1, Math.floor(Number(snapshot.rewardedLevel) || managerLevel(xp))));
+        setDailyClaimAt(Math.max(0, Number(snapshot.dailyClaimAt) || 0));
+        setQuests(restoredQuests);
+        setClaimedClubs(Array.isArray(snapshot.claimedClubs) ? snapshot.claimedClubs : remote.claimedClubs);
+        setCareer(restoredCareer);
+        setLeague(restoredLeague);
+        setLastActiveAt(now);
+        setShowCreation(false);
+        setCloudSync('synced');
+        setCloudReadyFor(userId);
+        setToast('Cloud save loaded from Supabase.');
+        return;
+      }
+
+      // Existing rows written before save_data: rebuild from the JSONB columns.
+      // A trigger-created default row has no club yet; keep the creation screen.
+      if (!remote.ownedCards.length && remote.clubName === 'YOUR CLUB') {
+        setCloudReadyFor(userId);
+        return;
+      }
       const questEnvelope = remote.dailyQuests && typeof remote.dailyQuests === 'object' && !Array.isArray(remote.dailyQuests)
         ? remote.dailyQuests as QuestState & { career?: CareerStats }
         : null;
@@ -1223,7 +1305,7 @@ function App() {
       const restoredLeague: LeagueState = { ...createSeason(division, 1, []), zone: 0, zoneCount: 1 };
       const cards = (Array.isArray(remote.ownedCards) ? remote.ownedCards : [])
         .filter((card): card is OwnedCard => Boolean(card) && typeof (card as OwnedCard).instanceId === 'string')
-        .map((card) => ({ ...card, level: cardLevel(card.level) }));
+        .map((card) => refreshOwnedCard({ ...card, level: cardLevel(card.level) }));
       const restoredSquad = { ...emptySquad };
       roles.forEach((role) => { const id = remote.activeSquad[role]; if (typeof id === 'string') restoredSquad[role] = id; });
       leagueRef.current = restoredLeague;
@@ -1242,6 +1324,7 @@ function App() {
       setLeague(restoredLeague);
       setShowCreation(false);
       setCloudSync('synced');
+      setCloudReadyFor(userId);
       setToast('Cloud save loaded from Supabase.');
     });
     return () => { active = false; };
@@ -1346,9 +1429,10 @@ function App() {
   // Cloud save: debounce the live club into the `profiles` row, and mirror the seat
   // plus season record into `league_teams` so every division table sees real users.
   useEffect(() => {
-    if (!hydrated || showCreation || !cloudUserId) return;
+    if (!hydrated || showCreation || !cloudUserId || cloudReadyFor !== cloudUserId) return;
     const userId = cloudUserId;
     const userRow = league.teams.find((team) => team.id === 'user');
+    const saveData: SaveData = { profile, coins, owned, squad, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, lastActiveAt, quests, claimedClubs, career, savedAt: Date.now() };
     const snapshot = {
       clubName: clubLabel(profile.teamName),
       managerName: profile.nickname || 'NEW MANAGER',
@@ -1366,6 +1450,7 @@ function App() {
       emblem: profile.emblem ?? 'shield',
       accent: profile.accent || DEFAULT_ACCENT,
       claimedClubs,
+      saveData,
     };
     let cancelled = false;
     const timer = window.setTimeout(() => {
@@ -1387,9 +1472,9 @@ function App() {
           points: userRow?.points ?? 0,
         });
       })();
-    }, 900);
+    }, 1000);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [hydrated, showCreation, cloudUserId, profile, managerXp, perks, coins, level, teamRating, league.division, league.zone, league.teams, owned, squad, quests, claimedClubs, career]);
+  }, [hydrated, showCreation, cloudUserId, cloudReadyFor, profile, managerXp, perks, coins, level, teamRating, league, page, newCardIds, dailyClaimAt, rewardedLevel, owned, squad, quests, claimedClubs, career]);
 
   // Live division: every real manager registered in this division shares one
   // 16-seat table (PLAYER rows) and only the remaining seats are AI clubs.

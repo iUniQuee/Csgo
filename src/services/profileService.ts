@@ -21,6 +21,8 @@ export type CloudProfile = {
   ownedCards: unknown[];
   activeSquad: Record<string, string>;
   dailyQuests: unknown;
+  /** Full client save snapshot, the source of truth for cross-device restore. */
+  saveData: unknown;
   /** Equipped club badge (a completed club's name), empty when none is worn. */
   clubBadge: string;
   /** Clubs whose 5/5 reward has already been claimed. */
@@ -47,6 +49,7 @@ type ProfileRow = {
   owned_cards?: unknown;
   active_squad?: unknown;
   daily_quests?: unknown;
+  save_data?: unknown;
   club_badge?: string | null;
   claimed_clubs?: unknown;
   emblem?: string | null;
@@ -55,7 +58,8 @@ type ProfileRow = {
 };
 
 const BASE_PROFILE_COLUMNS = 'club_name, manager_name, avatar, level, xp, perks, coins, division, zone, owned_cards, active_squad, daily_quests, updated_at';
-const PROFILE_COLUMNS = `${BASE_PROFILE_COLUMNS}, club_badge, claimed_clubs, emblem, accent`;
+const SAVE_DATA_COLUMNS = `${BASE_PROFILE_COLUMNS}, save_data`;
+const PROFILE_COLUMNS = `${SAVE_DATA_COLUMNS}, club_badge, claimed_clubs, emblem, accent`;
 
 /** Older installs may not have run the optional-column migration yet. */
 const isMissingOptionalColumn = (error: unknown): boolean => {
@@ -88,7 +92,10 @@ export async function loadCloudProfile(userId: string): Promise<CloudProfile | n
   try {
     let result = await client.from('profiles').select(PROFILE_COLUMNS).eq('id', userId).maybeSingle();
     if (result.error && isMissingOptionalColumn(result.error)) {
-      // Keep cloud saves working before the optional profile columns are added.
+      // Keep cloud saves working before the optional profile / save_data columns are added.
+      result = await client.from('profiles').select(SAVE_DATA_COLUMNS).eq('id', userId).maybeSingle();
+    }
+    if (result.error && isMissingOptionalColumn(result.error)) {
       result = await client.from('profiles').select(BASE_PROFILE_COLUMNS).eq('id', userId).maybeSingle();
     }
     const { data, error } = result;
@@ -108,6 +115,7 @@ export async function loadCloudProfile(userId: string): Promise<CloudProfile | n
       ownedCards: list(row.owned_cards),
       activeSquad: record(row.active_squad),
       dailyQuests: row.daily_quests ?? null,
+      saveData: row.save_data ?? null,
       clubBadge: text(row.club_badge, ''),
       claimedClubs: list(row.claimed_clubs).filter((club): club is string => typeof club === 'string'),
       emblem: text(row.emblem, 'shield'),
@@ -142,8 +150,9 @@ export async function saveCloudProfile(userId: string, snapshot: CloudProfileSav
       daily_quests: snapshot.dailyQuests,
       updated_at: new Date().toISOString(),
     };
+    const saveDataBase = { ...base, save_data: snapshot.saveData ?? {} };
     const full = {
-      ...base,
+      ...saveDataBase,
       club_badge: snapshot.clubBadge,
       claimed_clubs: snapshot.claimedClubs,
       emblem: snapshot.emblem,
@@ -151,7 +160,10 @@ export async function saveCloudProfile(userId: string, snapshot: CloudProfileSav
     };
     let result = await client.from('profiles').upsert(full, { onConflict: 'id' });
     if (result.error && isMissingOptionalColumn(result.error)) {
-      // Older schema: save the core club and collection rather than failing every tick.
+      // Older schema: keep the full snapshot if save_data exists, then fall back to core columns.
+      result = await client.from('profiles').upsert(saveDataBase, { onConflict: 'id' });
+    }
+    if (result.error && isMissingOptionalColumn(result.error)) {
       result = await client.from('profiles').upsert(base, { onConflict: 'id' });
     }
     if (result.error) throw result.error;
