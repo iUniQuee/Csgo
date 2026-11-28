@@ -1,0 +1,226 @@
+/**
+ * Server-wide social feed: rare unboxings and the global manager chat.
+ *
+ * Both features are optional. When Supabase is absent, or the SQL in
+ * `supabase/live-social.sql` has not been applied, callers receive empty arrays
+ * and keep their local fallback state instead of showing an error wall.
+ */
+import { getSupabase } from './supabase';
+
+export type LiveDrop = {
+  id: string;
+  playerName: string;
+  cardName: string;
+  puller: string;
+  clubName: string;
+  serial: string;
+  tier: string;
+  rarity: string;
+  ovr: number;
+  card: Record<string, unknown>;
+  createdAt: number;
+};
+
+export type LiveDropInput = Omit<LiveDrop, 'id' | 'createdAt'> & { createdAt?: number };
+
+export type ChatMessage = {
+  id: string;
+  userId: string;
+  managerName: string;
+  clubName: string;
+  message: string;
+  createdAt: number;
+  local?: boolean;
+};
+
+type DropRow = {
+  id?: string | number | null;
+  player_name?: string | null;
+  card_name?: string | null;
+  puller?: string | null;
+  club_name?: string | null;
+  serial?: string | null;
+  tier?: string | null;
+  rarity?: string | null;
+  ovr?: number | null;
+  card_snapshot?: unknown;
+  created_at?: string | null;
+};
+
+type ChatRow = {
+  id?: string | number | null;
+  user_id?: string | null;
+  manager_name?: string | null;
+  club_name?: string | null;
+  message?: string | null;
+  created_at?: string | null;
+};
+
+const DROP_COLUMNS = 'id, player_name, card_name, puller, club_name, serial, tier, rarity, ovr, card_snapshot, created_at';
+const CHAT_COLUMNS = 'id, user_id, manager_name, club_name, message, created_at';
+let reportedDrops = false;
+let reportedChat = false;
+
+const report = (scope: 'drops' | 'chat', message: string, error: unknown): void => {
+  if (scope === 'drops' ? reportedDrops : reportedChat) return;
+  if (scope === 'drops') reportedDrops = true; else reportedChat = true;
+  console.warn(message, error);
+};
+
+const asTime = (value: string | null | undefined): number => {
+  const parsed = value ? Date.parse(value) : 0;
+  return Number.isFinite(parsed) ? parsed : 0;
+};
+
+/** Mythic /50, Major MVP Mythic and 1-of-1 pulls are server-alert worthy. */
+export const isServerRareDrop = (drop: Pick<LiveDrop, 'rarity' | 'serial' | 'tier' | 'card'>): boolean => {
+  const rarity = drop.rarity.toLowerCase();
+  const serial = drop.serial.toLowerCase();
+  return rarity === 'mythic'
+    || rarity === '1 of 1'
+    || serial.includes('/50')
+    || serial === '1 of 1'
+    || Boolean(drop.card.oneOfOne)
+    || drop.tier === 'Major MVP';
+};
+
+/** Epic 80+, Legendary /100, Mythic /50 and 1-of-1 cards feed the ticker. */
+export const isTickerRareDrop = (card: { rarity?: string; serial?: string; tier?: string; oneOfOne?: boolean }): boolean => {
+  if (card.oneOfOne) return true;
+  if (card.tier === 'Major MVP' || card.tier === 'TOTW' || card.tier === 'Icon') return true;
+  if (card.serial === '1 OF 1') return true;
+  return ['Epic', 'Legendary', 'Mythic', '1 of 1'].includes(card.rarity ?? '');
+};
+
+const toDrop = (row: DropRow): LiveDrop => {
+  const card = row.card_snapshot && typeof row.card_snapshot === 'object' ? row.card_snapshot as Record<string, unknown> : {};
+  const cardName = String(row.card_name ?? card.name ?? 'Unknown card');
+  const serial = String(row.serial ?? card.serial ?? '');
+  return {
+    id: String(row.id ?? `remote-${cardName}-${row.created_at ?? ''}`),
+    playerName: String(row.player_name ?? cardName),
+    cardName,
+    puller: String(row.puller ?? 'A manager'),
+    clubName: String(row.club_name ?? 'Club'),
+    serial,
+    tier: String(row.tier ?? card.tier ?? ''),
+    rarity: String(row.rarity ?? card.rarity ?? ''),
+    ovr: Math.max(0, Math.round(Number(row.ovr ?? card.ovr) || 0)),
+    card,
+    createdAt: asTime(row.created_at),
+  };
+};
+
+const toChat = (row: ChatRow): ChatMessage => ({
+  id: String(row.id ?? `chat-${row.created_at ?? ''}`),
+  userId: String(row.user_id ?? ''),
+  managerName: String(row.manager_name ?? 'Manager'),
+  clubName: String(row.club_name ?? 'Club'),
+  message: String(row.message ?? '').slice(0, 280),
+  createdAt: asTime(row.created_at),
+});
+
+export async function fetchLiveDrops(limit = 16): Promise<LiveDrop[]> {
+  const client = getSupabase();
+  if (!client) return [];
+  try {
+    const { data, error } = await client.from('live_drops').select(DROP_COLUMNS).order('created_at', { ascending: false }).limit(limit);
+    if (error) throw error;
+    return (Array.isArray(data) ? data : []).map((row) => toDrop(row as DropRow));
+  } catch (error) {
+    report('drops', '[live_drops] Could not load rare drops. Run supabase/live-social.sql to enable them.', error);
+    return [];
+  }
+}
+
+export async function publishLiveDrop(input: LiveDropInput): Promise<boolean> {
+  const client = getSupabase();
+  if (!client) return false;
+  try {
+    const user = await client.auth.getUser();
+    const userId = user.data.user?.id;
+    if (!userId) return false;
+    const { error } = await client.from('live_drops').insert({
+      user_id: userId,
+      player_name: input.playerName,
+      card_name: input.cardName,
+      puller: input.puller,
+      club_name: input.clubName,
+      serial: input.serial,
+      tier: input.tier,
+      rarity: input.rarity,
+      ovr: input.ovr,
+      card_snapshot: input.card,
+    });
+    if (error) throw error;
+    return true;
+  } catch (error) {
+    report('drops', '[live_drops] Could not publish the pull.', error);
+    return false;
+  }
+}
+
+/** Subscribes to new server pulls. Returns a cleanup function. */
+export function subscribeLiveDrops(onDrop: (drop: LiveDrop) => void): () => void {
+  const client = getSupabase();
+  if (!client) return () => undefined;
+  const channel = client
+    .channel(`live-drops-${Math.random().toString(36).slice(2, 9)}`)
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'live_drops' }, (payload) => {
+      const row = payload.new as DropRow;
+      const drop = toDrop(row);
+      if (drop.cardName) onDrop(drop);
+    })
+    .subscribe();
+  return () => { void client.removeChannel(channel); };
+}
+
+export async function fetchChatMessages(limit = 50): Promise<ChatMessage[]> {
+  const client = getSupabase();
+  if (!client) return [];
+  try {
+    const { data, error } = await client.from('global_chat').select(CHAT_COLUMNS).order('created_at', { ascending: true }).limit(limit);
+    if (error) throw error;
+    return (Array.isArray(data) ? data : []).map((row) => toChat(row as ChatRow));
+  } catch (error) {
+    report('chat', '[global_chat] Could not load chat. Run supabase/live-social.sql to enable it.', error);
+    return [];
+  }
+}
+
+export async function sendChatMessage(input: { managerName: string; clubName: string; message: string }): Promise<ChatMessage | null> {
+  const client = getSupabase();
+  if (!client) return null;
+  const message = input.message.trim().slice(0, 280);
+  if (!message) return null;
+  try {
+    const user = await client.auth.getUser();
+    const userId = user.data.user?.id;
+    if (!userId) return null;
+    const { data, error } = await client.from('global_chat').insert({
+      user_id: userId,
+      manager_name: input.managerName.slice(0, 40),
+      club_name: input.clubName.slice(0, 40),
+      message,
+    }).select(CHAT_COLUMNS).single();
+    if (error) throw error;
+    return data ? toChat(data as ChatRow) : null;
+  } catch (error) {
+    report('chat', '[global_chat] Could not send the message.', error);
+    return null;
+  }
+}
+
+/** Subscribes to live chat inserts. Returns a cleanup function. */
+export function subscribeChat(onMessage: (message: ChatMessage) => void): () => void {
+  const client = getSupabase();
+  if (!client) return () => undefined;
+  const channel = client
+    .channel(`global-chat-${Math.random().toString(36).slice(2, 9)}`)
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'global_chat' }, (payload) => {
+      const message = toChat(payload.new as ChatRow);
+      if (message.message) onMessage(message);
+    })
+    .subscribe();
+  return () => { void client.removeChannel(channel); };
+}
