@@ -43,8 +43,7 @@ function DropThumb({ drop }: { drop: LiveDrop }) {
   </span>;
 }
 
-export function LiveDropsTicker({ localDrops, ownDrops = [], onInspect, onServerAlert }: {
-  localDrops: LiveDrop[];
+export function LiveDropsTicker({ ownDrops = [], onInspect, onServerAlert }: {
   ownDrops?: LiveDrop[];
   onInspect: (card: Record<string, unknown>) => void;
   onServerAlert: (drop: LiveDrop) => void;
@@ -76,8 +75,8 @@ export function LiveDropsTicker({ localDrops, ownDrops = [], onInspect, onServer
       seen.add(drop.id);
       return true;
     });
-    return unique.length ? unique.slice(0, 16) : localDrops;
-  }, [ownDrops, remoteDrops, localDrops]);
+    return unique.slice(0, 16);
+  }, [ownDrops, remoteDrops]);
 
   return <section className="live-drops-bar" aria-label="Live rare drops">
     <div className="live-drops-title">
@@ -87,6 +86,7 @@ export function LiveDropsTicker({ localDrops, ownDrops = [], onInspect, onServer
       <small>SERVER FEED</small>
     </div>
     <div className="live-drops-track">
+      {feed.length === 0 && <span className="live-drops-empty">Waiting for verified manager pulls…</span>}
       {feed.map((drop) => (
         <button type="button" className={`live-drop-pill ${rarityClass(drop)}`} key={drop.id} onClick={() => onInspect(drop.card)} title={`${drop.puller} pulled ${drop.playerName} ${drop.serial}`}>
           <DropThumb drop={drop} />

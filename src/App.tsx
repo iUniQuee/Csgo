@@ -27,6 +27,7 @@ import { CountryFlag, PlayerSilhouette } from './components/CountryFlag';
 import { LiveDropsTicker } from './components/LiveDropsTicker';
 import { GlobalChat } from './components/GlobalChat';
 import { isServerRareDrop, isTickerRareDrop, publishLiveDrop, type LiveDrop } from './services/liveSocialService';
+import { claimOneOfOne } from './services/oneOfOneService';
 import { useI18n } from './i18n';
 const RARITY_RANK: Record<Tier, number> = { Bronze: 0, Silver: 1, Gold: 2, Star: 3, Icon: 4, Wonderkid: 5, TOTW: 6, 'Major MVP': 7 };
 const RADAR_MAPS: RadarMapId[] = ['Mirage', 'Inferno', 'Ancient', 'Dust2', 'Nuke'];
@@ -260,17 +261,38 @@ const withMyProXp = (card: OwnedCard, amount: number, patch: Partial<OwnedCard> 
   };
 };
 /** Escalating career gates deliberately stop a card reaching 99 OVR in one sitting. */
-const STAR_MILESTONES: Record<number, { kills: number; wins: number; coins: number; fodder: number }> = {
-  1: { kills: 150, wins: 20, coins: 0, fodder: 0 },
-  2: { kills: 350, wins: 50, coins: 5000, fodder: 1 },
-  3: { kills: 700, wins: 100, coins: 15000, fodder: 2 },
-  4: { kills: 1200, wins: 180, coins: 35000, fodder: 3 },
-  5: { kills: 2000, wins: 300, coins: 75000, fodder: 4 },
+const STAR_MILESTONES: Record<number, { kills: number; wins: number }> = {
+  1: { kills: 150, wins: 20 },
+  2: { kills: 350, wins: 50 },
+  3: { kills: 700, wins: 100 },
+  4: { kills: 1200, wins: 180 },
+  5: { kills: 2000, wins: 300 },
 };
-const nextStarRequirement = (level?: number): { star: number; kills: number; wins: number; coins: number; fodder: number } | null => {
+type EvolutionProfile = 'standard' | 'epic' | 'legendary' | 'mythic' | 'oneOfOne';
+type EvolutionCardLike = { tier?: Tier; rarity?: string; serial?: string; oneOfOne?: boolean };
+const evolutionProfileFor = (card?: EvolutionCardLike): EvolutionProfile => {
+  if (!card) return 'standard';
+  const serial = String(card.serial ?? '').toUpperCase();
+  if (card.oneOfOne || card.rarity === '1 of 1' || serial === '1 OF 1') return 'oneOfOne';
+  if (card.tier === 'Major MVP' || card.rarity === 'Mythic' || serial.endsWith('/50')) return 'mythic';
+  if (card.tier === 'Icon' || card.rarity === 'Legendary' || serial.endsWith('/100')) return 'legendary';
+  if (card.tier === 'Star' || card.tier === 'TOTW' || card.tier === 'Wonderkid' || card.rarity === 'Epic') return 'epic';
+  return 'standard';
+};
+/** Coins and same-tier fodder scale with collectible rarity, not only star level. */
+const EVOLUTION_COSTS: Record<EvolutionProfile, { coins: number[]; fodder: number[] }> = {
+  standard: { coins: [0, 5_000, 15_000, 35_000, 75_000], fodder: [0, 1, 2, 3, 4] },
+  epic: { coins: [0, 9_000, 24_000, 50_000, 90_000], fodder: [0, 2, 3, 4, 5] },
+  legendary: { coins: [0, 15_000, 40_000, 70_000, 120_000], fodder: [0, 3, 3, 4, 5] },
+  mythic: { coins: [0, 50_000, 75_000, 100_000, 125_000], fodder: [0, 3, 4, 4, 5] },
+  oneOfOne: { coins: [0, 75_000, 100_000, 125_000, 150_000], fodder: [0, 4, 4, 5, 5] },
+};
+const nextStarRequirement = (level?: number, card?: EvolutionCardLike): { star: number; kills: number; wins: number; coins: number; fodder: number } | null => {
   const star = cardLevel(level) + 1;
   const requirement = STAR_MILESTONES[star];
-  return requirement ? { star, ...requirement } : null;
+  if (!requirement) return null;
+  const costs = EVOLUTION_COSTS[evolutionProfileFor(card)];
+  return { star, ...requirement, coins: costs.coins[star - 1], fodder: costs.fodder[star - 1] };
 };
 const SLOT1_PERKS: Perk[] = ['Tactical Genius', 'Aim Coach', 'Scout Master'];
 const SLOT2_PERKS: Perk[] = ['Clutch Master', 'Match Prize Booster', 'Pack Luck Boost'];
@@ -978,7 +1000,9 @@ const tradeRarityFor = (card: OwnedCard): TradeRarity => {
 };
 const nextTradeRarity = (rarity: TradeRarity): TradeRarity | null => {
   const index = TRADE_RARITIES.indexOf(rarity);
-  return index < 0 || index >= TRADE_RARITIES.length - 1 ? null : TRADE_RARITIES[index + 1];
+  // Trade-Up stops at Mythic. A 1 OF 1 is reserved for a real human pack pull.
+  const maxIndex = TRADE_RARITIES.indexOf('Mythic');
+  return index < 0 || index >= maxIndex ? null : TRADE_RARITIES[index + 1];
 };
 const tierConfig: Record<Tier, { color: string; soft: string; price: number; sell: number; subtitle: string }> = {
   Bronze: { color: '#a9784a', soft: 'rgba(169,120,74,.14)', price: 500, sell: 60, subtitle: 'Common rookie' },
@@ -1469,8 +1493,6 @@ const packCatalog: PackDefinition[] = [...packDefinitions].sort((left, right) =>
 
 const pickCard = (pool: PlayerCard[]): PlayerCard => pool[Math.floor(Math.random() * pool.length)];
 const toPackCard = (card: PlayerCard): PackCard => ({ ...card, instanceId: `${randomId()}-${card.id}`, level: 1, revealed: false });
-const LIVE_PULLERS = ['fragfather', 'awpDiff', 'clutchgod', 'NukeEnjoyer', 'ecoAndy', 'smokeCriminal', 'tradeUpTimo', 'BSiteBoss', 'oneTapOyu', 'rushBForLife'];
-const LIVE_CLUBS = ['Nuke Enjoyers', 'S1mple Tax', 'Eco Warriors', 'B Site Cartel', 'Mirage Miracles', 'Ancient Order', 'Dust2 Degens', 'Vertigo Vipers'];
 const serverDropLabel = (drop: LiveDrop): string => drop.rarity === '1 of 1' || drop.serial === '1 OF 1' || Boolean(drop.card.oneOfOne) ? '1 OF 1' : 'MYTHIC /50';
 const createLiveDrop = (card: PlayerCard, puller: string, clubName: string): LiveDrop => ({
   id: `drop-${randomId()}-${card.id}`,
@@ -1485,17 +1507,6 @@ const createLiveDrop = (card: PlayerCard, puller: string, clubName: string): Liv
   card: { ...card, level: 1, xp: 0, kills: 0, wins: 0 },
   createdAt: Date.now(),
 });
-/** Deterministic local feed so the live bar still feels alive before the SQL table exists. */
-const buildLocalLiveDrops = (): LiveDrop[] => {
-  const rare = database.filter((card) => isTickerRareDrop(card) && card.ovr >= 86)
-    .sort((left, right) => right.ovr - left.ovr || left.name.localeCompare(right.name))
-    .slice(0, 12);
-  return (rare.length ? rare : database.slice(0, 12)).map((card, index) => ({
-    ...createLiveDrop(card, LIVE_PULLERS[index % LIVE_PULLERS.length], LIVE_CLUBS[index % LIVE_CLUBS.length]),
-    id: `local-drop-${index}-${card.id}`,
-    createdAt: Date.now() - (index + 1) * 1000 * 60 * (2 + (index % 4)),
-  }));
-};
 /** Builds a Special Edition from a base database player, stamping its tier and edition boosts. */
 const specialCard = (tier: SpecialTier | 'Era' | 'One of One'): PackCard => {
   const cap = (value: number): number => Math.min(99, Math.max(1, value));
@@ -1560,7 +1571,6 @@ function App() {
   const [coins, setCoins] = useState(2500);
   const [owned, setOwned] = useState<OwnedCard[]>([]);
   const [squad, setSquad] = useState<Record<Role, string>>(emptySquad);
-  const [liveFallbackDrops] = useState<LiveDrop[]>(buildLocalLiveDrops);
   const [myLiveDrops, setMyLiveDrops] = useState<LiveDrop[]>([]);
   const [serverAlert, setServerAlert] = useState<LiveDrop | null>(null);
   const [liveInspect, setLiveInspect] = useState<InspectCard | null>(null);
@@ -1570,6 +1580,7 @@ function App() {
   const [page, setPage] = useState<Page>('squad');
   const [showCreation, setShowCreation] = useState(false);
   const [pack, setPack] = useState<PackCard[] | null>(null);
+  const packPurchaseRef = useRef(false);
   const [packCoaches, setPackCoaches] = useState<CoachCard[]>([]);
   const [newCardIds, setNewCardIds] = useState<string[]>([]);
   const [managerXp, setManagerXp] = useState(0);
@@ -2381,8 +2392,8 @@ function App() {
     const rarity = tradeRarityFor(cards[0]);
     if (cards.some((card) => tradeRarityFor(card) !== rarity)) { setToast(t('Trade-Up needs 10 cards of the same rarity.')); return; }
     const next = nextTradeRarity(rarity);
-    if (!next) { setToast(t('1 OF 1 cards are already the highest rarity.')); return; }
-    const reward = next === '1 of 1' ? specialCard('One of One') : randomTierCard(({ Common: 'Bronze', Uncommon: 'Silver', Rare: 'Gold', Epic: 'Star', Legendary: 'Icon', Mythic: 'Major MVP' } as Record<string, DropKey>)[next]);
+    if (!next) { setToast(t('Trade-Up stops at Mythic — 1 OF 1 cards only come from packs.')); return; }
+    const reward = randomTierCard(({ Common: 'Bronze', Uncommon: 'Silver', Rare: 'Gold', Epic: 'Star', Legendary: 'Icon', Mythic: 'Major MVP' } as Record<string, DropKey>)[next]);
     const consumed = new Set(cards.map((card) => card.instanceId));
     setOwned((current) => [...current.filter((card) => !consumed.has(card.instanceId)), reward]);
     setSquad((current) => Object.fromEntries(Object.entries(current).map(([role, id]) => [role, consumed.has(id) ? '' : id])) as Record<Role, string>);
@@ -2392,7 +2403,7 @@ function App() {
     if (card.myPro) { setToast(t('MY PRO levels up through match XP, not star evolution.')); return; }
     const target = owned.find((item) => item.instanceId === card.instanceId) ?? card;
     const currentLevel = cardLevel(target.level);
-    const requirement = nextStarRequirement(currentLevel);
+    const requirement = nextStarRequirement(currentLevel, target);
     if (!requirement) return;
     if (cardKills(target.kills) < requirement.kills || cardWins(target.wins) < requirement.wins) {
       setToast(`${target.name} needs ${requirement.kills} ${t('career kills')} & ${requirement.wins} ${t('wins')} for ★${requirement.star}.`);
@@ -2494,7 +2505,7 @@ function App() {
     setToast(`${t('Sale payout claimed')} · +${payout.toLocaleString()} ${t('coins')} ${t('after')} ${Math.round(MARKET_TAX * 100)}% ${t('market tax')}`);
     return true;
   };
-  const purchasePack = (id: PackId, times = 1): void => {
+  const purchasePack = async (id: PackId, times = 1): Promise<void> => {
     const definition = packCatalog.find((item) => item.id === id);
     if (!definition) return;
     const quantity = id === 'daily' ? 1 : Math.max(1, Math.min(5, Math.floor(times)));
@@ -2502,6 +2513,8 @@ function App() {
     const totalPrice = unitPrice * quantity;
     if (id === 'daily') { if (Date.now() < dailyReadyAt) return; }
     else if (coins < totalPrice) return;
+    if (packPurchaseRef.current) return;
+    packPurchaseRef.current = true;
     const generated: PackCard[] = [];
     const coachDrops: CoachCard[] = [];
     let pity = iconPity;
@@ -2517,12 +2530,31 @@ function App() {
         pity = cards.some((card) => card.tier === 'Major MVP' || card.oneOfOne) ? 0 : pity + 1;
       }
     }
+    // 1 OF 1 is a real human pull and a single global claim. Supabase rejects a
+    // duplicate base-card claim; the losing pull becomes a Mythic instead.
+    let oneOfOneReplaced = false;
+    for (let index = 0; index < generated.length; index += 1) {
+      const card = generated[index];
+      if (!card.oneOfOne) continue;
+      const claim = await claimOneOfOne({
+        cardKey: card.id,
+        cardName: card.name,
+        serial: card.serial ?? '1 OF 1',
+        puller: profile.nickname || t('Manager'),
+        clubName: clubLabel(profile.teamName),
+        card: { ...card, level: 1 },
+      });
+      if (claim === 'taken') {
+        generated[index] = specialCard('Major MVP');
+        oneOfOneReplaced = true;
+      }
+    }
     const cardsForClub = generated.map((card) => { const copy = { ...card, level: cardLevel(card.level) }; delete copy.revealed; return copy; });
     if (id === 'daily') { setDailyClaimAt(Date.now()); setToast(t('Daily free pack claimed. The next one unlocks in 24 hours.')); }
     else {
       setCoins((current) => current - totalPrice);
       setIconPity(pity);
-      setToast(`${quantity > 1 ? `${quantity}× ` : ''}${t(definition.name)} ${t('secured.')} ${generated.length} ${t('cards added to Collection.')}${coachDrops.length ? ` ${t('Coach pull:')} ${coachDrops.map((coach) => coach.name).join(', ')}!` : ''}${pityHit ? ` ${t('MYTHIC PITY TRIGGERED!')}` : ''}`);
+      setToast(`${quantity > 1 ? `${quantity}× ` : ''}${t(definition.name)} ${t('secured.')} ${generated.length} ${t('cards added to Collection.')}${coachDrops.length ? ` ${t('Coach pull:')} ${coachDrops.map((coach) => coach.name).join(', ')}!` : ''}${pityHit ? ` ${t('MYTHIC PITY TRIGGERED!')}` : ''}${oneOfOneReplaced ? ` ${t('That 1 OF 1 was already claimed — replaced with a Mythic card.')}` : ''}`);
     }
     setOwned((current) => [...current, ...cardsForClub]);
     setNewCardIds((current) => [...current, ...cardsForClub.map((card) => card.instanceId)]);
@@ -2539,6 +2571,7 @@ function App() {
     setPack(generated);
     playSound('reveal', generated.reduce((best, card) => (RARITY_RANK[card.tier] > RARITY_RANK[best] ? card.tier : best), 'Bronze' as Tier));
     bumpQuest('packs');
+    packPurchaseRef.current = false;
   }; 
   const answerQuiz = (name: string): void => {
     if (quiz.completed || quizLockRef.current === quiz.day) return;
@@ -2584,7 +2617,7 @@ function App() {
     <Sidebar page={page} setPage={setPage} profile={profile} league={league} />
     <main className="ultimate-main">
       <Header profile={profile} coins={coins} cloud={cloudSync} quests={quests} onOpenQuests={() => setQuestsOpen(true)} quizDone={quizDone} onOpenQuiz={() => setQuizOpen(true)} onLogout={handleLogout} />
-      <LiveDropsTicker localDrops={liveFallbackDrops} ownDrops={myLiveDrops} onInspect={(snapshot) => setLiveInspect(toInspectCard(snapshot))} onServerAlert={setServerAlert} />
+      <LiveDropsTicker ownDrops={cloudUserId ? myLiveDrops : []} onInspect={(snapshot) => setLiveInspect(toInspectCard(snapshot))} onServerAlert={setServerAlert} />
       <div className="ultimate-content">
         {page === 'squad' && <SquadPage owned={owned} squad={squad} setSquad={updateSquad} coachCard={coachCard} setCoachCard={setCoachCard} ownedCoaches={COACHES.filter((coach) => ownedCoaches.includes(coach.id))} tactic={tactic} setTactic={setTactic} teamRating={teamRating} chemistry={chemistry} perks={perks} tactChemBonus={perkValues.chemistry} profile={profile} onGoClub={() => setPage('club')} rosterSync={rosterSync} myPro={myProCard} managerLevel={level} onCreateMyPro={() => setMyProOpen(true)} onInspectMyPro={() => { if (myProCard) setLiveInspect(myProCard); }} onAbsorbMyPro={() => setMyProAbsorbOpen(true)} />}
         {page === 'store' && <StorePage coins={coins} level={level} dailyReadyAt={dailyReadyAt} onBuyPack={purchasePack} rosterSync={rosterSync} />}
@@ -2610,7 +2643,7 @@ function App() {
       <div className="server-alert-copy"><span>🏆 SERVER ALERT:</span><strong>{serverAlert.puller} {t('just pulled')} {serverDropLabel(serverAlert)} {serverAlert.cardName}!</strong><small>{serverAlert.clubName} · {serverAlert.serial}</small></div>
       <X size={16} />
     </div>}
-    {liveInspect && <CardInspectModal card={liveInspect} onClose={() => setLiveInspect(null)} />}
+    {liveInspect && <CardInspectModal card={liveInspect} onClose={() => setLiveInspect(null)} inspectOnly />}
     <GlobalChat managerName={profile.nickname || t('Manager')} clubName={clubLabel(profile.teamName)} remote={Boolean(cloudUserId)} />
   </div>;
 }
@@ -2819,7 +2852,7 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: (session: AuthSessio
   </div>;
 }
 
-function ChemistryLinks({ owned, squad }: { owned: OwnedCard[]; squad: Record<Role, string> }) {
+function ChemistryLinks({ owned, squad, coach }: { owned: OwnedCard[]; squad: Record<Role, string>; coach?: CoachCard }) {
   const { t } = useI18n();
   const cardFor = (role: Role): OwnedCard | undefined => owned.find((card) => card.instanceId === squad[role]);
   const tone = (a?: OwnedCard, b?: OwnedCard): 'green' | 'yellow' | 'red' | 'empty' => {
@@ -2830,11 +2863,13 @@ function ChemistryLinks({ owned, squad }: { owned: OwnedCard[]; squad: Record<Ro
     if (region && region === chemistryRegion(b.country)) return 'yellow';
     return 'red';
   };
-  return <div className="chem-links" aria-label="Chemistry links between the five roles">
+  const coachTone = coach ? (coach.chemBonus >= 3 ? 'green' : coach.chemBonus > 0 ? 'yellow' : 'empty') : 'empty';
+  return <div className="chem-links" aria-label="Chemistry links between the five roles and the head coach">
     {roles.map((role, index) => {
       const card = cardFor(role);
       const next = index < roles.length - 1 ? cardFor(roles[index + 1]) : undefined;
-      const linkTone = index < roles.length - 1 ? tone(card, next) : 'empty';
+      const isSupport = index === roles.length - 1;
+      const linkTone = index < roles.length - 1 ? tone(card, next) : isSupport && coach ? coachTone : 'empty';
       return <div className="chem-link-unit" key={role}>
         <div className={`chem-node ${card ? `tier-${tierSlug(card.tier)}` : 'empty'}`} style={card ? ({ '--chem-color': tierConfig[card.tier].color } as React.CSSProperties) : undefined}>
           <span>{t(roleLabel(role))}</span>
@@ -2842,8 +2877,16 @@ function ChemistryLinks({ owned, squad }: { owned: OwnedCard[]; squad: Record<Ro
           {card && <CountryFlag code={card.country} />}
         </div>
         {index < roles.length - 1 && <div className={`chem-link ${linkTone}`} aria-label={`${t(roleLabel(role))} → ${t(roleLabel(roles[index + 1]))}`}><i /></div>}
+        {isSupport && coach && <div className={`chem-link tactical ${linkTone}`} aria-label={`${t('Support')} → ${t('HEAD COACH')}`} title={`+${coach.chemBonus} ${t('CHEM')} · +${coach.tacticalBonus} ${t('TACTICAL')}`}><i /></div>}
       </div>;
     })}
+    {coach && <div className="chem-link-unit chem-coach-unit">
+      <div className={`chem-node chem-coach-node ${coachTierClass(coach)}`} style={{ '--chem-color': '#fbbf24' } as React.CSSProperties}>
+        <span>{t('HEAD COACH')}</span>
+        <small>{coach.name}</small>
+        <b className="chem-coach-bonus">+{coach.chemBonus} CHEM · +{coach.tacticalBonus} TACT</b>
+      </div>
+    </div>}
   </div>;
 }
 
@@ -3038,7 +3081,7 @@ function SquadPage({ owned, squad, setSquad, coachCard, setCoachCard, ownedCoach
     </div>
     <TeamChemistryBar cards={roles.map((role) => owned.find((card) => card.instanceId === squad[role])).filter((card): card is OwnedCard => Boolean(card))} perks={perks} chemistry={chemistry} tactChemBonus={tactChemBonus} />
     <div className="chem-legend"><span className="chem-key team"><i />{t('SAME PRO TEAM')}</span><span className="chem-key country"><i />{t('SAME COUNTRY')}</span><span className="chem-key region"><i />{t('SAME REGION')}</span><span className="chem-key icon"><i />{t('ICON 90+ UNIVERSAL')}</span></div>
-    <ChemistryLinks owned={owned} squad={squad} />
+    <ChemistryLinks owned={owned} squad={squad} coach={equippedCoach} />
     <div className="squad-grid coach-grid">{roles.map((role) => <SquadSlot key={role} role={role} card={owned.find((item) => item.instanceId === squad[role])} onGoClub={onGoClub} onRemove={() => setSquad({ ...squad, [role]: '' })} onInspect={() => { const equipped = owned.find((item) => item.instanceId === squad[role]); if (equipped) setInspect(equipped); }} />)}<CoachSquadSlot coach={equippedCoach} onOpen={() => setCoachOpen(true)} /></div>
     <PreMatchTactics tactic={tactic} onChange={setTactic} />
     {benchCards.length > 0 && <><div className="section-row bench-heading"><div><div className="eyebrow">{t('BENCH · STRONGEST FIRST')}</div><h3>{t('Reserves')}</h3></div><button className="outline-button" onClick={onGoClub}>{t('Manage club')} <ChevronRight size={14} /></button></div><div className="squad-bench">{benchCards.map((card) => <div className="bench-item" key={card.instanceId}>{isUpgrade(card) && <span className="upgrade-badge">▲ UPGRADE</span>}<FutCard card={card} compact onClick={() => setInspect(card)} /></div>)}</div></>}
@@ -3291,7 +3334,7 @@ const toInspectCard = (value: unknown): InspectCard | null => {
   };
 };
 
-function CardInspectModal({ card, onClose, action }: { card: InspectCard; onClose: () => void; action?: { label: string; onClick: () => void; disabled?: boolean } }) {
+function CardInspectModal({ card, onClose, action, inspectOnly = false }: { card: InspectCard; onClose: () => void; action?: { label: string; onClick: () => void; disabled?: boolean }; inspectOnly?: boolean }) {
   const { t } = useI18n();
   const power = cardPower(card);
   const level = cardLevel(card.level);
@@ -3300,7 +3343,7 @@ function CardInspectModal({ card, onClose, action }: { card: InspectCard; onClos
   const proRank = isMyPro ? myProRankForXp(card.myProXp) : 0;
   const proInRank = isMyPro ? myProXpInRank(card.myProXp) : 0;
   const proNeed = myProRankCost(proRank + 1);
-  const nextRequirement = nextStarRequirement(level);
+  const nextRequirement = nextStarRequirement(level, card);
   const kills = cardKills(card.kills);
   const wins = cardWins(card.wins);
   const region = chemistryRegion(card.country) || card.country || 'Unknown';
@@ -3320,19 +3363,20 @@ function CardInspectModal({ card, onClose, action }: { card: InspectCard; onClos
       <div className="card-inspect-card"><FutCard card={card} /></div>
       <div className="card-inspect-body">
         <div className="eyebrow orange">{t(card.rarity ?? rarityForOvr(power.ovr))} · {t(roleLabel(card.role))} · OVR {power.ovr}</div>
+        {inspectOnly && <div className="card-inspect-lock">🔎 {t('INSPECT ONLY')} · {t('This card belongs to another manager. Upgrade and transfer actions are hidden.')}</div>}
         <h2>{card.name}</h2>
         <div className="card-inspect-meta"><span><Shield size={12} /> {card.team || t('Free agent')}</span><span><Globe size={12} /> {region}</span>{card.serial && <span className={card.oneOfOne ? 'serial-stamp one-of-one' : 'serial-stamp'}>{card.serial}</span>}</div>
         {editionNote && <div className={`card-edition-perk tier-${tierSlug(card.tier)}`}>{editionNote}</div>}
         <div className="card-inspect-stats">{stats.map((stat) => <span key={stat.key}><small>{stat.label}</small><b>{stat.value}</b></span>)}</div>
-        {isMyPro ? <div className="card-inspect-level mypro-inspect-level">
+        {!inspectOnly && (isMyPro ? <div className="card-inspect-level mypro-inspect-level">
           <div><span>{t('MY PRO progression')} · {t('RANK')} {proRank + 1}/50</span><b>{proRank >= MY_PRO_MAX_RANK ? t('MAX OVR') : `${t('Next rank')} ${proInRank}/${proNeed} XP`}</b></div>
           <div className="mypro-progress"><div><i style={{ width: `${proRank >= MY_PRO_MAX_RANK ? 100 : Math.round((proInRank / proNeed) * 100)}%` }} /></div></div>
           <small>{t('Permanent · Non-tradable')} · {t('Kills +10 XP · Assists +4 XP · MVPs +25 XP · Wins +40 XP')}</small>
         </div> : <div className="card-inspect-level">
           <div><span>{t('STAR EVOLUTION')} · {level} / {CARD_MAX_LEVEL}</span><b>{maxed ? t('MAX STARS') : `${t('NEXT')} ★${level + 1}`}</b></div>
           <div className="card-inspect-stars" aria-label={`${level} / ${CARD_MAX_LEVEL} ${t('stars')}`}><span>{'★'.repeat(level)}</span><em>{'★'.repeat(CARD_MAX_LEVEL - level)}</em></div>
-        </div>}
-        {!isMyPro && nextRequirement && <div className="card-inspect-milestones">
+        </div>)}
+        {!inspectOnly && !isMyPro && nextRequirement && <div className="card-inspect-milestones">
           <div className="inspect-milestone"><span>{t('CAREER KILLS')}</span><b>{kills.toLocaleString()} / {nextRequirement.kills.toLocaleString()}</b><i><em style={{ width: `${Math.min(100, Math.round((kills / nextRequirement.kills) * 100))}%` }} /></i></div>
           <div className="inspect-milestone"><span>{t('CAREER WINS')}</span><b>{wins.toLocaleString()} / {nextRequirement.wins.toLocaleString()}</b><i><em style={{ width: `${Math.min(100, Math.round((wins / nextRequirement.wins) * 100))}%` }} /></i></div>
           <div className="inspect-evolution-cost"><Coins size={12} /> {nextRequirement.coins.toLocaleString()} {t('coins')} <b>+</b> {nextRequirement.fodder} {t('same-tier fodder')} <span>+1 OVR · {t('cap')} 99</span></div>
@@ -3342,7 +3386,7 @@ function CardInspectModal({ card, onClose, action }: { card: InspectCard; onClos
           <div><small>{t('REGION')}</small><strong>{region}</strong></div>
           <div><small>{t('COUNTRY')}</small><strong>{card.country || '—'}</strong></div>
         </div>
-        {action && <button className="primary-button card-inspect-action" disabled={action.disabled} onClick={action.onClick}>{action.label}</button>}
+        {!inspectOnly && action && <button className="primary-button card-inspect-action" disabled={action.disabled} onClick={action.onClick}>{action.label}</button>}
       </div>
     </div>
   </div></ModalPortal>;
@@ -3449,7 +3493,7 @@ function CardEvolutionModal({ target, owned, squad, coins, onClose, onConfirm }:
 }) {
   const { t } = useI18n();
   const level = cardLevel(target.level);
-  const requirement = nextStarRequirement(level);
+  const requirement = nextStarRequirement(level, target);
   const inSquad = new Set(Object.values(squad).filter(Boolean));
   const eligible = owned
     .filter((card) => !card.myPro && card.tier === target.tier && card.instanceId !== target.instanceId && !inSquad.has(card.instanceId))
@@ -3556,7 +3600,7 @@ function TradeUpPanel({ owned, onTradeUp }: { owned: OwnedCard[]; onTradeUp: (ca
       const count = owned.filter((card) => tradeRarityFor(card) === entry).length;
       return <button key={entry} className={`filter-pill ${rarity === entry ? 'active' : ''}`} onClick={() => changeRarity(entry)}>{t(entry)}<span>{count}</span></button>;
     })}</div>
-    <div className="tradeup-status"><span><b>{selectedCards.length}</b> {t('/ 10 selected')}</span><span>{next ? `${t('Reward: 1 guaranteed')} ${t(next)} ${t('card')}` : t('1 OF 1 is the summit — no higher tier')}</span></div>
+    <div className="tradeup-status"><span><b>{selectedCards.length}</b> {t('/ 10 selected')}</span><span>{next ? `${t('Reward: 1 guaranteed')} ${t(next)} ${t('card')}` : rarity === 'Mythic' ? t('Mythic is the Trade-Up summit') : t('1 OF 1 only comes from packs')}</span></div>
     {pool.length ? <div className="club-grid tradeup-grid">{pool.map((card) => {
       const picked = selected.includes(card.instanceId);
       return <div className={`club-item tradeup-item ${picked ? 'selected' : ''}`} key={card.instanceId}>
@@ -3638,8 +3682,24 @@ function TeamsPanel({ owned, badge, claimedClubs, onClaim, onEquip }: { owned: O
 }
 
 const BOT_MARKET_CLUBS = CLUB_GROUPS.slice(0, 48).map((club) => club.name);
+/** AI listings may only contain standard, non-serialized 40–86 OVR player cards. */
+const isStandardBotCard = (snapshot: unknown): boolean => {
+  if (!snapshot || typeof snapshot !== 'object') return false;
+  const card = snapshot as Record<string, unknown>;
+  const tier = String(card.tier ?? '');
+  const ovr = Math.round(Number(card.ovr) || 0);
+  return ['Bronze', 'Silver', 'Gold', 'Star'].includes(tier)
+    && ovr >= 40 && ovr <= 86
+    && !card.oneOfOne && !card.serial;
+};
+const standardBotPlayers = (): PlayerCard[] => database.filter((card) => isStandardBotCard(card));
+const isStandardBotListing = (listing: MarketListing): boolean => {
+  const coach = coachFromSnapshot(listing.card);
+  return coach ? coach.ovr >= 40 && coach.ovr <= 86 : isStandardBotCard(listing.card);
+};
 const createBotCoachListing = (): MarketListing => {
-  const coach = ELITE_COACHES[Math.floor(Math.random() * ELITE_COACHES.length)];
+  const coachPool = ELITE_COACHES.filter((coach) => coach.ovr <= 86);
+  const coach = coachPool[Math.floor(Math.random() * coachPool.length)] ?? ELITE_COACHES[0];
   return {
     id: `bot-coach-${randomId()}-${randomId()}`,
     sellerId: `bot:${randomId()}`,
@@ -3655,7 +3715,9 @@ const createBotCoachListing = (): MarketListing => {
 };
 const createBotListing = (): MarketListing => {
   if (Math.random() < 0.18) return createBotCoachListing();
-  const card = database[Math.floor(Math.random() * database.length)];
+  const pool = standardBotPlayers();
+  if (!pool.length) return createBotCoachListing();
+  const card = pool[Math.floor(Math.random() * pool.length)];
   return {
     id: `bot-listing-${randomId()}-${randomId()}`,
     sellerId: `bot:${randomId()}`,
@@ -3670,7 +3732,7 @@ const createBotListing = (): MarketListing => {
   };
 };
 
-const BOT_MARKET_KEY = 'cs2-market-bot-rotation-v3';
+const BOT_MARKET_KEY = 'cs2-market-bot-rotation-v4';
 const BOT_MARKET_MS = 5 * 60 * 1000;
 const BOT_MARKET_SIZE = 10;
 type BotMarketRotation = { at: number; listings: MarketListing[] };
@@ -3686,7 +3748,10 @@ const readBotMarket = (): BotMarketRotation => {
     if (raw) {
       const saved = JSON.parse(raw) as Partial<BotMarketRotation>;
       const at = Number(saved.at);
-      const listings = Array.isArray(saved.listings) ? saved.listings.filter((item): item is MarketListing => Boolean(item && typeof item.id === 'string' && item.status === 'open')) : [];
+      const listings = Array.isArray(saved.listings) ? saved.listings.filter((item): item is MarketListing => Boolean(item
+        && typeof item.id === 'string'
+        && item.status === 'open'
+        && isStandardBotListing(item))) : [];
       if (Number.isFinite(at) && Date.now() < at + BOT_MARKET_MS && listings.length) return { at, listings: listings.slice(0, BOT_MARKET_SIZE) };
     }
   } catch { /* storage unavailable: rotate in memory */ }

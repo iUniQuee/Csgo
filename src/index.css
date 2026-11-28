@@ -3243,3 +3243,56 @@ body { -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
   .mypro-absorb-footer .primary-button { width: 100%; }
   .mypro-absorb-grid { grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); }
 }
+
+/* ── Server-only live drops, inspect-only cards, coach chemistry link ───── */
+.live-drops-empty {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.2rem;
+  padding: 0 .85rem;
+  color: #64748b;
+  font-size: .62rem;
+  font-weight: 700;
+  letter-spacing: .03em;
+  white-space: nowrap;
+}
+.card-inspect-lock {
+  margin-top: .45rem;
+  border: 1px solid rgba(251, 191, 36, .28);
+  border-radius: .55rem;
+  background: rgba(120, 53, 15, .16);
+  padding: .42rem .55rem;
+  color: #fcd34d;
+  font-size: .58rem;
+  font-weight: 800;
+  line-height: 1.45;
+}
+.chem-link.tactical {
+  background: linear-gradient(90deg, #34d399 0%, #fbbf24 55%, #a78bfa 100%);
+  box-shadow: 0 0 12px rgba(251, 191, 36, .55), 0 0 4px rgba(52, 211, 153, .7);
+}
+.chem-link.tactical i { background: #fbbf24; box-shadow: 0 0 8px rgba(251, 191, 36, .8); }
+.chem-link.tactical.yellow { background: linear-gradient(90deg, #fbbf24, #a78bfa); }
+.chem-coach-unit { flex: 0 0 auto; }
+.chem-coach-node {
+  min-width: 112px;
+  border-color: rgba(251, 191, 36, .52);
+  background:
+    radial-gradient(circle at 50% 0%, rgba(251, 191, 36, .18), transparent 68%),
+    linear-gradient(160deg, rgba(120, 53, 15, .55), rgba(30, 27, 75, .85));
+  box-shadow: 0 0 18px rgba(251, 191, 36, .13), inset 0 0 0 1px rgba(255, 255, 255, .04);
+}
+.chem-coach-node span { color: #fcd34d; }
+.chem-coach-node small { color: #fff7ed; }
+.chem-coach-bonus {
+  margin-top: .1rem;
+  color: #fbbf24;
+  font-size: .44rem;
+  font-weight: 900;
+  letter-spacing: .03em;
+  white-space: nowrap;
+}
+@media (max-width: 700px) {
+  .chem-coach-node { min-width: 104px; }
+  .chem-link.tactical { min-width: 20px; }
+}

@@ -890,6 +890,13 @@ const MN_EXTRA: Record<string, string> = {
   'Entry Demon': 'Оролтын чөтгөр',
   'Deadeye': 'Үхлийн нүд',
   'League clock': 'Лигийн цаг',
+  'Waiting for verified manager pulls…': 'Баталгаажсан менежерийн нээлтүүдийг хүлээж байна…',
+  '1 OF 1 only comes from packs': '1 OF 1 зөвхөн багцаас гарна',
+  'Mythic is the Trade-Up summit': 'Mythic бол Trade-Up-ийн дээд түвшин',
+  'Trade-Up stops at Mythic — 1 OF 1 cards only come from packs.': 'Trade-Up Mythic-д зогсоно — 1 OF 1 карт зөвхөн багцаас гарна.',
+  'That 1 OF 1 was already claimed — replaced with a Mythic card.': 'Тэр 1 OF 1 аль хэдийн эзэмшигдсэн — Mythic картаар солигдлоо.',
+  'INSPECT ONLY': 'ЗӨВХӨН ҮЗЭХ',
+  'This card belongs to another manager. Upgrade and transfer actions are hidden.': 'Энэ карт өөр менежерийнх. Сайжруулах, шилжүүлэх үйлдлүүд нуугдсан.',
   'MANAGER LEVEL': 'МЕНЕЖЕРИЙН ТҮВШИН',
   'OVR': 'OVR',
 };
