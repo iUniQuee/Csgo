@@ -440,3 +440,23 @@
   .standings-table .league-form i,
   .standings-table .league-form i:nth-child(-n+2) { display: inline-flex; width: .7rem; height: .7rem; font-size: 5.5px; }
 }
+
+/* Collection team crests: colourful emblem art replaces the old text monograms. */
+.team-emblem .club-crest { width: 100%; height: 100%; }
+.team-emblem.crest-large { width: 42px; height: 42px; border-radius: 11px; }
+.team-emblem.crest-large .club-crest { width: 30px; height: 30px; }
+.club-badge .club-crest { width: 14px; height: 14px; }
+.club-badge:has(.club-crest) { border-color: transparent; background: transparent; }
+
+/* Profile save confirmation stays visible above the page and is announced politely. */
+.profile-save-toast {
+  z-index: 80;
+  border-color: rgba(52, 211, 153, .55);
+  background: linear-gradient(135deg, rgba(6, 78, 59, .97), rgba(15, 23, 42, .98));
+  color: #a7f3d0;
+  animation: profile-toast-in .22s ease-out;
+}
+@keyframes profile-toast-in {
+  from { opacity: 0; transform: translateY(10px) scale(.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
