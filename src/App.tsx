@@ -2351,7 +2351,8 @@ function FutCard({ card, compact = false, onClick, locked = false, isNew = false
   const [portraitFailed, setPortraitFailed] = useState(false);
   useEffect(() => { setPortraitFailed(false); }, [card.portrait]);
   const edition = isSpecialTier(card.tier) ? card.tier === 'Major MVP' ? 'MVP' : card.tier === 'TOTW' ? 'TOTW' : 'WK' : card.era ? 'ERA' : '';
-  return <button className={`fut-card tier-${tierSlug(card.tier)} ${compact ? 'compact' : ''} ${locked ? 'locked' : ''} ${!locked && power.ovr >= 99 ? 'maxed' : ''}`} onClick={onClick} style={{ '--tier-color': config.color, '--tier-soft': config.soft } as React.CSSProperties}>
+  const serialFrame = card.oneOfOne || card.rarity === '1 of 1' || card.serial === '1 OF 1' ? 'is-one-of-one' : card.serial?.endsWith('/50') ? 'is-mythic' : card.serial?.endsWith('/100') ? 'is-legendary' : '';
+  return <button className={`fut-card tier-${tierSlug(card.tier)} ${card.era ? 'is-era' : ''} ${serialFrame} ${compact ? 'compact' : ''} ${locked ? 'locked' : ''} ${!locked && power.ovr >= 99 ? 'maxed' : ''}`} onClick={onClick} style={{ '--tier-color': config.color, '--tier-soft': config.soft } as React.CSSProperties}>
     <span className="card-shield" aria-hidden="true" />
     <span className="card-shine" aria-hidden="true" />
     {isNew && <span className="new-card-badge">NEW</span>}

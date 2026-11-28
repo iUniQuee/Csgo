@@ -729,7 +729,7 @@
 .fut-card.tier-star .card-portrait, .fut-card.tier-icon .card-portrait { border-color: rgba(255,255,255,.6); background: rgba(2,6,23,.3); }
 .fut-card.tier-star .card-stats, .fut-card.tier-icon .card-stats { border-color: rgba(255,255,255,.25); }
 .fut-card.tier-icon::before { border-color: rgba(255,255,255,.6); }
-.fut-card.tier-icon .card-top::after { content:""; position:absolute; left:50%; top:-6px; width:34px; height:10px; transform:translateX(-50%); background:linear-gradient(90deg,#f5c451,#fff6c9,#f5c451); clip-path:polygon(0 100%,12% 0,50% 42%,88% 0,100% 100%); opacity:.9; }
+.fut-card.tier-icon .card-top::after { content:""; position:absolute; left:50%; top:-5px; width:32px; height:5px; border-radius:999px; transform:translateX(-50%); background:linear-gradient(90deg,#f5c451,#fff6c9,#f5c451); opacity:.86; }
 .fut-card.maxed { box-shadow: 0 0 0 2px rgba(255,255,255,.5), 0 0 34px 6px rgba(250,204,21,.55), 0 0 70px rgba(85,232,239,.4) !important; }
 .fut-card.maxed::after { background: linear-gradient(115deg, transparent 30%, rgba(255,255,255,.85) 50%, transparent 70%); animation: cardShimmer 2.4s linear infinite; }
 @keyframes starAura { 0%,100% { box-shadow: inset 0 0 0 1px rgba(255,255,255,.4), 0 0 20px rgba(168,85,247,.4), 0 14px 30px rgba(0,0,0,.45); } 50% { box-shadow: inset 0 0 0 1px rgba(255,255,255,.55), 0 0 38px rgba(217,140,255,.75), 0 14px 30px rgba(0,0,0,.45); } }
@@ -777,8 +777,7 @@
   --card-surface: linear-gradient(160deg,#f1f5f9 0%,#c3cbd9 45%,#8792a3 100%);
   --card-ink-soft: rgba(2,6,23,.55);
   position:relative; display:block; width:100%; max-width:186px; aspect-ratio:.68;
-  padding:0; border:0; border-radius:0; overflow:visible; background:var(--card-metal);
-  clip-path:polygon(50% 0%,100% 6%,100% 46%,89% 88%,50% 100%,11% 88%,0% 46%,0% 6%);
+  padding:0; border:0; border-radius:1rem; overflow:hidden; background:var(--card-metal);
   color:#0b1220; text-align:left; isolation:isolate;
   filter:drop-shadow(0 12px 20px rgba(2,6,23,.45));
   transition:transform .18s ease, filter .18s ease;
@@ -787,7 +786,7 @@
 .fut-card:hover{ transform:translateY(-4px); filter:drop-shadow(0 18px 28px rgba(2,6,23,.55)) brightness(1.02); }
 .card-shield{
   position:absolute; inset:3px; z-index:1; display:block; pointer-events:none;
-  clip-path:polygon(50% 0%,100% 6%,100% 46%,89% 88%,50% 100%,11% 88%,0% 46%,0% 6%);
+  border-radius:calc(1rem - 3px);
   background:var(--card-surface);
 }
 .card-shield::after{
@@ -2449,3 +2448,242 @@ body { -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
 .tradeup-actions { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid rgba(51,65,85,.7); }
 @media (max-width: 640px) { .tradeup-hero { flex-direction: column; align-items: flex-start; } }
 .card-portrait-mark b { font-size: 10px; font-weight: 900; letter-spacing: .04em; line-height: 1; }
+
+/* ==== Collector card frames (rounded silhouette + rarity metals) ==== */
+.fut-card {
+  --frame-metal: linear-gradient(135deg, #f8fafc 0%, #94a3b8 24%, #f1f5f9 48%, #475569 72%, #cbd5e1 100%);
+  --frame-edge: rgba(255, 255, 255, .75);
+  --frame-line: rgba(255, 255, 255, .88);
+  --frame-line-2: rgba(15, 23, 42, .38);
+  --frame-glow: rgba(148, 163, 184, .24);
+  --frame-glow-strong: rgba(203, 213, 225, .42);
+  border: 0;
+  border-radius: 1rem;
+  padding: 0;
+  overflow: hidden;
+  clip-path: none;
+  background: var(--frame-metal);
+  box-shadow: 0 0 0 1px var(--frame-edge), 0 0 0 2px rgba(2, 6, 23, .58), 0 0 18px var(--frame-glow), 0 12px 24px rgba(2, 6, 23, .45);
+  transition: transform .18s ease, box-shadow .18s ease, filter .18s ease;
+}
+.fut-card:hover {
+  transform: translateY(-4px);
+  box-shadow: 0 0 0 1px var(--frame-edge), 0 0 0 2px rgba(2, 6, 23, .58), 0 0 28px var(--frame-glow-strong), 0 18px 30px rgba(2, 6, 23, .55);
+}
+.fut-card .card-shield {
+  inset: 3px;
+  border-radius: calc(1rem - 3px);
+  clip-path: none;
+  border: 1px solid var(--frame-line);
+  background: var(--card-surface);
+  box-shadow: inset 0 0 0 1px var(--frame-line-2), inset 0 0 20px rgba(255, 255, 255, .08);
+}
+.fut-card .card-shield::before {
+  content: "";
+  position: absolute;
+  inset: 4px;
+  z-index: 1;
+  pointer-events: none;
+  border: 1px solid var(--frame-line);
+  border-radius: calc(1rem - 7px);
+  box-shadow: inset 0 0 0 1px var(--frame-line-2);
+  opacity: .82;
+}
+.fut-card .card-shield::after {
+  inset: 0;
+  border-radius: inherit;
+  z-index: 0;
+}
+.fut-card > .card-shine {
+  border-radius: inherit;
+  opacity: .28;
+}
+.fut-card::after {
+  border-radius: inherit;
+}
+.fut-card.tier-bronze {
+  --frame-metal: linear-gradient(135deg, #f5dcc2 0%, #9a6236 24%, #f2d1ae 47%, #70431f 72%, #c28a52 100%);
+  --frame-edge: rgba(255, 226, 194, .86);
+  --frame-line: rgba(255, 235, 210, .94);
+  --frame-line-2: rgba(72, 39, 16, .52);
+  --frame-glow: rgba(188, 124, 72, .26);
+  --frame-glow-strong: rgba(226, 168, 108, .45);
+}
+.fut-card.tier-silver {
+  --frame-metal: linear-gradient(135deg, #ffffff 0%, #8f9aaa 25%, #f8fafc 48%, #46505f 73%, #cbd5e1 100%);
+  --frame-edge: rgba(255, 255, 255, .9);
+  --frame-line: rgba(255, 255, 255, .96);
+  --frame-line-2: rgba(30, 41, 59, .42);
+  --frame-glow: rgba(148, 163, 184, .3);
+  --frame-glow-strong: rgba(226, 232, 240, .55);
+}
+/* Rare: electric sapphire double border. */
+.fut-card.tier-gold {
+  --frame-metal: linear-gradient(135deg, #dbeafe 0%, #38bdf8 17%, #1d4ed8 39%, #bfdbfe 58%, #2563eb 78%, #0ea5e9 100%);
+  --frame-edge: rgba(191, 219, 254, .98);
+  --frame-line: rgba(224, 242, 254, .98);
+  --frame-line-2: rgba(30, 64, 175, .78);
+  --frame-glow: rgba(37, 99, 235, .52);
+  --frame-glow-strong: rgba(56, 189, 248, .8);
+  animation: sapphireAura 3.2s ease-in-out infinite;
+}
+/* Epic: amethyst glow. */
+.fut-card.tier-star {
+  --frame-metal: linear-gradient(135deg, #f3d4ff 0%, #a855f7 23%, #fbe8ff 47%, #6d28d9 72%, #c084fc 100%);
+  --frame-edge: rgba(240, 217, 255, .98);
+  --frame-line: rgba(245, 232, 255, .98);
+  --frame-line-2: rgba(76, 29, 149, .64);
+  --frame-glow: rgba(168, 85, 247, .5);
+  --frame-glow-strong: rgba(216, 180, 254, .78);
+  animation: epicAura 2.8s ease-in-out infinite;
+}
+/* Wonderkid: emerald glow. */
+.fut-card.tier-wonderkid {
+  --frame-metal: linear-gradient(135deg, #d1fae5 0%, #34d399 22%, #a7fff1 46%, #059669 71%, #22d3ee 100%);
+  --frame-edge: rgba(167, 255, 241, .98);
+  --frame-line: rgba(209, 250, 229, .98);
+  --frame-line-2: rgba(2, 44, 43, .68);
+  --frame-glow: rgba(52, 211, 153, .5);
+  --frame-glow-strong: rgba(34, 211, 238, .8);
+  animation: emeraldAura 3s ease-in-out infinite;
+}
+/* Era cards use the same emerald family with an amethyst undertone. */
+.fut-card.is-era {
+  --frame-metal: linear-gradient(135deg, #d1fae5 0%, #34d399 22%, #a78bfa 47%, #7c3aed 70%, #22d3ee 100%);
+  --frame-edge: rgba(209, 250, 229, .98);
+  --frame-line: rgba(236, 254, 255, .98);
+  --frame-line-2: rgba(46, 16, 101, .66);
+  --frame-glow: rgba(52, 211, 153, .42);
+  --frame-glow-strong: rgba(167, 139, 250, .78);
+  animation: eraAura 3.4s ease-in-out infinite;
+}
+/* TOTW and /100 Legendary: rich metallic gold with a restrained shine. */
+.fut-card.tier-totw,
+.fut-card.tier-icon,
+.fut-card.is-legendary {
+  --frame-metal: linear-gradient(135deg, #fffbe6 0%, #f5c451 20%, #fff6c9 41%, #a67c00 65%, #5b4207 82%, #ffe9a8 100%);
+  --frame-edge: rgba(255, 246, 201, .98);
+  --frame-line: rgba(255, 250, 220, .98);
+  --frame-line-2: rgba(91, 66, 7, .7);
+  --frame-glow: rgba(212, 175, 55, .42);
+  --frame-glow-strong: rgba(255, 215, 106, .7);
+}
+.fut-card.tier-totw {
+  animation: goldAura 4.2s ease-in-out infinite;
+}
+.fut-card.tier-totw::after,
+.fut-card.tier-icon::after,
+.fut-card.is-legendary::after {
+  content: "";
+  position: absolute;
+  top: -45%;
+  left: -65%;
+  z-index: 2;
+  width: 38%;
+  height: 190%;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .52), transparent);
+  transform: rotate(18deg);
+  animation: frameSheen 4.6s ease-in-out infinite;
+}
+/* Mythic /50 and Major MVP: crimson and royal magenta radiant aura. */
+.fut-card.tier-major-mvp,
+.fut-card.is-mythic {
+  --frame-metal: linear-gradient(135deg, #fecdd3 0%, #e11d48 22%, #9d174d 43%, #a21caf 64%, #7e22ce 82%, #f0abfc 100%);
+  --frame-edge: rgba(254, 205, 211, .98);
+  --frame-line: rgba(255, 228, 230, .98);
+  --frame-line-2: rgba(76, 5, 25, .72);
+  --frame-glow: rgba(225, 29, 72, .42);
+  --frame-glow-strong: rgba(192, 38, 211, .72);
+  animation: mythicAura 3.1s ease-in-out infinite;
+}
+/* 1 OF 1: prismatic foil frame. */
+.fut-card.is-one-of-one {
+  --frame-metal: conic-gradient(from 0deg, #ff4d6d, #ffb703, #7bf1a8, #38bdf8, #a78bfa, #f472b6, #ff4d6d);
+  --frame-edge: rgba(255, 255, 255, .98);
+  --frame-line: rgba(255, 255, 255, .98);
+  --frame-line-2: rgba(15, 23, 42, .4);
+  --frame-glow: rgba(255, 255, 255, .45);
+  --frame-glow-strong: rgba(167, 139, 250, .82);
+  background-size: 190% 190%;
+  animation: prismaticShift 9s linear infinite;
+}
+.fut-card.is-one-of-one::after {
+  content: "";
+  position: absolute;
+  top: -45%;
+  left: -65%;
+  z-index: 2;
+  width: 42%;
+  height: 190%;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .6), transparent);
+  transform: rotate(18deg);
+  animation: prismaticSweep 4.2s linear infinite;
+}
+.fut-card.maxed {
+  box-shadow: 0 0 0 1px var(--frame-edge), 0 0 0 2px rgba(2, 6, 23, .58), 0 0 26px var(--frame-glow-strong), 0 0 46px rgba(250, 204, 21, .35) !important;
+}
+.fut-card.locked {
+  animation: none !important;
+  background: var(--card-metal);
+  box-shadow: 0 0 0 1px rgba(148, 163, 184, .32), 0 0 0 2px rgba(2, 6, 23, .5), 0 10px 20px rgba(2, 6, 23, .35);
+}
+.card-serial.one-of-one,
+.serial-stamp.one-of-one {
+  border-color: rgba(255, 255, 255, .9);
+  background: linear-gradient(110deg, #ff4d6d, #ffb703, #7bf1a8, #38bdf8, #a78bfa, #f472b6);
+  color: #111827;
+  box-shadow: 0 0 14px rgba(167, 139, 250, .65);
+}
+@keyframes sapphireAura {
+  0%, 100% { box-shadow: 0 0 0 1px var(--frame-edge), 0 0 0 2px rgba(2, 6, 23, .58), 0 0 16px var(--frame-glow), 0 12px 24px rgba(2, 6, 23, .45); }
+  50% { box-shadow: 0 0 0 1px var(--frame-edge), 0 0 0 2px rgba(2, 6, 23, .58), 0 0 28px var(--frame-glow-strong), 0 12px 24px rgba(2, 6, 23, .45); }
+}
+@keyframes epicAura {
+  0%, 100% { box-shadow: 0 0 0 1px var(--frame-edge), 0 0 0 2px rgba(2, 6, 23, .58), 0 0 18px var(--frame-glow), 0 12px 24px rgba(2, 6, 23, .45); }
+  50% { box-shadow: 0 0 0 1px var(--frame-edge), 0 0 0 2px rgba(2, 6, 23, .58), 0 0 30px var(--frame-glow-strong), 0 12px 24px rgba(2, 6, 23, .45); }
+}
+@keyframes emeraldAura {
+  0%, 100% { box-shadow: 0 0 0 1px var(--frame-edge), 0 0 0 2px rgba(2, 6, 23, .58), 0 0 18px var(--frame-glow), 0 12px 24px rgba(2, 6, 23, .45); }
+  50% { box-shadow: 0 0 0 1px var(--frame-edge), 0 0 0 2px rgba(2, 6, 23, .58), 0 0 30px var(--frame-glow-strong), 0 12px 24px rgba(2, 6, 23, .45); }
+}
+@keyframes eraAura {
+  0%, 100% { box-shadow: 0 0 0 1px var(--frame-edge), 0 0 0 2px rgba(2, 6, 23, .58), 0 0 18px var(--frame-glow), 0 12px 24px rgba(2, 6, 23, .45); }
+  50% { box-shadow: 0 0 0 1px var(--frame-edge), 0 0 0 2px rgba(2, 6, 23, .58), 0 0 30px var(--frame-glow-strong), 0 12px 24px rgba(2, 6, 23, .45); }
+}
+@keyframes goldAura {
+  0%, 100% { box-shadow: 0 0 0 1px var(--frame-edge), 0 0 0 2px rgba(2, 6, 23, .58), 0 0 16px var(--frame-glow), 0 12px 24px rgba(2, 6, 23, .45); }
+  50% { box-shadow: 0 0 0 1px var(--frame-edge), 0 0 0 2px rgba(2, 6, 23, .58), 0 0 28px var(--frame-glow-strong), 0 12px 24px rgba(2, 6, 23, .45); }
+}
+@keyframes mythicAura {
+  0%, 100% { box-shadow: 0 0 0 1px var(--frame-edge), 0 0 0 2px rgba(2, 6, 23, .58), 0 0 18px var(--frame-glow), 0 12px 24px rgba(2, 6, 23, .45); }
+  50% { box-shadow: 0 0 0 1px var(--frame-edge), 0 0 0 2px rgba(2, 6, 23, .58), 0 0 32px var(--frame-glow-strong), 0 0 48px var(--frame-glow), 0 12px 24px rgba(2, 6, 23, .45); }
+}
+@keyframes frameSheen {
+  0%, 62% { transform: translateX(-160%) rotate(18deg); opacity: 0; }
+  72% { opacity: .8; }
+  100% { transform: translateX(430%) rotate(18deg); opacity: 0; }
+}
+@keyframes prismaticShift {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+@keyframes prismaticSweep {
+  0% { transform: translateX(-180%) rotate(18deg); opacity: 0; }
+  12% { opacity: .9; }
+  55%, 100% { transform: translateX(420%) rotate(18deg); opacity: 0; }
+}
+@media (max-width: 430px) {
+  .fut-card { border-radius: 1rem; padding: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fut-card,
+  .fut-card::after,
+  .fut-card .card-shield::before {
+    animation: none !important;
+  }
+}
