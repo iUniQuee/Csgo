@@ -3391,6 +3391,9 @@ function FutCard({ card, compact = false, onClick, locked = false, isNew = false
             {card.portrait && !portraitFailed && <img className="card-pro-photo" src={card.portrait} alt="" loading="lazy" onError={() => setPortraitFailed(true)} />}
             <span className="card-watermark" aria-hidden="true"><CountryFlag code={card.country} /></span>
             <PlayerSilhouette compact={compact} />
+            <span className="card-variant-spot" aria-hidden="true" />
+            {card.tier === 'Major MVP' && !card.era && <span className="card-variant-trophy" aria-hidden="true"><Trophy size={compact ? 17 : 21} /></span>}
+            {(card.oneOfOne || card.rarity === '1 of 1' || card.serial === '1 OF 1') && <span className="card-variant-crown" aria-hidden="true"><Crown size={compact ? 11 : 14} /></span>}
           </>}
           <span className="country-flag" title={card.country}><CountryFlag code={card.country} /></span>
           {!isMyPro && <span className="card-portrait-mark">{!card.portrait || portraitFailed ? <b>{clubMonogram(card.team)}</b> : card.tier === 'Major MVP' ? <Trophy size={compact ? 15 : 19} /> : card.tier === 'TOTW' ? <Star size={compact ? 15 : 19} /> : card.tier === 'Wonderkid' ? <Sparkles size={compact ? 15 : 19} /> : card.tier === 'Icon' ? <Crown size={compact ? 15 : 19} /> : <Shield size={compact ? 15 : 19} />}</span>}

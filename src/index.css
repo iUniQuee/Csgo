@@ -2230,6 +2230,137 @@
 .card-edition-perk.tier-totw { border-color:rgba(212,175,55,.5); background:rgba(212,175,55,.12); color:#ffe9a8; }
 .card-edition-perk.tier-wonderkid { border-color:rgba(52,245,197,.5); background:rgba(34,211,238,.12); color:#a7fff1; }
 
+/* ==== Special edition portrait embellishments ==== */
+.card-variant-spot,
+.card-variant-trophy,
+.card-variant-crown { position: absolute; pointer-events: none; }
+.card-variant-spot {
+  inset: -34% -26%;
+  z-index: 3;
+  border-radius: 50%;
+  opacity: 0;
+  mix-blend-mode: screen;
+}
+
+/* Major MVP: warm stadium spotlight behind the portrait + golden trophy silhouette. */
+.fut-card.tier-major-mvp .card-variant-spot {
+  opacity: .92;
+  background:
+    radial-gradient(56% 62% at 50% -12%, rgba(255,238,170,.9), rgba(245,208,97,.36) 44%, rgba(245,208,97,0) 76%),
+    conic-gradient(from 186deg at 50% -8%, rgba(255,236,168,0) 0 27%, rgba(255,236,168,.34) 32% 37%, rgba(255,236,168,0) 42% 58%, rgba(255,236,168,.3) 63% 68%, rgba(255,236,168,0) 73% 100%);
+  animation: mvpStadium 5.6s ease-in-out infinite;
+}
+.fut-card.tier-major-mvp .card-variant-trophy {
+  left: 1%;
+  bottom: 4%;
+  z-index: 5;
+  color: #ffe7a6;
+  opacity: .9;
+  filter: drop-shadow(0 0 8px rgba(255,214,102,.95)) drop-shadow(0 2px 3px rgba(24,10,3,.65));
+  animation: trophyGlow 4.4s ease-in-out infinite;
+}
+
+/* 1 OF 1: prismatic holographic shimmer + golden crown around the portrait frame. */
+.fut-card.is-one-of-one .card-variant-spot {
+  opacity: .95;
+  background: conic-gradient(from 0deg, rgba(255,77,109,.5), rgba(255,183,3,.45), rgba(123,241,168,.45), rgba(56,189,248,.5), rgba(167,139,250,.5), rgba(244,114,182,.45), rgba(255,77,109,.5));
+  filter: blur(9px);
+  animation: prismHalo 7s linear infinite;
+}
+.fut-card.is-one-of-one .card-variant-crown {
+  right: -2%;
+  top: -9%;
+  z-index: 7;
+  color: #ffd977;
+  filter: drop-shadow(0 0 7px rgba(255,215,106,.95)) drop-shadow(0 0 14px rgba(244,114,182,.55));
+  animation: crownFloat 3.6s ease-in-out infinite;
+}
+.fut-card.is-one-of-one .card-portrait { border-color: rgba(255,255,255,.92); }
+
+/* Mythic /50 and Legendary /100: arena spotlights + embossed serial badges. */
+.fut-card.is-mythic .card-variant-spot {
+  opacity: .95;
+  background:
+    radial-gradient(50% 58% at 16% -10%, rgba(255,96,116,.8), rgba(225,29,72,.3) 46%, transparent 76%),
+    radial-gradient(50% 58% at 84% -10%, rgba(255,130,150,.66), rgba(159,18,57,.28) 46%, transparent 76%);
+  animation: arenaSweep 4.8s ease-in-out infinite;
+}
+.fut-card.is-legendary .card-variant-spot {
+  opacity: .95;
+  background:
+    radial-gradient(50% 58% at 18% -10%, rgba(196,132,252,.8), rgba(124,58,237,.3) 46%, transparent 76%),
+    radial-gradient(50% 58% at 82% -10%, rgba(167,139,250,.66), rgba(91,33,182,.28) 46%, transparent 76%);
+  animation: arenaSweep 5.4s ease-in-out infinite reverse;
+}
+.fut-card.is-mythic .card-serial {
+  border-color: rgba(255,173,186,.85);
+  background: linear-gradient(180deg, #7f1d3a, #3f0a1d);
+  color: #ffd9e0;
+  letter-spacing: .12em;
+  box-shadow: inset 0 1px 0 rgba(255,214,224,.55), inset 0 -1px 0 rgba(0,0,0,.65), 0 1px 3px rgba(0,0,0,.5);
+  text-shadow: 0 1px 0 rgba(0,0,0,.75), 0 -1px 0 rgba(255,255,255,.18);
+}
+.fut-card.is-legendary .card-serial {
+  border-color: rgba(216,180,254,.85);
+  background: linear-gradient(180deg, #4c1d95, #2e1065);
+  color: #ede9fe;
+  letter-spacing: .12em;
+  box-shadow: inset 0 1px 0 rgba(233,213,255,.5), inset 0 -1px 0 rgba(0,0,0,.7), 0 1px 3px rgba(0,0,0,.5);
+  text-shadow: 0 1px 0 rgba(0,0,0,.8), 0 -1px 0 rgba(255,255,255,.16);
+}
+.fut-card.is-one-of-one .card-serial {
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.75), inset 0 -1px 0 rgba(0,0,0,.45), 0 0 12px rgba(167,139,250,.65);
+  text-shadow: 0 1px 0 rgba(2,6,23,.35);
+}
+
+/* Wonderkid: electric cyan energy aura around the frame. */
+.fut-card.tier-wonderkid .card-variant-spot {
+  opacity: .9;
+  background: radial-gradient(56% 60% at 50% 56%, rgba(34,211,238,.5), rgba(52,245,197,.22) 48%, transparent 78%);
+  animation: wonderAura 3s ease-in-out infinite;
+}
+.fut-card.tier-wonderkid .card-portrait {
+  border-color: rgba(167,255,241,.9);
+  box-shadow: 0 0 0 2px rgba(34,211,238,.55), 0 0 16px rgba(34,211,238,.6), 0 0 30px rgba(52,245,197,.4);
+  animation: wonderRing 2.6s ease-in-out infinite;
+}
+
+@keyframes mvpStadium {
+  0%, 100% { opacity: .72; transform: scale(.96); }
+  50% { opacity: 1; transform: scale(1.04); }
+}
+@keyframes trophyGlow {
+  0%, 100% { opacity: .78; filter: drop-shadow(0 0 5px rgba(255,214,102,.7)) drop-shadow(0 2px 3px rgba(24,10,3,.65)); }
+  50% { opacity: .98; filter: drop-shadow(0 0 11px rgba(255,224,130,1)) drop-shadow(0 2px 3px rgba(24,10,3,.65)); }
+}
+@keyframes prismHalo {
+  0% { filter: blur(9px) hue-rotate(0deg); transform: rotate(0deg) scale(1); }
+  50% { filter: blur(11px) hue-rotate(180deg); transform: rotate(180deg) scale(1.05); }
+  100% { filter: blur(9px) hue-rotate(360deg); transform: rotate(360deg) scale(1); }
+}
+@keyframes crownFloat {
+  0%, 100% { transform: translateY(0) rotate(-4deg); }
+  50% { transform: translateY(-2px) rotate(4deg); }
+}
+@keyframes arenaSweep {
+  0%, 100% { opacity: .6; transform: scaleY(.94); }
+  50% { opacity: 1; transform: scaleY(1.05); }
+}
+@keyframes wonderAura {
+  0%, 100% { opacity: .55; transform: scale(.97); }
+  50% { opacity: .95; transform: scale(1.03); }
+}
+@keyframes wonderRing {
+  0%, 100% { box-shadow: 0 0 0 2px rgba(34,211,238,.4), 0 0 12px rgba(34,211,238,.45), 0 0 22px rgba(52,245,197,.28); }
+  50% { box-shadow: 0 0 0 2px rgba(167,255,241,.85), 0 0 20px rgba(34,211,238,.75), 0 0 34px rgba(52,245,197,.5); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .card-variant-spot,
+  .card-variant-trophy,
+  .card-variant-crown,
+  .fut-card.tier-wonderkid .card-portrait { animation: none !important; }
+}
+
 /* ==== Monthly HLTV live sync badge ==== */
 .page-title-actions { display:flex; align-items:center; gap:.6rem; flex-wrap:wrap; }
 .hltv-sync-badge {
