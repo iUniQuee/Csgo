@@ -18,7 +18,7 @@ import {
 } from './utils/matchmakingEngine';
 import { leagueService, type OnlineTeamRow, type TopClubRow } from './services/leagueService';
 import { isSoundMuted, playSound, setSoundMuted, subscribeSoundMuted } from './utils/sound';
-import { playRadarFanfare, playRadarRoundWin } from './utils/radarSound';
+import { playRadarDefeatChime, playRadarFanfare, playRadarRoundWin, stopRadarAudio } from './utils/radarSound';
 import { buyListing, cancelListing, claimSale, createListing, fetchMyListings, fetchOpenListings, marketPayout, MARKET_TAX, type MarketListing } from './services/marketService';
 import { challengeService, type ChallengeManager } from './services/challengeService';
 import { buildScoreboard, type MatchScoreboard } from './services/matchStats';
@@ -192,7 +192,7 @@ const normalizeCareer = (value?: Partial<CareerStats>): CareerStats => ({
     : {},
   recent: normalizeForm(value?.recent),
 });
-type SaveData = { profile: Profile; coins: number; owned: OwnedCard[]; squad: Record<Role, string>; coachCard?: string; page: Page; newCardIds: string[]; managerXp: number; league?: LeagueState; dailyClaimAt?: number; rewardedLevel?: number; lastActiveAt?: number; quests?: QuestState; dailyQuiz?: QuizState; claimedClubs?: string[]; career?: CareerStats; savedAt?: number };
+type SaveData = { profile: Profile; coins: number; owned: OwnedCard[]; squad: Record<Role, string>; coachCard?: string; ownedCoaches?: string[]; tactic?: Tactic; page: Page; newCardIds: string[]; managerXp: number; league?: LeagueState; dailyClaimAt?: number; rewardedLevel?: number; lastActiveAt?: number; quests?: QuestState; dailyQuiz?: QuizState; claimedClubs?: string[]; career?: CareerStats; savedAt?: number };
 type PackCard = OwnedCard & { revealed?: boolean };
 type Division = { name: string; ovr: number; ovrMin: number; ovrMax: number; reward: number };
 type LeagueTrophy = { season: number; division: string; place: number };
@@ -919,17 +919,44 @@ type CoachCard = {
   ovr: number;
   tier: Tier;
   specialty: string;
+  chemBonus: number;
+  tacticalBonus: number;
+  starter?: boolean;
 };
+const STARTER_COACH_ID = 'coach-starter';
 const COACHES: CoachCard[] = [
-  { id: 'coach-b1ad3', name: 'B1ad3', team: 'NAVI', country: 'UA', ovr: 90, tier: 'Icon', specialty: 'Structured defaults' },
-  { id: 'coach-zonic', name: 'zonic', team: 'Falcons', country: 'DK', ovr: 90, tier: 'Icon', specialty: 'Major-winning preparation' },
-  { id: 'coach-maaraa', name: 'maaRaa', team: 'FURIA', country: 'BR', ovr: 88, tier: 'Icon', specialty: 'Aggressive mid-round calls' },
-  { id: 'coach-xtqzzz', name: 'XTQZZZ', team: 'Vitality', country: 'FR', ovr: 89, tier: 'Icon', specialty: 'Utility-heavy protocols' },
-  { id: 'coach-groove', name: 'groove', team: 'Spirit', country: 'RU', ovr: 87, tier: 'Icon', specialty: 'Young-core development' },
+  { id: STARTER_COACH_ID, name: 'Starter Coach', team: 'Academy', country: 'INT', ovr: 48, tier: 'Bronze', specialty: 'Fundamentals and discipline', chemBonus: 1, tacticalBonus: 0, starter: true },
+  { id: 'coach-b1ad3', name: 'B1ad3', team: 'NAVI', country: 'UA', ovr: 90, tier: 'Icon', specialty: 'Structured defaults', chemBonus: 5, tacticalBonus: 2 },
+  { id: 'coach-zonic', name: 'zonic', team: 'Falcons', country: 'DK', ovr: 90, tier: 'Icon', specialty: 'Major-winning preparation', chemBonus: 5, tacticalBonus: 2 },
+  { id: 'coach-maaraa', name: 'maaRaa', team: 'The MongolZ', country: 'MN', ovr: 88, tier: 'Icon', specialty: 'Aggressive mid-round calls', chemBonus: 5, tacticalBonus: 2 },
+  { id: 'coach-xtqzzz', name: 'XTQZZZ', team: 'Vitality', country: 'FR', ovr: 89, tier: 'Icon', specialty: 'Utility-heavy protocols', chemBonus: 5, tacticalBonus: 2 },
+  { id: 'coach-groove', name: 'groove', team: 'Spirit', country: 'RU', ovr: 87, tier: 'Icon', specialty: 'Young-core development', chemBonus: 5, tacticalBonus: 2 },
 ];
-const COACH_CHEMISTRY_BONUS = 5;
-const COACH_TACTICAL_BONUS = 2;
+const STARTER_COACH = COACHES[0];
+const ELITE_COACHES = COACHES.filter((coach) => !coach.starter);
 const coachFor = (id: string): CoachCard | undefined => COACHES.find((coach) => coach.id === id);
+const normalizeOwnedCoaches = (value: unknown): string[] => {
+  const ids = Array.isArray(value)
+    ? value.filter((id): id is string => typeof id === 'string' && Boolean(coachFor(id)))
+    : [];
+  return [...new Set([STARTER_COACH_ID, ...ids])];
+};
+const coachSnapshot = (coach: CoachCard): Record<string, unknown> => ({ kind: 'coach', ...coach });
+/** Reads a coach listing snapshot and resolves it against the collectible catalog. */
+const coachFromSnapshot = (snapshot: unknown): CoachCard | null => {
+  if (!snapshot || typeof snapshot !== 'object') return null;
+  const raw = snapshot as Record<string, unknown>;
+  if (raw.kind !== 'coach') return null;
+  return coachFor(typeof raw.id === 'string' ? raw.id : '') ?? null;
+};
+const isTactic = (value: unknown): value is Tactic => TACTICS.some((item) => item.id === value);
+const coachMarketPrice = (coach: CoachCard): number => Math.max(5_000, Math.round(((coach.ovr - 45) * 1_800) / 50) * 50);
+const COACH_PACK_DROP_RATE: Record<PackId, number> = { daily: 0.015, starter: 0.03, prime: 0.05, wonderkid: 0.08, legend: 0.15 };
+const rollCoachDrop = (packId: PackId, owned: string[]): CoachCard | null => {
+  if (Math.random() >= COACH_PACK_DROP_RATE[packId]) return null;
+  const available = ELITE_COACHES.filter((coach) => !owned.includes(coach.id));
+  return available.length ? available[Math.floor(Math.random() * available.length)] : null;
+};
 const coachInitials = (name: string): string => name.replace(/[^a-z0-9]/gi, '').slice(0, 2).toUpperCase();
 
 type QuizRewardKind = 'coins' | 'pack';
@@ -1187,10 +1214,13 @@ function App() {
   const [coins, setCoins] = useState(2500);
   const [owned, setOwned] = useState<OwnedCard[]>([]);
   const [squad, setSquad] = useState<Record<Role, string>>(emptySquad);
-  const [coachCard, setCoachCard] = useState('');
+  const [coachCard, setCoachCard] = useState(STARTER_COACH_ID);
+  const [ownedCoaches, setOwnedCoaches] = useState<string[]>([STARTER_COACH_ID]);
+  const [tactic, setTactic] = useState<Tactic>('Slow Default');
   const [page, setPage] = useState<Page>('squad');
   const [showCreation, setShowCreation] = useState(false);
   const [pack, setPack] = useState<PackCard[] | null>(null);
+  const [packCoaches, setPackCoaches] = useState<CoachCard[]>([]);
   const [newCardIds, setNewCardIds] = useState<string[]>([]);
   const [managerXp, setManagerXp] = useState(0);
   const [league, setLeague] = useState<LeagueState>(() => createSeason(0, 1, []));
@@ -1338,7 +1368,10 @@ function App() {
     leagueRef.current = nextLeague;
     questsRef.current = loadedQuests;
     setQuests(loadedQuests);
-    setCoachCard(typeof data.coachCard === 'string' && coachFor(data.coachCard) ? data.coachCard : '');
+    const savedCoaches = normalizeOwnedCoaches(data.ownedCoaches);
+    setOwnedCoaches(savedCoaches);
+    setCoachCard(typeof data.coachCard === 'string' && savedCoaches.includes(data.coachCard) ? data.coachCard : STARTER_COACH_ID);
+    setTactic(isTactic(data.tactic) ? data.tactic : 'Slow Default');
     setQuiz(restoreQuizState(data.dailyQuiz, today));
     const userRow = nextLeague.teams.find((team) => team.id === 'user');
     const nextCareer = data.career
@@ -1354,9 +1387,9 @@ function App() {
 
   useEffect(() => {
     if (!hydrated || showCreation || !session) return;
-    const data: SaveData = { profile, coins, owned, squad, coachCard, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, lastActiveAt, quests, dailyQuiz: quiz, claimedClubs, career, savedAt: Date.now() };
+    const data: SaveData = { profile, coins, owned, squad, coachCard, ownedCoaches, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, lastActiveAt, quests, dailyQuiz: quiz, claimedClubs, career, savedAt: Date.now() };
     localStorage.setItem(`${SAVE_KEY}:${session.userId}`, JSON.stringify(data));
-  }, [hydrated, showCreation, session?.userId, profile, coins, owned, squad, coachCard, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, quests, quiz, claimedClubs, career]);
+  }, [hydrated, showCreation, session?.userId, profile, coins, owned, squad, coachCard, ownedCoaches, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, quests, quiz, claimedClubs, career]);
 
   // Only Supabase-backed sessions own cloud rows; local fallback accounts stay device-only.
   const cloudUserId = session && session.provider !== 'local' && isSupabaseConfigured ? session.userId : null;
@@ -1427,7 +1460,10 @@ function App() {
         setCoins(Math.max(0, Math.floor(Number(snapshot.coins ?? remote.coins) || 0)));
         setOwned(cards);
         setSquad(restoredSquad);
-        setCoachCard(typeof snapshot.coachCard === 'string' && coachFor(snapshot.coachCard) ? snapshot.coachCard : '');
+        const restoredCoaches = normalizeOwnedCoaches(snapshot.ownedCoaches);
+        setOwnedCoaches(restoredCoaches);
+        setCoachCard(typeof snapshot.coachCard === 'string' && restoredCoaches.includes(snapshot.coachCard) ? snapshot.coachCard : STARTER_COACH_ID);
+        setTactic(isTactic(snapshot.tactic) ? snapshot.tactic : 'Slow Default');
         setQuiz(restoreQuizState(snapshot.dailyQuiz, today));
         setPage(snapshot.page ?? 'squad');
         setNewCardIds(Array.isArray(snapshot.newCardIds) ? snapshot.newCardIds.filter((id): id is string => typeof id === 'string') : []);
@@ -1480,7 +1516,9 @@ function App() {
       setCoins(Math.max(0, Math.floor(remote.coins)));
       setOwned(cards);
       setSquad(restoredSquad);
-      setCoachCard('');
+      setOwnedCoaches([STARTER_COACH_ID]);
+      setCoachCard(STARTER_COACH_ID);
+      setTactic('Slow Default');
       setQuiz(createQuizState(today));
       setManagerXp(Math.max(0, Math.floor(remote.xp)));
       setRewardedLevel(managerLevel(remote.xp));
@@ -1591,9 +1629,9 @@ function App() {
   }, [levelUp]);
 
   const squadCards = roles.map((role) => owned.find((card) => card.instanceId === squad[role])).filter((card): card is OwnedCard => Boolean(card));
-  const equippedCoach = coachFor(coachCard);
-  const coachChemistryBonus = equippedCoach ? COACH_CHEMISTRY_BONUS : 0;
-  const coachTacticalBonus = equippedCoach ? COACH_TACTICAL_BONUS : 0;
+  const equippedCoach = coachFor(coachCard) ?? STARTER_COACH;
+  const coachChemistryBonus = equippedCoach.chemBonus;
+  const coachTacticalBonus = equippedCoach.tacticalBonus;
   const chemistry = Math.min(100, calculateChemistry(squadCards, perks, perkValues.chemistry) + coachChemistryBonus);
   // Team OVR = exact average of the 5 active cards + chemistry and coach tactical bonuses.
   const chemBonus = squadCards.length ? Math.round(chemistry / 25) : 0;
@@ -1608,7 +1646,7 @@ function App() {
     if (!hydrated || showCreation || !cloudUserId || cloudReadyFor !== cloudUserId) return;
     const userId = cloudUserId;
     const userRow = league.teams.find((team) => team.id === 'user');
-    const saveData: SaveData = { profile, coins, owned, squad, coachCard, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, lastActiveAt, quests, dailyQuiz: quiz, claimedClubs, career, savedAt: Date.now() };
+    const saveData: SaveData = { profile, coins, owned, squad, coachCard, ownedCoaches, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, lastActiveAt, quests, dailyQuiz: quiz, claimedClubs, career, savedAt: Date.now() };
     const snapshot = {
       clubName: clubLabel(profile.teamName),
       managerName: profile.nickname || 'NEW MANAGER',
@@ -1655,7 +1693,7 @@ function App() {
       })();
     }, 1000);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [hydrated, showCreation, cloudUserId, cloudReadyFor, profile, managerXp, perks, coins, level, teamRating, league, page, newCardIds, dailyClaimAt, rewardedLevel, owned, squad, coachCard, quests, quiz, claimedClubs, career]);
+  }, [hydrated, showCreation, cloudUserId, cloudReadyFor, profile, managerXp, perks, coins, level, teamRating, league, page, newCardIds, dailyClaimAt, rewardedLevel, owned, squad, coachCard, ownedCoaches, tactic, quests, quiz, claimedClubs, career]);
 
   // Live division: every real manager registered in this division shares one
   // 16-seat table (PLAYER rows) and only the remaining seats are AI clubs.
@@ -1715,7 +1753,7 @@ function App() {
     starters.forEach((card) => { nextSquad[card.role] = card.instanceId; });
     const freshLeague = createSeason(0, 1, []);
     leagueRef.current = freshLeague;
-    setLeague(freshLeague); setCoins(2500); setProfile(nextProfile); setOwned(starters); setSquad(nextSquad); setShowCreation(false); setCareer(createCareer()); setToast('Club created. You are in Division 1 · Zone A with 2,500 coins.');
+    setLeague(freshLeague); setCoins(2500); setProfile(nextProfile); setOwned(starters); setSquad(nextSquad); setCoachCard(STARTER_COACH_ID); setOwnedCoaches([STARTER_COACH_ID]); setTactic('Slow Default'); setShowCreation(false); setCareer(createCareer()); setToast('Club created. Starter Coach equipped · Division 1 · Zone A with 2,500 coins.');
   };
   /** Clears the loaded club between accounts; world state (ecosystem, pity) stays global. */
   function resetClub(): void {
@@ -1723,7 +1761,7 @@ function App() {
     const freshQuests = createQuestState();
     leagueRef.current = freshLeague;
     questsRef.current = freshQuests;
-    setProfile(createProfile()); setClaimedClubs([]); setCoins(2500); setOwned([]); setSquad(emptySquad); setCoachCard(''); setPage('squad'); setShowCreation(false); setNewCardIds([]); setManagerXp(0); setRewardedLevel(managerLevel(0)); setDailyClaimAt(0); setLevelUp(null); setLeague(freshLeague); setQuests(freshQuests); setQuiz(createQuizState(dayKeyOf(Date.now()))); setQuizOpen(false); setPack(null); setRecap(null); setSeasonNotice(null); setCareer(createCareer()); setLastActiveAt(Date.now());
+    setProfile(createProfile()); setClaimedClubs([]); setCoins(2500); setOwned([]); setSquad(emptySquad); setCoachCard(STARTER_COACH_ID); setOwnedCoaches([STARTER_COACH_ID]); setTactic('Slow Default'); setPage('squad'); setShowCreation(false); setNewCardIds([]); setManagerXp(0); setRewardedLevel(managerLevel(0)); setDailyClaimAt(0); setLevelUp(null); setLeague(freshLeague); setQuests(freshQuests); setQuiz(createQuizState(dayKeyOf(Date.now()))); setQuizOpen(false); setPack(null); setPackCoaches([]); setRecap(null); setSeasonNotice(null); setCareer(createCareer()); setLastActiveAt(Date.now());
   }
   const handleLogout = (): void => {
     setSession(null);
@@ -1858,6 +1896,23 @@ function App() {
   const buyMarketCard = async (listing: MarketListing): Promise<boolean> => {
     if (listing.sellerId === cloudUserId) { setToast('That is your own listing.'); return false; }
     if (coins < listing.price) { setToast(`Not enough coins — this card costs ${listing.price.toLocaleString()}.`); return false; }
+    const coach = coachFromSnapshot(listing.card);
+    if (coach) {
+      if (ownedCoaches.includes(coach.id)) { setToast(`${coach.name} is already in your club.`); return false; }
+      if (listing.sellerId.startsWith('bot:')) {
+        setOwnedCoaches((current) => normalizeOwnedCoaches([...current, coach.id]));
+        setCoins((current) => current - listing.price);
+        setToast(`${coach.name} joined your club as head coach · ${listing.price.toLocaleString()} coins spent`);
+        return true;
+      }
+      if (!cloudUserId) { setToast('Sign in with Supabase to buy real player listings.'); return false; }
+      const coachOk = await buyListing(listing.id);
+      if (!coachOk) { setToast('That listing is no longer available.'); return false; }
+      setOwnedCoaches((current) => normalizeOwnedCoaches([...current, coach.id]));
+      setCoins((current) => current - listing.price);
+      setToast(`${coach.name} joined your club as head coach · ${listing.price.toLocaleString()} coins spent`);
+      return true;
+    }
     const imported = cardFromSnapshot(listing.card, 'market');
     if (!imported) { setToast('That listing could not be read.'); return false; }
     if (listing.sellerId.startsWith('bot:')) {
@@ -1903,12 +1958,15 @@ function App() {
     if (id === 'daily') { if (Date.now() < dailyReadyAt) return; }
     else if (coins < totalPrice) return;
     const generated: PackCard[] = [];
+    const coachDrops: CoachCard[] = [];
     let pity = iconPity;
     let pityHit = false;
     for (let index = 0; index < quantity; index += 1) {
       const guarantee = id !== 'daily' && pity >= PITY_LIMIT;
       const cards = generatePack(id, guarantee, perkValues.packLuckPct);
       generated.push(...cards);
+      const coachDrop = rollCoachDrop(id, [...ownedCoaches, ...coachDrops.map((coach) => coach.id)]);
+      if (coachDrop) coachDrops.push(coachDrop);
       if (id !== 'daily') {
         if (guarantee) pityHit = true;
         pity = cards.some((card) => card.tier === 'Major MVP' || card.oneOfOne) ? 0 : pity + 1;
@@ -1919,10 +1977,12 @@ function App() {
     else {
       setCoins((current) => current - totalPrice);
       setIconPity(pity);
-      setToast(`${quantity > 1 ? `${quantity}× ` : ''}${definition.name} secured. ${generated.length} cards added to My Club.${pityHit ? ' MYTHIC PITY TRIGGERED!' : ` Pity ${pity}/${PITY_LIMIT}.`}`);
+      setToast(`${quantity > 1 ? `${quantity}× ` : ''}${definition.name} secured. ${generated.length} cards added to My Club.${coachDrops.length ? ` Coach pull: ${coachDrops.map((coach) => coach.name).join(', ')}!` : ''}${pityHit ? ' MYTHIC PITY TRIGGERED!' : ` Pity ${pity}/${PITY_LIMIT}.`}`);
     }
     setOwned((current) => [...current, ...cardsForClub]);
     setNewCardIds((current) => [...current, ...cardsForClub.map((card) => card.instanceId)]);
+    if (coachDrops.length) setOwnedCoaches((current) => normalizeOwnedCoaches([...current, ...coachDrops.map((coach) => coach.id)]));
+    setPackCoaches(coachDrops);
     setPack(generated);
     playSound('reveal', generated.reduce((best, card) => (RARITY_RANK[card.tier] > RARITY_RANK[best] ? card.tier : best), 'Bronze' as Tier));
     bumpQuest('packs');
@@ -1944,6 +2004,7 @@ function App() {
     setQuiz({ ...quiz, completed: true, guess: name, correct, rewardKind: daily.rewardKind, reward: correct && daily.rewardKind === 'coins' ? daily.reward : 0 });
     if (correct && daily.rewardKind === 'pack') {
       setQuizOpen(false);
+      setPackCoaches([]);
       setPack(rewardCards);
       setToast('Daily Quiz correct — free Starter Pack unlocked.');
       playSound('reveal', rewardCards.reduce((best, card) => (RARITY_RANK[card.tier] > RARITY_RANK[best] ? card.tier : best), 'Bronze' as Tier));
@@ -1970,11 +2031,11 @@ function App() {
     <main className="ultimate-main">
       <Header profile={profile} coins={coins} cloud={cloudSync} quests={quests} onOpenQuests={() => setQuestsOpen(true)} quizDone={quizDone} onOpenQuiz={() => setQuizOpen(true)} onLogout={handleLogout} />
       <div className="ultimate-content">
-        {page === 'squad' && <SquadPage owned={owned} squad={squad} setSquad={updateSquad} coachCard={coachCard} setCoachCard={setCoachCard} teamRating={teamRating} chemistry={chemistry} perks={perks} tactChemBonus={perkValues.chemistry} profile={profile} onGoClub={() => setPage('club')} rosterSync={rosterSync} />}
+        {page === 'squad' && <SquadPage owned={owned} squad={squad} setSquad={updateSquad} coachCard={coachCard} setCoachCard={setCoachCard} ownedCoaches={COACHES.filter((coach) => ownedCoaches.includes(coach.id))} tactic={tactic} setTactic={setTactic} teamRating={teamRating} chemistry={chemistry} perks={perks} tactChemBonus={perkValues.chemistry} profile={profile} onGoClub={() => setPage('club')} rosterSync={rosterSync} />}
         {page === 'store' && <StorePage coins={coins} level={level} dailyReadyAt={dailyReadyAt} iconPity={iconPity} onBuyPack={purchasePack} rosterSync={rosterSync} />}
         {page === 'club' && <ClubPage owned={owned} squad={squad} setSquad={updateSquad} newCardIds={newCardIds} badge={profile.badge} claimedClubs={claimedClubs} onClaimClub={claimClubMilestone} onEquipBadge={equipClubBadge} onSell={quickSell} onUpgrade={upgradeCard} onTradeUp={tradeUpCards} />}
-        {page === 'market' && <MarketPage userId={cloudUserId} coins={coins} owned={owned} squad={squad} onList={listOnMarket} onBuy={buyMarketCard} onCancel={cancelMarketListing} onClaim={claimMarketSale} />}
-        {page === 'arena' && <ArenaPage userId={cloudUserId} teamRating={teamRating} chemistry={chemistry} perks={perks} teamName={profile.teamName} emblem={profile.emblem} accent={profile.accent} league={league} setLeague={applyLeague} onWin={awardArenaWin} onMvpBonus={awardMvpBonus} squad={squadDuelists} ecosystem={ecosystem.teams} scrimWins={quests.day === dayKeyOf(Date.now()) ? quests.scrimWins : 0} scrimsPlayed={quests.day === dayKeyOf(Date.now()) ? quests.scrims : 0} onScrimmage={resolveScrimmage} onCareerMatch={recordCareerMatch} recentForm={career.recent} liveSlotRef={liveSlotRef} onOpenQuiz={() => setQuizOpen(true)} quizDone={quizDone} />}
+        {page === 'market' && <MarketPage userId={cloudUserId} coins={coins} owned={owned} ownedCoaches={ownedCoaches} squad={squad} onList={listOnMarket} onBuy={buyMarketCard} onCancel={cancelMarketListing} onClaim={claimMarketSale} />}
+        {page === 'arena' && <ArenaPage userId={cloudUserId} teamRating={teamRating} chemistry={chemistry} perks={perks} teamName={profile.teamName} emblem={profile.emblem} accent={profile.accent} league={league} setLeague={applyLeague} onWin={awardArenaWin} onMvpBonus={awardMvpBonus} squad={squadDuelists} ecosystem={ecosystem.teams} scrimWins={quests.day === dayKeyOf(Date.now()) ? quests.scrimWins : 0} scrimsPlayed={quests.day === dayKeyOf(Date.now()) ? quests.scrims : 0} onScrimmage={resolveScrimmage} onCareerMatch={recordCareerMatch} recentForm={career.recent} liveSlotRef={liveSlotRef} onOpenQuiz={() => setQuizOpen(true)} quizDone={quizDone} tactic={tactic} setTactic={setTactic} />}
         {page === 'profile' && <ProfilePage profile={profile} setProfile={setProfile} managerXp={managerXp} trophies={league.trophies} career={career} />}
       </div>
     </main>
@@ -1982,7 +2043,7 @@ function App() {
     {showCreation && <CreationModal onComplete={openCreation} />}
     {questsOpen && <div className="league-overlay" onClick={() => setQuestsOpen(false)}><div className="quest-modal" role="dialog" aria-modal="true" aria-label="Daily quests" onClick={(event) => event.stopPropagation()}><button className="overlay-close" onClick={() => setQuestsOpen(false)} aria-label="Close daily quests"><X size={18} /></button><DailyQuestsPanel quests={quests} onClaim={claimQuest} /></div></div>}
     {quizOpen && <DailyQuizModal quiz={quiz} onGuess={answerQuiz} onClose={() => setQuizOpen(false)} />}
-    {pack && <PackOverlay pack={pack} onClose={() => setPack(null)} onReveal={(instanceId) => setPack((current) => current?.map((card) => card.instanceId === instanceId ? { ...card, revealed: true } : card) ?? null)} onRevealAll={() => setPack((current) => current?.map((card) => ({ ...card, revealed: true })) ?? null)} onContinue={() => { setPack(null); setPage('club'); }} />}
+    {pack && <PackOverlay pack={pack} coaches={packCoaches} onClose={() => { setPack(null); setPackCoaches([]); }} onReveal={(instanceId) => setPack((current) => current?.map((card) => card.instanceId === instanceId ? { ...card, revealed: true } : card) ?? null)} onRevealAll={() => setPack((current) => current?.map((card) => ({ ...card, revealed: true })) ?? null)} onContinue={() => { const coachPull = packCoaches.length > 0; setPack(null); setPackCoaches([]); setPage(coachPull ? 'squad' : 'club'); }} />}
     {toast && <div className="toast"><BadgeCheck size={17} /> {toast}</div>}
     {recap && <MatchRecapModal info={recap} onClose={() => setRecap(null)} />}
     {seasonNotice && <SeasonRolloverModal info={seasonNotice} onClose={() => setSeasonNotice(null)} />}
@@ -2219,7 +2280,7 @@ function DailyQuizModal({ quiz, onGuess, onClose }: { quiz: QuizState; onGuess: 
       const isCorrect = option.id === daily.answer.id;
       const chosen = quiz.guess === option.name;
       return <button type="button" key={option.id} className={`quiz-option ${done && isCorrect ? 'correct' : ''} ${done && chosen && !isCorrect ? 'wrong' : ''}`} disabled={done} onClick={() => onGuess(option.name)}>
-        <strong>{option.name}</strong><small>{option.team} · {option.ovr} OVR</small>{done && isCorrect && <Check size={16} />}
+        <strong>{option.name}</strong>{done && isCorrect && <Check size={16} />}
       </button>;
     })}</div>
     {done
@@ -2238,32 +2299,43 @@ function CoachSquadSlot({ coach, onOpen }: { coach?: CoachCard; onOpen: () => vo
       <span className="coach-card-top"><span>{t('HEAD COACH')}</span><b>{coach ? coach.ovr : '--'}</b></span>
       <span className="coach-card-avatar">{coach ? coachInitials(coach.name) : <Plus size={22} />}</span>
       <strong>{coach ? coach.name : t('Add Coach')}</strong>
-      <small>{coach ? coach.team : t('Sixth squad slot')}</small>
-      <span className="coach-card-effect">{coach ? `+${COACH_CHEMISTRY_BONUS} CHEM · +${COACH_TACTICAL_BONUS} TACTICAL` : 'CHEMISTRY +5 · TACTICAL +2'}</span>
+      <small>{coach ? (coach.starter ? `${coach.team} · Common` : coach.team) : t('Sixth squad slot')}</small>
+      <span className="coach-card-effect">{coach ? `+${coach.chemBonus} CHEM · +${coach.tacticalBonus} TACTICAL` : `+${STARTER_COACH.chemBonus} CHEM · +${STARTER_COACH.tacticalBonus} TACTICAL`}</span>
     </button>
     <div className="slot-label">{t('Head Coach')}</div>
   </div>;
 }
 
-function CoachPickerModal({ selected, onSelect, onClose }: { selected?: CoachCard; onSelect: (coach?: CoachCard) => void; onClose: () => void }) {
+function CoachCollectibleCard({ coach, compact = false }: { coach: CoachCard; compact?: boolean }) {
+  return <div className={`coach-collectible tier-${tierSlug(coach.tier)} ${compact ? 'compact' : ''}`}>
+    <div className="coach-collectible-top"><span>{coach.starter ? 'COMMON · STARTER' : 'HEAD COACH'}</span><b>{coach.ovr}</b></div>
+    <div className="coach-collectible-avatar">{coachInitials(coach.name)}</div>
+    <strong>{coach.name}</strong>
+    <small><CountryFlag code={coach.country} /> {coach.team}</small>
+    <em>{coach.specialty}</em>
+    <div className="coach-collectible-boosts"><span>+{coach.chemBonus} CHEM</span><span>+{coach.tacticalBonus} TACTICAL</span></div>
+  </div>;
+}
+
+function CoachPickerModal({ coaches, selected, onSelect, onClose }: { coaches: CoachCard[]; selected?: CoachCard; onSelect: (coach: CoachCard) => void; onClose: () => void }) {
   const { t } = useI18n();
   return <ModalPortal><div className="league-overlay" onClick={onClose}><div className="coach-modal" role="dialog" aria-modal="true" aria-label={t('Choose your coach')} onClick={(event) => event.stopPropagation()}>
     <button className="overlay-close" onClick={onClose} aria-label="Close coach picker"><X size={18} /></button>
-    <div className="coach-modal-head"><div className="eyebrow orange">SIXTH SLOT / {t('HEAD COACH')}</div><h2>{t('Choose your coach')}</h2><p>{t('A coach adds +5 Chemistry and +2 Tactical OVR. Only one coach can be equipped at a time.')}</p></div>
-    <div className="coach-picker-grid">{COACHES.map((coach) => <button type="button" key={coach.id} className={`coach-picker-card ${selected?.id === coach.id ? 'selected' : ''}`} onClick={() => onSelect(coach)}>
+    <div className="coach-modal-head"><div className="eyebrow orange">SIXTH SLOT / {t('HEAD COACH')}</div><h2>{t('Choose your coach')}</h2><p>{t('Only coaches in your club can be equipped. Pull coach cards from packs or buy them on the Transfer Market. The Starter Coach is always available.')}</p></div>
+    <div className="coach-picker-grid">{coaches.map((coach) => <button type="button" key={coach.id} className={`coach-picker-card ${coach.starter ? 'starter' : ''} ${selected?.id === coach.id ? 'selected' : ''}`} onClick={() => onSelect(coach)}>
       <span className="coach-picker-avatar">{coachInitials(coach.name)}</span>
-      <span className="coach-picker-copy"><strong>{coach.name}</strong><small><CountryFlag code={coach.country} /> {coach.team} · {coach.specialty}</small></span>
+      <span className="coach-picker-copy"><strong>{coach.name}{coach.starter ? ' · STARTER' : ''}</strong><small><CountryFlag code={coach.country} /> {coach.starter ? 'Common' : coach.tier} · {coach.team} · +{coach.chemBonus} CHEM · +{coach.tacticalBonus} TACTICAL</small></span>
       <span className="coach-picker-ovr">{coach.ovr}<small>OVR</small></span>
       {selected?.id === coach.id && <Check size={15} className="coach-picked" />}
     </button>)}</div>
-    <div className="coach-modal-foot"><span><Shield size={14} /> {t('Icon coach · boosts apply to your active five')}</span>{selected && <button type="button" className="coach-unequip" onClick={() => onSelect(undefined)}>{t('Unequip')} {selected.name}</button>}</div>
+    <div className="coach-modal-foot"><span><Shield size={14} /> {coaches.length} owned coach{coaches.length === 1 ? '' : 'es'} · boosts apply to your active five</span></div>
   </div></div></ModalPortal>;
 }
 
-function SquadPage({ owned, squad, setSquad, coachCard, setCoachCard, teamRating, chemistry, perks, tactChemBonus, profile, onGoClub, rosterSync }: { owned: OwnedCard[]; squad: Record<Role, string>; setSquad: (squad: Record<Role, string>) => void; coachCard: string; setCoachCard: (id: string) => void; teamRating: number; chemistry: number; perks: Perk[]; tactChemBonus: number; profile: Profile; onGoClub: () => void; rosterSync: RosterSyncState }) {
+function SquadPage({ owned, squad, setSquad, coachCard, setCoachCard, ownedCoaches, tactic, setTactic, teamRating, chemistry, perks, tactChemBonus, profile, onGoClub, rosterSync }: { owned: OwnedCard[]; squad: Record<Role, string>; setSquad: (squad: Record<Role, string>) => void; coachCard: string; setCoachCard: (id: string) => void; ownedCoaches: CoachCard[]; tactic: Tactic; setTactic: (tactic: Tactic) => void; teamRating: number; chemistry: number; perks: Perk[]; tactChemBonus: number; profile: Profile; onGoClub: () => void; rosterSync: RosterSyncState }) {
   const { t } = useI18n();
   const chemAimPct = chemistry > 0 ? Math.ceil(chemistry / 20) : 0;
-  const equippedCoach = coachFor(coachCard);
+  const equippedCoach = coachFor(coachCard) ?? STARTER_COACH;
   const [inspect, setInspect] = useState<OwnedCard | null>(null);
   const [coachOpen, setCoachOpen] = useState(false);
   const equippedByRole = (role: Role): OwnedCard | undefined => owned.find((card) => card.instanceId === squad[role]);
@@ -2297,7 +2369,7 @@ function SquadPage({ owned, squad, setSquad, coachCard, setCoachCard, teamRating
         <div className="squad-stat-row">
           <div><span>{t('TEAM OVR')}</span><strong>{teamRating || '--'}</strong></div>
           <div><span>{t('CHEMISTRY')}</span><strong className="green-text">{chemistry}<small>/100</small></strong><em>+{chemAimPct}% AIM</em></div>
-          <div><span>{t('HEAD COACH')}</span><strong className={equippedCoach ? 'green-text' : ''}>{equippedCoach ? `+${COACH_CHEMISTRY_BONUS} CHEM` : '--'}</strong><em>{equippedCoach ? `+${COACH_TACTICAL_BONUS} TACTICAL` : t('NO COACH EQUIPPED')}</em></div>
+          <div><span>{t('HEAD COACH')}</span><strong className="green-text">+{equippedCoach.chemBonus} CHEM</strong><em>+{equippedCoach.tacticalBonus} TACTICAL</em></div>
           <div><span>{t('CARDS')}</span><strong>{owned.length}</strong></div>
         </div>
       </div>
@@ -2310,10 +2382,11 @@ function SquadPage({ owned, squad, setSquad, coachCard, setCoachCard, teamRating
     <div className="chem-legend"><span className="chem-key team"><i />SAME PRO TEAM</span><span className="chem-key country"><i />SAME COUNTRY</span><span className="chem-key region"><i />SAME REGION</span><span className="chem-key icon"><i />ICON 90+ UNIVERSAL</span></div>
     <ChemistryLinks owned={owned} squad={squad} />
     <div className="squad-grid coach-grid">{roles.map((role) => <SquadSlot key={role} role={role} card={owned.find((item) => item.instanceId === squad[role])} onGoClub={onGoClub} onRemove={() => setSquad({ ...squad, [role]: '' })} onInspect={() => { const equipped = owned.find((item) => item.instanceId === squad[role]); if (equipped) setInspect(equipped); }} />)}<CoachSquadSlot coach={equippedCoach} onOpen={() => setCoachOpen(true)} /></div>
+    <PreMatchTactics tactic={tactic} onChange={setTactic} />
     {benchCards.length > 0 && <><div className="section-row bench-heading"><div><div className="eyebrow">{t('BENCH · STRONGEST FIRST')}</div><h3>{t('Reserves')}</h3></div><button className="outline-button" onClick={onGoClub}>{t('Manage club')} <ChevronRight size={14} /></button></div><div className="squad-bench">{benchCards.map((card) => <div className="bench-item" key={card.instanceId}>{isUpgrade(card) && <span className="upgrade-badge">▲ UPGRADE</span>}<FutCard card={card} compact onClick={() => setInspect(card)} /></div>)}</div></>}
-    <div className="squad-tip"><Sparkles size={16} /><span><strong>Squad tip:</strong> Stack same pro team links for the strongest boost, then same country, then shared region ({'Europe/CIS'} · {'Asia-Pacific'} · {'Americas'}). Every 90+ Icon links green with anyone. A head coach adds <strong>+{COACH_CHEMISTRY_BONUS} Chemistry</strong> and <strong>+{COACH_TACTICAL_BONUS} Tactical OVR</strong>.</span></div>
+    <div className="squad-tip"><Sparkles size={16} /><span><strong>Squad tip:</strong> Stack same pro team links for the strongest boost, then same country, then shared region ({'Europe/CIS'} · {'Asia-Pacific'} · {'Americas'}). Every 90+ Icon links green with anyone. Your equipped head coach adds <strong>+{equippedCoach.chemBonus} Chemistry</strong> and <strong>+{equippedCoach.tacticalBonus} Tactical OVR</strong> — elite coaches drop from packs or the Transfer Market.</span></div>
     {inspect && <CardInspectModal card={inspect} onClose={() => setInspect(null)} action={squadIds.has(inspect.instanceId) ? { label: 'Remove from Squad', onClick: () => { setSquad({ ...squad, [inspect.role]: '' }); setInspect(null); } } : { label: 'Add to Squad', onClick: () => { setSquad({ ...squad, [inspect.role]: inspect.instanceId }); setInspect(null); } }} />}
-    {coachOpen && <CoachPickerModal selected={equippedCoach} onSelect={(coach) => { setCoachCard(coach?.id ?? ''); setCoachOpen(false); }} onClose={() => setCoachOpen(false)} />}
+    {coachOpen && <CoachPickerModal coaches={ownedCoaches} selected={equippedCoach} onSelect={(coach) => { if (ownedCoaches.some((ownedCoach) => ownedCoach.id === coach.id)) setCoachCard(coach.id); setCoachOpen(false); }} onClose={() => setCoachOpen(false)} />}
   </>;
 }
 
@@ -2679,7 +2752,23 @@ function TeamsPanel({ owned, badge, claimedClubs, onClaim, onEquip }: { owned: O
 }
 
 const BOT_MARKET_CLUBS = CLUB_GROUPS.slice(0, 48).map((club) => club.name);
+const createBotCoachListing = (): MarketListing => {
+  const coach = ELITE_COACHES[Math.floor(Math.random() * ELITE_COACHES.length)];
+  return {
+    id: `bot-coach-${randomId()}-${randomId()}`,
+    sellerId: `bot:${randomId()}`,
+    sellerClub: BOT_MARKET_CLUBS[Math.floor(Math.random() * BOT_MARKET_CLUBS.length)] ?? 'AI Manager FC',
+    cardId: coach.id,
+    card: coachSnapshot(coach),
+    price: coachMarketPrice(coach),
+    status: 'open',
+    buyerId: null,
+    claimed: false,
+    createdAt: Date.now() - Math.floor(Math.random() * 36_000_000),
+  };
+};
 const createBotListing = (): MarketListing => {
+  if (Math.random() < 0.18) return createBotCoachListing();
   const card = database[Math.floor(Math.random() * database.length)];
   return {
     id: `bot-listing-${randomId()}-${randomId()}`,
@@ -2695,11 +2784,16 @@ const createBotListing = (): MarketListing => {
   };
 };
 
-const BOT_MARKET_KEY = 'cs2-market-bot-rotation-v2';
+const BOT_MARKET_KEY = 'cs2-market-bot-rotation-v3';
 const BOT_MARKET_MS = 5 * 60 * 1000;
 const BOT_MARKET_SIZE = 10;
 type BotMarketRotation = { at: number; listings: MarketListing[] };
-const freshBotMarket = (): BotMarketRotation => ({ at: Date.now(), listings: Array.from({ length: BOT_MARKET_SIZE }, createBotListing) });
+const freshBotMarket = (): BotMarketRotation => {
+  const listings = Array.from({ length: BOT_MARKET_SIZE }, createBotListing);
+  // Guarantee at least one collectible coach in every bot rotation.
+  if (!listings.some((listing) => coachFromSnapshot(listing.card))) listings[0] = createBotCoachListing();
+  return { at: Date.now(), listings };
+};
 const readBotMarket = (): BotMarketRotation => {
   try {
     const raw = localStorage.getItem(BOT_MARKET_KEY);
@@ -2713,7 +2807,7 @@ const readBotMarket = (): BotMarketRotation => {
   return freshBotMarket();
 };
 
-function MarketPage({ userId, coins, owned, squad, onList, onBuy, onCancel, onClaim }: { userId: string | null; coins: number; owned: OwnedCard[]; squad: Record<Role, string>; onList: (card: OwnedCard, price: number) => Promise<boolean>; onBuy: (listing: MarketListing) => Promise<boolean>; onCancel: (listing: MarketListing) => Promise<boolean>; onClaim: (listing: MarketListing) => Promise<boolean> }) {
+function MarketPage({ userId, coins, owned, ownedCoaches, squad, onList, onBuy, onCancel, onClaim }: { userId: string | null; coins: number; owned: OwnedCard[]; ownedCoaches: string[]; squad: Record<Role, string>; onList: (card: OwnedCard, price: number) => Promise<boolean>; onBuy: (listing: MarketListing) => Promise<boolean>; onCancel: (listing: MarketListing) => Promise<boolean>; onClaim: (listing: MarketListing) => Promise<boolean> }) {
   const { t } = useI18n();
   const [tab, setTab] = useState<'browse' | 'sell' | 'mine'>('browse');
   const [shop, setShop] = useState<MarketListing[]>([]);
@@ -2796,6 +2890,22 @@ function MarketPage({ userId, coins, owned, squad, onList, onBuy, onCancel, onCl
   const runCancel = async (listing: MarketListing): Promise<void> => { const ok = await onCancel(listing); setNote(ok ? 'Listing cancelled and card returned.' : 'Could not cancel this listing.'); if (ok) void reload(); };
   const runClaim = async (listing: MarketListing): Promise<void> => { const ok = await onClaim(listing); setNote(ok ? 'Payout added to your coins.' : 'Payout already claimed.'); if (ok) void reload(); };
   const renderListing = (listing: MarketListing) => {
+    const coach = coachFromSnapshot(listing.card);
+    if (coach) {
+      const affordable = coins >= listing.price;
+      const botListing = listing.sellerId.startsWith('bot:');
+      const ownedLabel = ownedCoaches.includes(coach.id) ? 'OWNED' : null;
+      return <div className={`market-card market-listing coach-market-listing ${ownedLabel ? 'is-owned' : ''}`} key={listing.id}>
+        <div className="market-card-visual"><CoachCollectibleCard coach={coach} compact />
+          {ownedLabel && <span className="market-owned-badge"><BadgeCheck size={11} /> {ownedLabel}</span>}
+          {botListing && <span className="market-ai-badge floating">{t('AI BOT')}</span>}
+        </div>
+        <div className="market-listing-line"><span>{coach.tier} · HEAD COACH</span><b>OVR {coach.ovr}</b></div>
+        <div className="market-seller"><span>{t('SELLER')}</span><strong>{listing.sellerClub}</strong></div>
+        <div className="market-price"><Coins size={15} /><strong>{listing.price.toLocaleString()}</strong><span>{t('coins')}</span></div>
+        <button className="primary-button" disabled={!affordable || Boolean(ownedLabel) || buying === listing.id} onClick={(event) => { event.stopPropagation(); void runBuy(listing); }}>{ownedLabel ? t('Already in your club') : buying === listing.id ? t('Buying...') : affordable ? t('Buy now') : t('Not enough coins')}</button>
+      </div>;
+    }
     const card = listing.card as { name?: string; team?: string; tier?: string; role?: string; ovr?: number; level?: number };
     const name = typeof card.name === 'string' ? card.name : 'Unknown player';
     const ovr = Math.min(99, Math.round(Number(card.ovr) || 0));
@@ -2940,7 +3050,7 @@ function LeagueStandings({ teams, division, divisionName, zone, teamName, emblem
     </div>
   </div>;
 }
-function ArenaPage({ userId, teamRating, chemistry, perks, league, setLeague, onWin, onMvpBonus, squad, scrimWins, scrimsPlayed, onScrimmage, onCareerMatch, recentForm, ecosystem, teamName, emblem, accent, liveSlotRef, onOpenQuiz, quizDone }: { teamRating: number; chemistry: number; perks: Perk[]; teamName: string; emblem?: EmblemId; accent?: string; league: LeagueState; setLeague: (next: LeagueState) => void; onWin: (reward: number, xp: number, message?: string) => void; onMvpBonus: (amount: number) => void; squad: Duelist[]; scrimWins: number; onScrimmage: (won: boolean, asScrim?: boolean) => void; onCareerMatch: (won: boolean, map: RadarMapId, score: { us: number; them: number }, opponent: string) => void; recentForm: MatchForm[]; scrimsPlayed: number; ecosystem: EcoTeam[]; userId: string | null; liveSlotRef: { current: number | null }; onOpenQuiz: () => void; quizDone: boolean }) {
+function ArenaPage({ userId, teamRating, chemistry, perks, league, setLeague, onWin, onMvpBonus, squad, scrimWins, scrimsPlayed, onScrimmage, onCareerMatch, recentForm, ecosystem, teamName, emblem, accent, liveSlotRef, onOpenQuiz, quizDone, tactic, setTactic }: { teamRating: number; chemistry: number; perks: Perk[]; teamName: string; emblem?: EmblemId; accent?: string; league: LeagueState; setLeague: (next: LeagueState) => void; onWin: (reward: number, xp: number, message?: string) => void; onMvpBonus: (amount: number) => void; squad: Duelist[]; scrimWins: number; onScrimmage: (won: boolean, asScrim?: boolean) => void; onCareerMatch: (won: boolean, map: RadarMapId, score: { us: number; them: number }, opponent: string) => void; recentForm: MatchForm[]; scrimsPlayed: number; ecosystem: EcoTeam[]; userId: string | null; liveSlotRef: { current: number | null }; onOpenQuiz: () => void; quizDone: boolean; tactic: Tactic; setTactic: (tactic: Tactic) => void }) {
   const { t } = useI18n();
   const [opponentId, setOpponentId] = useState('tier2');
   const [live, setLive] = useState(false);
@@ -2969,7 +3079,6 @@ function ArenaPage({ userId, teamRating, chemistry, perks, league, setLeague, on
   const [challengeBusy, setChallengeBusy] = useState(false);
   const [challengeSeries, setChallengeSeries] = useState<{ opponent: ChallengeManager; rounds: Array<{ round: number; usWon: boolean; usAlive: number; themAlive: number; mvp: string }>; us: number; them: number } | null>(null);
   const [scoreboard, setScoreboard] = useState<MatchScoreboard | null>(null);
-  const [tactic, setTactic] = useState<Tactic>('Slow Default');
   const [radarMap, setRadarMap] = useState<RadarMapId>(() => pickRadarMap());
   const [highlight, setHighlight] = useState<MatchHighlight>(null);
   const highlightTimerRef = useRef<number | null>(null);
@@ -3072,7 +3181,8 @@ function ArenaPage({ userId, teamRating, chemistry, perks, league, setLeague, on
   const finish = (won: boolean, finalScore: { us: number; them: number }): void => {
     if (settledRef.current) return;
     settledRef.current = true;
-    if (won) playRadarFanfare();
+    stopRadarAudio();
+    if (won) playRadarFanfare(); else playRadarDefeatChime();
     setLive(false); setResult(won ? 'win' : 'loss');
     onCareerMatch(won, radarMap, finalScore, opponent.name);
     const board = buildScoreboard(squad, { name: opponent.name, ovr: opponent.ovr }, finalScore);
@@ -3249,7 +3359,6 @@ function ArenaPage({ userId, teamRating, chemistry, perks, league, setLeague, on
   return <><PageTitle eyebrow="COMPETITIVE PLAY" title="Play Arena" subtitle="League matches run automatically every hour at :30 — play friendlies while you wait." action={<span className={`arena-countdown-pill ${liveReady ? 'is-live' : ''}`}><Timer size={13} /> {liveReady ? 'League match LIVE now' : <>Next League Match: <b>{countdown}</b></>}</span>} /><div className="arena-mode-bar"><span className="arena-mode-note">LEAGUE SEASON · 16 TEAMS · DIV {league.division + 1} • {zoneLabel(zoneIndex).toUpperCase()} · {division.name} · {zoneCount > 1 ? `${zoneCount} ZONES · ` : ''}Season {league.season}</span></div>
     <div className="league-shell"><div className="league-hero"><div className="league-rank-badge"><Crown size={20} /><strong>{league.division + 1}</strong><span>DIVISION</span></div><div className="league-hero-copy"><div className="eyebrow orange">DIVISION {league.division + 1} OF 15 · {zoneLabel(zoneIndex).toUpperCase()} · {seasonLabel(league.season).toUpperCase()} · ENDS IN {seasonCountdown(Date.now()).toUpperCase()}</div><div className="zone-badges"><span className="zone-badge">DIV {league.division + 1} • {zoneLabel(zoneIndex).toUpperCase()}</span>{zoneCount > 1 && <span className="zone-badge soft">{zoneCount} ZONES</span>}<span className="zone-badge soft">{humanCount} REAL MANAGERS · {ZONE_SIZE - humanCount} BOTS</span></div><h2>{division.name}</h2><p>16-team room · 24 hourly matches per day · Opponent OVR {division.ovrMin}–{division.ovrMax}{league.division === divisions.length - 1 ? ' · Top 16 World Elite' : ''}</p><div className="league-zone-legend"><span className="promotion">Promote 1–{promoteCount} after all {SLOTS_PER_DAY} matches</span>{league.division > 0 && <span className="relegation">Relegate 14–16 when the table closes</span>}<span><Coins size={12} /> +{LEAGUE_WIN_COINS} win / +{LEAGUE_LOSS_COINS} loss</span></div></div><div className="league-progress"><span>TODAY</span><strong>{Math.min(slot, SLOTS_PER_DAY)} / {SLOTS_PER_DAY}</strong><div className="league-progress-bar"><i style={{ width: `${Math.round((Math.min(slot, SLOTS_PER_DAY) / SLOTS_PER_DAY) * 100)}%` }} /></div><small>{leagueOpponentTeam ? `Next: ${leagueOpponentTeam.name} · ${leagueOpponentTeam.ovr} OVR` : 'Next opponent loading'}</small></div></div>
       <RecentForm entries={recentForm} />
-      <PreMatchTactics tactic={tactic} onChange={setTactic} />
       <div className="league-actions"><button className="primary-button" onClick={() => setScrimOpen(true)}><Swords size={16} /> {scrimLimitReached ? <span className="scrim-limit-label">{scrimLimitLabel}</span> : <>{t('Play Scrimmage (Friendly)')} <span className="scrim-count">{scrimsToday}/{SCRIM_DAILY_LIMIT} {t('Daily Scrims')}</span></>}</button><button className={`league-ghost quiz-arena-button ${quizDone ? 'done' : ''}`} onClick={onOpenQuiz}><span aria-hidden="true">🎮</span> {t('Daily Quiz')} {quizDone ? `· ${t('Claimed')}` : `· ${t('Available')}`}</button><button className="league-ghost" onClick={openChallenge}><Users size={15} /> {t('Challenge Friend')}</button><button className="league-ghost" onClick={() => setShowRoadmap(true)}><LayoutGrid size={15} /> {t('View League Roadmap')}</button><button className="league-ghost" onClick={() => setShowTopClubs(true)}><Globe size={15} /> {t('Global Top Clubs')}</button><span className="league-prize"><Trophy size={13} /> Friendly wins +{SCRIM_WIN_COINS} · {scrimWins}/{SCRIM_WIN_CAP} paid wins · {scrimsToday}/{SCRIM_DAILY_LIMIT} Daily Scrims</span></div><div className={`league-season-progress ${ourRank <= promoteCount ? 'in-zone' : ''}`}><div className="season-progress-main"><span className="eyebrow orange">{t('SEASON PROGRESS')}</span><strong>{t('Matches Played')}: {Math.min(slot, SLOTS_PER_DAY)} / {SLOTS_PER_DAY}</strong><small>{atTopDivision ? (ourRank <= promoteCount ? `In the promotion zone · finish Top ${promoteCount} when all ${SLOTS_PER_DAY} matches are played to defend the top division.` : `${SLOTS_PER_DAY - slot} matches left · climb into the Top ${promoteCount} before match ${SLOTS_PER_DAY} to defend your seat.`) : ourRank <= promoteCount ? `In the promotion zone · finish Top ${promoteCount} when all ${SLOTS_PER_DAY} matches are played to move up to ${divisions[league.division + 1].name}.` : `${SLOTS_PER_DAY - slot} matches left · you must climb into the Top ${promoteCount} before match ${SLOTS_PER_DAY} to be promoted.`}</small></div><div className="season-progress-metrics"><div><small>{t('PROMOTION ZONE')}</small><strong>TOP {promoteCount}</strong></div><div><small>{t('YOUR POSITION')}</small><strong>#{ourRank}</strong></div><div><small>{t('DIVISION PRIZE')}</small><strong><Coins size={12} /> {division.reward.toLocaleString()}</strong></div></div><div className="league-progress-bar season"><i style={{ width: `${Math.round((Math.min(slot, SLOTS_PER_DAY) / SLOTS_PER_DAY) * 100)}%` }} /></div></div>
       <LeagueStandings teams={sortedTeams} division={league.division} divisionName={division.name} zone={zoneLabel(zoneIndex)} teamName={teamName} emblem={emblem} accent={accent} onTeam={openStandingsTeam} />
     </div>
@@ -3523,7 +3632,7 @@ function ArenaLive({ opponent, score, round, roundLog, ourSide, feed, alive, pau
       </div>
       <div className="mr12-track-foot"><span>CT HALF · R1–12</span><span>HALF-TIME SIDE SWAP</span><span>T HALF · R13–24</span></div>
     </div>
-    <div className="arena-live-grid"><div><TacticalRadar mapId={radarMap} ours={lineup} theirs={opponentRoster} opponentName={opponent.name} round={round} paused={paused} speed={speed} broadcast={broadcast} economy={economy} tactic={tactic} swapSides={ourSide === 't'} onRoundEnd={onRound} /><div className="arena-controls"><button onClick={onPause} className="control-button">{paused ? <Play size={14} fill="currentColor" /> : <span>Ⅱ</span>} {paused ? 'Play' : 'Pause'}</button>{broadcast && <span className="broadcast-controls"><span className="broadcast-dot" /> LIVE · {speed}x speed</span>}<button onClick={() => setSpeed(speed === 1 ? 2 : speed === 2 ? 4 : 1)} className={`control-button ${speed > 1 ? 'selected' : ''}`}><Zap size={14} /> {speed}x Speed</button><button onClick={onSkip} className="control-button accent">Skip to Result <Trophy size={14} /></button></div></div><div className="arena-feed"><div className="feed-title"><span>ROUND FEED</span><i>LIVE</i></div>{feed.map((line, index) => <div className={`arena-feed-line ${index === 0 ? 'latest' : ''}`} key={`${line.text}-${index}`}><span />{line.tag && <b className={`feed-tag ${line.tag.toLowerCase()}`}>{line.tag}</b>}{line.text}</div>)}</div></div>{result && <div className="arena-result"><div className={result === 'win' ? 'result-icon win' : 'result-icon loss'}>{result === 'win' ? <Trophy size={28} /> : <Shield size={28} />}</div><div className="eyebrow">MATCH COMPLETE · MR12</div><h2>{result === 'win' ? 'VICTORY' : 'DEFEAT'}</h2><p>{resultNote || (result === 'win' ? `You beat ${opponent.name} ${score.us}–${score.them} and earned ${opponent.reward.toLocaleString()} coins.` : `${opponent.name} takes the map ${score.them}–${score.us}. Rebuild and try again.`)}</p><button className="primary-button" onClick={onExit}>Return to Arena <ChevronRight size={15} /></button></div>}</div>;
+    <div className="arena-live-grid"><div><TacticalRadar mapId={radarMap} ours={lineup} theirs={opponentRoster} opponentName={opponent.name} round={round} paused={paused || Boolean(result)} speed={speed} broadcast={broadcast} economy={economy} tactic={tactic} swapSides={ourSide === 't'} onRoundEnd={onRound} /><div className="arena-controls"><button onClick={onPause} className="control-button">{paused ? <Play size={14} fill="currentColor" /> : <span>Ⅱ</span>} {paused ? 'Play' : 'Pause'}</button>{broadcast && <span className="broadcast-controls"><span className="broadcast-dot" /> LIVE · {speed}x speed</span>}<button onClick={() => setSpeed(speed === 1 ? 2 : speed === 2 ? 4 : 1)} className={`control-button ${speed > 1 ? 'selected' : ''}`}><Zap size={14} /> {speed}x Speed</button><button onClick={onSkip} className="control-button accent">Skip to Result <Trophy size={14} /></button></div></div><div className="arena-feed"><div className="feed-title"><span>ROUND FEED</span><i>LIVE</i></div>{feed.map((line, index) => <div className={`arena-feed-line ${index === 0 ? 'latest' : ''}`} key={`${line.text}-${index}`}><span />{line.tag && <b className={`feed-tag ${line.tag.toLowerCase()}`}>{line.tag}</b>}{line.text}</div>)}</div></div>{result && <div className="arena-result"><div className={result === 'win' ? 'result-icon win' : 'result-icon loss'}>{result === 'win' ? <Trophy size={28} /> : <Shield size={28} />}</div><div className="eyebrow">MATCH COMPLETE · MR12</div><h2>{result === 'win' ? 'VICTORY' : 'DEFEAT'}</h2><p>{resultNote || (result === 'win' ? `You beat ${opponent.name} ${score.us}–${score.them} and earned ${opponent.reward.toLocaleString()} coins.` : `${opponent.name} takes the map ${score.them}–${score.us}. Rebuild and try again.`)}</p><button className="primary-button" onClick={onExit}>Return to Arena <ChevronRight size={15} /></button></div>}</div>;
 }
 
 function ProfilePage({ profile, setProfile, managerXp, trophies, career }: { profile: Profile; setProfile: (profile: Profile) => void; managerXp: number; trophies: LeagueTrophy[]; career: CareerStats }) {
@@ -3617,7 +3726,7 @@ function ProfilePage({ profile, setProfile, managerXp, trophies, career }: { pro
 
 function CreationModal({ onComplete }: { onComplete: (profile: Profile) => void }) { const [profile, setProfile] = useState<Profile>(createProfile); const complete = (): void => { const nickname = profile.nickname.trim() || 'Coach'; onComplete({ ...profile, nickname, teamName: profile.teamName.trim() || `${nickname} Esports` }); }; return <div className="creation-screen"><div className="creation-panel"><div className="creation-intro"><div className="ut-logo centered"><div className="ut-logo-icon"><Crosshair size={22} /></div><div><strong>CS2</strong><span>ULTIMATE TEAM</span></div></div><div className="eyebrow orange">WELCOME TO {seasonLabel(1).toUpperCase()}</div><h1>Build your legacy.</h1><p>Assemble a squad from the biggest names in Counter-Strike and take your club to the Major.</p><div className="intro-points"><span><Sparkles size={15} /> {database.length} real player cards</span><span><Trophy size={15} /> 5 card tiers</span><span><Coins size={15} /> 2,500 starter coins</span></div></div><div className="creation-form"><div className="eyebrow">MANAGER SETUP · 01</div><h2>Who is calling the shots?</h2><label className="creation-label"><span>Manager Nickname</span><input autoFocus value={profile.nickname} onChange={(event) => setProfile({ ...profile, nickname: event.target.value })} placeholder="Enter your nickname" maxLength={22} /></label><label className="creation-label"><span>Team Name</span><input value={profile.teamName} onChange={(event) => setProfile({ ...profile, teamName: event.target.value })} placeholder="Enter your club name" maxLength={22} /></label><div className="creation-label"><span>Choose your manager avatar</span><div className="avatar-picker creation-avatars">{(Object.keys(avatarDetails) as Avatar[]).map((avatar) => <button key={avatar} onClick={() => setProfile({ ...profile, avatar })} className={profile.avatar === avatar ? 'selected' : ''} style={{ '--avatar-color': avatarDetails[avatar].color } as React.CSSProperties}><span>{avatarDetails[avatar].icon}</span><small>{avatarDetails[avatar].label}</small></button>)}</div></div><div className="creation-label"><span>Select your team perk</span><div className="perk-picker creation-perks">{SLOT1_PERKS.map((perk) => <button key={perk} onClick={() => setProfile({ ...profile, perk })} className={profile.perk === perk ? 'selected' : ''}><span className="perk-icon">{perk === 'Tactical Genius' ? <Target size={16} /> : perk === 'Aim Coach' ? <Crosshair size={16} /> : <Search size={16} />}</span><span><strong>{perk}</strong><small>{perkDetails[perk]}</small></span></button>)}</div></div><button className="primary-button creation-submit" onClick={complete}>Create manager & open starter squad <ChevronRight size={16} /></button></div></div></div>; }
 
-function PackOverlay({ pack, onClose, onReveal, onRevealAll, onContinue }: { pack: PackCard[]; onClose: () => void; onReveal: (instanceId: string) => void; onRevealAll: () => void; onContinue: () => void }) {
+function PackOverlay({ pack, coaches, onClose, onReveal, onRevealAll, onContinue }: { pack: PackCard[]; coaches: CoachCard[]; onClose: () => void; onReveal: (instanceId: string) => void; onRevealAll: () => void; onContinue: () => void }) {
   const walkoutCard = pack.find((card) => card.tier === 'Major MVP') ?? pack.find((card) => card.tier === 'TOTW') ?? pack.find((card) => card.tier === 'Wonderkid') ?? pack.find((card) => card.tier === 'Icon') ?? pack.find((card) => card.tier === 'Star') ?? pack.find((card) => card.tier === 'Gold');
   const [walkout, setWalkout] = useState(Boolean(walkoutCard));
   const [step, setStep] = useState(0);
@@ -3640,7 +3749,7 @@ function PackOverlay({ pack, onClose, onReveal, onRevealAll, onContinue }: { pac
     </div></div>;
   }
   const revealedCount = pack.filter((card) => card.revealed).length;
-  return <div className="pack-overlay"><div className="pack-modal"><button className="overlay-close" onClick={onClose}><X size={18} /></button><div className="eyebrow orange">PACK OPENING · SAVED TO CLUB</div><h2>Reveal your players</h2><p>Every card is already secured in My Club. Flip them one by one — Gold, Star and Icon pulls get a rarity walkout.</p><div className="pack-cards">{pack.map((card) => <div className="reveal-wrap" key={card.instanceId}>{card.revealed ? <div className="revealed-card" key={`${card.instanceId}-revealed`}><FutCard card={card} isNew /><div className="revealed-actions"><span className="actioned"><BadgeCheck size={14} /> Saved to My Club</span></div></div> : <button className="face-down" onClick={() => onReveal(card.instanceId)}><div className="face-logo"><Crosshair size={30} /><span>CS2</span></div><div className="face-lines" /><span>CLICK TO REVEAL</span></button>}</div>)}</div><div className="reveal-footer"><span>{revealedCount} / {pack.length} revealed</span>{revealedCount < pack.length ? <button className="primary-button" onClick={onRevealAll}><Sparkles size={15} /> Reveal All</button> : <button className="primary-button" onClick={onContinue}>Continue to My Club <ChevronRight size={15} /></button>}</div></div></div>;
+  return <div className="pack-overlay"><div className="pack-modal"><button className="overlay-close" onClick={onClose}><X size={18} /></button><div className="eyebrow orange">PACK OPENING · SAVED TO CLUB</div><h2>Reveal your players</h2><p>Every card is already secured in My Club. Flip them one by one — Gold, Star and Icon pulls get a rarity walkout.</p><div className="pack-cards">{pack.map((card) => <div className="reveal-wrap" key={card.instanceId}>{card.revealed ? <div className="revealed-card" key={`${card.instanceId}-revealed`}><FutCard card={card} isNew /><div className="revealed-actions"><span className="actioned"><BadgeCheck size={14} /> Saved to My Club</span></div></div> : <button className="face-down" onClick={() => onReveal(card.instanceId)}><div className="face-logo"><Crosshair size={30} /><span>CS2</span></div><div className="face-lines" /><span>CLICK TO REVEAL</span></button>}</div>)}</div>{coaches.length > 0 && <div className="pack-coach-pull"><div className="eyebrow orange">RARE COACH PULL · OWNED</div><p>A head coach joined your club. Equip them from My Squad.</p><div className="pack-coach-cards">{coaches.map((coach) => <CoachCollectibleCard key={coach.id} coach={coach} />)}</div></div>}<div className="reveal-footer"><span>{revealedCount} / {pack.length} revealed</span>{revealedCount < pack.length ? <button className="primary-button" onClick={onRevealAll}><Sparkles size={15} /> Reveal All</button> : <button className="primary-button" onClick={onContinue}>Continue to My Club <ChevronRight size={15} /></button>}</div></div></div>;
 }
 
 

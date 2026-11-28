@@ -311,3 +311,67 @@
   .market-live-head { flex-direction: column; }
   .market-live-empty { flex-direction: column; align-items: flex-start; }
 }
+
+/* Collectible head coaches: starter slot, pack pulls and Transfer Market listings. */
+.coach-picker-card.starter { border-color: rgba(52, 211, 153, .32); background: rgba(16, 185, 129, .06); }
+.coach-picker-card.starter:hover { border-color: rgba(52, 211, 153, .55); }
+.coach-collectible {
+  position: relative;
+  display: flex;
+  min-height: 196px;
+  width: 100%;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: .22rem;
+  overflow: hidden;
+  border: 1px solid rgba(167, 139, 250, .4);
+  border-radius: 16px;
+  background:
+    radial-gradient(circle at 50% 0%, rgba(139, 92, 246, .22), transparent 62%),
+    linear-gradient(160deg, #241f3d, #171a2c 62%, #111827);
+  padding: .8rem .65rem;
+  text-align: center;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .05), 0 10px 26px rgba(2, 6, 23, .35);
+}
+.coach-collectible.tier-icon {
+  border-color: rgba(250, 204, 21, .45);
+  background:
+    radial-gradient(circle at 50% 0%, rgba(250, 204, 21, .16), transparent 60%),
+    linear-gradient(160deg, #2b2438, #1a1b2b 62%, #111827);
+}
+.coach-collectible.tier-bronze { border-color: rgba(251, 146, 60, .35); }
+.coach-collectible.compact { min-height: 168px; padding: .6rem .5rem; }
+.coach-collectible-top { display: flex; width: 100%; align-items: flex-start; justify-content: space-between; color: #a5b4fc; font-size: 7px; font-weight: 900; letter-spacing: .1em; }
+.coach-collectible-top b { color: #ddd6fe; font-size: 1.2rem; line-height: .9; letter-spacing: 0; }
+.coach-collectible.tier-icon .coach-collectible-top b { color: #fde68a; }
+.coach-collectible-avatar {
+  display: flex;
+  height: 2.6rem;
+  width: 2.6rem;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  margin-top: .35rem;
+  border: 1px solid rgba(196, 181, 253, .45);
+  border-radius: 999px;
+  background: linear-gradient(145deg, rgba(139, 92, 246, .45), rgba(30, 41, 59, .9));
+  color: #f8fafc;
+  font-size: .8rem;
+  font-weight: 900;
+  letter-spacing: .04em;
+}
+.coach-collectible > strong { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #f8fafc; font-size: .82rem; font-weight: 900; }
+.coach-collectible > small { display: flex; max-width: 100%; align-items: center; gap: .25rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #94a3b8; font-size: 8px; font-weight: 700; }
+.coach-collectible > em { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #c4b5fd; font-size: 7px; font-style: normal; font-weight: 700; }
+.coach-collectible.tier-icon > em { color: #fcd34d; }
+.coach-collectible-boosts { display: flex; width: 100%; justify-content: center; gap: .25rem; margin-top: .35rem; }
+.coach-collectible-boosts span { border: 1px solid rgba(167, 139, 250, .25); border-radius: 999px; background: rgba(139, 92, 246, .12); padding: .16rem .3rem; color: #c4b5fd; font-size: 6px; font-weight: 900; letter-spacing: .03em; }
+
+.pack-coach-pull { margin-top: 1.5rem; border-top: 1px solid rgba(167, 139, 250, .3); padding-top: 1rem; text-align: center; }
+.pack-coach-pull > p { margin-top: .3rem; color: #94a3b8; font-size: .72rem; }
+.pack-coach-cards { display: flex; flex-wrap: wrap; justify-content: center; gap: .7rem; margin-top: .75rem; }
+.pack-coach-cards .coach-collectible { width: 164px; }
+
+.coach-market-listing .market-card-visual .coach-collectible { max-width: 152px; }
+.coach-market-listing .market-listing-line span { color: #c4b5fd; }

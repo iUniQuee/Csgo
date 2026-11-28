@@ -11,6 +11,7 @@ import { isSoundMuted } from './sound';
 
 let context: AudioContext | null = null;
 let noise: AudioBuffer | null = null;
+let master: GainNode | null = null;
 
 function getContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
@@ -39,13 +40,21 @@ function noiseBuffer(ctx: AudioContext): AudioBuffer {
 }
 
 /** Attack/decay envelope; returns the gain node so callers can chain it. */
+function output(ctx: AudioContext): GainNode {
+  if (!master) {
+    master = ctx.createGain();
+    master.connect(ctx.destination);
+  }
+  return master;
+}
+
 function envelope(ctx: AudioContext, start: number, duration: number, peak: number, attack = 0.005): GainNode {
   const gain = ctx.createGain();
   const level = Math.max(0.0002, peak);
   gain.gain.setValueAtTime(0.0001, start);
   gain.gain.exponentialRampToValueAtTime(level, start + attack);
   gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
-  gain.connect(ctx.destination);
+  gain.connect(output(ctx));
   return gain;
 }
 
@@ -162,6 +171,21 @@ export function playRadarDetonation(): void {
   noiseHit(ctx, start, 1, 0.2, 'lowpass', 260, 0.6);
 }
 
+/**
+ * Kill every radar cue immediately. Detaching the shared output gain silences
+ * already-scheduled gunfire, C4 beeps and utility noise so nothing bleeds into
+ * the match-result overlay. The next cue lazily reconnects a fresh output.
+ */
+export function stopRadarAudio(): void {
+  if (!context || !master) return;
+  try {
+    master.gain.cancelScheduledValues(context.currentTime);
+    master.gain.setValueAtTime(0, context.currentTime);
+    master.disconnect();
+  } catch { /* output already detached */ }
+  master = null;
+}
+
 /** Clean high chime when a Counter-Terrorist completes the defuse. */
 export function playRadarDefuse(): void {
   const ctx = ready();
@@ -178,6 +202,16 @@ export function playRadarRoundWin(): void {
   if (!ctx) return;
   const start = ctx.currentTime;
   [783.99, 1046.5].forEach((frequency, index) => tone(ctx, start + index * 0.1, 0.3, frequency, frequency, 0.075, 'triangle'));
+}
+
+/** Soft descending chime for a lost match. */
+export function playRadarDefeatChime(): void {
+  const ctx = ready();
+  if (!ctx) return;
+  const start = ctx.currentTime;
+  const melody = [392, 349.23, 293.66];
+  melody.forEach((frequency, index) => tone(ctx, start + index * 0.16, 0.34, frequency, frequency, 0.075, 'triangle'));
+  tone(ctx, start + melody.length * 0.16, 0.7, 220, 196, 0.05, 'sine');
 }
 
 /** Short triumphant fanfare when the match is won. */
