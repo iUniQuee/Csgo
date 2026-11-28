@@ -3667,6 +3667,25 @@ body { -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
   box-shadow: 0 0 10px rgba(245,196,81,.7), inset 0 1px 0 rgba(255,255,255,.75);
 }
 .card-champion-badge svg { color: #4c1d95; flex: none; }
+.card-event-badge {
+  position: absolute;
+  right: .55rem;
+  top: 3.45rem;
+  z-index: 13;
+  border-radius: 999px;
+  border: 1px solid rgba(192,132,252,.7);
+  background: rgba(24,10,38,.72);
+  padding: .08rem .34rem;
+  font-size: 6px;
+  font-weight: 900;
+  letter-spacing: .12em;
+  color: #e9d5ff;
+  line-height: 1.45;
+  white-space: nowrap;
+  backdrop-filter: blur(4px);
+  box-shadow: 0 0 8px rgba(192,132,252,.35);
+}
+.fut-card.compact .card-event-badge { top: 3.15rem; font-size: 5.5px; }
 @keyframes hltvChampionShift {
   0% { background-position: 0% 50%; }
   100% { background-position: 210% 50%; }

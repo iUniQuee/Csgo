@@ -1242,14 +1242,14 @@ const COACH_SEEDS: Array<Omit<CoachCard, 'tier' | 'chemBonus' | 'tacticalBonus'>
   { id: 'coach-xizt', name: 'Xizt', team: 'NiP', country: 'SE', ovr: 74, specialty: 'Mid-round structure' },
   { id: 'coach-robban', name: 'RobbaN', team: 'Academy', country: 'SE', ovr: 72, specialty: 'Player-led systems' },
   { id: 'coach-ruggah', name: 'ruggah', team: 'Astralis', country: 'DK', ovr: 74, specialty: 'Utility-heavy protocols' },
-  { id: 'coach-neo', name: 'NEO', team: 'FaZe', country: 'PL', ovr: 76, specialty: 'Tactical discipline' },
+  { id: 'coach-neo', name: 'NEO', team: 'Astralis', country: 'PL', ovr: 84, specialty: 'Tactical discipline' },
   { id: 'coach-trace', name: 'trace', team: 'Astralis', country: 'DK', ovr: 78, specialty: 'Aggressive mid-round calls' },
   { id: 'coach-tc', name: 'T.c', team: 'Complexity', country: 'ZA', ovr: 80, specialty: 'Structured defaults' },
   { id: 'coach-gobb', name: 'gobb', team: 'BIG', country: 'DE', ovr: 81, specialty: 'Trade-heavy defaults' },
-  { id: 'coach-saw', name: 'sAw', team: 'HEROIC', country: 'FI', ovr: 82, specialty: 'Iberian discipline' },
+  { id: 'coach-saw', name: 'sAw', team: 'G2 Esports', country: 'FI', ovr: 86, specialty: 'Iberian discipline' },
   { id: 'coach-mille', name: 'miLLe', team: 'Academy', country: 'SE', ovr: 84, specialty: 'Map-control protocols' },
   { id: 'coach-ettore', name: 'Ettore', team: 'Academy', country: 'IT', ovr: 85, specialty: 'Defensive anchors' },
-  { id: 'coach-groove', name: 'groove', team: 'Spirit', country: 'RU', ovr: 88, specialty: 'Young-core development' },
+  { id: 'coach-groove', name: 'groove', team: '1WIN', country: 'RU', ovr: 86, specialty: 'Young-core development' },
   { id: 'coach-maaraa', name: 'maaRaa', team: 'The MongolZ', country: 'MN', ovr: 88, specialty: 'Aggressive mid-round calls' },
   { id: 'coach-sycrone', name: 'sycrone', team: 'MOUZ', country: 'DK', ovr: 88, specialty: 'Structured defaults' },
   { id: 'coach-xtqzzz', name: 'XTQZZZ', team: 'Vitality', country: 'FR', ovr: 90, specialty: 'Utility-heavy protocols' },
@@ -1257,7 +1257,7 @@ const COACH_SEEDS: Array<Omit<CoachCard, 'tier' | 'chemBonus' | 'tacticalBonus'>
   { id: 'coach-zonic', name: 'zonic', team: 'Falcons', country: 'DK', ovr: 92, specialty: 'Major-winning preparation' },
   // Tier-1 and Tier-2 European coaches
   { id: 'coach-hally', name: 'hally', team: 'Team Spirit', country: 'RU', ovr: 91, specialty: 'Structured defaults' },
-  { id: 'coach-taz', name: 'TaZ', team: 'G2 Esports', country: 'PL', ovr: 87, specialty: 'Player-led systems' },
+  { id: 'coach-taz', name: 'TaZ', team: 'BC.Game', country: 'PL', ovr: 85, specialty: 'Player-led systems' },
   { id: 'coach-ash', name: 'Ash', team: 'GamerLegion', country: 'GB', ovr: 86, specialty: 'Anti-strat preparation' },
   { id: 'coach-mithr', name: 'mithR', team: 'Team Liquid', country: 'DK', ovr: 85, specialty: 'Utility-heavy protocols' },
   { id: 'coach-swani', name: 'swani', team: 'G2 Esports', country: 'DE', ovr: 85, specialty: 'Map-control protocols' },
@@ -1283,7 +1283,7 @@ const COACH_SEEDS: Array<Omit<CoachCard, 'tier' | 'chemBonus' | 'tacticalBonus'>
   { id: 'coach-overdrive', name: 'OverDrive', team: 'Spirit Academy', country: 'RU', ovr: 75, specialty: 'Young-core development' },
   // Americas, Asian and Mongolian coaches
   { id: 'coach-dastan', name: 'Dastan', team: 'PARIVISION', country: 'KZ', ovr: 86, specialty: 'Utility-heavy protocols' },
-  { id: 'coach-sidde', name: 'sidde', team: 'FURIA', country: 'BR', ovr: 86, specialty: 'Structured defaults' },
+  { id: 'coach-sidde', name: 'sidde', team: 'FURIA', country: 'BR', ovr: 88, specialty: 'Structured defaults' },
   { id: 'coach-guerri', name: 'guerri', team: 'FURIA', country: 'BR', ovr: 85, specialty: 'Aggressive mid-round calls' },
   { id: 'coach-chet', name: 'Chet', team: 'NRG', country: 'US', ovr: 84, specialty: 'Demo review' },
   { id: 'coach-adren', name: 'adreN', team: 'Team Liquid', country: 'US', ovr: 84, specialty: 'Major-winning preparation' },
@@ -1391,6 +1391,10 @@ const COACH_SEEDS: Array<Omit<CoachCard, 'tier' | 'chemBonus' | 'tacticalBonus'>
   { id: 'coach-ferg', name: 'Ferg', team: 'Rooster', country: 'AU', ovr: 70, specialty: 'Map-control protocols' },
   { id: 'coach-xf', name: 'xf', team: 'Wings Up', country: 'CN', ovr: 69, specialty: 'Anchor discipline' },
   { id: 'coach-kingfisher', name: 'kingfisher', team: 'Ground Zero', country: 'AU', ovr: 69, specialty: 'Defensive anchors' },
+  // PGL Major Singapore 2026 coaching staff
+  { id: 'coach-coolio', name: 'coolio', team: 'FUT Esports', country: 'HU', ovr: 82, specialty: 'Structured defaults' },
+  { id: 'coach-box', name: 'boX', team: 'Nemiga', country: 'BY', ovr: 81, specialty: 'Anti-strat preparation' },
+  { id: 'coach-xirreth', name: 'Xirreth', team: 'Astralis', country: 'PL', ovr: 77, specialty: 'Utility-heavy protocols' },
 ];
 const COACHES: CoachCard[] = COACH_SEEDS.map((coach) => ({ ...coach, tier: tierFromOvr(coach.ovr), ...coachBonusesFor(coach.ovr) }));
 const STARTER_COACH = COACHES[0];
@@ -3529,12 +3533,15 @@ function FutCard({ card, compact = false, onClick, locked = false, isNew = false
   const serialFrame = card.oneOfOne || card.rarity === '1 of 1' || card.serial === '1 OF 1' ? 'is-one-of-one' : card.serial?.endsWith('/50') ? 'is-mythic' : card.serial?.endsWith('/100') ? 'is-legendary' : '';
   const operatorFallback = card.tier === 'Bronze' || card.tier === 'Silver';
   const hltvChampion = Boolean(card.oneOfOne) && (card.champion === 'HLTV #1' || Boolean(hltvChampionFor(card.name)));
+  // Major MVP cards come from the Major & 1-of-1 Legend Pack, so they carry the live Major season stamp.
+  const liveMajorMvp = card.tier === 'Major MVP' && card.rarity !== '1 of 1' && card.serial !== '1 OF 1';
   return <button className={`fut-card tier-${tierSlug(card.tier)} ${card.era ? 'is-era' : ''} ${serialFrame} ${hltvChampion ? 'is-hltv-champion' : ''} ${isMyPro ? `is-mypro ${myProFrame}` : ''} ${compact ? 'compact' : ''} ${locked ? 'locked' : ''} ${!locked && power.ovr >= 99 ? 'maxed' : ''}`} onClick={onClick} style={{ '--tier-color': config.color, '--tier-soft': config.soft } as React.CSSProperties}>
     <span className="card-shield" aria-hidden="true" />
     <span className="card-shine" aria-hidden="true" />
     {isNew && <span className="new-card-badge">{t('NEW')}</span>}
     {!locked && card.serial && <span className={`card-serial ${card.oneOfOne ? 'one-of-one' : ''}`}>{card.serial}</span>}
     {!locked && hltvChampion && <span className="card-champion-badge"><Crown size={8} /> HLTV #1</span>}
+    {!locked && liveMajorMvp && <span className="card-event-badge">{'SINGAPORE \'26'}</span>}
     <span className="card-body">
       <span className="card-top">
         <span className="card-ovr-block"><b className="card-ovr">{locked ? '?' : power.ovr}</b><i>OVR</i>{edition && <span className={`card-edition-tag edition-${tierSlug(card.tier)}`}>{edition}</span>}</span>

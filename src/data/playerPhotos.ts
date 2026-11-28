@@ -1039,13 +1039,15 @@ export const COACH_PORTRAITS: Record<string, string> = {
   Markeloff: photo('https://csdb.gg/images/players/markeloff.webp'),
   FejtZ: photo('https://files.bo3.gg/uploads/player/17722/image/webp-4a37f452be718c506f97dc06ac495495.webp'),
   F_1N: photo('https://images.cybersport.ru/images/details-photo/plain/24/24f094c8-b20c-4cde-8063-fb1fe6d5b156.jpg@jpg'),
+  coolio: photo('https://files.bo3.gg/uploads/player/26393/image/webp-5625cbbeb0d39c0a802f6e709f90de54.webp'),
+  boX: photo('https://csdb.gg/images/players/box.webp'),
   'enkay J': photo('https://images.cybersport.ru/images/details-photo/plain/11/11d36da9-cb39-4355-8bd6-4c14dcb67db2.png'),
   guerri: photo('https://images.cybersport.ru/images/details-photo/plain/89/89205f28f3d1b72ddea5ea00081d2c45.jpg@jpg'),
   adreN: photo('https://files.bo3.gg/uploads/player/30668/image/webp-09b3fa9bbf6769e319f0dbc48c54c2f3.webp'),
 
   // No public headshot on any reachable source, so these keep the role silhouette fallback:
   // T.c, gobb, miLLe, Ettore, THREAT, Elmapuddy, vENdetta, Chet, ImaPet, apoka, KingSnake,
-  // maLeK, Sliggy, B1GGY, vash, NiaK, tr1, ami, Tyn, betinho, shaW, chk, hellff, King, xf, kingfisher.
+  // maLeK, Sliggy, B1GGY, vash, NiaK, tr1, ami, Tyn, betinho, shaW, chk, hellff, King, xf, kingfisher, Xirreth.
 
   // Coach-seed expansion two: reused player headshots and fresh Cybersport/bo3.gg/CSDB portrait lookups.
   ScrunK: photo('https://csdb.gg/images/players/scrunk.webp'),
@@ -1146,11 +1148,11 @@ export const PRO_PLAYERS_2026: ProPlayer2026[] = [
   { name: 'cobrazera', team: 'The MongolZ', ovr: 85, role: 'Rifler', country: 'MN' },
   { name: 'nin9', team: 'The MongolZ', ovr: 84, role: 'Support', country: 'MN' },
   // FURIA (November 2026 lineup)
+  { name: 'molodoy', team: 'FURIA', ovr: 94, role: 'AWPer', country: 'KZ' },
   { name: 'KSCERATO', team: 'FURIA', ovr: 93, role: 'Support', country: 'BR' },
-  { name: 'molodoy', team: 'FURIA', ovr: 90, role: 'AWPer', country: 'KZ' },
-  { name: 'FalleN', team: 'FURIA', ovr: 88, role: 'IGL', country: 'BR' },
-  { name: 'yuurih', team: 'FURIA', ovr: 87, role: 'Rifler', country: 'BR' },
-  { name: 'YEKINDAR', team: 'FURIA', ovr: 87, role: 'Entry', country: 'LV' },
+  { name: 'YEKINDAR', team: 'FURIA', ovr: 90, role: 'Entry', country: 'LV' },
+  { name: 'FalleN', team: 'FURIA', ovr: 89, role: 'IGL', country: 'BR' },
+  { name: 'yuurih', team: 'FURIA', ovr: 88, role: 'Rifler', country: 'BR' },
   // MOUZ (November 2026 lineup)
   { name: 'torzsi', team: 'MOUZ', ovr: 91, role: 'AWPer', country: 'HU' },
   { name: 'xertioN', team: 'MOUZ', ovr: 90, role: 'Support', country: 'IL' },
@@ -1192,6 +1194,19 @@ export const PRO_PLAYERS_2026: ProPlayer2026[] = [
   { name: 'Senzu', team: 'BC.Game', ovr: 88, role: 'Rifler', country: 'MN' },
   { name: 'mzinho', team: 'BC.Game', ovr: 87, role: 'Entry', country: 'MN' },
   { name: 'Magisk', team: 'BC.Game', ovr: 82, role: 'IGL', country: 'DK' },
+  { name: 'BnTeT', team: 'BC.Game', ovr: 76, role: 'Support', country: 'ID' },
+  // FUT Esports (PGL Major Singapore 2026 lineup)
+  { name: 'SunPayus', team: 'FUT Esports', ovr: 86, role: 'AWPer', country: 'ES' },
+  { name: 'dem0n', team: 'FUT Esports', ovr: 86, role: 'Entry', country: 'RU' },
+  { name: 'xfl0ud', team: 'FUT Esports', ovr: 85, role: 'Rifler', country: 'TR' },
+  { name: 'Krabeni', team: 'FUT Esports', ovr: 84, role: 'Support', country: 'XK' },
+  { name: 'dziugss', team: 'FUT Esports', ovr: 83, role: 'Rifler', country: 'LT' },
+  // Nemiga (PGL Major Singapore 2026 lineup)
+  { name: 'KaiR0N-', team: 'Nemiga', ovr: 86, role: 'AWPer', country: 'RU' },
+  { name: 'syph0', team: 'Nemiga', ovr: 85, role: 'Entry', country: 'BY' },
+  { name: 'Xant3r', team: 'Nemiga', ovr: 84, role: 'Rifler', country: 'RU' },
+  { name: 'khaN', team: 'Nemiga', ovr: 83, role: 'IGL', country: 'RU' },
+  { name: 'robo', team: 'Nemiga', ovr: 82, role: 'Support', country: 'BY' },
   // Mongolian and regional scene additions
   { name: 'sk0R', team: 'Chinggis Warriors', ovr: 78, role: 'Rifler', country: 'MN' },
   { name: 'kabal', team: 'ATOX', ovr: 77, role: 'IGL', country: 'MN' },
@@ -1212,6 +1227,33 @@ export const PRO_PLAYERS_2026: ProPlayer2026[] = [
   { name: 'malbsMd', team: 'G2 Esports', ovr: 87, role: 'Rifler', country: 'GT' },
   { name: 'stavn', team: 'NiP', ovr: 85, role: 'Rifler', country: 'DK' },
   { name: 'jabbi', team: 'NiP', ovr: 84, role: 'Rifler', country: 'DK' },
+  // Retired legends and free agents: tagged so their portraits keep dropping from
+  // the Wonderkid & Era Pack and the Major & 1-of-1 Legend Pack instead of sitting unused.
+  { name: 'olofmeister', team: 'Legends', ovr: 86, role: 'Rifler', country: 'SE' },
+  { name: 'GeT_RiGhT', team: 'Legends', ovr: 85, role: 'Support', country: 'SE' },
+  { name: 'f0rest', team: 'Legends', ovr: 85, role: 'Rifler', country: 'SE' },
+  { name: 'kennyS', team: 'Legends', ovr: 84, role: 'AWPer', country: 'FR' },
+  { name: 'ScreaM', team: 'Legends', ovr: 84, role: 'Rifler', country: 'BE' },
+  { name: 'chopper', team: 'Free Agent', ovr: 84, role: 'IGL', country: 'RU' },
+  { name: 'shox', team: 'Legends', ovr: 83, role: 'Rifler', country: 'FR' },
+  { name: 'GuardiaN', team: 'Legends', ovr: 83, role: 'AWPer', country: 'SK' },
+  { name: 'tarik', team: 'Legends', ovr: 83, role: 'Entry', country: 'US' },
+  { name: 'gla1ve', team: 'Legends', ovr: 82, role: 'IGL', country: 'DK' },
+  { name: 'dupreeh', team: 'Legends', ovr: 82, role: 'Entry', country: 'DK' },
+  { name: 'Stewie2K', team: 'Legends', ovr: 82, role: 'Entry', country: 'US' },
+  { name: 'JW', team: 'Legends', ovr: 81, role: 'AWPer', country: 'SE' },
+  { name: 'Xyp9x', team: 'Legends', ovr: 81, role: 'Support', country: 'DK' },
+  { name: 'flamie', team: 'Legends', ovr: 81, role: 'Rifler', country: 'RU' },
+  { name: 'pashaBiceps', team: 'Legends', ovr: 81, role: 'Entry', country: 'PL' },
+  { name: 'Xizt', team: 'Legends', ovr: 80, role: 'IGL', country: 'SE' },
+  { name: 'friberg', team: 'Legends', ovr: 80, role: 'Support', country: 'SE' },
+  { name: 'Krimz', team: 'Legends', ovr: 80, role: 'Support', country: 'SE' },
+  { name: 'autimatic', team: 'Legends', ovr: 80, role: 'Rifler', country: 'US' },
+  { name: 'nitr0', team: 'Legends', ovr: 80, role: 'IGL', country: 'US' },
+  { name: 'Zeus', team: 'Legends', ovr: 80, role: 'IGL', country: 'UA' },
+  { name: 'Edward', team: 'Legends', ovr: 80, role: 'Support', country: 'UA' },
+  { name: 'Skadoodle', team: 'Legends', ovr: 79, role: 'AWPer', country: 'US' },
+  { name: 'NBK-', team: 'Legends', ovr: 79, role: 'Rifler', country: 'FR' },
 ];
 
 const PRO_BY_NAME = new Map(PRO_PLAYERS_2026.map((player) => [player.name.toLowerCase(), player]));
