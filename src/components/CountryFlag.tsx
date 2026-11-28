@@ -29,7 +29,7 @@ const FLAGS: Record<string, ReactNode> = {
   LT: <><rect width="24" height="5.34" fill="#fdb913" /><rect y="5.34" width="24" height="5.33" fill="#006a44" /><rect y="10.67" width="24" height="5.33" fill="#c1272d" /></>,
   LV: <><rect width="24" height="6.4" fill="#9e3039" /><rect y="6.4" width="24" height="3.2" fill="#fff" /><rect y="9.6" width="24" height="6.4" fill="#9e3039" /></>,
   MK: <><rect width="24" height="16" fill="#d20000" /><circle cx="12" cy="8" r="2.2" fill="#ffe600" /><path d="M12 0l1.2 5.8L12 8 10.8 5.8zM12 16l1.2-5.8L12 8l-1.2 2.2zM0 8l5.8-1.2L8 8l-2.2 1.2zM24 8l-5.8-1.2L16 8l2.2 1.2z" fill="#ffe600" /></>,
-  MN: <><rect width="24" height="16" fill="#c4272f" /><rect x="8" width="8" height="16" fill="#015197" /><circle cx="12" cy="8" r="1.7" fill="#f9cf02" /><path d="M12 4.5v1.2M12 10.3v1.2M8.5 8h1.2M14.3 8h1.2M9.5 5.5l.8.8M13.7 9.7l.8.8M14.5 5.5l-.8.8M10.3 9.7l-.8.8" stroke="#f9cf02" strokeWidth=".7" /></>,
+  MN: <><rect width="24" height="16" fill="#c4272f" /><rect x="8" width="8" height="16" fill="#015197" /><g fill="#f9cf02" stroke="#f9cf02" strokeLinecap="round" strokeLinejoin="round"><path d="M4 2.1c1 .8 1 1.9 0 2.7-1-.8-1-1.9 0-2.7z" stroke="none" /><circle cx="4" cy="5.9" r=".7" stroke="none" /><path d="M3 7.2h2" strokeWidth=".55" /><circle cx="4" cy="8.7" r=".7" fill="none" strokeWidth=".55" /><path d="M3 10.2h2" strokeWidth=".55" /><path d="M4 7.2v4.6" strokeWidth=".55" /><path d="M2.7 12.6h2.6M3.1 13.7h1.8" strokeWidth=".6" /></g></>,
   NO: <><rect width="24" height="16" fill="#ba0c2f" /><path d="M6 0h4v16H6zM0 6h24v4H0z" fill="#fff" /><path d="M7 0h2v16H7zM0 7h24v2H0z" fill="#00205b" /></>,
   PL: <><rect width="24" height="8" fill="#fff" /><rect y="8" width="24" height="8" fill="#dc143c" /></>,
   PT: <><rect width="9.6" height="16" fill="#006600" /><rect x="9.6" width="14.4" height="16" fill="#ff0000" /><circle cx="9.6" cy="8" r="2.6" fill="#ffcc00" /><circle cx="9.6" cy="8" r="1.4" fill="#fff" /></>,
@@ -83,13 +83,10 @@ export function CountryFlag({ code, className = '' }: { code: string; className?
  * (scope for AWP, mic for IGL, plate carrier for entry, sling for rifler,
  * utility pack for support) instead of a blank portrait.
  */
-export function PlayerSilhouette({ compact = false, role, accent }: { compact?: boolean; role?: string; accent?: string }) {
-  const operator = Boolean(role);
-  const accentColor = accent || '#22d3ee';
-  const slot = (role || '').trim().toLowerCase();
-  const isSupport = slot === 'support' || slot === 'lurker';
+/** Plain headphone bust used wherever a card has no photo. No role overlays. */
+export function PlayerSilhouette({ compact = false }: { compact?: boolean }) {
   return (
-    <svg className={`player-silhouette ${compact ? 'compact' : ''} ${operator ? 'operator' : ''}`.trim()} viewBox="0 0 64 64" aria-hidden="true">
+    <svg className={`player-silhouette ${compact ? 'compact' : ''}`.trim()} viewBox="0 0 64 64" aria-hidden="true">
       <circle cx="32" cy="21" r="11" fill="currentColor" />
       <path d="M10 62c.7-13.7 9.8-22 22-22s21.3 8.3 22 22z" fill="currentColor" opacity=".82" />
       <path d="M22 62c1.2-9.2 4.6-14.1 10-14.1S40.8 52.8 42 62z" fill="#0b1220" opacity=".24" />
@@ -98,34 +95,6 @@ export function PlayerSilhouette({ compact = false, role, accent }: { compact?: 
       <rect x="42.3" y="19" width="4.2" height="7" rx="2.1" fill="#0b1220" opacity=".55" />
       <path d="M40 24.5c2.4 1.6 3.2 4 3 6.6" fill="none" stroke="#0b1220" strokeWidth="1.5" opacity=".5" />
       <path d="M25 55l7 4 7-4" fill="none" stroke="#fff" strokeWidth="1.1" opacity=".18" />
-      {operator && (
-        <g stroke={accentColor} strokeLinecap="round" strokeLinejoin="round" fill="none">
-          {slot === 'awper' && (<>
-            <circle cx="32" cy="21" r="4.4" strokeWidth="1.8" />
-            <path d="M32 16.4v-2.2M32 27.8v-2.2M26.4 21h-2.2M37.8 21h2.2" strokeWidth="1.5" />
-            <path d="M12 45h27" strokeWidth="2.4" />
-            <path d="M39 45l7-2" strokeWidth="2" />
-          </>)}
-          {slot === 'entry' && (<>
-            <path d="M19 13.6h26" strokeWidth="2.6" />
-            <path d="M25 9.4h14" strokeWidth="1.7" opacity=".85" />
-            <path d="M23 43.5h18M26.5 48.5h11" strokeWidth="2.1" />
-          </>)}
-          {slot === 'igl' && (<>
-            <path d="M20 18a12 12 0 0 1 24 0" strokeWidth="2" />
-            <rect x="43.4" y="18.4" width="4.8" height="8.2" rx="2.4" fill={accentColor} stroke="none" />
-            <path d="M45.8 26.6v4.4c0 2-1.7 3-3.8 3" strokeWidth="1.5" />
-          </>)}
-          {slot === 'rifler' && (<>
-            <path d="M14.5 41.5L49 18.5" strokeWidth="2.5" />
-            <path d="M25 30.5l6.5 4" strokeWidth="1.7" />
-          </>)}
-          {isSupport && (<>
-            <rect x="11.2" y="35" width="10.4" height="9.6" rx="2.4" fill={accentColor} stroke="none" opacity=".95" />
-            <path d="M16.4 37.2v5.2M13.8 39.8h5.2" stroke="#0b1220" strokeWidth="1.3" />
-          </>)}
-        </g>
-      )}
     </svg>
   );
 }

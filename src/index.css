@@ -3732,3 +3732,67 @@ body { -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
   .fut-card.is-hltv-champion.is-one-of-one,
   .fut-card.is-hltv-champion.is-one-of-one::after { animation: none !important; }
 }
+
+/* ==== Coach cards on the shared player-card template ==== */
+.coach-fut-card { cursor: pointer; }
+.coach-fut-card .card-body { gap: .16rem; }
+.coach-fut-card .card-body .card-name { flex: 0 0 auto; min-height: 15px; line-height: 15px; }
+.coach-fut-card .card-body .card-team { flex: 0 0 auto; min-height: 12px; }
+.fut-card.compact.coach-fut-card .card-body .card-name { min-height: 13px; line-height: 13px; font-size: .7rem; }
+.coach-fut-card .card-role.coach-card-role {
+  align-self: center;
+  margin: -.1rem 0 .05rem;
+  border-color: rgba(2, 6, 23, .38);
+  background: rgba(2, 6, 23, .56);
+  color: #f8fafc;
+  font-size: 6.5px;
+  letter-spacing: .12em;
+  padding: .11rem .42rem;
+  box-shadow: none;
+}
+.fut-card.compact .coach-fut-card .card-role.coach-card-role,
+.fut-card.compact.coach-fut-card .card-role.coach-card-role { font-size: 5.8px; padding: .08rem .34rem; }
+.coach-card-flag { display: block; margin-top: .22rem; line-height: 0; }
+.coach-card-flag .country-flag-svg { width: 20px; height: 13px; border-radius: 2px; }
+.coach-fut-portrait {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 40px;
+  width: 100%;
+  margin: .12rem auto 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: .55rem;
+  border: 1px solid rgba(2, 6, 23, .2);
+  background: linear-gradient(180deg, rgba(255, 255, 255, .44), rgba(2, 6, 23, .16));
+  box-shadow: inset 0 0 12px rgba(2, 6, 23, .14);
+}
+.coach-fut-portrait .player-silhouette { color: rgba(2, 6, 23, .34); }
+.coach-fut-portrait .coach-portrait-img { width: 100%; height: 100%; object-fit: cover; object-position: top center; }
+.coach-fut-card .card-stats.coach-fut-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.coach-fut-stats b { font-size: 9px; }
+.card-inspect-stats.coach-inspect-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.coach-club-heading { margin-top: 2rem; }
+.coach-club-grid { margin-top: 1rem; }
+.coach-club-tag { display: inline-flex; align-items: center; border: 1px solid rgba(148, 163, 184, .28); border-radius: .4rem; padding: .15rem .4rem; font-size: 7px; font-weight: 900; letter-spacing: .08em; color: #94a3b8; }
+.slot-label-button { background: none; border: 0; padding: 0; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; }
+.slot-label-button:hover { color: #fdba74; }
+.empty-slot.coach-empty-slot { aspect-ratio: .72; width: 100%; }
+
+/* Coach picker rows reuse the same portrait fallback as the cards. */
+.coach-picker-avatar {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, .16);
+}
+.coach-picker-avatar .player-silhouette { position: static; width: 100%; height: 100%; color: rgba(226, 232, 240, .7); }
+.coach-picker-avatar .coach-portrait-img { width: 100%; height: 100%; object-fit: cover; }
