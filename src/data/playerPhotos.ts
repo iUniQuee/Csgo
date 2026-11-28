@@ -1044,7 +1044,48 @@ export const COACH_PORTRAITS: Record<string, string> = {
   adreN: photo('https://files.bo3.gg/uploads/player/30668/image/webp-09b3fa9bbf6769e319f0dbc48c54c2f3.webp'),
 
   // No public headshot on any reachable source, so these keep the role silhouette fallback:
-  // T.c, gobb, miLLe, Ettore, THREAT, Elmapuddy, vENdetta, Chet, ImaPet, apoka, KingSnake.
+  // T.c, gobb, miLLe, Ettore, THREAT, Elmapuddy, vENdetta, Chet, ImaPet, apoka, KingSnake,
+  // maLeK, Sliggy, B1GGY, vash, NiaK, tr1, ami, Tyn, betinho, shaW, chk, hellff, King, xf, kingfisher.
+
+  // Coach-seed expansion two: reused player headshots and fresh Cybersport/bo3.gg/CSDB portrait lookups.
+  ScrunK: photo('https://csdb.gg/images/players/scrunk.webp'),
+  Rytter: photo('https://images.cybersport.ru/images/details-photo/plain/d6/d6eeed045b6b3f000626d4decf3a47be.jpg@jpg'),
+  balblna: photo('https://csdb.gg/images/players/balblna.webp'),
+  AIm: photo('https://csdb.gg/images/players/aim.webp'),
+  emi: photo('https://csdb.gg/images/players/emi.webp'),
+  Tsogoo: photo('https://profilerr.net/static/content/thumbs/335x335/c/f1/vecdk5---c1x1x200px0p-rc--714b132de1204384026f704361985f1c.png'),
+  dexter: photo('https://csdb.gg/images/players/dexter.webp'),
+  Machinegun: photo('https://profilerr.net/static/content/thumbs/335x335/8/71/fap32o---c1x1x200px0p-rc--8025cf8d86b917a0702d023883f13718.png'),
+  Fabre: photo('https://files.bo3.gg/uploads/player/38108/image/webp-87144a7b5791f859c8647e2216e8d378.webp'),
+  ave: photo('https://images.cybersport.ru/images/details-photo/plain/4e/4e0f1496800b9b1fd0a4868870d08f7f.jpeg@jpg'),
+  casle: photo('https://files.bo3.gg/uploads/player/30094/image/webp-9d8a723435092519e7ea0bcb7d54fbfb.webp'),
+  BARBARR: photo('https://files.bo3.gg/uploads/player/30595/image/webp-0812f713e1d0083a99a873feabfa69e2.webp'),
+  ToH1o: photo('https://files.bo3.gg/uploads/player/31751/image/webp-7ad508cd719a3f59bb48f79407f1f24b.webp'),
+  naSu: photo('https://images.cybersport.ru/images/details-photo/plain/ec/ecc3da67691c8b2ffa5fe1b16fc036bd.PNG@jpg'),
+  Chrille: photo('https://files.bo3.gg/uploads/player/30337/image/webp-97ba9dfbf1206ee09a3b3c823a47a70e.webp'),
+  ozstrik3r: photo('https://images.cybersport.ru/images/details-photo/plain/a0/a0050b8478391ace2d92705cea50114b.jpg@jpg'),
+  iksou: photo('https://files.bo3.gg/uploads/player/35085/image/webp-921187870bf0fda75dc19dd2211aac14.webp'),
+  flashie: photo('https://files.bo3.gg/uploads/player/28505/image/webp-d77def474ee9956135575082018c27ac.webp'),
+  cau: photo('https://files.bo3.gg/uploads/player/33140/image/webp-f1dce4faa359a07303d240d103b15127.webp'),
+  bullet: photo('https://files.bo3.gg/uploads/player/32705/image/webp-d305374b62c38930ccc3a8680dd6cf68.webp'),
+  liTTle: photo('https://images.cybersport.ru/images/details-photo/plain/a5/a515c56d-422f-401a-81e0-049d1ca5923e.jpg@jpg'),
+  tomkeejs: photo('https://files.bo3.gg/uploads/player/30749/image/webp-88c50cc63934bee5eb037b94a56300ee.webp'),
+  hoolig4n: photo('https://files.bo3.gg/uploads/player/38519/image/webp-98e349d803965663e614403a455c5536.webp'),
+  uNdo: photo('https://files.bo3.gg/uploads/player/23239/image/webp-892f5c1d21086a815656b8976687f224.webp'),
+  Certus: photo('https://images.cybersport.ru/images/details-photo/plain/ed/edd74fb5-2c7a-4399-b9ac-bef1b1b467b2.png'),
+  pino: photo('https://files.bo3.gg/uploads/player/79828/image/webp-a15d67dcdeb052689622544843792adb.webp'),
+  cogu: photo('https://files.bo3.gg/uploads/player/30581/image/webp-a451223a2b5462bedbbb6312f666e005.webp'),
+  RUGO: photo('https://files.bo3.gg/uploads/player/39566/image/webp-8e33352f74d97c3d03bf1a570814e155.webp'),
+  xp3: photo('https://files.bo3.gg/uploads/player/35269/image/webp-8b305e2e78ab0c595062de1183412739.webp'),
+  Kaos: photo('https://files.bo3.gg/uploads/player/32929/image/webp-ebbea0a652694b69e0566132c9c0dff3.webp'),
+  semphis: photo('https://files.bo3.gg/uploads/player/17598/image/webp-bd75e8e1c5d2b270052a2c762dfaf418.webp'),
+  warden: photo('https://files.bo3.gg/uploads/player/33138/image/webp-672a68f505be6d546152cad1021d2147.webp'),
+  jnt: photo('https://csdb.gg/images/players/jnt.webp'),
+  Shakezullah: photo('https://files.bo3.gg/uploads/player/21903/image/webp-32e48e6ecd5fbc30e68c4803f601caea.webp'),
+  Savage: photo('https://files.bo3.gg/uploads/player/28696/image/webp-c8a3c0d2664a41d4e45ffed46ce41634.webp'),
+  Rate: photo('https://files.bo3.gg/uploads/player/26684/image/webp-88c86e3677bc5826aef9b0275cf989a9.webp'),
+  tb: photo('https://images.cybersport.ru/images/details-photo/plain/9b/9bb2108293243d1486df8c82b43c530f.jpg@jpg'),
+  Ferg: photo('https://images.cybersport.ru/images/details-photo/plain/48/48ff11bb909345b20890c2596c5d6588.jpg@jpg'),
 };
 
 /**
