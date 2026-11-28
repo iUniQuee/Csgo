@@ -62,6 +62,7 @@ import {
   Percent,
   Play,
   Radio,
+  RefreshCw,
   RotateCcw,
   Search,
   Shield,
@@ -142,6 +143,13 @@ const PLACEHOLDER_CLUB = /^(the\s*mongolz|tmz|your club)$/i;
 const clubLabel = (teamName?: string): string => { const trimmed = (teamName ?? '').trim(); return !trimmed || PLACEHOLDER_CLUB.test(trimmed) ? 'YOUR CLUB' : trimmed; };
 const clubMonogram = (teamName?: string): string => { const letters = clubLabel(teamName).replace(/[^a-z0-9]/gi, ''); return letters.slice(0, 3).toUpperCase() || 'MON'; };
 const roleLabel = (role: Role): string => role === 'Lurker' ? 'Support' : role;
+const roleBonusLabel: Record<Role, string> = {
+  Entry: 'OPENING PRESSURE',
+  AWPer: 'AWP COVERAGE',
+  IGL: 'MID-ROUND CALLS',
+  Rifler: 'TRADE PRESSURE',
+  Lurker: 'LATE-ROUND IMPACT',
+};
 type Profile = { nickname: string; teamName: string; avatar: Avatar; perk: Perk; perk2?: Perk; badge?: string; emblem?: EmblemId; accent?: string };
 type Tactic = 'Aggressive Rush' | 'Slow Default' | 'Defensive / Anti-Eco';
 type EconomyRound = 'Pistol' | 'Eco' | 'Force Buy' | 'Full Buy';
@@ -199,7 +207,7 @@ type LeagueTrophy = { season: number; division: string; place: number };
 type SeasonSummary = { season: number; divisionIndex: number; place: number; payout: number; promoted: boolean; relegated: boolean; trophy: boolean; teams: LeagueTeam[] };
 type LeagueMatchLog = { dayKey: string; slot: number; opponent: string; won: boolean; us: number; them: number; coins: number };
 type LeagueDayResult = { dayKey: string; division: number; rank: number; promoted: boolean; relegated: boolean; coins: number; wins: number; losses: number };
-type LeagueState = { division: number; season: number; monthKey?: string; matchday: number; teams: LeagueTeam[]; trophies: LeagueTrophy[]; summary: SeasonSummary | null; dayKey?: string; slot?: number; lastSlotAt?: number; dayResult?: LeagueDayResult | null; zone?: number; zoneCount?: number };
+type LeagueState = { division: number; season: number; monthKey?: string; matchday: number; teams: LeagueTeam[]; trophies: LeagueTrophy[]; summary: SeasonSummary | null; dayKey?: string; slot?: number; lastSlotAt?: number; dayResult?: LeagueDayResult | null; movementNotice?: LeagueDayResult | null; zone?: number; zoneCount?: number };
 type QuestId = 'packs' | 'train' | 'scrim';
 type QuestState = { day: string; packs: number; scrim: number; train: number; claimed: QuestId[]; scrimWins: number; scrims: number };
 
@@ -469,7 +477,8 @@ function sortLeague(teams: LeagueTeam[]): LeagueTeam[] {
 /** Keeps the last-five FORM column on the league table in sync with results. */
 const withForm = (team: LeagueTeam, won: boolean): void => {
   const next: Array<'W' | 'L'> = [...(team.form ?? []), won ? 'W' : 'L'];
-  team.form = next.slice(-5);
+  // Never show more form badges than matches actually played this season.
+  team.form = next.slice(-Math.max(1, Math.min(5, team.played)));
 };
 
 /** Stable hash → PRNG, so every client derives the same AI records for the date. */
@@ -490,6 +499,44 @@ const seededRandom = (seed: number): (() => number) => {
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+};
+
+/**
+ * Last-five form for every table row. Saved user form is trimmed to matches
+ * actually played; AI rows without a stored form derive a plausible sequence
+ * from their record so no club ever shows an impossible badge count.
+ */
+const formForTeam = (team: LeagueTeam): Array<'W' | 'L'> => {
+  const played = Math.max(0, Math.min(5, Math.floor(Number(team.played) || 0)));
+  if (!played) return [];
+  const wins = Math.max(0, Math.min(played, Math.floor(Number(team.wins) || 0)));
+  const losses = Math.max(0, Math.min(played, Math.floor(Number(team.losses) || 0)));
+  const saved = Array.isArray(team.form) ? team.form.filter((entry): entry is 'W' | 'L' => entry === 'W' || entry === 'L') : [];
+  if (saved.length) {
+    const trimmed = saved.slice(-played);
+    const savedWins = trimmed.filter((entry) => entry === 'W').length;
+    const savedLosses = trimmed.length - savedWins;
+    if (savedWins <= wins && savedLosses <= losses) return trimmed;
+  }
+  const total = Math.max(1, wins + losses);
+  let winsShown = Math.min(wins, Math.max(0, Math.min(played, Math.round((wins / total) * played))));
+  let lossesShown = Math.min(losses, played - winsShown);
+  if (winsShown + lossesShown < played) {
+    const extra = played - winsShown - lossesShown;
+    const extraWins = Math.min(extra, wins - winsShown);
+    winsShown += extraWins;
+    lossesShown += Math.min(extra - extraWins, losses - lossesShown);
+  }
+  const sequence: Array<'W' | 'L'> = [
+    ...Array.from({ length: winsShown }, () => 'W' as const),
+    ...Array.from({ length: lossesShown }, () => 'L' as const),
+  ];
+  const random = seededRandom(hashSeed(`${team.id}|${team.played}|${team.wins}|${team.losses}`));
+  for (let index = sequence.length - 1; index > 0; index -= 1) {
+    const swap = Math.floor(random() * (index + 1));
+    [sequence[index], sequence[swap]] = [sequence[swap], sequence[index]];
+  }
+  return sequence;
 };
 
 /** Hourly :30 match slots already completed today (0–24). */
@@ -625,7 +672,7 @@ const dailyQuests: QuestDefinition[] = [
 const createQuestState = (day = dayKeyOf(Date.now())): QuestState => ({ day, packs: 0, scrim: 0, train: 0, claimed: [], scrimWins: 0, scrims: 0 });
 const questDef = (id: QuestId): QuestDefinition => dailyQuests.find((quest) => quest.id === id) ?? dailyQuests[0];
 const questValue = (quests: QuestState, id: QuestId): number => quests[id];
-const emptyTeamStats = (team: LeagueTeam): LeagueTeam => ({ ...team, played: 0, wins: 0, losses: 0, roundDiff: 0, points: 0 });
+const emptyTeamStats = (team: LeagueTeam): LeagueTeam => ({ ...team, played: 0, wins: 0, losses: 0, roundDiff: 0, points: 0, form: [] });
 const promotionCoins = (divisionIndex: number): number => Math.round(divisions[Math.max(0, Math.min(divisions.length - 1, divisionIndex))].reward * 0.15);
 
 function leagueSlotPairs(league: LeagueState): [string, string][] {
@@ -692,7 +739,9 @@ function finalizeLeagueDay(league: LeagueState, teamRating: number): { league: L
   const dayResult: LeagueDayResult = { dayKey, division: league.division, rank, promoted, relegated, coins, wins: userRow?.wins ?? 0, losses: userRow?.losses ?? 0 };
   // Same division: wipe records for the new day, humans keep their Zone A seat.
   // Moved up/down: rebuild the room, seeding real managers into Zone A before the bots.
-  const teams = nextDivision === league.division ? league.teams.map(emptyTeamStats) : createLeagueTeams(nextDivision);
+  const teams = nextDivision === league.division
+    ? league.teams.map(emptyTeamStats)
+    : createLeagueTeams(nextDivision).map(emptyTeamStats);
   const trophies = rank <= promotionSlots(league.division, zoneCount) ? [...league.trophies, { season: league.season, division: divisions[league.division].name, place: rank }] : league.trophies;
   return {
     league: {
@@ -703,6 +752,7 @@ function finalizeLeagueDay(league: LeagueState, teamRating: number): { league: L
       slot: 0,
       matchday: 0,
       dayResult,
+      movementNotice: dayResult,
       dayKey: dayKeyAfter(dayKey),
       zone: nextDivision === league.division ? league.zone ?? 0 : 0,
       zoneCount: nextDivision === league.division ? zoneCount : 1,
@@ -730,7 +780,16 @@ function advanceLeague(league: LeagueState, now: number, teamRating: number, hol
     if (holdSlot !== null && boundary >= holdSlot) break;
     processed += 1;
     if (state.dayKey !== dayKeyOf(boundary)) {
-      state = { ...state, dayKey: dayKeyOf(boundary), teams: seedBotStats(state.teams.map(emptyTeamStats), state.division, boundary, leagueSeedKey(state)), slot: 0, matchday: 0, lastSlotAt: boundary };
+      if ((state.slot ?? 0) > 0) {
+        const finalized = finalizeLeagueDay(state, teamRating);
+        state = finalized.league;
+        dayResult = finalized.dayResult;
+        coins += finalized.coins;
+      }
+      if (state.dayKey !== dayKeyOf(boundary)) {
+        state = { ...state, dayKey: dayKeyOf(boundary), teams: state.teams.map(emptyTeamStats), slot: 0, matchday: 0, lastSlotAt: boundary };
+      }
+      state = { ...state, dayResult: null };
     }
     const played = playLeagueSlot(state, teamRating);
     state = { ...played.league, lastSlotAt: boundary };
@@ -743,7 +802,6 @@ function advanceLeague(league: LeagueState, now: number, teamRating: number, hol
       coins += finalized.coins;
     }
   }
-  if (!processed) return { league, matches, coins: 0, dayResult: null };
   return { league: state, matches, coins, dayResult };
 }
 
@@ -1551,7 +1609,12 @@ function App() {
     const after = { ...advanced, teams: normalizeEcoTeams(advanced.teams, now) };
     const changed = after.teams.some((team, index) => {
       const previous = before.teams[index];
-      return !previous || previous.ovr !== team.ovr || previous.played !== team.played || previous.points !== team.points;
+      return !previous
+        || previous.ovr !== team.ovr
+        || previous.division !== team.division
+        || previous.played !== team.played
+        || previous.points !== team.points
+        || (previous.form ?? []).join('') !== (team.form ?? []).join('');
     });
     if (changed) {
       ecoRef.current = after;
@@ -1586,6 +1649,12 @@ function App() {
     setQuiz((current) => current.day === today ? current : createQuizState(today));
   }, [syncEcosystem]);
 
+  const refreshApp = useCallback((): void => {
+    // A full app reload is the most reliable PWA sync: it re-fetches the cloud
+    // profile, live league rows, market listings and the latest roster snapshot.
+    window.setTimeout(() => window.location.reload(), 550);
+  }, []);
+
   useEffect(() => {
     if (!hydrated || showCreation) return;
     settleLeagueClock(Date.now());
@@ -1598,6 +1667,15 @@ function App() {
   }, [hydrated, showCreation, settleLeagueClock]);
 
   useEffect(() => { if (!toast) return; const timeout = window.setTimeout(() => setToast(''), 2600); return () => window.clearTimeout(timeout); }, [toast]);
+
+  // A promotion/relegation summary is saved with the league so it survives a
+  // reload or a fresh device; show it once the club is hydrated.
+  useEffect(() => {
+    if (!hydrated || showCreation) return;
+    const notice = league.movementNotice;
+    if (!notice) return;
+    setRecap((current) => current ?? { matches: [], coins: 0, day: notice });
+  }, [hydrated, showCreation, league.movementNotice]);
 
   const level = managerLevel(managerXp);
   const perks = useMemo<Perk[]>(() => [profile.perk, ...(profile.perk2 ? [profile.perk2] : [])], [profile.perk, profile.perk2]);
@@ -2027,6 +2105,7 @@ function App() {
   if (!session) return <AuthScreen onAuthenticated={setSession} />;
   if (!hydrated) return <div className="auth-boot"><div className="auth-spinner" /><span>LOADING YOUR CLUB</span></div>;
   return <div spellCheck={false} className="ultimate-app min-h-screen bg-[#0f172a] text-slate-200">
+    <PullToRefresh onRefresh={refreshApp} />
     <Sidebar page={page} setPage={setPage} profile={profile} league={league} />
     <main className="ultimate-main">
       <Header profile={profile} coins={coins} cloud={cloudSync} quests={quests} onOpenQuests={() => setQuestsOpen(true)} quizDone={quizDone} onOpenQuiz={() => setQuizOpen(true)} onLogout={handleLogout} />
@@ -2051,10 +2130,95 @@ function App() {
   </div>;
 }
 
+function PullToRefresh({ onRefresh }: { onRefresh: () => void }) {
+  const threshold = 72;
+  const [enabled, setEnabled] = useState(false);
+  const [pull, setPull] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
+  const startY = useRef<number | null>(null);
+  const pulling = useRef(false);
+  const pullRef = useRef(0);
+  const refreshingRef = useRef(false);
+
+  useEffect(() => {
+    setEnabled(window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0);
+  }, []);
+
+  useEffect(() => {
+    if (!enabled) return;
+    const reset = (): void => {
+      pullRef.current = 0;
+      pulling.current = false;
+      startY.current = null;
+      setPull(0);
+    };
+    const finish = (): void => {
+      if (!pulling.current) return;
+      pulling.current = false;
+      startY.current = null;
+      if (pullRef.current >= threshold && !refreshingRef.current) {
+        refreshingRef.current = true;
+        setRefreshing(true);
+        setPull(threshold);
+        pullRef.current = threshold;
+        onRefresh();
+        window.setTimeout(() => {
+          refreshingRef.current = false;
+          setRefreshing(false);
+          reset();
+        }, 1800);
+      } else {
+        reset();
+      }
+    };
+    const touchStart = (event: TouchEvent): void => {
+      if (refreshingRef.current || window.scrollY > 0) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('input, textarea, select, [contenteditable="true"], .league-overlay, .pack-overlay, .creation-screen, .challenge-modal, .coach-modal')) return;
+      const touch = event.touches[0];
+      if (!touch) return;
+      startY.current = touch.clientY;
+      pulling.current = true;
+    };
+    const touchMove = (event: TouchEvent): void => {
+      if (!pulling.current || startY.current === null || window.scrollY > 0) return;
+      const touch = event.touches[0];
+      if (!touch) return;
+      const delta = touch.clientY - startY.current;
+      if (delta <= 0) {
+        pullRef.current = 0;
+        setPull(0);
+        return;
+      }
+      const distance = Math.min(108, Math.round(delta * 0.55));
+      pullRef.current = distance;
+      setPull(distance);
+      if (delta > 7 && event.cancelable) event.preventDefault();
+    };
+    window.addEventListener('touchstart', touchStart, { passive: true });
+    window.addEventListener('touchmove', touchMove, { passive: false });
+    window.addEventListener('touchend', finish, { passive: true });
+    window.addEventListener('touchcancel', finish, { passive: true });
+    return () => {
+      window.removeEventListener('touchstart', touchStart);
+      window.removeEventListener('touchmove', touchMove);
+      window.removeEventListener('touchend', finish);
+      window.removeEventListener('touchcancel', finish);
+    };
+  }, [enabled, onRefresh]);
+
+  if (!enabled) return null;
+  const shift = refreshing ? 16 : pull > 0 ? Math.min(16, pull - 54) : -64;
+  return <div className={`pull-refresh ${pull > 4 || refreshing ? 'visible' : ''} ${refreshing ? 'refreshing' : ''} ${pull >= threshold && !refreshing ? 'ready' : ''}`} style={{ '--pull-shift': `${shift}px` } as React.CSSProperties} role="status" aria-live="polite">
+    <span className="pull-refresh-spinner"><RefreshCw size={15} style={{ transform: refreshing ? undefined : `rotate(${pull * 2}deg)` }} /></span>
+    <span>{refreshing ? 'Syncing latest data...' : pull >= threshold ? 'Release to refresh' : 'Pull to refresh'}</span>
+  </div>;
+}
+
 function SeasonRolloverModal({ info, onClose }: { info: { season: number; from: number; to: number; coins: number; packs: number }; onClose: () => void }) {
   const moved = info.to - info.from;
   const moveLabel = moved > 0 ? `+${moved} div` : moved < 0 ? `-${Math.abs(moved)} div` : 'No drop';
-  return <div className="league-overlay"><div className="season-modal"><div className="season-emblem trophy"><Trophy size={26} /></div><div className="eyebrow orange">{seasonLabel(info.season)} BEGINS</div><h2>A new month, a new season.</h2><p>The last season has closed. Placement rewards have been paid and the standings reset for the new climb.</p><div className="season-stats"><span><small>PRIZE</small><strong><Coins size={13} /> {info.coins.toLocaleString()}</strong></span><span><small>PACKS</small><strong>+{info.packs} cards</strong></span><span><small>DIVISION</small><strong>{moveLabel}</strong></span></div><div className="season-movement">{moved > 0 ? <Sparkles size={15} /> : moved < 0 ? <RotateCcw size={15} /> : <BadgeCheck size={15} />} Division {info.from + 1} → Division {info.to + 1} · {divisions[info.to].name}{moved > 0 ? ' · Promoted' : ''}</div><button className="primary-button season-continue" onClick={onClose}>Start {seasonLabel(info.season)} <ChevronRight size={15} /></button></div></div>;
+  return <div className="league-overlay"><div className="season-modal"><div className="season-emblem trophy"><Trophy size={26} /></div><div className="eyebrow orange">{seasonLabel(info.season)} BEGINS</div><h2>{moved > 0 ? '🎉 PROMOTED!' : moved < 0 ? 'RELEGATED' : 'A new month, a new season.'}</h2><p>The last season has closed. Placement rewards have been paid and the standings reset for the new climb.</p><div className="season-stats"><span><small>PRIZE</small><strong><Coins size={13} /> {info.coins.toLocaleString()}</strong></span><span><small>PACKS</small><strong>+{info.packs} cards</strong></span><span><small>DIVISION</small><strong>{moveLabel}</strong></span></div><div className="season-movement">{moved > 0 ? <Sparkles size={15} /> : moved < 0 ? <RotateCcw size={15} /> : <BadgeCheck size={15} />} Division {info.from + 1} → Division {info.to + 1} · {divisions[info.to].name}{moved > 0 ? ' · Promoted' : ''}</div><button className="primary-button season-continue" onClick={onClose}>Start {seasonLabel(info.season)} <ChevronRight size={15} /></button></div></div>;
 }
 
 function Sidebar({ page, setPage, profile, league }: { page: Page; setPage: (page: Page) => void; profile: Profile; league: LeagueState }) {
@@ -2412,7 +2576,14 @@ function DailyQuestsPanel({ quests, onClaim, compact = false }: { quests: QuestS
 
 function SquadSlot({ role, card, onGoClub, onRemove, onInspect }: { role: Role; card?: OwnedCard; onGoClub: () => void; onRemove: () => void; onInspect: () => void }) {
   const { t } = useI18n();
-  return <div className={`squad-slot ${card ? 'filled' : ''}`}>{card ? <><button className="remove-slot" onClick={onRemove}><X size={13} /></button><FutCard card={card} compact onClick={onInspect} /></> : <button className="empty-slot" onClick={onGoClub}><div className="plus-mark">+</div><strong>{roleLabel(role)}</strong><span>{t('ADD PLAYER')}</span></button>}<div className="slot-label">{roleLabel(role)}</div></div>;
+  return <div className={`squad-slot ${card ? 'filled' : ''}`}>{card ? <><button className="remove-slot" onClick={onRemove}><X size={13} /></button><FutCard card={card} compact onClick={onInspect} /></> : <button type="button" className="coach-card-slot empty-player-slot" onClick={onGoClub} aria-label={`${t('Add player')} · ${roleLabel(role)}`}>
+    <span className="coach-card-glow" />
+    <span className="coach-card-top"><span>{t('ROLE SLOT')}</span><b>--</b></span>
+    <span className="coach-card-avatar"><Plus size={22} /></span>
+    <strong>{roleLabel(role)}</strong>
+    <small>{t('EMPTY · TAP TO ADD')}</small>
+    <span className="coach-card-effect">ROLE BONUS · {roleBonusLabel[role]}</span>
+  </button>}<div className="slot-label">{roleLabel(role)}</div></div>;
 }
 
 function FutCard({ card, compact = false, onClick, locked = false, isNew = false }: { card: PlayerCard & { level?: number; xp?: number }; compact?: boolean; onClick?: () => void; locked?: boolean; isNew?: boolean }) {
@@ -3021,7 +3192,7 @@ function LeagueStandings({ teams, division, divisionName, zone, teamName, emblem
         const rank = index + 1;
         const promote = rank <= 3;
         const relegate = division > 0 && rank >= relegateFrom;
-        const form = team.form ?? [];
+        const form = formForTeam(team);
         return <button
           type="button"
           key={team.id}
@@ -3314,7 +3485,7 @@ function ArenaPage({ userId, teamRating, chemistry, perks, league, setLeague, on
     if (us > them) playSound('win');
   };
   const closeChallenge = (): void => { setChallengeOpen(false); setChallengeSeries(null); setChallengeResults(null); setChallengeTerm(''); };
-  const challengeModal = challengeOpen ? <div className="league-overlay" onClick={closeChallenge}><div className="challenge-modal" onClick={(event) => event.stopPropagation()}>
+  const challengeModal = challengeOpen ? <div className="league-overlay" onClick={closeChallenge}><div className="challenge-modal challenge-friend-modal" onClick={(event) => event.stopPropagation()}>
     {challengeSeries ? <>
       <div className="eyebrow orange">FRIEND CHALLENGE · BEST OF 3</div>
       <h2>{challengeSeries.us > challengeSeries.them ? 'You won the series.' : 'Your friend took the series.'}</h2>
@@ -3544,7 +3715,7 @@ function DivisionBrowser({ division, ecosystem, liveTeams, onDivision, onTeam, o
         <span>{team.played}</span><span>{team.wins}</span><span>{team.losses}</span><span>{team.roundDiff > 0 ? `+${team.roundDiff}` : team.roundDiff}</span><strong>{team.points}</strong>
       </div>; }) : ecoTable.map((team, index) => { const rank = index + 1; const zone = rank <= 3 ? 'promotion' : division > 0 && rank >= 14 ? 'relegation' : ''; return <div key={team.id} className={`league-row ${zone}`}>
         <span className="league-rank">{rank}</span>
-        <span className="league-club"><ClubCrest seed={team.id || team.name} size={18} /><button className="team-link" onClick={() => onTeam(team)}>{team.name}</button><small>OVR {team.ovr} · FORM {team.form.length ? team.form.join('-') : '—'}</small></span>
+        <span className="league-club"><ClubCrest seed={team.id || team.name} size={18} /><button className="team-link" onClick={() => onTeam(team)}>{team.name}</button><small>OVR {team.ovr} · FORM {formForTeam(team).length ? formForTeam(team).join('-') : '—'}</small></span>
         <span>{team.played}</span><span>{team.wins}</span><span>{team.losses}</span><span>{team.roundDiff > 0 ? `+${team.roundDiff}` : team.roundDiff}</span><strong>{team.points}</strong>
       </div>; })}
       {!clubs.length && <div className="division-empty">No clubs registered in this division yet.</div>}
@@ -3578,6 +3749,7 @@ function ManagerRosterModal({ team, division, zone, onClose }: { team: LeagueTea
 
 function TeamRosterModal({ team, onClose }: { team: EcoTeam; onClose: () => void }) {
   const roster = teamRoster(team);
+  const form = formForTeam(team);
   const average = teamAvgOvr(team);
   const divisionInfo = divisions[team.division];
   return <div className="league-overlay roster-overlay" onClick={onClose}><div className="roster-modal" onClick={(event) => event.stopPropagation()}>
@@ -3585,7 +3757,7 @@ function TeamRosterModal({ team, onClose }: { team: EcoTeam; onClose: () => void
     <div className="roster-head">
       <div className="roster-badge" style={{ '--tier-color': tierConfig[teamTier(average)].color } as React.CSSProperties}><span>DIV {team.division + 1}</span><strong>{average}</strong><small>TEAM OVR</small></div>
       <div className="roster-head-copy"><div className="eyebrow orange">TEAM ROSTER &amp; SCOUTING</div><h2>{team.name}</h2><p>{divisionInfo.name} · Division {team.division + 1} of 15 · {team.wins}W–{team.losses}L · {team.roundDiff >= 0 ? '+' : ''}{team.roundDiff} round diff</p>
-        <div className="roster-form"><span>RECENT FORM</span>{(team.form.length ? team.form : ['W']).map((entry, index) => <b key={`${entry}-${index}`} className={entry === 'W' ? 'win' : 'loss'}>{entry}</b>)}</div>
+        <div className="roster-form"><span>RECENT FORM</span>{form.length ? form.map((entry, index) => <b key={`${entry}-${index}`} className={entry === 'W' ? 'win' : 'loss'}>{entry}</b>) : <em>—</em>}</div>
       </div>
     </div>
     <div className="roster-grid">{roster.map((player) => { const tier = teamTier(player.ovr); const config = tierConfig[tier]; return <div key={player.name} className="roster-card" style={{ '--tier-color': config.color, '--tier-soft': config.soft } as React.CSSProperties}>
@@ -3606,11 +3778,11 @@ function MatchRecapModal({ info, onClose }: { info: { matches: LeagueMatchLog[];
   return <div className="league-overlay"><div className="recap-modal">
     <div className={`recap-emblem ${day?.promoted ? 'up' : day?.relegated ? 'down' : ''}`}>{day?.promoted ? <Sparkles size={26} /> : day?.relegated ? <RotateCcw size={26} /> : <Trophy size={26} />}</div>
     <div className="eyebrow orange">MATCH RECAP{day ? ` · ${day.dayKey}` : ''}</div>
-    <h2>{info.matches.length ? `${wins}W — ${losses}L while you were away` : 'Daily league report'}</h2>
-    <p>Missed hourly :30 league matches were simulated automatically and the 16-team table is up to date.</p>
+    <h2>{day?.promoted ? '🎉 PROMOTED!' : day?.relegated ? 'RELEGATED' : info.matches.length ? `${wins}W — ${losses}L while you were away` : 'Daily league report'}</h2>
+    <p>{day ? (day.promoted ? 'Top 3 in your division — the next tier is waiting.' : day.relegated ? 'Bottom 3 finish — rebuild and climb back.' : 'The table closed and your division seat is secured.') : 'Missed hourly :30 league matches were simulated automatically and the 16-team table is up to date.'}</p>
     <div className="recap-stats"><span><small>MATCHES</small><strong>{info.matches.length}</strong></span><span><small>WIN / LOSS</small><strong>{wins} / {losses}</strong></span><span><small>COINS</small><strong><Coins size={13} /> +{info.coins.toLocaleString()}</strong></span></div>
     {info.matches.length > 0 && <div className="match-recap-list">{info.matches.slice(-12).map((match, index) => <div key={`${match.dayKey}-${match.slot}-${index}`} className={`recap-row ${match.won ? 'win' : 'loss'}`}><span className="recap-slot">{slotClockLabel(match.slot)}</span><b>{match.opponent}</b><span className="recap-score">{match.us} : {match.them}</span><span className="recap-coins">+{match.coins.toLocaleString()}</span></div>)}</div>}
-    {day && <div className={`recap-day ${day.promoted ? 'up' : day.relegated ? 'down' : ''}`}><div><strong>Season standings finalized after all {SLOTS_PER_DAY} matches</strong><small>Division {day.division + 1} · rank #{day.rank} of 16 · {day.wins}W {day.losses}L</small></div><b>{day.promoted ? <><Sparkles size={14} /> Promoted to Division {nextDivision} · +{day.coins.toLocaleString()} coins</> : day.relegated ? <><RotateCcw size={14} /> Relegated to Division {nextDivision}</> : <><BadgeCheck size={14} /> Stayed in Division {nextDivision}</>}</b></div>}
+    {day && <div className={`recap-day ${day.promoted ? 'up' : day.relegated ? 'down' : ''}`}><div><strong>{day.promoted ? '🎉 PROMOTED!' : day.relegated ? 'RELEGATED' : 'SEASON COMPLETE'} · {day.promoted || day.relegated ? 'division movement confirmed' : 'standings finalized'}</strong><small>Division {day.division + 1} · rank #{day.rank} of 16 · {day.wins}W {day.losses}L</small></div><b>{day.promoted ? <><Sparkles size={14} /> Promoted to Division {nextDivision} · +{day.coins.toLocaleString()} coins</> : day.relegated ? <><RotateCcw size={14} /> Relegated to Division {nextDivision}</> : <><BadgeCheck size={14} /> Stayed in Division {nextDivision}</>}</b></div>}
     <button className="primary-button season-continue" onClick={onClose}>Continue <ChevronRight size={15} /></button>
   </div></div>;
 }
