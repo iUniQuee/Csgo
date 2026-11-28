@@ -3890,10 +3890,6 @@ function ProfilePage({ profile, setProfile, managerXp, trophies, career }: { pro
           <div><i style={{ width: `${progress}%` }} /></div>
           <small>{level >= MANAGER_MAX_LEVEL ? t('MAX LEVEL') : `${managerXp - levelFloorXp(level)} / ${XP_STEP} XP · ${t('next level')} +${levelReward(level + 1).toLocaleString()} ${t('coins')}`}</small>
         </div>
-        <div className="trophy-cabinet">
-          <div className="eyebrow">{t('TROPHY CABINET')} {trophies.length > 0 && <b className="trophy-count">{trophies.length}</b>}</div>
-          {trophies.length ? <div className="trophy-list">{[...trophies].reverse().map((trophy) => <div className="trophy-item" key={`${trophy.season}-${trophy.division}-${trophy.place}`}><Trophy size={16} /><span><strong>{t(trophy.division)}</strong><small>{t('Season')} {trophy.season} · #{trophy.place}</small></span></div>)}</div> : <p className="trophy-empty">{t('Finish top 3 in a league season to lift your first trophy.')}</p>}
-        </div>
       </div>
       <div className="profile-settings">
         <div className="career-card">
