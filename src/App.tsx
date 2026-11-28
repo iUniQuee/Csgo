@@ -282,12 +282,20 @@ const normalizeEcoTeams = (teams: EcoTeam[], now = Date.now()): EcoTeam[] => {
   const seasonSeed = `eco-${monthKeyOf(now)}`;
   // Before the day's first :30 slot, seed one matchday so no division ever shows 0 0 0 0 0.
   const seededNow = completedSlotsToday(now) > 0 ? now : slotStartOfDay(dayStartOf(now), 0) + 60000;
+  const rankedByDivision = new Map<number, EcoTeam[]>();
+  teams.forEach((team) => {
+    const group = rankedByDivision.get(team.division);
+    if (group) group.push(team); else rankedByDivision.set(team.division, [team]);
+  });
+  rankedByDivision.forEach((group) => group.sort((left, right) => right.ovr - left.ovr || left.id.localeCompare(right.id)));
   return teams.map((team) => {
     const [min, max] = divisionBand(team.division);
-    // Only rescale legacy rows that sit outside their new band; already-normalized
-    // saves must not be fed through the ladder again on every 15s clock tick.
-    const needsScale = team.ovr < min || team.ovr > max;
-    const ovr = Math.max(min, Math.min(max, needsScale ? scaleLegacyOvr(team.ovr) : team.ovr));
+    const group = rankedByDivision.get(team.division) ?? [team];
+    // Spread the division's real strength order across the full band. This also
+    // repairs old saves whose clubs were all clamped to the same ceiling.
+    const rank = Math.max(0, group.findIndex((entry) => entry.id === team.id));
+    const span = Math.max(1, group.length - 1);
+    const ovr = Math.max(min, Math.min(max, max - Math.round((rank / span) * (max - min))));
     const [seeded] = seedBotStats([{ ...team, kind: 'bot' as const, ovr }], team.division, seededNow, seasonSeed);
     return { ...team, ovr, played: seeded.played, wins: seeded.wins, losses: seeded.losses, points: seeded.points, roundDiff: seeded.roundDiff, form: seeded.form ?? team.form };
   });
@@ -2236,7 +2244,7 @@ function CardInspectModal({ card, onClose, action }: { card: InspectCard; onClos
   const region = chemistryRegion(card.country) || card.country || 'Unknown';
   const editionNote = card.tier === 'Major MVP' ? '+3 OVR · 2× chemistry links on every pair'
     : card.tier === 'TOTW' ? 'Team of the Week · +7 AIM and +7 CLT'
-      : card.tier === 'Wonderkid' ? 'Wonderkid · 72–77 OVR base · 2× match XP'
+      : card.tier === 'Wonderkid' ? 'Wonderkid · 80–86 OVR base · 2× match XP'
         : '';
   const stats = [
     { key: 'aim', label: 'AIM', value: power.aim },

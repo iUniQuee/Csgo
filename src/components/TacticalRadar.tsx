@@ -800,7 +800,7 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
 
   useEffect(() => {
     if (paused) return;
-    const interval = speed >= 4 ? 30 : speed === 2 ? 60 : 115;
+    const interval = speed >= 4 ? 60 : speed === 2 ? 125 : 250;
     const timer = window.setInterval(() => {
       const next = advanceRadar(stateRef.current, MAPS[mapId], rosterRef.current.ours, rosterRef.current.theirs, economyRef.current, tacticRef.current, swapSides);
       stateRef.current = next;

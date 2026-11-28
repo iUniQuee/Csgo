@@ -74,7 +74,7 @@ export const PRO_PLAYERS_2026: ProPlayer2026[] = [
   { name: 'm0NESY', team: 'Team Falcons', ovr: 95, role: 'AWPer', country: 'RU' },
   { name: 'NiKo', team: 'Team Falcons', ovr: 93, role: 'Rifler', country: 'BA' },
   { name: 'karrigan', team: 'Team Falcons', ovr: 82, role: 'IGL', country: 'DK' },
-  { name: 'molodoy', team: 'FURIA', ovr: 94, role: 'AWPer', country: 'KZ' },
+  { name: 'molodoy', team: 'FURIA', ovr: 93, role: 'AWPer', country: 'KZ' },
   { name: 'KSCERATO', team: 'FURIA', ovr: 92, role: 'Lurker', country: 'BR' },
   { name: 'YEKINDAR', team: 'FURIA', ovr: 90, role: 'Entry', country: 'LV' },
   { name: 'yuurih', team: 'FURIA', ovr: 88, role: 'Rifler', country: 'BR' },
