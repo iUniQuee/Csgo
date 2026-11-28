@@ -138,6 +138,8 @@ type OwnedCard = PlayerCard & {
   /** Client-compressed 256×256 data URL uploaded by the manager. */
   myProPhoto?: string;
   myProDrill?: MyProDrillState;
+  /** Starter cards keep their deliberate 40–45 OVR Common ratings across reloads. */
+  starter?: boolean;
   myProClutches?: number;
   myProPicks?: number;
   myProTraits?: MyProTrait[];
@@ -1224,7 +1226,7 @@ const coachBonusesFor = (ovr: number): { chemBonus: number; tacticalBonus: numbe
       : ovr <= 87 ? { chemBonus: 4, tacticalBonus: 1 }
         : { chemBonus: 5, tacticalBonus: 2 };
 const COACH_SEEDS: Array<Omit<CoachCard, 'tier' | 'chemBonus' | 'tacticalBonus'>> = [
-  { id: STARTER_COACH_ID, name: 'Starter Coach', team: 'Academy', country: 'INT', ovr: 48, specialty: 'Fundamentals and discipline', starter: true },
+  { id: STARTER_COACH_ID, name: 'Starter Coach', team: 'Academy', country: 'INT', ovr: 42, specialty: 'Fundamentals and discipline', starter: true },
   { id: 'coach-kuben', name: 'kuben', team: 'Academy', country: 'PL', ovr: 50, specialty: 'Fundamentals and discipline' },
   { id: 'coach-peacemaker', name: 'peacemaker', team: 'Academy', country: 'BR', ovr: 52, specialty: 'Default structures' },
   { id: 'coach-pita', name: 'pita', team: 'EYEBALLERS', country: 'BA', ovr: 54, specialty: 'Anchor discipline' },
@@ -1423,19 +1425,36 @@ const withMyProCards = (cards: OwnedCard[], saved?: OwnedCard | null): OwnedCard
   return source?.myPro ? [...regular, normalizeMyProCard(source)] : regular;
 };
 const refreshOwnedCard = (card: OwnedCard): OwnedCard => {
-  // MY PRO is user-created: never rebuild it from the catalogue.
-  if (card.myPro || isSpecialTier(card.tier)) return card;
+  // MY PRO is user-created and starter cards carry a deliberate low OVR.
+  if (card.myPro || card.starter || isSpecialTier(card.tier)) return card;
   const base = database.find((item) => item.id === card.id);
   if (!base) return card;
   return { ...card, team: base.team, country: base.country, role: base.role, tier: base.tier, ovr: base.ovr, aim: base.aim, rfl: base.rfl, sns: base.sns, clt: base.clt, portrait: base.portrait, rarity: base.rarity, serial: base.serial, oneOfOne: base.oneOfOne };
 };
 
 const createStarterCards = (): OwnedCard[] => {
+  const bronze = database.filter((card) => card.tier === 'Bronze');
   return roles.map((role) => {
-    const academy = database.filter((card) => card.tier === 'Bronze' && card.role === role && card.ovr >= 40 && card.ovr <= 54);
-    const pool = academy.length ? academy : database.filter((card) => card.tier === 'Bronze' && card.role === role);
-    const card = pool[Math.floor(Math.random() * pool.length)] ?? pickCard(database.filter((item) => item.tier === 'Bronze'));
-    return { ...card, instanceId: `starter-${randomId()}-${card.id}`, level: 1 };
+    const rolePool = bronze.filter((card) => card.role === role);
+    const card = (rolePool.length ? rolePool : bronze)[Math.floor(Math.random() * (rolePool.length || bronze.length))] ?? database[0];
+    // Base 39–44 shows as 40–45 OVR after the +1 level-one star bonus. This
+    // keeps the starter five Common, gives packs room to improve the squad,
+    // and makes the LV 5 / 50 OVR MY PRO unlock feel like a real upgrade.
+    const ovr = 39 + Math.floor(Math.random() * 6);
+    return {
+      ...card,
+      ...roleSubStats(ovr, role, Math.floor(Math.random() * 10000)),
+      ovr,
+      tier: 'Bronze',
+      rarity: 'Common',
+      serial: undefined,
+      oneOfOne: false,
+      era: false,
+      portrait: proPortraitFor(card.name),
+      instanceId: `starter-${randomId()}-${card.id}`,
+      level: 1,
+      starter: true,
+    };
   });
 };
 const createProfile = (): Profile => ({ nickname: '', teamName: '', avatar: 'falcon', perk: 'Tactical Genius', emblem: 'shield', accent: DEFAULT_ACCENT });
@@ -2821,9 +2840,9 @@ function Header({ profile, coins, cloud, quests, onOpenQuests, quizDone, onOpenQ
   const claimedQuests = quests.claimed.length;
   const cloudLabel = cloud === 'off' ? 'LOCAL' : cloud === 'error' ? 'SYNC ISSUE' : cloud === 'idle' ? 'SYNCING' : 'CLOUD SAVE';
   const cloudHint = cloud === 'off'
-    ? t('Local mode: add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to save and play online')
-    : cloud === 'error' ? t('Cloud save failed. Check your Supabase keys and run the SQL script.')
-      : cloud === 'idle' ? t('Syncing your club with Supabase...') : t('Club, squad and division seat saved to Supabase');
+    ? t('Local save · cloud sync unavailable')
+    : cloud === 'error' ? t('Cloud save failed. Your club is safe on this device.')
+      : cloud === 'idle' ? t('Syncing your club with cloud save...') : t('Club, squad and division seat saved to cloud');
   return <header className="ut-header"><div className="mobile-title">CS2 <span>UT</span></div><div className="header-spacer" /><button type="button" className="language-toggle" onClick={toggleLanguage} aria-label={language === 'mn' ? 'Switch to English' : 'Монгол хэл рүү шилжих'} title={language === 'mn' ? 'Switch to English' : 'Монгол хэл рүү шилжих'}><span className={language === 'mn' ? 'active' : ''}>MN</span><i>/</i><span className={language === 'en' ? 'active' : ''}>EN</span></button><button className="sound-toggle" onClick={toggleMute} title={muted ? t('Sound off – click to unmute') : t('Sound on – click to mute')} aria-label={muted ? t('Unmute sound') : t('Mute sound')} aria-pressed={muted}>{muted ? <VolumeX size={16} /> : <Volume2 size={16} />}</button><button type="button" className={`daily-quiz-button ${quizDone ? 'done' : ''}`} onClick={onOpenQuiz} aria-haspopup="dialog" aria-label={quizDone ? t('Open Daily Quiz, already completed today') : t('Open Daily Quiz, one guess available')}><span className="quiz-emoji" aria-hidden="true">🎮</span><span className="quiz-label">{t('Daily Quiz')}</span>{quizDone ? <b><Check size={11} /></b> : <i />}</button><button type="button" className="quest-header-button" onClick={onOpenQuests} aria-haspopup="dialog" aria-label={`Open daily quests, ${claimedQuests} of ${dailyQuests.length} claimed`}><Target size={15} /><span>{t('Quests')}</span><b>({claimedQuests}/{dailyQuests.length})</b></button><div className={`cloud-state ${cloud}`} title={cloudHint}><i />{t(cloudLabel)}</div><div className="header-manager"><div className="avatar-circle small" style={{ backgroundColor: avatarDetails[profile.avatar].color }}>{avatarDetails[profile.avatar].icon}</div><div className="header-manager-name"><span>{t('MANAGER')}</span><strong>{profile.nickname || t('New Manager')}</strong></div></div><div className="header-team"><span>{t('TEAM')}</span><strong>{profile.badge && <i className="club-badge" title={`${profile.badge} ${t('club badge')}`}><ClubCrest seed={profile.badge} size={14} /></i>}{clubLabel(profile.teamName)}</strong></div><div className="coin-balance"><Coins size={16} /><div><span>{t('COINS')}</span><strong>{coins.toLocaleString()}</strong></div></div><button className="logout-profile" onClick={onLogout} aria-label={t('Log out')}><LogOut size={14} /><span>{t('Log Out')}</span></button></header>;
 }
 
@@ -2874,7 +2893,7 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: (session: AuthSessio
   return <div className="auth-gate">
     <div className="auth-glow" />
     <div className="auth-panel">
-      <div className="auth-brand"><div className="auth-brand-mark"><Crosshair size={22} /></div><div><strong>CS2</strong><span>ULTIMATE TEAM</span></div></div>
+      <div className="auth-brand" aria-label="CS2 ULTIMATE TEAM"><div className="auth-brand-mark"><Crosshair size={22} /></div><div><strong>CS2</strong><span>ULTIMATE TEAM</span></div></div>
       <div className="auth-heading">
         <div className="eyebrow orange">{mode === 'signin' ? t('MANAGER LOGIN') : t('NEW MANAGER')}</div>
         <h1>{mode === 'signin' ? t('Welcome back, manager.') : t('Build your legacy.')}</h1>
@@ -2896,7 +2915,7 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: (session: AuthSessio
         <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.4h6.4a5.5 5.5 0 0 1-2.4 3.6v3h3.8c2.2-2 3.7-5 3.7-8.7Z" /><path fill="#34A853" d="M12 24c3.2 0 5.9-1.1 7.8-2.9l-3.8-3c-1.1.7-2.4 1.2-4 1.2a7 7 0 0 1-6.6-4.8h-3.9v3.1A11.7 11.7 0 0 0 12 24Z" /><path fill="#FBBC05" d="M5.4 14.5a7 7 0 0 1 0-4.9V6.5h-3.9a11.7 11.7 0 0 0 0 10.5l3.9-2.5Z" /><path fill="#EA4335" d="M12 4.8c1.8 0 3.3.6 4.5 1.7l3.3-3.3A11.5 11.5 0 0 0 12 0 11.7 11.7 0 0 0 1.5 6.5l3.9 3.1A7 7 0 0 1 12 4.8Z" /></svg>
         {t('Continue with Google')}
       </button>
-      <div className="auth-foot">{authService.isRemote ? t('Secured by Supabase Auth') : t('Local preview mode · accounts stay on this device until Supabase keys are added')}</div>
+      <div className="auth-foot">{authService.isRemote ? 'CS2 ULTIMATE TEAM · SECURE CLOUD SAVE' : 'CS2 ULTIMATE TEAM · LOCAL PREVIEW MODE'}</div>
     </div>
   </div>;
 }

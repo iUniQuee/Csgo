@@ -637,6 +637,16 @@ export const PRO_PORTRAITS: Record<string, string> = {
   Owen: photo('https://csdb.gg/images/players/smooya.webp'),
   kaoday: photo('https://images.cybersport.ru/images/details-photo/plain/8a/8a923e66-496f-4b41-a1b2-e6a1e33f5244.png'),
   manka: photo('https://settiny.com/storage/players/CYlKpTHuOUcsv3nmgjcAD6ezFEghO9mETmSJO0qJ.png'),
+  // Waves 12–14: remaining CIS, Americas and Mongolian/Asian pros.
+  makazze: photo('https://csdb.gg/images/players/makazze.webp'),
+  gr1ks: photo('https://csdb.gg/images/players/gr1ks.webp'),
+  interz: photo('https://csdb.gg/images/players/interz.webp'),
+  nafany: photo('https://csdb.gg/images/players/nafany.webp'),
+  max: photo('https://csdb.gg/images/players/max.webp'),
+  hasteka: photo('https://csdb.gg/images/players/hasteka.webp'),
+  tamir: photo('https://profilerr.net/static/content/thumbs/335x335/0/fa/exr2pp---c1x1x200px0p-rc--650ca69b841bf339f965ab6a88886fa0.png'),
+  // "controllo" is the community spelling used in the roster list; his CSDB handle is controlez.
+  controllo: photo('https://csdb.gg/images/players/controlez.webp'),
   // Bob (EYEBALLERS), Pley and 4ever have no verified public portrait yet;
   // FutCard's built-in silhouette fallback covers them until one is available.
 };
