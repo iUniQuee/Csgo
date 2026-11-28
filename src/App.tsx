@@ -191,7 +191,7 @@ const normalizeCareer = (value?: Partial<CareerStats>): CareerStats => ({
     : {},
   recent: normalizeForm(value?.recent),
 });
-type SaveData = { profile: Profile; coins: number; owned: OwnedCard[]; squad: Record<Role, string>; page: Page; newCardIds: string[]; managerXp: number; league?: LeagueState; dailyClaimAt?: number; rewardedLevel?: number; lastActiveAt?: number; quests?: QuestState; claimedClubs?: string[]; career?: CareerStats; savedAt?: number };
+type SaveData = { profile: Profile; coins: number; owned: OwnedCard[]; squad: Record<Role, string>; coachCard?: string; page: Page; newCardIds: string[]; managerXp: number; league?: LeagueState; dailyClaimAt?: number; rewardedLevel?: number; lastActiveAt?: number; quests?: QuestState; dailyQuiz?: QuizState; claimedClubs?: string[]; career?: CareerStats; savedAt?: number };
 type PackCard = OwnedCard & { revealed?: boolean };
 type Division = { name: string; ovr: number; ovrMin: number; ovrMax: number; reward: number };
 type LeagueTrophy = { season: number; division: string; place: number };
@@ -909,6 +909,68 @@ const database: PlayerCard[] = [...seededDatabase, ...extraPros].map((card, inde
 
 const emptySquad: Record<Role, string> = { Entry: '', AWPer: '', IGL: '', Rifler: '', Lurker: '' };
 
+/** A coach is a sixth squad slot: it does not take one of the five player roles. */
+type CoachCard = {
+  id: string;
+  name: string;
+  team: string;
+  country: string;
+  ovr: number;
+  tier: Tier;
+  specialty: string;
+};
+const COACHES: CoachCard[] = [
+  { id: 'coach-b1ad3', name: 'B1ad3', team: 'NAVI', country: 'UA', ovr: 90, tier: 'Icon', specialty: 'Structured defaults' },
+  { id: 'coach-zonic', name: 'zonic', team: 'Falcons', country: 'DK', ovr: 90, tier: 'Icon', specialty: 'Major-winning preparation' },
+  { id: 'coach-maaraa', name: 'maaRaa', team: 'FURIA', country: 'BR', ovr: 88, tier: 'Icon', specialty: 'Aggressive mid-round calls' },
+  { id: 'coach-xtqzzz', name: 'XTQZZZ', team: 'Vitality', country: 'FR', ovr: 89, tier: 'Icon', specialty: 'Utility-heavy protocols' },
+  { id: 'coach-groove', name: 'groove', team: 'Spirit', country: 'RU', ovr: 87, tier: 'Icon', specialty: 'Young-core development' },
+];
+const COACH_CHEMISTRY_BONUS = 5;
+const COACH_TACTICAL_BONUS = 2;
+const coachFor = (id: string): CoachCard | undefined => COACHES.find((coach) => coach.id === id);
+const coachInitials = (name: string): string => name.replace(/[^a-z0-9]/gi, '').slice(0, 2).toUpperCase();
+
+type QuizRewardKind = 'coins' | 'pack';
+type QuizState = { day: string; completed: boolean; guess: string; correct: boolean; rewardKind: QuizRewardKind; reward: number };
+type DailyQuiz = { answer: PlayerCard; options: PlayerCard[]; majors: number; rewardKind: QuizRewardKind; reward: number };
+const QUIZ_MAJOR_WINS: Record<string, number> = {
+  ZywOo: 2, apEX: 3, flameZ: 2, ropz: 2, device: 4, s1mple: 1, b1t: 1, sh1ro: 1,
+  donk: 1, m0NESY: 0, NiKo: 0, FalleN: 2, KSCERATO: 0, Spinx: 1, broky: 1,
+  karrigan: 1, rain: 1, Twistzz: 1, Jame: 1, Aleksib: 1, 'huNter-': 0, XANTARES: 0,
+  frozen: 0, stavn: 0,
+};
+const QUIZ_POOL_NAMES = Object.keys(QUIZ_MAJOR_WINS);
+const createQuizState = (day: string): QuizState => ({ day, completed: false, guess: '', correct: false, rewardKind: 'coins', reward: 0 });
+const restoreQuizState = (value: Partial<QuizState> | undefined, day: string): QuizState => {
+  if (!value || value.day !== day) return createQuizState(day);
+  return {
+    day,
+    completed: Boolean(value.completed),
+    guess: typeof value.guess === 'string' ? value.guess : '',
+    correct: Boolean(value.correct),
+    rewardKind: value.rewardKind === 'pack' ? 'pack' : 'coins',
+    reward: Math.max(0, Math.floor(Number(value.reward) || 0)),
+  };
+};
+/** Deterministic daily question, so every device sees the same clues and reward. */
+const dailyQuizFor = (day: string): DailyQuiz => {
+  const pool = QUIZ_POOL_NAMES
+    .map((name) => database.find((card) => card.name.toLowerCase() === name.toLowerCase()))
+    .filter((card): card is PlayerCard => Boolean(card));
+  const seed = hashSeed(`guess-the-pro-${day}`);
+  const answer = pool[seed % pool.length] ?? database[0];
+  const options = [answer, ...pool.filter((card) => card.id !== answer.id).sort((a, b) => hashSeed(`${day}-${a.id}`) - hashSeed(`${day}-${b.id}`)).slice(0, 3)]
+    .sort((a, b) => hashSeed(`${day}-option-${a.id}`) - hashSeed(`${day}-option-${b.id}`));
+  return {
+    answer,
+    options,
+    majors: QUIZ_MAJOR_WINS[answer.name] ?? 0,
+    rewardKind: seed % 5 === 0 ? 'pack' : 'coins',
+    reward: 500 + (seed % 11) * 100,
+  };
+};
+
 /** The 240 real clubs of the card database, each with its five best players. */
 const CLUB_GROUPS: Array<{ name: string; players: PlayerCard[] }> = (() => {
   const groups = new Map<string, PlayerCard[]>();
@@ -1124,6 +1186,7 @@ function App() {
   const [coins, setCoins] = useState(2500);
   const [owned, setOwned] = useState<OwnedCard[]>([]);
   const [squad, setSquad] = useState<Record<Role, string>>(emptySquad);
+  const [coachCard, setCoachCard] = useState('');
   const [page, setPage] = useState<Page>('squad');
   const [showCreation, setShowCreation] = useState(false);
   const [pack, setPack] = useState<PackCard[] | null>(null);
@@ -1132,6 +1195,8 @@ function App() {
   const [league, setLeague] = useState<LeagueState>(() => createSeason(0, 1, []));
   const [toast, setToast] = useState('');
   const [questsOpen, setQuestsOpen] = useState(false);
+  const [quizOpen, setQuizOpen] = useState(false);
+  const [quiz, setQuiz] = useState<QuizState>(() => createQuizState(dayKeyOf(Date.now())));
   const [dailyClaimAt, setDailyClaimAt] = useState(0);
   const [iconPity, setIconPity] = useState(readIconPity);
   const [rewardedLevel, setRewardedLevel] = useState(1);
@@ -1158,6 +1223,8 @@ function App() {
   // Set by ArenaPage while a live league match is in progress. The league clock
   // must not auto-simulate that slot before the player's result is recorded.
   const liveSlotRef = useRef<number | null>(null);
+  // Guards against a rapid double click awarding the once-per-day quiz twice.
+  const quizLockRef = useRef('');
 
   // Monthly HLTV overlay: keep built-in ratings if the snapshot is unavailable.
   useEffect(() => {
@@ -1270,6 +1337,8 @@ function App() {
     leagueRef.current = nextLeague;
     questsRef.current = loadedQuests;
     setQuests(loadedQuests);
+    setCoachCard(typeof data.coachCard === 'string' && coachFor(data.coachCard) ? data.coachCard : '');
+    setQuiz(restoreQuizState(data.dailyQuiz, today));
     const userRow = nextLeague.teams.find((team) => team.id === 'user');
     const nextCareer = data.career
       ? normalizeCareer(data.career)
@@ -1284,9 +1353,9 @@ function App() {
 
   useEffect(() => {
     if (!hydrated || showCreation || !session) return;
-    const data: SaveData = { profile, coins, owned, squad, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, lastActiveAt, quests, claimedClubs, career, savedAt: Date.now() };
+    const data: SaveData = { profile, coins, owned, squad, coachCard, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, lastActiveAt, quests, dailyQuiz: quiz, claimedClubs, career, savedAt: Date.now() };
     localStorage.setItem(`${SAVE_KEY}:${session.userId}`, JSON.stringify(data));
-  }, [hydrated, showCreation, session?.userId, profile, coins, owned, squad, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, quests, claimedClubs, career]);
+  }, [hydrated, showCreation, session?.userId, profile, coins, owned, squad, coachCard, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, quests, quiz, claimedClubs, career]);
 
   // Only Supabase-backed sessions own cloud rows; local fallback accounts stay device-only.
   const cloudUserId = session && session.provider !== 'local' && isSupabaseConfigured ? session.userId : null;
@@ -1357,6 +1426,8 @@ function App() {
         setCoins(Math.max(0, Math.floor(Number(snapshot.coins ?? remote.coins) || 0)));
         setOwned(cards);
         setSquad(restoredSquad);
+        setCoachCard(typeof snapshot.coachCard === 'string' && coachFor(snapshot.coachCard) ? snapshot.coachCard : '');
+        setQuiz(restoreQuizState(snapshot.dailyQuiz, today));
         setPage(snapshot.page ?? 'squad');
         setNewCardIds(Array.isArray(snapshot.newCardIds) ? snapshot.newCardIds.filter((id): id is string => typeof id === 'string') : []);
         setManagerXp(xp);
@@ -1408,6 +1479,8 @@ function App() {
       setCoins(Math.max(0, Math.floor(remote.coins)));
       setOwned(cards);
       setSquad(restoredSquad);
+      setCoachCard('');
+      setQuiz(createQuizState(today));
       setManagerXp(Math.max(0, Math.floor(remote.xp)));
       setRewardedLevel(managerLevel(remote.xp));
       setDailyClaimAt(0);
@@ -1471,6 +1544,7 @@ function App() {
       questsRef.current = fresh;
       setQuests(fresh);
     }
+    setQuiz((current) => current.day === today ? current : createQuizState(today));
   }, [syncEcosystem]);
 
   useEffect(() => {
@@ -1498,6 +1572,7 @@ function App() {
     packLuckPct: perks.includes('Pack Luck Boost') ? perkScale(level, 2, [15, 25, 40]) : 0,
   };
   const dailyReadyAt = dailyClaimAt + PACK_COOLDOWN_MS;
+  const quizDone = quiz.day === dayKeyOf(Date.now()) && quiz.completed;
 
   useEffect(() => {
     if (!hydrated || showCreation || level <= rewardedLevel) return;
@@ -1515,11 +1590,14 @@ function App() {
   }, [levelUp]);
 
   const squadCards = roles.map((role) => owned.find((card) => card.instanceId === squad[role])).filter((card): card is OwnedCard => Boolean(card));
-  const chemistry = calculateChemistry(squadCards, perks, perkValues.chemistry);
-  // Team OVR = exact average of the 5 active cards + chemistry bonus.
+  const equippedCoach = coachFor(coachCard);
+  const coachChemistryBonus = equippedCoach ? COACH_CHEMISTRY_BONUS : 0;
+  const coachTacticalBonus = equippedCoach ? COACH_TACTICAL_BONUS : 0;
+  const chemistry = Math.min(100, calculateChemistry(squadCards, perks, perkValues.chemistry) + coachChemistryBonus);
+  // Team OVR = exact average of the 5 active cards + chemistry and coach tactical bonuses.
   const chemBonus = squadCards.length ? Math.round(chemistry / 25) : 0;
   const teamRating = squadCards.length
-    ? Math.min(99, Math.round(squadCards.reduce((sum, card) => sum + cardPower(card).ovr, 0) / squadCards.length) + chemBonus)
+    ? Math.min(99, Math.round(squadCards.reduce((sum, card) => sum + cardPower(card).ovr, 0) / squadCards.length) + chemBonus + coachTacticalBonus)
     : 0;
   teamRatingRef.current = teamRating;
 
@@ -1529,7 +1607,7 @@ function App() {
     if (!hydrated || showCreation || !cloudUserId || cloudReadyFor !== cloudUserId) return;
     const userId = cloudUserId;
     const userRow = league.teams.find((team) => team.id === 'user');
-    const saveData: SaveData = { profile, coins, owned, squad, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, lastActiveAt, quests, claimedClubs, career, savedAt: Date.now() };
+    const saveData: SaveData = { profile, coins, owned, squad, coachCard, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, lastActiveAt, quests, dailyQuiz: quiz, claimedClubs, career, savedAt: Date.now() };
     const snapshot = {
       clubName: clubLabel(profile.teamName),
       managerName: profile.nickname || 'NEW MANAGER',
@@ -1571,7 +1649,7 @@ function App() {
       })();
     }, 1000);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [hydrated, showCreation, cloudUserId, cloudReadyFor, profile, managerXp, perks, coins, level, teamRating, league, page, newCardIds, dailyClaimAt, rewardedLevel, owned, squad, quests, claimedClubs, career]);
+  }, [hydrated, showCreation, cloudUserId, cloudReadyFor, profile, managerXp, perks, coins, level, teamRating, league, page, newCardIds, dailyClaimAt, rewardedLevel, owned, squad, coachCard, quests, quiz, claimedClubs, career]);
 
   // Live division: every real manager registered in this division shares one
   // 16-seat table (PLAYER rows) and only the remaining seats are AI clubs.
@@ -1639,7 +1717,7 @@ function App() {
     const freshQuests = createQuestState();
     leagueRef.current = freshLeague;
     questsRef.current = freshQuests;
-    setProfile(createProfile()); setClaimedClubs([]); setCoins(2500); setOwned([]); setSquad(emptySquad); setPage('squad'); setShowCreation(false); setNewCardIds([]); setManagerXp(0); setRewardedLevel(managerLevel(0)); setDailyClaimAt(0); setLevelUp(null); setLeague(freshLeague); setQuests(freshQuests); setPack(null); setRecap(null); setSeasonNotice(null); setCareer(createCareer()); setLastActiveAt(Date.now());
+    setProfile(createProfile()); setClaimedClubs([]); setCoins(2500); setOwned([]); setSquad(emptySquad); setCoachCard(''); setPage('squad'); setShowCreation(false); setNewCardIds([]); setManagerXp(0); setRewardedLevel(managerLevel(0)); setDailyClaimAt(0); setLevelUp(null); setLeague(freshLeague); setQuests(freshQuests); setQuiz(createQuizState(dayKeyOf(Date.now()))); setQuizOpen(false); setPack(null); setRecap(null); setSeasonNotice(null); setCareer(createCareer()); setLastActiveAt(Date.now());
   }
   const handleLogout = (): void => {
     setSession(null);
@@ -1843,6 +1921,33 @@ function App() {
     playSound('reveal', generated.reduce((best, card) => (RARITY_RANK[card.tier] > RARITY_RANK[best] ? card.tier : best), 'Bronze' as Tier));
     bumpQuest('packs');
   }; 
+  const answerQuiz = (name: string): void => {
+    if (quiz.completed || quizLockRef.current === quiz.day) return;
+    quizLockRef.current = quiz.day;
+    const daily = dailyQuizFor(quiz.day);
+    const correct = name === daily.answer.name;
+    let rewardCards: PackCard[] = [];
+    if (correct && daily.rewardKind === 'pack') {
+      rewardCards = generatePack('starter').map((card) => { const copy = { ...card, level: cardLevel(card.level) }; delete copy.revealed; return copy; });
+      setOwned((current) => [...current, ...rewardCards]);
+      setNewCardIds((current) => [...current, ...rewardCards.map((card) => card.instanceId)]);
+      bumpQuest('packs');
+    } else if (correct) {
+      setCoins((current) => current + daily.reward);
+    }
+    setQuiz({ ...quiz, completed: true, guess: name, correct, rewardKind: daily.rewardKind, reward: correct && daily.rewardKind === 'coins' ? daily.reward : 0 });
+    if (correct && daily.rewardKind === 'pack') {
+      setQuizOpen(false);
+      setPack(rewardCards);
+      setToast('Daily Quiz correct — free Starter Pack unlocked.');
+      playSound('reveal', rewardCards.reduce((best, card) => (RARITY_RANK[card.tier] > RARITY_RANK[best] ? card.tier : best), 'Bronze' as Tier));
+    } else if (correct) {
+      setToast(`Daily Quiz correct — +${daily.reward.toLocaleString()} coins.`);
+      playSound('win');
+    } else {
+      setToast(`Not quite. Today's pro was ${daily.answer.name}. Come back tomorrow.`);
+    }
+  };
   const awardArenaWin = (reward: number, xp: number, message?: string): void => {
     const boosted = Math.round(reward * (1 + perkValues.matchPrizePct / 100));
     setCoins((current) => current + boosted);
@@ -1857,19 +1962,20 @@ function App() {
   return <div spellCheck={false} className="ultimate-app min-h-screen bg-[#0f172a] text-slate-200">
     <Sidebar page={page} setPage={setPage} profile={profile} league={league} />
     <main className="ultimate-main">
-      <Header profile={profile} coins={coins} cloud={cloudSync} quests={quests} onOpenQuests={() => setQuestsOpen(true)} onLogout={handleLogout} />
+      <Header profile={profile} coins={coins} cloud={cloudSync} quests={quests} onOpenQuests={() => setQuestsOpen(true)} quizDone={quizDone} onOpenQuiz={() => setQuizOpen(true)} onLogout={handleLogout} />
       <div className="ultimate-content">
-        {page === 'squad' && <SquadPage owned={owned} squad={squad} setSquad={updateSquad} teamRating={teamRating} chemistry={chemistry} perks={perks} tactChemBonus={perkValues.chemistry} profile={profile} onGoClub={() => setPage('club')} rosterSync={rosterSync} />}
+        {page === 'squad' && <SquadPage owned={owned} squad={squad} setSquad={updateSquad} coachCard={coachCard} setCoachCard={setCoachCard} teamRating={teamRating} chemistry={chemistry} perks={perks} tactChemBonus={perkValues.chemistry} profile={profile} onGoClub={() => setPage('club')} rosterSync={rosterSync} />}
         {page === 'store' && <StorePage coins={coins} level={level} dailyReadyAt={dailyReadyAt} iconPity={iconPity} onBuyPack={purchasePack} rosterSync={rosterSync} />}
         {page === 'club' && <ClubPage owned={owned} squad={squad} setSquad={updateSquad} newCardIds={newCardIds} badge={profile.badge} claimedClubs={claimedClubs} onClaimClub={claimClubMilestone} onEquipBadge={equipClubBadge} onSell={quickSell} onUpgrade={upgradeCard} onTradeUp={tradeUpCards} />}
         {page === 'market' && <MarketPage userId={cloudUserId} coins={coins} owned={owned} squad={squad} onList={listOnMarket} onBuy={buyMarketCard} onCancel={cancelMarketListing} onClaim={claimMarketSale} />}
-        {page === 'arena' && <ArenaPage userId={cloudUserId} teamRating={teamRating} chemistry={chemistry} perks={perks} teamName={profile.teamName} emblem={profile.emblem} accent={profile.accent} league={league} setLeague={applyLeague} onWin={awardArenaWin} onMvpBonus={awardMvpBonus} squad={squadDuelists} ecosystem={ecosystem.teams} scrimWins={quests.day === dayKeyOf(Date.now()) ? quests.scrimWins : 0} scrimsPlayed={quests.day === dayKeyOf(Date.now()) ? quests.scrims : 0} onScrimmage={resolveScrimmage} onCareerMatch={recordCareerMatch} recentForm={career.recent} liveSlotRef={liveSlotRef} />}
+        {page === 'arena' && <ArenaPage userId={cloudUserId} teamRating={teamRating} chemistry={chemistry} perks={perks} teamName={profile.teamName} emblem={profile.emblem} accent={profile.accent} league={league} setLeague={applyLeague} onWin={awardArenaWin} onMvpBonus={awardMvpBonus} squad={squadDuelists} ecosystem={ecosystem.teams} scrimWins={quests.day === dayKeyOf(Date.now()) ? quests.scrimWins : 0} scrimsPlayed={quests.day === dayKeyOf(Date.now()) ? quests.scrims : 0} onScrimmage={resolveScrimmage} onCareerMatch={recordCareerMatch} recentForm={career.recent} liveSlotRef={liveSlotRef} onOpenQuiz={() => setQuizOpen(true)} quizDone={quizDone} />}
         {page === 'profile' && <ProfilePage profile={profile} setProfile={setProfile} managerXp={managerXp} trophies={league.trophies} career={career} />}
       </div>
     </main>
     <MobileTabBar page={page} setPage={setPage} />
     {showCreation && <CreationModal onComplete={openCreation} />}
     {questsOpen && <div className="league-overlay" onClick={() => setQuestsOpen(false)}><div className="quest-modal" role="dialog" aria-modal="true" aria-label="Daily quests" onClick={(event) => event.stopPropagation()}><button className="overlay-close" onClick={() => setQuestsOpen(false)} aria-label="Close daily quests"><X size={18} /></button><DailyQuestsPanel quests={quests} onClaim={claimQuest} /></div></div>}
+    {quizOpen && <DailyQuizModal quiz={quiz} onGuess={answerQuiz} onClose={() => setQuizOpen(false)} />}
     {pack && <PackOverlay pack={pack} onClose={() => setPack(null)} onReveal={(instanceId) => setPack((current) => current?.map((card) => card.instanceId === instanceId ? { ...card, revealed: true } : card) ?? null)} onRevealAll={() => setPack((current) => current?.map((card) => ({ ...card, revealed: true })) ?? null)} onContinue={() => { setPack(null); setPage('club'); }} />}
     {toast && <div className="toast"><BadgeCheck size={17} /> {toast}</div>}
     {recap && <MatchRecapModal info={recap} onClose={() => setRecap(null)} />}
@@ -1905,7 +2011,7 @@ function MobileTabBar({ page, setPage }: { page: Page; setPage: (page: Page) => 
   return <nav className="mobile-tabbar" aria-label="Main navigation">{items.map(({ id, label, icon: Icon }) => <button key={id} type="button" className={page === id ? 'active' : ''} aria-current={page === id ? 'page' : undefined} onClick={() => setPage(id)}><Icon size={18} /><span>{label}</span></button>)}</nav>;
 }
 
-function Header({ profile, coins, cloud, quests, onOpenQuests, onLogout }: { profile: Profile; coins: number; cloud: CloudSync; quests: QuestState; onOpenQuests: () => void; onLogout: () => void }) {
+function Header({ profile, coins, cloud, quests, onOpenQuests, quizDone, onOpenQuiz, onLogout }: { profile: Profile; coins: number; cloud: CloudSync; quests: QuestState; onOpenQuests: () => void; quizDone: boolean; onOpenQuiz: () => void; onLogout: () => void }) {
   const [muted, setMuted] = useState(isSoundMuted);
   useEffect(() => subscribeSoundMuted(setMuted), []);
   const toggleMute = (): void => { const next = !isSoundMuted(); setSoundMuted(next); if (!next) playSound('click'); };
@@ -1915,7 +2021,7 @@ function Header({ profile, coins, cloud, quests, onOpenQuests, onLogout }: { pro
     ? 'Local mode: add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to save and play online'
     : cloud === 'error' ? 'Cloud save failed. Check your Supabase keys and run the SQL script.'
       : cloud === 'idle' ? 'Syncing your club with Supabase...' : 'Club, squad and division seat saved to Supabase';
-  return <header className="ut-header"><div className="mobile-title">CS2 <span>UT</span></div><div className="header-spacer" /><button className="sound-toggle" onClick={toggleMute} title={muted ? 'Sound off – click to unmute' : 'Sound on – click to mute'} aria-label={muted ? 'Unmute sound' : 'Mute sound'} aria-pressed={muted}>{muted ? <VolumeX size={16} /> : <Volume2 size={16} />}</button><button type="button" className="quest-header-button" onClick={onOpenQuests} aria-haspopup="dialog" aria-label={`Open daily quests, ${claimedQuests} of ${dailyQuests.length} claimed`}><Target size={15} /><span>Quests</span><b>({claimedQuests}/{dailyQuests.length})</b></button><div className={`cloud-state ${cloud}`} title={cloudHint}><i />{cloudLabel}</div><div className="header-manager"><div className="avatar-circle small" style={{ backgroundColor: avatarDetails[profile.avatar].color }}>{avatarDetails[profile.avatar].icon}</div><div className="header-manager-name"><span>MANAGER</span><strong>{profile.nickname || 'New Manager'}</strong></div></div><div className="header-team"><span>TEAM</span><strong>{profile.badge && <i className="club-badge" title={`${profile.badge} club badge`}>{clubMonogram(profile.badge)}</i>}{clubLabel(profile.teamName)}</strong></div><div className="coin-balance"><Coins size={16} /><div><span>COINS</span><strong>{coins.toLocaleString()}</strong></div></div><button className="logout-profile" onClick={onLogout} aria-label="Log out"><LogOut size={14} /><span>Log Out</span></button></header>;
+  return <header className="ut-header"><div className="mobile-title">CS2 <span>UT</span></div><div className="header-spacer" /><button className="sound-toggle" onClick={toggleMute} title={muted ? 'Sound off – click to unmute' : 'Sound on – click to mute'} aria-label={muted ? 'Unmute sound' : 'Mute sound'} aria-pressed={muted}>{muted ? <VolumeX size={16} /> : <Volume2 size={16} />}</button><button type="button" className={`daily-quiz-button ${quizDone ? 'done' : ''}`} onClick={onOpenQuiz} aria-haspopup="dialog" aria-label={quizDone ? 'Open Daily Quiz, already completed today' : 'Open Daily Quiz, one guess available'}><span className="quiz-emoji" aria-hidden="true">🎮</span><span className="quiz-label">Daily Quiz</span>{quizDone ? <b><Check size={11} /></b> : <i />}</button><button type="button" className="quest-header-button" onClick={onOpenQuests} aria-haspopup="dialog" aria-label={`Open daily quests, ${claimedQuests} of ${dailyQuests.length} claimed`}><Target size={15} /><span>Quests</span><b>({claimedQuests}/{dailyQuests.length})</b></button><div className={`cloud-state ${cloud}`} title={cloudHint}><i />{cloudLabel}</div><div className="header-manager"><div className="avatar-circle small" style={{ backgroundColor: avatarDetails[profile.avatar].color }}>{avatarDetails[profile.avatar].icon}</div><div className="header-manager-name"><span>MANAGER</span><strong>{profile.nickname || 'New Manager'}</strong></div></div><div className="header-team"><span>TEAM</span><strong>{profile.badge && <i className="club-badge" title={`${profile.badge} club badge`}>{clubMonogram(profile.badge)}</i>}{clubLabel(profile.teamName)}</strong></div><div className="coin-balance"><Coins size={16} /><div><span>COINS</span><strong>{coins.toLocaleString()}</strong></div></div><button className="logout-profile" onClick={onLogout} aria-label="Log out"><LogOut size={14} /><span>Log Out</span></button></header>;
 }
 
 function AuthScreen({ onAuthenticated }: { onAuthenticated: (session: AuthSession) => void }) {
@@ -2086,9 +2192,67 @@ function RecentForm({ entries }: { entries: MatchForm[] }) {
   </div>;
 }
 
-function SquadPage({ owned, squad, setSquad, teamRating, chemistry, perks, tactChemBonus, profile, onGoClub, rosterSync }: { owned: OwnedCard[]; squad: Record<Role, string>; setSquad: (squad: Record<Role, string>) => void; teamRating: number; chemistry: number; perks: Perk[]; tactChemBonus: number; profile: Profile; onGoClub: () => void; rosterSync: RosterSyncState }) {
+function DailyQuizModal({ quiz, onGuess, onClose }: { quiz: QuizState; onGuess: (name: string) => void; onClose: () => void }) {
+  const daily = dailyQuizFor(quiz.day);
+  const done = quiz.completed;
+  const rewardLabel = daily.rewardKind === 'pack' ? 'Free Starter Pack' : `${daily.reward.toLocaleString()} coins`;
+  return <ModalPortal><div className="league-overlay" onClick={onClose}><div className="daily-quiz-modal" role="dialog" aria-modal="true" aria-label="Daily Guess the Pro quiz" onClick={(event) => event.stopPropagation()}>
+    <button className="overlay-close" onClick={onClose} aria-label="Close Daily Quiz"><X size={18} /></button>
+    <div className="quiz-head"><span className="quiz-head-icon" aria-hidden="true">🎮</span><div><div className="eyebrow orange">DAILY CS2 MINI-GAME</div><h2>Guess the Pro</h2><p>Four clues. One guess. Resets every day at 00:00.</p></div></div>
+    <div className="quiz-clues">
+      <div><small>TEAM</small><strong>{clubLabel(daily.answer.team)}</strong></div>
+      <div><small>COUNTRY</small><strong><CountryFlag code={daily.answer.country} /> {daily.answer.country}</strong></div>
+      <div><small>ROLE</small><strong>{daily.answer.role}</strong></div>
+      <div><small>MAJOR WINS</small><strong>{daily.majors} <span>{daily.majors === 1 ? 'Major' : 'Majors'}</span></strong></div>
+    </div>
+    <div className="quiz-options">{daily.options.map((option) => {
+      const isCorrect = option.id === daily.answer.id;
+      const chosen = quiz.guess === option.name;
+      return <button type="button" key={option.id} className={`quiz-option ${done && isCorrect ? 'correct' : ''} ${done && chosen && !isCorrect ? 'wrong' : ''}`} disabled={done} onClick={() => onGuess(option.name)}>
+        <strong>{option.name}</strong><small>{option.team} · {option.ovr} OVR</small>{done && isCorrect && <Check size={16} />}
+      </button>;
+    })}</div>
+    {done
+      ? <div className={`quiz-result ${quiz.correct ? 'win' : 'loss'}`}>{quiz.correct
+        ? <><BadgeCheck size={20} /><div><strong>Correct — {quiz.guess}.</strong><span>{daily.rewardKind === 'pack' ? 'Free Starter Pack added to My Club.' : `+${daily.reward.toLocaleString()} coins added to your balance.`}</span></div></>
+        : <><CircleHelp size={20} /><div><strong>Today's pro was {daily.answer.name}.</strong><span>No reward this time. A fresh pro arrives tomorrow.</span></div></>}</div>
+      : <div className="quiz-foot"><span><Gift size={14} /> TODAY'S REWARD</span><strong>{rewardLabel}</strong><small>One guess per day</small></div>}
+  </div></div></ModalPortal>;
+}
+
+function CoachSquadSlot({ coach, onOpen }: { coach?: CoachCard; onOpen: () => void }) {
+  return <div className="squad-slot coach-squad-slot">
+    <button type="button" className={`coach-card-slot ${coach ? 'equipped' : ''}`} onClick={onOpen} aria-label={coach ? `Head coach ${coach.name}, ${coach.team}. Change coach` : 'Add a head coach' }>
+      <span className="coach-card-glow" />
+      <span className="coach-card-top"><span>HEAD COACH</span><b>{coach ? coach.ovr : '--'}</b></span>
+      <span className="coach-card-avatar">{coach ? coachInitials(coach.name) : <Plus size={22} />}</span>
+      <strong>{coach ? coach.name : 'Add Coach'}</strong>
+      <small>{coach ? coach.team : 'Sixth squad slot'}</small>
+      <span className="coach-card-effect">{coach ? `+${COACH_CHEMISTRY_BONUS} CHEM · +${COACH_TACTICAL_BONUS} TACTICAL` : 'CHEMISTRY +5 · TACTICAL +2'}</span>
+    </button>
+    <div className="slot-label">Head Coach</div>
+  </div>;
+}
+
+function CoachPickerModal({ selected, onSelect, onClose }: { selected?: CoachCard; onSelect: (coach?: CoachCard) => void; onClose: () => void }) {
+  return <ModalPortal><div className="league-overlay" onClick={onClose}><div className="coach-modal" role="dialog" aria-modal="true" aria-label="Choose a head coach" onClick={(event) => event.stopPropagation()}>
+    <button className="overlay-close" onClick={onClose} aria-label="Close coach picker"><X size={18} /></button>
+    <div className="coach-modal-head"><div className="eyebrow orange">SIXTH SLOT / HEAD COACH</div><h2>Choose your coach</h2><p>A coach adds <strong>+{COACH_CHEMISTRY_BONUS} Chemistry</strong> and <strong>+{COACH_TACTICAL_BONUS} Tactical OVR</strong>. Only one coach can be equipped at a time.</p></div>
+    <div className="coach-picker-grid">{COACHES.map((coach) => <button type="button" key={coach.id} className={`coach-picker-card ${selected?.id === coach.id ? 'selected' : ''}`} onClick={() => onSelect(coach)}>
+      <span className="coach-picker-avatar">{coachInitials(coach.name)}</span>
+      <span className="coach-picker-copy"><strong>{coach.name}</strong><small><CountryFlag code={coach.country} /> {coach.team} · {coach.specialty}</small></span>
+      <span className="coach-picker-ovr">{coach.ovr}<small>OVR</small></span>
+      {selected?.id === coach.id && <Check size={15} className="coach-picked" />}
+    </button>)}</div>
+    <div className="coach-modal-foot"><span><Shield size={14} /> Icon coach · boosts apply to your active five</span>{selected && <button type="button" className="coach-unequip" onClick={() => onSelect(undefined)}>Unequip {selected.name}</button>}</div>
+  </div></div></ModalPortal>;
+}
+
+function SquadPage({ owned, squad, setSquad, coachCard, setCoachCard, teamRating, chemistry, perks, tactChemBonus, profile, onGoClub, rosterSync }: { owned: OwnedCard[]; squad: Record<Role, string>; setSquad: (squad: Record<Role, string>) => void; coachCard: string; setCoachCard: (id: string) => void; teamRating: number; chemistry: number; perks: Perk[]; tactChemBonus: number; profile: Profile; onGoClub: () => void; rosterSync: RosterSyncState }) {
   const chemAimPct = chemistry > 0 ? Math.ceil(chemistry / 20) : 0;
+  const equippedCoach = coachFor(coachCard);
   const [inspect, setInspect] = useState<OwnedCard | null>(null);
+  const [coachOpen, setCoachOpen] = useState(false);
   const equippedByRole = (role: Role): OwnedCard | undefined => owned.find((card) => card.instanceId === squad[role]);
   const squadIds = new Set(Object.values(squad).filter(Boolean));
   const isUpgrade = (card: OwnedCard): boolean => {
@@ -2116,25 +2280,27 @@ function SquadPage({ owned, squad, setSquad, teamRating, chemistry, perks, tactC
       <div className="squad-hero-copy">
         <div className="eyebrow orange">ACTIVE SQUAD</div>
         <h2>{clubLabel(profile.teamName)}</h2>
-        <p>Five roles. One server. Make every card count.</p>
+        <p>Five roles. One head coach. Make every card count.</p>
         <div className="squad-stat-row">
           <div><span>TEAM OVR</span><strong>{teamRating || '--'}</strong></div>
           <div><span>CHEMISTRY</span><strong className="green-text">{chemistry}<small>/100</small></strong><em>+{chemAimPct}% AIM</em></div>
+          <div><span>HEAD COACH</span><strong className={equippedCoach ? 'green-text' : ''}>{equippedCoach ? `+${COACH_CHEMISTRY_BONUS} CHEM` : '--'}</strong><em>{equippedCoach ? `+${COACH_TACTICAL_BONUS} TACTICAL` : 'NO COACH EQUIPPED'}</em></div>
           <div><span>CARDS</span><strong>{owned.length}</strong></div>
         </div>
       </div>
       <div className="squad-emblem" style={{ '--emblem-color': avatarDetails[profile.avatar].color } as React.CSSProperties}>{avatarDetails[profile.avatar].icon}<span>{clubMonogram(profile.teamName)}</span></div>
     </div>
     <div className="section-row">
-      <div><div className="eyebrow">STARTING FIVE</div><h3>Active Lineup • 5 Roles</h3></div>
+      <div><div className="eyebrow">STARTING FIVE + COACH</div><h3>Active Lineup • 5 Roles + Coach</h3></div>
     </div>
     <TeamChemistryBar cards={roles.map((role) => owned.find((card) => card.instanceId === squad[role])).filter((card): card is OwnedCard => Boolean(card))} perks={perks} chemistry={chemistry} tactChemBonus={tactChemBonus} />
     <div className="chem-legend"><span className="chem-key team"><i />SAME PRO TEAM</span><span className="chem-key country"><i />SAME COUNTRY</span><span className="chem-key region"><i />SAME REGION</span><span className="chem-key icon"><i />ICON 90+ UNIVERSAL</span></div>
     <ChemistryLinks owned={owned} squad={squad} />
-    <div className="squad-grid">{roles.map((role) => <SquadSlot key={role} role={role} card={owned.find((item) => item.instanceId === squad[role])} onGoClub={onGoClub} onRemove={() => setSquad({ ...squad, [role]: '' })} onInspect={() => { const equipped = owned.find((item) => item.instanceId === squad[role]); if (equipped) setInspect(equipped); }} />)}</div>
+    <div className="squad-grid coach-grid">{roles.map((role) => <SquadSlot key={role} role={role} card={owned.find((item) => item.instanceId === squad[role])} onGoClub={onGoClub} onRemove={() => setSquad({ ...squad, [role]: '' })} onInspect={() => { const equipped = owned.find((item) => item.instanceId === squad[role]); if (equipped) setInspect(equipped); }} />)}<CoachSquadSlot coach={equippedCoach} onOpen={() => setCoachOpen(true)} /></div>
     {benchCards.length > 0 && <><div className="section-row bench-heading"><div><div className="eyebrow">BENCH · STRONGEST FIRST</div><h3>Reserves</h3></div><button className="outline-button" onClick={onGoClub}>Manage club <ChevronRight size={14} /></button></div><div className="squad-bench">{benchCards.map((card) => <div className="bench-item" key={card.instanceId}>{isUpgrade(card) && <span className="upgrade-badge">▲ UPGRADE</span>}<FutCard card={card} compact onClick={() => setInspect(card)} /></div>)}</div></>}
-    <div className="squad-tip"><Sparkles size={16} /><span><strong>Squad tip:</strong> Stack same pro team links for the strongest boost, then same country, then shared region ({'Europe/CIS'} · {'Asia-Pacific'} · {'Americas'}). Every 90+ Icon links green with anyone.</span></div>
+    <div className="squad-tip"><Sparkles size={16} /><span><strong>Squad tip:</strong> Stack same pro team links for the strongest boost, then same country, then shared region ({'Europe/CIS'} · {'Asia-Pacific'} · {'Americas'}). Every 90+ Icon links green with anyone. A head coach adds <strong>+{COACH_CHEMISTRY_BONUS} Chemistry</strong> and <strong>+{COACH_TACTICAL_BONUS} Tactical OVR</strong>.</span></div>
     {inspect && <CardInspectModal card={inspect} onClose={() => setInspect(null)} action={squadIds.has(inspect.instanceId) ? { label: 'Remove from Squad', onClick: () => { setSquad({ ...squad, [inspect.role]: '' }); setInspect(null); } } : { label: 'Add to Squad', onClick: () => { setSquad({ ...squad, [inspect.role]: inspect.instanceId }); setInspect(null); } }} />}
+    {coachOpen && <CoachPickerModal selected={equippedCoach} onSelect={(coach) => { setCoachCard(coach?.id ?? ''); setCoachOpen(false); }} onClose={() => setCoachOpen(false)} />}
   </>;
 }
 
@@ -2741,7 +2907,7 @@ function LeagueStandings({ teams, division, divisionName, zone, teamName, emblem
     </div>
   </div>;
 }
-function ArenaPage({ userId, teamRating, chemistry, perks, league, setLeague, onWin, onMvpBonus, squad, scrimWins, scrimsPlayed, onScrimmage, onCareerMatch, recentForm, ecosystem, teamName, emblem, accent, liveSlotRef }: { teamRating: number; chemistry: number; perks: Perk[]; teamName: string; emblem?: EmblemId; accent?: string; league: LeagueState; setLeague: (next: LeagueState) => void; onWin: (reward: number, xp: number, message?: string) => void; onMvpBonus: (amount: number) => void; squad: Duelist[]; scrimWins: number; onScrimmage: (won: boolean, asScrim?: boolean) => void; onCareerMatch: (won: boolean, map: RadarMapId, score: { us: number; them: number }, opponent: string) => void; recentForm: MatchForm[]; scrimsPlayed: number; ecosystem: EcoTeam[]; userId: string | null; liveSlotRef: { current: number | null } }) {
+function ArenaPage({ userId, teamRating, chemistry, perks, league, setLeague, onWin, onMvpBonus, squad, scrimWins, scrimsPlayed, onScrimmage, onCareerMatch, recentForm, ecosystem, teamName, emblem, accent, liveSlotRef, onOpenQuiz, quizDone }: { teamRating: number; chemistry: number; perks: Perk[]; teamName: string; emblem?: EmblemId; accent?: string; league: LeagueState; setLeague: (next: LeagueState) => void; onWin: (reward: number, xp: number, message?: string) => void; onMvpBonus: (amount: number) => void; squad: Duelist[]; scrimWins: number; onScrimmage: (won: boolean, asScrim?: boolean) => void; onCareerMatch: (won: boolean, map: RadarMapId, score: { us: number; them: number }, opponent: string) => void; recentForm: MatchForm[]; scrimsPlayed: number; ecosystem: EcoTeam[]; userId: string | null; liveSlotRef: { current: number | null }; onOpenQuiz: () => void; quizDone: boolean }) {
   const [opponentId, setOpponentId] = useState('tier2');
   const [live, setLive] = useState(false);
   const [paused, setPaused] = useState(false);
@@ -3050,7 +3216,7 @@ function ArenaPage({ userId, teamRating, chemistry, perks, league, setLeague, on
     <div className="league-shell"><div className="league-hero"><div className="league-rank-badge"><Crown size={20} /><strong>{league.division + 1}</strong><span>DIVISION</span></div><div className="league-hero-copy"><div className="eyebrow orange">DIVISION {league.division + 1} OF 15 · {zoneLabel(zoneIndex).toUpperCase()} · {seasonLabel(league.season).toUpperCase()} · ENDS IN {seasonCountdown(Date.now()).toUpperCase()}</div><div className="zone-badges"><span className="zone-badge">DIV {league.division + 1} • {zoneLabel(zoneIndex).toUpperCase()}</span>{zoneCount > 1 && <span className="zone-badge soft">{zoneCount} ZONES</span>}<span className="zone-badge soft">{humanCount} REAL MANAGERS · {ZONE_SIZE - humanCount} BOTS</span></div><h2>{division.name}</h2><p>16-team room · 24 hourly matches per day · Opponent OVR {division.ovrMin}–{division.ovrMax}{league.division === divisions.length - 1 ? ' · Top 16 World Elite' : ''}</p><div className="league-zone-legend"><span className="promotion">Promote 1–{promoteCount} after all {SLOTS_PER_DAY} matches</span>{league.division > 0 && <span className="relegation">Relegate 14–16 when the table closes</span>}<span><Coins size={12} /> +{LEAGUE_WIN_COINS} win / +{LEAGUE_LOSS_COINS} loss</span></div></div><div className="league-progress"><span>TODAY</span><strong>{Math.min(slot, SLOTS_PER_DAY)} / {SLOTS_PER_DAY}</strong><div className="league-progress-bar"><i style={{ width: `${Math.round((Math.min(slot, SLOTS_PER_DAY) / SLOTS_PER_DAY) * 100)}%` }} /></div><small>{leagueOpponentTeam ? `Next: ${leagueOpponentTeam.name} · ${leagueOpponentTeam.ovr} OVR` : 'Next opponent loading'}</small></div></div>
       <RecentForm entries={recentForm} />
       <PreMatchTactics tactic={tactic} onChange={setTactic} />
-      <div className="league-actions"><button className="primary-button" onClick={() => setScrimOpen(true)}><Swords size={16} /> {scrimLimitReached ? <span className="scrim-limit-label">{scrimLimitLabel}</span> : <>Play Scrimmage (Friendly) <span className="scrim-count">{scrimsToday}/{SCRIM_DAILY_LIMIT} Daily Scrims</span></>}</button><button className="league-ghost" onClick={openChallenge}><Users size={15} /> Challenge Friend</button><button className="league-ghost" onClick={() => setShowRoadmap(true)}><LayoutGrid size={15} /> View League Roadmap</button><button className="league-ghost" onClick={() => setShowTopClubs(true)}><Globe size={15} /> Global Top Clubs</button><span className="league-prize"><Trophy size={13} /> Friendly wins +{SCRIM_WIN_COINS} · {scrimWins}/{SCRIM_WIN_CAP} paid wins · {scrimsToday}/{SCRIM_DAILY_LIMIT} Daily Scrims</span></div><div className={`league-season-progress ${ourRank <= promoteCount ? 'in-zone' : ''}`}><div className="season-progress-main"><span className="eyebrow orange">SEASON PROGRESS</span><strong>Matches Played: {Math.min(slot, SLOTS_PER_DAY)} / {SLOTS_PER_DAY}</strong><small>{atTopDivision ? (ourRank <= promoteCount ? `In the promotion zone · finish Top ${promoteCount} when all ${SLOTS_PER_DAY} matches are played to defend the top division.` : `${SLOTS_PER_DAY - slot} matches left · climb into the Top ${promoteCount} before match ${SLOTS_PER_DAY} to defend your seat.`) : ourRank <= promoteCount ? `In the promotion zone · finish Top ${promoteCount} when all ${SLOTS_PER_DAY} matches are played to move up to ${divisions[league.division + 1].name}.` : `${SLOTS_PER_DAY - slot} matches left · you must climb into the Top ${promoteCount} before match ${SLOTS_PER_DAY} to be promoted.`}</small></div><div className="season-progress-metrics"><div><small>PROMOTION ZONE</small><strong>TOP {promoteCount}</strong></div><div><small>YOUR POSITION</small><strong>#{ourRank}</strong></div><div><small>DIVISION PRIZE</small><strong><Coins size={12} /> {division.reward.toLocaleString()}</strong></div></div><div className="league-progress-bar season"><i style={{ width: `${Math.round((Math.min(slot, SLOTS_PER_DAY) / SLOTS_PER_DAY) * 100)}%` }} /></div></div>
+      <div className="league-actions"><button className="primary-button" onClick={() => setScrimOpen(true)}><Swords size={16} /> {scrimLimitReached ? <span className="scrim-limit-label">{scrimLimitLabel}</span> : <>Play Scrimmage (Friendly) <span className="scrim-count">{scrimsToday}/{SCRIM_DAILY_LIMIT} Daily Scrims</span></>}</button><button className={`league-ghost quiz-arena-button ${quizDone ? 'done' : ''}`} onClick={onOpenQuiz}><span aria-hidden="true">🎮</span> Daily Quiz {quizDone ? '· Completed' : '· Play'}</button><button className="league-ghost" onClick={openChallenge}><Users size={15} /> Challenge Friend</button><button className="league-ghost" onClick={() => setShowRoadmap(true)}><LayoutGrid size={15} /> View League Roadmap</button><button className="league-ghost" onClick={() => setShowTopClubs(true)}><Globe size={15} /> Global Top Clubs</button><span className="league-prize"><Trophy size={13} /> Friendly wins +{SCRIM_WIN_COINS} · {scrimWins}/{SCRIM_WIN_CAP} paid wins · {scrimsToday}/{SCRIM_DAILY_LIMIT} Daily Scrims</span></div><div className={`league-season-progress ${ourRank <= promoteCount ? 'in-zone' : ''}`}><div className="season-progress-main"><span className="eyebrow orange">SEASON PROGRESS</span><strong>Matches Played: {Math.min(slot, SLOTS_PER_DAY)} / {SLOTS_PER_DAY}</strong><small>{atTopDivision ? (ourRank <= promoteCount ? `In the promotion zone · finish Top ${promoteCount} when all ${SLOTS_PER_DAY} matches are played to defend the top division.` : `${SLOTS_PER_DAY - slot} matches left · climb into the Top ${promoteCount} before match ${SLOTS_PER_DAY} to defend your seat.`) : ourRank <= promoteCount ? `In the promotion zone · finish Top ${promoteCount} when all ${SLOTS_PER_DAY} matches are played to move up to ${divisions[league.division + 1].name}.` : `${SLOTS_PER_DAY - slot} matches left · you must climb into the Top ${promoteCount} before match ${SLOTS_PER_DAY} to be promoted.`}</small></div><div className="season-progress-metrics"><div><small>PROMOTION ZONE</small><strong>TOP {promoteCount}</strong></div><div><small>YOUR POSITION</small><strong>#{ourRank}</strong></div><div><small>DIVISION PRIZE</small><strong><Coins size={12} /> {division.reward.toLocaleString()}</strong></div></div><div className="league-progress-bar season"><i style={{ width: `${Math.round((Math.min(slot, SLOTS_PER_DAY) / SLOTS_PER_DAY) * 100)}%` }} /></div></div>
       <LeagueStandings teams={sortedTeams} division={league.division} divisionName={division.name} zone={zoneLabel(zoneIndex)} teamName={teamName} emblem={emblem} accent={accent} onTeam={openStandingsTeam} />
     </div>
     {scrimModal}
