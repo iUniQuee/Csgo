@@ -916,13 +916,62 @@ const playerSeed: Array<[string, string, string, Role, number, Tier]> = WORLD_PL
   tierFromOvr(player.ovr),
 ]);
 
+const clampSubStat = (value: number): number => Math.max(1, Math.min(99, Math.round(value)));
+/**
+ * Builds a stable, role-shaped stat line whose four values average exactly to OVR.
+ * Positive deltas are capped by 99 and any remainder is redistributed in role priority.
+ */
+const roleSubStats = (ovr: number, role: Role, seed: number): Pick<PlayerCard, 'aim' | 'rfl' | 'sns' | 'clt'> => {
+  const base = Math.min(99, Math.max(1, Math.round(ovr)));
+  const pick = (min: number, max: number, salt: number): number => min + ((Math.abs(seed) * 13 + salt * 17) % (max - min + 1));
+  let aim = base;
+  let rfl = base;
+  let sns = base;
+  let clt = base;
+  if (role === 'Entry' || role === 'Rifler') {
+    aim = clampSubStat(base + pick(4, 8, 1));
+    rfl = clampSubStat(base + pick(5, 8, 2));
+    sns = clampSubStat(base - pick(3, 6, 3));
+    clt = clampSubStat(4 * base - aim - rfl - sns);
+  } else if (role === 'AWPer') {
+    aim = clampSubStat(base + pick(4, 7, 1));
+    clt = clampSubStat(base + pick(4, 7, 2));
+    rfl = clampSubStat(base - pick(4, 7, 3));
+    sns = clampSubStat(4 * base - aim - rfl - clt);
+  } else if (role === 'IGL') {
+    sns = clampSubStat(base + pick(6, 10, 1));
+    aim = clampSubStat(base - pick(4, 7, 2));
+    rfl = clampSubStat(base - pick(4, 7, 3));
+    clt = clampSubStat(4 * base - aim - rfl - sns);
+  } else {
+    // Support / Lurker: utility and clutch over raw entry aim.
+    sns = clampSubStat(base + pick(3, 6, 1));
+    clt = clampSubStat(base + pick(3, 6, 2));
+    aim = clampSubStat(base - pick(3, 5, 3));
+    rfl = clampSubStat(4 * base - aim - sns - clt);
+  }
+  const values = [aim, rfl, sns, clt];
+  const priority = role === 'IGL' ? [2, 3, 0, 1] : role === 'AWPer' ? [0, 3, 1, 2] : role === 'Lurker' ? [2, 3, 1, 0] : [0, 1, 3, 2];
+  let difference = 4 * base - values.reduce((sum, value) => sum + value, 0);
+  while (difference !== 0) {
+    let changed = false;
+    for (const index of priority) {
+      if ((difference > 0 && values[index] < 99) || (difference < 0 && values[index] > 1)) {
+        values[index] += difference > 0 ? 1 : -1;
+        difference += difference > 0 ? -1 : 1;
+        changed = true;
+        if (difference === 0) break;
+      }
+    }
+    if (!changed) break;
+  }
+  return { aim: values[0], rfl: values[1], sns: values[2], clt: values[3] };
+};
+
 const seededDatabase: PlayerCard[] = playerSeed.map(([name, team, country, role, ovr, tier], index) => ({
   id: `player-${index + 1}`,
   name, team, country, role, ovr, tier,
-  aim: Math.min(99, ovr + (index % 5) - 2),
-  rfl: Math.min(99, ovr + ((index * 3) % 5) - 2),
-  sns: Math.min(99, ovr + ((index * 2) % 5) - 2),
-  clt: Math.min(99, ovr + ((index * 4) % 5) - 2),
+  ...roleSubStats(ovr, role, index),
 }));
 
 const seededNames = new Set(seededDatabase.map((card) => card.name.trim().toLowerCase()));
@@ -935,11 +984,8 @@ const extraPros: PlayerCard[] = PRO_PLAYERS_2026
     country: player.country,
     role: player.role,
     ovr: player.ovr,
-    aim: Math.min(99, player.ovr + 2),
-    rfl: Math.min(99, player.ovr + 1),
-    sns: Math.min(99, player.ovr + 1),
-    clt: Math.min(99, player.ovr),
     tier: tierFromOvr(player.ovr),
+    ...roleSubStats(player.ovr, player.role, 5000 + index),
   }));
 
 const bestSeedByName = new Map<string, PlayerCard>();
@@ -953,19 +999,19 @@ const database: PlayerCard[] = [...seededDatabase, ...extraPros].map((card, inde
   const override = proOverrideFor(card.name);
   const isLeadCard = bestSeedByName.get(card.name.trim().toLowerCase())?.id === card.id;
   const ovr = override && isLeadCard ? override.ovr : scaleLegacyOvr(card.ovr);
-  const shift = ovr - card.ovr;
   const tier = tierFromOvr(ovr);
+  const role = override && isLeadCard ? override.role : card.role;
+  // The ecosystem still carries malbsMd's legacy TeamOne row; keep that file
+  // untouched and correct the visible card team here.
+  const team = card.name.trim().toLowerCase() === 'malbsmd' ? 'G2 Esports' : override && isLeadCard ? override.team : card.team;
   return {
     ...card,
-    team: override && isLeadCard ? override.team : card.team,
+    team,
     country: override && isLeadCard ? override.country : card.country,
-    role: override && isLeadCard ? override.role : card.role,
+    role,
     ovr,
     tier,
-    aim: Math.min(99, Math.max(1, card.aim + shift)),
-    rfl: Math.min(99, Math.max(1, card.rfl + shift)),
-    sns: Math.min(99, Math.max(1, card.sns + shift)),
-    clt: Math.min(99, Math.max(1, card.clt + shift)),
+    ...roleSubStats(ovr, role, index),
     portrait: proPortraitFor(card.name),
     rarity: rarityForOvr(ovr),
     oneOfOne: ovr >= 95,
@@ -2149,7 +2195,7 @@ function App() {
     else {
       setCoins((current) => current - totalPrice);
       setIconPity(pity);
-      setToast(`${quantity > 1 ? `${quantity}× ` : ''}${t(definition.name)} ${t('secured.')} ${generated.length} ${t('cards added to Collection.')}${coachDrops.length ? ` ${t('Coach pull:')} ${coachDrops.map((coach) => coach.name).join(', ')}!` : ''}${pityHit ? ` ${t('MYTHIC PITY TRIGGERED!')}` : ` ${t('Pity')} ${pity}/${PITY_LIMIT}.`}`);
+      setToast(`${quantity > 1 ? `${quantity}× ` : ''}${t(definition.name)} ${t('secured.')} ${generated.length} ${t('cards added to Collection.')}${coachDrops.length ? ` ${t('Coach pull:')} ${coachDrops.map((coach) => coach.name).join(', ')}!` : ''}${pityHit ? ` ${t('MYTHIC PITY TRIGGERED!')}` : ''}`);
     }
     setOwned((current) => [...current, ...cardsForClub]);
     setNewCardIds((current) => [...current, ...cardsForClub.map((card) => card.instanceId)]);
@@ -2214,7 +2260,7 @@ function App() {
       <LiveDropsTicker localDrops={liveFallbackDrops} ownDrops={myLiveDrops} onInspect={(snapshot) => setLiveInspect(toInspectCard(snapshot))} onServerAlert={setServerAlert} />
       <div className="ultimate-content">
         {page === 'squad' && <SquadPage owned={owned} squad={squad} setSquad={updateSquad} coachCard={coachCard} setCoachCard={setCoachCard} ownedCoaches={COACHES.filter((coach) => ownedCoaches.includes(coach.id))} tactic={tactic} setTactic={setTactic} teamRating={teamRating} chemistry={chemistry} perks={perks} tactChemBonus={perkValues.chemistry} profile={profile} onGoClub={() => setPage('club')} rosterSync={rosterSync} />}
-        {page === 'store' && <StorePage coins={coins} level={level} dailyReadyAt={dailyReadyAt} iconPity={iconPity} onBuyPack={purchasePack} rosterSync={rosterSync} />}
+        {page === 'store' && <StorePage coins={coins} level={level} dailyReadyAt={dailyReadyAt} onBuyPack={purchasePack} rosterSync={rosterSync} />}
         {page === 'club' && <ClubPage coins={coins} owned={owned} squad={squad} setSquad={updateSquad} newCardIds={newCardIds} badge={profile.badge} claimedClubs={claimedClubs} onClaimClub={claimClubMilestone} onEquipBadge={equipClubBadge} onSell={quickSell} onUpgrade={upgradeCard} onTradeUp={tradeUpCards} />}
         {page === 'market' && <MarketPage userId={cloudUserId} coins={coins} owned={owned} ownedCoaches={ownedCoaches} squad={squad} onList={listOnMarket} onBuy={buyMarketCard} onCancel={cancelMarketListing} onClaim={claimMarketSale} />}
         {page === 'arena' && <ArenaPage userId={cloudUserId} teamRating={teamRating} chemistry={chemistry} perks={perks} teamName={profile.teamName} emblem={profile.emblem} accent={profile.accent} league={league} setLeague={applyLeague} onWin={awardArenaWin} onMvpBonus={awardMvpBonus} squad={squadDuelists} ecosystem={ecosystem.teams} scrimWins={quests.day === dayKeyOf(Date.now()) ? quests.scrimWins : 0} scrimsPlayed={quests.day === dayKeyOf(Date.now()) ? quests.scrims : 0} onScrimmage={resolveScrimmage} onCareerMatch={recordCareerMatch} recentForm={career.recent} liveSlotRef={liveSlotRef} onOpenQuiz={() => setQuizOpen(true)} quizDone={quizDone} tactic={tactic} setTactic={setTactic} />}
@@ -2829,18 +2875,16 @@ function CardInspectModal({ card, onClose, action }: { card: InspectCard; onClos
   </div></ModalPortal>;
 }
 
-function StorePage({ coins, level, dailyReadyAt, iconPity, onBuyPack, rosterSync }: { coins: number; level: number; dailyReadyAt: number; iconPity: number; onBuyPack: (id: PackId, times?: number) => void; rosterSync: RosterSyncState }) {
+function StorePage({ coins, level, dailyReadyAt, onBuyPack, rosterSync }: { coins: number; level: number; dailyReadyAt: number; onBuyPack: (id: PackId, times?: number) => void; rosterSync: RosterSyncState }) {
   const { t } = useI18n();
   const [now, setNow] = useState(Date.now());
   useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 1000); return () => window.clearInterval(timer); }, []);
   const discountPct = storeDiscount(level);
   const remaining = Math.max(0, dailyReadyAt - now);
   const dailyReady = remaining === 0;
-  const pityProgress = Math.min(100, Math.round((iconPity / PITY_LIMIT) * 100));
   return <>
     <PageTitle eyebrow="STORE / PACKS" title="Store / Packs" subtitle="Five focused packs, from the free daily to the 1-of-1 chase. Every card is saved to My Club instantly." action={<HltvSyncBadge sync={rosterSync} />} />
     {discountPct > 0 && <div className="vip-strip"><Percent size={15} /><strong>{t('MANAGER STORE DISCOUNT')}</strong><span>{t('Level')} {level} {t('manager')}: {t('every pack is')} {Math.round(discountPct * 100)}% {t('cheaper')} ({storeDiscountLabel(level)}).</span></div>}
-    <div className="pity-strip"><Crown size={15} /><strong>{t('MYTHIC PITY')}</strong><div className="pity-meter"><i style={{ width: `${pityProgress}%` }} /></div><span>{iconPity} / {PITY_LIMIT} {t('paid packs without a Mythic · Major MVP guaranteed on pack')} {PITY_LIMIT + 1}</span></div>
     <div className="pack-grid pack-grid-five">
       {packCatalog.map((pack) => {
         const price = Math.round(pack.price * (1 - discountPct));

@@ -1942,7 +1942,7 @@
 .market-card.is-owned .fut-card { filter: saturate(.85); }
 .market-listing-line { display: flex; align-items: center; justify-content: space-between; gap: .5rem; border-top: 1px solid #1e293b; padding-top: .4rem; font-size: 8px; font-weight: 900; letter-spacing: .08em; text-transform: uppercase; color: #64748b; }
 .market-listing-line b { color: #cbd5e1; font-size: 9px; }
-.market-ai-badge.floating { position: absolute; top: .2rem; left: 0; padding: .18rem .38rem; border-radius: 999px; border: 1px solid rgba(251, 146, 60, .45); background: rgba(31, 18, 8, .9); color: #fdba74; font-size: 7px; font-style: normal; font-weight: 900; letter-spacing: .1em; z-index: 3; }
+.market-ai-badge.floating { position: absolute; top: -.55rem; left: 50%; transform: translateX(-50%); padding: .18rem .42rem; border-radius: 999px; border: 1px solid rgba(251, 146, 60, .45); background: rgba(31, 18, 8, .96); color: #fdba74; font-size: 7px; font-style: normal; font-weight: 900; letter-spacing: .1em; line-height: 1.2; white-space: nowrap; box-shadow: 0 4px 12px rgba(0, 0, 0, .45); z-index: 4; }
 
 /* ==== Standings: crests, form, clickable rows ==== */
 .club-crest { display: inline-flex; align-items: center; justify-content: center; flex: none; color: var(--crest-color); filter: drop-shadow(0 0 6px color-mix(in srgb, var(--crest-color) 40%, transparent)); }
