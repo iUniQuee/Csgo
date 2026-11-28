@@ -9,6 +9,8 @@ export type ScoreboardRow = {
   kills: number;
   deaths: number;
   assists: number;
+  openingKills: number;
+  clutches: number;
   adr: number;
   rating: number;
   mvp: boolean;
@@ -120,7 +122,9 @@ export function buildScoreboard(
     const kd = player.deaths === 0 ? player.kills : player.kills / player.deaths;
     const rating = Math.max(0.35, Math.min(1.95, Number((0.58 + kd * 0.28 + (adr - 70) / 320 + rand() * 0.06).toFixed(2))));
     const assists = Math.max(0, Math.round(player.kills * 0.28 + rand() * 4));
-    return { name: player.name, role: player.role, team: side, kills: player.kills, deaths: player.deaths, assists, adr, rating, mvp: false };
+    const openingKills = Math.max(0, Math.round(player.kills * (player.role === 'Entry' || player.role === 'AWPer' ? 0.3 : 0.14) + rand() * 1.5));
+    const clutches = rand() < 0.22 ? 1 : 0;
+    return { name: player.name, role: player.role, team: side, kills: player.kills, deaths: player.deaths, assists, openingKills, clutches, adr, rating, mvp: false };
   });
 
   const mvp = [...rows].sort((a, b) => b.rating - a.rating || b.kills - a.kills || a.deaths - b.deaths)[0];
