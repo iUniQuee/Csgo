@@ -670,7 +670,6 @@ export const PRO_PORTRAITS: Record<string, string> = {
   Zilkenberg: photo('https://liquipedia.net/commons/Special:FilePath/Zilkenberg_at_eXTREMESLAND_2019.JPG'),
   ncl: photo('https://liquipedia.net/commons/Special:FilePath/Ncl_at_BLAST_Open_Spring_2025.jpg'),
   anomaly: photo('https://images.cybersport.ru/images/details-photo/plain/83/83db4cde5a4fdb9cdd04c501053eac4a.jpeg@jpg'),
-  krimz: photo('https://csdb.gg/images/players/krimz.webp'),
   // Wave 20: WORLD_DB tier-1/tier-2 core portraits (csdb.gg + Cybersport CS2 profiles).
   xelex: photo('https://csdb.gg/images/players/xelex.webp'),
   cobrazera: photo('https://images.cybersport.ru/images/details-photo/plain/96/968dfeee-63fd-4ae1-84c2-b233f77622c2.png'),
@@ -913,6 +912,25 @@ export const PRO_PORTRAITS: Record<string, string> = {
   SHiNE: photo('https://csdb.gg/images/players/shine.webp'),
   Junyme: photo('https://files.bo3.gg/uploads/player/51721/image/webp-8c9da5a0aed72bd28d684c7922f24ec8.webp'),
   hitori: photo('https://files.bo3.gg/uploads/player/48725/image/webp-8ce54abc111bef64fc50d1fc39486ef0.webp'),
+  // Wave 29-32 gap: 101 requested nicknames have no verified public portrait yet;
+  // FutCard keeps rendering its role-themed operator silhouette fallback for them.
+  // Wave 29: WORLD_DB remaining club portraits (csdb.gg and bo3.gg player CDN).
+  Mechanical: photo('https://files.bo3.gg/uploads/player/31568/image/webp-66e9dbc9b55f289b7e11bc1b8fe5c07b.webp'),
+  '74LOR': photo('https://files.bo3.gg/uploads/player/51047/image/webp-4a17d4db2dbf8495c8b8e1bb4173e333.webp'),
+  miwo: photo('https://csdb.gg/images/players/miwo.webp'),
+  // Wave 30: WORLD_DB and SILVER_DB Americas/EU portraits (csdb.gg and bo3.gg player CDN).
+  Jachro: photo('https://files.bo3.gg/uploads/player/31744/image/webp-a0bb2ff7e9bf22c66150d437dddc6c91.webp'),
+  Krs7N: photo('https://files.bo3.gg/uploads/player/28460/image/webp-c4ace5cafb5681761efb6a14cc688f4c.webp'),
+  // Wave 31: SILVER_DB remaining club portraits (csdb.gg and bo3.gg player CDN).
+  Bååten: photo('https://files.bo3.gg/uploads/player/19022/image/webp-51420fca3abb276678866c7ca113a0cd.webp'),
+  DGL: photo('https://csdb.gg/images/players/dgl.webp'),
+  M1KA: photo('https://files.bo3.gg/uploads/player/37613/image/webp-49528d5df7924fa035b1be56c128d733.webp'),
+  XCR: photo('https://files.bo3.gg/uploads/player/35989/image/webp-f9f578834151bddae0ac606c01f04a23.webp'),
+  Viggo: photo('https://csdb.gg/images/players/viggo.webp'),
+  // Wave 32: SILVER_DB and BRONZE_DB final cleanup portraits (csdb.gg and bo3.gg player CDN).
+  spirit: photo('https://files.bo3.gg/uploads/player/31663/image/webp-89abf3ea40183c5c82d381f27e75a44a.webp'),
+  mds: photo('https://csdb.gg/images/players/mds.webp'),
+  Fierce: photo('https://files.bo3.gg/uploads/player/29868/image/webp-b7bbeb7a1a24ee34a43b76f66fad1e2f.webp'),
   // Bob (EYEBALLERS), Pley and 4ever have no verified public portrait yet;
   // FutCard's built-in silhouette fallback covers them until one is available.
 };
@@ -966,6 +984,46 @@ export const COACH_PORTRAITS: Record<string, string> = {
   autimatic: photo('https://dropguidecs2.com/assets/player-illustrations/portraits-20261024/autimatic-768.webp'),
   Skadoodle: photo('https://csdb.gg/images/players/skadoodle.webp'),
 };
+
+/**
+ * Exclusive champion-variant portraits for the 1 OF 1 HLTV #1 editions. Each is
+ * a different photo from the player's standard card portrait so the champion
+ * card is visually its own collectible.
+ */
+export const CHAMPION_PORTRAITS: Record<string, string> = {
+  ZywOo: photo('https://csdb.gg/images/players/zywoo.webp'),
+  donk: photo('https://csdb.gg/images/players/donk.webp'),
+  s1mple: photo('https://csdb.gg/images/players/s1mple.webp'),
+  coldzera: photo('https://csdb.gg/images/players/coldzera.webp'),
+  olofmeister: photo('https://csdb.gg/images/players/olofmeister.webp'),
+  GeT_RiGhT: photo('https://csdb.gg/images/players/get_right.webp'),
+};
+const CHAMPION_PORTRAIT_BY_LOWER = new Map(Object.entries(CHAMPION_PORTRAITS).map(([name, url]) => [name.toLowerCase(), url]));
+export const championPortraitFor = (name: string): string | undefined =>
+  CHAMPION_PORTRAITS[name.trim()] ?? CHAMPION_PORTRAIT_BY_LOWER.get(name.trim().toLowerCase());
+
+/** Every historic HLTV #1 Player of the Year, used by the 1 OF 1 champion pool. */
+export type HltvChampion = {
+  name: string;
+  years: string;
+  team: string;
+  country: string;
+  role: 'Entry' | 'AWPer' | 'IGL' | 'Rifler' | 'Support';
+  ovr: number;
+};
+
+export const HLTV_NUMBER_ONE_CHAMPIONS: HltvChampion[] = [
+  { name: 'ZywOo', years: '2019 · 2020 · 2023', team: 'Team Vitality', country: 'FR', role: 'AWPer', ovr: 98 },
+  { name: 'donk', years: '2024', team: 'Team Spirit', country: 'RU', role: 'Entry', ovr: 97 },
+  { name: 's1mple', years: '2018 · 2021 · 2022', team: 'BC.Game', country: 'UA', role: 'AWPer', ovr: 97 },
+  { name: 'coldzera', years: '2016 · 2017', team: 'FURIA', country: 'BR', role: 'Rifler', ovr: 96 },
+  { name: 'olofmeister', years: '2015', team: 'FaZe Clan', country: 'SE', role: 'Rifler', ovr: 96 },
+  { name: 'GeT_RiGhT', years: '2013 · 2014', team: 'NiP', country: 'SE', role: 'Support', ovr: 96 },
+];
+
+const HLTV_CHAMPION_BY_LOWER = new Map(HLTV_NUMBER_ONE_CHAMPIONS.map((champion) => [champion.name.toLowerCase(), champion]));
+export const hltvChampionFor = (name: string): HltvChampion | undefined =>
+  HLTV_CHAMPION_BY_LOWER.get(name.trim().toLowerCase());
 
 const COACH_PORTRAIT_BY_LOWER = new Map(Object.entries(COACH_PORTRAITS).map(([name, url]) => [name.toLowerCase(), url]));
 export const coachPortraitFor = (name: string): string | undefined => COACH_PORTRAITS[name] ?? COACH_PORTRAIT_BY_LOWER.get(name.trim().toLowerCase());
@@ -1066,7 +1124,7 @@ const PRO_PORTRAIT_BY_LOWER = new Map(Object.entries(PRO_PORTRAITS).map(([name, 
 const PRO_PORTRAIT_ALIASES: Record<string, string> = {
   Techno: 'Techno4K',
   ElectroNic: 'electronic',
-  KRIMZ: 'krimz',
+  KRIMZ: 'Krimz',
   azr: 'AZR',
   Liazz: 'liazz',
 };

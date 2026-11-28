@@ -38,7 +38,7 @@ import { isSupabaseConfigured } from './services/supabase';
 import { fetchMonthlyRoster, fallbackRosterSync, monthYearLabel, syncStateFromRoster, type MonthlyRoster, type RosterSyncState } from './services/rosterService';
 import { authErrorMessage, authService, type AuthSession } from './services/authService';
 import { advanceEcoState, ecoTeamById, ecoTeamsInDivision, readEcoState, saveEcoState, teamAvgOvr, teamRoster, teamTier, WORLD_PLAYERS, type EcoState, type EcoTeam, type OvrRange } from './ecosystem';
-import { PRO_PLAYERS_2026, coachPortraitFor, proOverrideFor, proPortraitFor, rarityForOvr, scaleLegacyOvr, serialFor, type RarityBand } from './data/playerPhotos';
+import { HLTV_NUMBER_ONE_CHAMPIONS, PRO_PLAYERS_2026, championPortraitFor, coachPortraitFor, hltvChampionFor, proOverrideFor, proPortraitFor, rarityForOvr, scaleLegacyOvr, serialFor, type RarityBand } from './data/playerPhotos';
 import {
   ArrowLeftRight,
   BadgeCheck,
@@ -117,6 +117,8 @@ type PlayerCard = {
   rarity?: RarityBand;
   oneOfOne?: boolean;
   era?: boolean;
+  /** Marks the exclusive 1 OF 1 HLTV #1 champion edition. */
+  champion?: 'HLTV #1';
 };
 type MyProDrillState = { day: string; scrimWins: number; kills: number; rewarded: boolean; resetAt?: number };
 type MyProTrait = 'Clutch Master' | 'Entry Demon' | 'Tactical Genius' | 'Deadeye';
@@ -1563,10 +1565,28 @@ const createLiveDrop = (card: PlayerCard, puller: string, clubName: string): Liv
 const specialCard = (tier: SpecialTier | 'Era' | 'One of One'): PackCard => {
   const cap = (value: number): number => Math.min(99, Math.max(1, value));
   if (tier === 'One of One') {
-    const elite = database.filter((card) => card.ovr >= 92);
-    const base = pickCard(elite.length ? elite : database);
-    const ovr = 95 + Math.floor(Math.random() * 3);
-    return toPackCard({ ...base, tier: 'Major MVP', ovr, aim: cap(ovr + 2), rfl: cap(ovr + 1), sns: cap(ovr + 1), clt: cap(ovr + 2), rarity: '1 of 1', oneOfOne: true, serial: '1 OF 1' });
+    // The 1 OF 1 slot is reserved for the historic HLTV #1 Player of the Year
+    // champions, so every one-of-one is a distinct 96-98 OVR champion edition.
+    const champion = HLTV_NUMBER_ONE_CHAMPIONS[Math.floor(Math.random() * HLTV_NUMBER_ONE_CHAMPIONS.length)];
+    const ovr = champion.ovr;
+    return toPackCard({
+      id: `hltv-number-one-${champion.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+      name: champion.name,
+      team: champion.team,
+      country: champion.country,
+      role: roleFromEco(champion.role),
+      tier: 'Major MVP',
+      ovr,
+      aim: cap(ovr + 2),
+      rfl: cap(ovr + 1),
+      sns: cap(ovr + 1),
+      clt: cap(ovr + 2),
+      portrait: championPortraitFor(champion.name),
+      rarity: '1 of 1',
+      oneOfOne: true,
+      serial: '1 OF 1',
+      champion: 'HLTV #1',
+    });
   }
   if (tier === 'Major MVP') {
     const pool = database.filter((card) => card.ovr >= 87);
@@ -3372,11 +3392,13 @@ function FutCard({ card, compact = false, onClick, locked = false, isNew = false
   const edition = isSpecialTier(card.tier) ? card.tier === 'Major MVP' ? 'MVP' : card.tier === 'TOTW' ? 'TOTW' : 'WK' : card.era ? 'ERA' : '';
   const serialFrame = card.oneOfOne || card.rarity === '1 of 1' || card.serial === '1 OF 1' ? 'is-one-of-one' : card.serial?.endsWith('/50') ? 'is-mythic' : card.serial?.endsWith('/100') ? 'is-legendary' : '';
   const operatorFallback = card.tier === 'Bronze' || card.tier === 'Silver';
-  return <button className={`fut-card tier-${tierSlug(card.tier)} ${card.era ? 'is-era' : ''} ${serialFrame} ${isMyPro ? `is-mypro ${myProFrame}` : ''} ${compact ? 'compact' : ''} ${locked ? 'locked' : ''} ${!locked && power.ovr >= 99 ? 'maxed' : ''}`} onClick={onClick} style={{ '--tier-color': config.color, '--tier-soft': config.soft } as React.CSSProperties}>
+  const hltvChampion = Boolean(card.oneOfOne) && (card.champion === 'HLTV #1' || Boolean(hltvChampionFor(card.name)));
+  return <button className={`fut-card tier-${tierSlug(card.tier)} ${card.era ? 'is-era' : ''} ${serialFrame} ${hltvChampion ? 'is-hltv-champion' : ''} ${isMyPro ? `is-mypro ${myProFrame}` : ''} ${compact ? 'compact' : ''} ${locked ? 'locked' : ''} ${!locked && power.ovr >= 99 ? 'maxed' : ''}`} onClick={onClick} style={{ '--tier-color': config.color, '--tier-soft': config.soft } as React.CSSProperties}>
     <span className="card-shield" aria-hidden="true" />
     <span className="card-shine" aria-hidden="true" />
     {isNew && <span className="new-card-badge">{t('NEW')}</span>}
     {!locked && card.serial && <span className={`card-serial ${card.oneOfOne ? 'one-of-one' : ''}`}>{card.serial}</span>}
+    {!locked && hltvChampion && <span className="card-champion-badge"><Crown size={8} /> HLTV #1</span>}
     <span className="card-body">
       <span className="card-top">
         <span className="card-ovr-block"><b className="card-ovr">{locked ? '?' : power.ovr}</b><i>OVR</i>{edition && <span className={`card-edition-tag edition-${tierSlug(card.tier)}`}>{edition}</span>}</span>

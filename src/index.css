@@ -3628,3 +3628,55 @@ body { -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
   .tradeup-reveal-modal { padding: 1.1rem; }
   .squad-picker-modal { padding: 1.1rem; }
 }
+
+/* ==== 1 OF 1 HLTV #1 champion edition: golden-prismatic crown ==== */
+.fut-card.is-hltv-champion.is-one-of-one {
+  --frame-metal: conic-gradient(from 0deg, #fff8d6, #f5c451 18%, #ff4d6d 34%, #a78bfa 52%, #38bdf8 68%, #7bf1a8 82%, #f5c451 92%, #fff8d6 100%);
+  background-size: 210% 210%;
+  animation: hltvChampionShift 11s linear infinite;
+  box-shadow: 0 0 0 1px rgba(255,246,201,.95), 0 0 0 2px rgba(2,6,23,.6), 0 0 26px rgba(245,196,81,.55), 0 0 56px rgba(167,139,250,.4);
+}
+.fut-card.is-hltv-champion.is-one-of-one::after {
+  background:
+    linear-gradient(115deg, transparent 32%, rgba(255,248,214,.75) 48%, rgba(255,255,255,.9) 50%, rgba(255,248,214,.75) 52%, transparent 68%),
+    radial-gradient(120% 90% at 50% 0%, rgba(245,196,81,.22), transparent 70%);
+  animation: hltvChampionSweep 5.4s ease-in-out infinite;
+}
+.fut-card.is-hltv-champion .card-portrait {
+  border-color: rgba(255,246,201,.95);
+  box-shadow: 0 0 0 2px rgba(245,196,81,.7), 0 0 18px rgba(245,196,81,.65), 0 0 34px rgba(167,139,250,.4);
+}
+.card-champion-badge {
+  position: absolute;
+  left: .5rem;
+  top: 2.45rem;
+  z-index: 14;
+  display: inline-flex;
+  align-items: center;
+  gap: .14rem;
+  border-radius: 999px;
+  border: 1px solid rgba(255,246,201,.95);
+  background: linear-gradient(115deg, #fff8d6, #f5c451 26%, #ff4d6d 50%, #a78bfa 74%, #38bdf8 100%);
+  padding: .09rem .32rem;
+  font-size: 6.5px;
+  font-weight: 900;
+  letter-spacing: .08em;
+  color: #1b1024;
+  line-height: 1.5;
+  white-space: nowrap;
+  box-shadow: 0 0 10px rgba(245,196,81,.7), inset 0 1px 0 rgba(255,255,255,.75);
+}
+.card-champion-badge svg { color: #4c1d95; flex: none; }
+@keyframes hltvChampionShift {
+  0% { background-position: 0% 50%; }
+  100% { background-position: 210% 50%; }
+}
+@keyframes hltvChampionSweep {
+  0%, 55% { transform: translateX(-140%) rotate(18deg); opacity: 0; }
+  70% { opacity: .85; }
+  100% { transform: translateX(420%) rotate(18deg); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fut-card.is-hltv-champion.is-one-of-one,
+  .fut-card.is-hltv-champion.is-one-of-one::after { animation: none !important; }
+}
