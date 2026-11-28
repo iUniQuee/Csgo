@@ -1654,6 +1654,8 @@
 /* ==== Player card flags, portraits and chemistry links ==== */
 .card-portrait { position: relative; overflow: hidden; }
 .player-silhouette { position: absolute; inset: 0; width: 100%; height: 100%; color: rgba(2, 6, 23, .28); pointer-events: none; }
+.player-silhouette.operator { color: rgba(2, 6, 23, .36); }
+.player-silhouette.operator g { filter: drop-shadow(0 1px 1px rgba(2, 6, 23, .45)); }
 .fut-card.tier-icon .player-silhouette, .fut-card.tier-star .player-silhouette { color: rgba(255, 255, 255, .35); }
 .card-portrait .country-flag { position: absolute; left: 4px; top: 2px; z-index: 4; display: block; line-height: 0; }
 .country-flag-svg { display: block; width: 22px; height: 15px; border-radius: 3px; border: 1px solid rgba(255, 255, 255, .58); box-shadow: 0 2px 6px rgba(2, 6, 23, .35); background: #334155; }

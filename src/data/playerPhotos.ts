@@ -11,7 +11,7 @@ export type ProPlayer2026 = {
   name: string;
   team: string;
   ovr: number;
-  role: 'Entry' | 'AWPer' | 'IGL' | 'Rifler' | 'Lurker';
+  role: 'Entry' | 'AWPer' | 'IGL' | 'Rifler' | 'Support';
   country: string;
   portrait?: string;
 };
@@ -670,6 +670,7 @@ export const PRO_PORTRAITS: Record<string, string> = {
   Zilkenberg: photo('https://liquipedia.net/commons/Special:FilePath/Zilkenberg_at_eXTREMESLAND_2019.JPG'),
   ncl: photo('https://liquipedia.net/commons/Special:FilePath/Ncl_at_BLAST_Open_Spring_2025.jpg'),
   anomaly: photo('https://images.cybersport.ru/images/details-photo/plain/83/83db4cde5a4fdb9cdd04c501053eac4a.jpeg@jpg'),
+  krimz: photo('https://csdb.gg/images/players/krimz.webp'),
   // Wave 20: WORLD_DB tier-1/tier-2 core portraits (csdb.gg + Cybersport CS2 profiles).
   xelex: photo('https://csdb.gg/images/players/xelex.webp'),
   cobrazera: photo('https://images.cybersport.ru/images/details-photo/plain/96/968dfeee-63fd-4ae1-84c2-b233f77622c2.png'),
@@ -971,50 +972,82 @@ export const coachPortraitFor = (name: string): string | undefined => COACH_PORT
 
 /** The 2026 roster / ratings used to replace the legacy seed rows. */
 export const PRO_PLAYERS_2026: ProPlayer2026[] = [
+  // Team Vitality (November 2026 lineup)
   { name: 'ZywOo', team: 'Team Vitality', ovr: 97, role: 'AWPer', country: 'FR' },
   { name: 'ropz', team: 'Team Vitality', ovr: 92, role: 'Rifler', country: 'EE' },
   { name: 'flameZ', team: 'Team Vitality', ovr: 89, role: 'Entry', country: 'IL' },
-  { name: 'mezii', team: 'Team Vitality', ovr: 86, role: 'IGL', country: 'GB' },
-  { name: 'm0NESY', team: 'Team Falcons', ovr: 95, role: 'AWPer', country: 'RU' },
-  { name: 'NiKo', team: 'Team Falcons', ovr: 93, role: 'Rifler', country: 'BA' },
-  { name: 'karrigan', team: 'Team Falcons', ovr: 82, role: 'IGL', country: 'DK' },
-  { name: 'molodoy', team: 'FURIA', ovr: 93, role: 'AWPer', country: 'KZ' },
-  { name: 'KSCERATO', team: 'FURIA', ovr: 92, role: 'Lurker', country: 'BR' },
-  { name: 'YEKINDAR', team: 'FURIA', ovr: 90, role: 'Entry', country: 'LV' },
-  { name: 'yuurih', team: 'FURIA', ovr: 88, role: 'Rifler', country: 'BR' },
-  { name: 'FalleN', team: 'FURIA', ovr: 90, role: 'IGL', country: 'BR' },
-  { name: 'donk', team: 'Team Spirit', ovr: 96, role: 'Entry', country: 'RU' },
-  { name: 'sh1ro', team: 'Team Spirit', ovr: 92, role: 'AWPer', country: 'RU' },
-  { name: 'zont1x', team: 'Team Spirit', ovr: 87, role: 'Rifler', country: 'UA' },
-  { name: 'tN1R', team: 'Team Spirit', ovr: 83, role: 'IGL', country: 'BY' },
-  { name: 'Spinx', team: 'MOUZ', ovr: 91, role: 'Rifler', country: 'IL' },
-  { name: 'xertioN', team: 'MOUZ', ovr: 92, role: 'Lurker', country: 'IL' },
+  { name: 'mezii', team: 'Team Vitality', ovr: 86, role: 'Support', country: 'GB' },
+  { name: 'apEX', team: 'Team Vitality', ovr: 84, role: 'IGL', country: 'FR' },
+  // The MongolZ (November 2026 lineup)
+  { name: 'Techno4K', team: 'The MongolZ', ovr: 88, role: 'Entry', country: 'MN' },
+  { name: '910', team: 'The MongolZ', ovr: 86, role: 'AWPer', country: 'MN' },
+  { name: 'bLitz', team: 'The MongolZ', ovr: 86, role: 'IGL', country: 'MN' },
+  { name: 'cobrazera', team: 'The MongolZ', ovr: 85, role: 'Rifler', country: 'MN' },
+  { name: 'nin9', team: 'The MongolZ', ovr: 84, role: 'Support', country: 'MN' },
+  // FURIA (November 2026 lineup)
+  { name: 'KSCERATO', team: 'FURIA', ovr: 93, role: 'Support', country: 'BR' },
+  { name: 'molodoy', team: 'FURIA', ovr: 90, role: 'AWPer', country: 'KZ' },
+  { name: 'FalleN', team: 'FURIA', ovr: 88, role: 'IGL', country: 'BR' },
+  { name: 'yuurih', team: 'FURIA', ovr: 87, role: 'Rifler', country: 'BR' },
+  { name: 'YEKINDAR', team: 'FURIA', ovr: 87, role: 'Entry', country: 'LV' },
+  // MOUZ (November 2026 lineup)
   { name: 'torzsi', team: 'MOUZ', ovr: 91, role: 'AWPer', country: 'HU' },
-  { name: 'PR', team: 'MOUZ', ovr: 88, role: 'IGL', country: 'PL' },
+  { name: 'xertioN', team: 'MOUZ', ovr: 90, role: 'Support', country: 'IL' },
+  { name: 'Spinx', team: 'MOUZ', ovr: 89, role: 'Rifler', country: 'IL' },
+  { name: 'xelex', team: 'MOUZ', ovr: 87, role: 'Entry', country: 'RS' },
+  { name: 'PR', team: 'MOUZ', ovr: 86, role: 'IGL', country: 'PL' },
+  // Team Spirit (November 2026 lineup)
+  { name: 'donk', team: 'Team Spirit', ovr: 96, role: 'Entry', country: 'RU' },
+  { name: 'sh1ro', team: 'Team Spirit', ovr: 93, role: 'AWPer', country: 'RU' },
+  { name: 'zont1x', team: 'Team Spirit', ovr: 86, role: 'Rifler', country: 'UA' },
+  { name: 'magixx', team: 'Team Spirit', ovr: 84, role: 'Support', country: 'RU' },
+  { name: 'tN1R', team: 'Team Spirit', ovr: 81, role: 'IGL', country: 'BY' },
+  // Team Falcons (November 2026 lineup)
+  { name: 'm0NESY', team: 'Team Falcons', ovr: 94, role: 'AWPer', country: 'RU' },
+  { name: 'NiKo', team: 'Team Falcons', ovr: 90, role: 'Rifler', country: 'BA' },
+  { name: 'kyousuke', team: 'Team Falcons', ovr: 86, role: 'Entry', country: 'RU' },
+  { name: 'TeSeS', team: 'Team Falcons', ovr: 84, role: 'Support', country: 'DK' },
+  { name: 'karrigan', team: 'Team Falcons', ovr: 82, role: 'IGL', country: 'DK' },
+  // NAVI (November 2026 lineup)
+  { name: 'w0nderful', team: 'NAVI', ovr: 89, role: 'AWPer', country: 'UA' },
+  { name: 'b1t', team: 'NAVI', ovr: 87, role: 'Rifler', country: 'UA' },
+  { name: 'iM', team: 'NAVI', ovr: 85, role: 'Entry', country: 'RO' },
+  { name: 'makazze', team: 'NAVI', ovr: 84, role: 'Support', country: 'XK' },
+  { name: 'Aleksib', team: 'NAVI', ovr: 83, role: 'IGL', country: 'FI' },
+  // G2 Esports (November 2026 lineup)
+  { name: 'huNter-', team: 'G2 Esports', ovr: 88, role: 'IGL', country: 'BA' },
+  { name: 'HeavyGod', team: 'G2 Esports', ovr: 87, role: 'Support', country: 'IL' },
+  { name: 'MATYS', team: 'G2 Esports', ovr: 86, role: 'Entry', country: 'SK' },
+  { name: 'NertZ', team: 'G2 Esports', ovr: 85, role: 'Rifler', country: 'IL' },
+  { name: 'r1nkle', team: 'G2 Esports', ovr: 84, role: 'AWPer', country: 'DK' },
+  // Aurora (November 2026 lineup)
+  { name: 'XANTARES', team: 'Aurora', ovr: 90, role: 'Entry', country: 'TR' },
+  { name: 'woxic', team: 'Aurora', ovr: 87, role: 'AWPer', country: 'TR' },
+  { name: 'Wicadia', team: 'Aurora', ovr: 87, role: 'Rifler', country: 'TR' },
+  { name: 'Jimpphat', team: 'Aurora', ovr: 84, role: 'Support', country: 'FI' },
+  { name: 'kyxsan', team: 'Aurora', ovr: 84, role: 'IGL', country: 'MK' },
+  // BC.Game (November 2026 lineup)
   { name: 's1mple', team: 'BC.Game', ovr: 91, role: 'AWPer', country: 'UA' },
-  { name: 'Magisk', team: 'BC.Game', ovr: 82, role: 'IGL', country: 'DK' },
   { name: 'Senzu', team: 'BC.Game', ovr: 88, role: 'Rifler', country: 'MN' },
   { name: 'mzinho', team: 'BC.Game', ovr: 87, role: 'Entry', country: 'MN' },
+  { name: 'Magisk', team: 'BC.Game', ovr: 82, role: 'IGL', country: 'DK' },
+  // Mongolian and regional scene additions
+  { name: 'sk0R', team: 'Chinggis Warriors', ovr: 78, role: 'Rifler', country: 'MN' },
+  { name: 'kabal', team: 'ATOX', ovr: 77, role: 'IGL', country: 'MN' },
+  { name: 'dobu', team: 'ATOX', ovr: 75, role: 'AWPer', country: 'MN' },
+  { name: 'controlez', team: 'The Huns', ovr: 74, role: 'Entry', country: 'MN' },
+  { name: 'Bart4k', team: 'The Huns', ovr: 74, role: 'Support', country: 'MN' },
+  // Remaining majors roster slots
   { name: 'device', team: '100 Thieves', ovr: 90, role: 'AWPer', country: 'DK' },
-  { name: 'b1t', team: 'NAVI', ovr: 89, role: 'Rifler', country: 'UA' },
-  { name: 'w0nderful', team: 'NAVI', ovr: 88, role: 'AWPer', country: 'UA' },
-  { name: 'Aleksib', team: 'NAVI', ovr: 85, role: 'IGL', country: 'FI' },
-  { name: 'Jimpphat', team: 'Aurora', ovr: 86, role: 'Lurker', country: 'FI' },
-  { name: 'XANTARES', team: 'Aurora', ovr: 90, role: 'Entry', country: 'TR' },
   { name: 'broky', team: 'FaZe Clan', ovr: 88, role: 'AWPer', country: 'LV' },
   { name: 'frozen', team: 'FaZe Clan', ovr: 88, role: 'Rifler', country: 'SK' },
   { name: 'Twistzz', team: 'FaZe Clan', ovr: 87, role: 'Entry', country: 'CA' },
   { name: 'rain', team: 'FaZe Clan', ovr: 84, role: 'Rifler', country: 'NO' },
-  { name: 'Techno4K', team: 'The MongolZ', ovr: 88, role: 'Entry', country: 'MN' },
-  { name: '910', team: 'The MongolZ', ovr: 86, role: 'IGL', country: 'MN' },
-  { name: 'bLitz', team: 'The MongolZ', ovr: 85, role: 'Rifler', country: 'MN' },
-  { name: 'fury5k', team: 'Eruption', ovr: 74, role: 'Rifler', country: 'MN' },
   { name: 'ROUX', team: 'Chinggis Warriors', ovr: 76, role: 'Entry', country: 'MN' },
-  { name: 'apEX', team: 'Team Vitality', ovr: 84, role: 'IGL', country: 'FR' },
+  { name: 'fury5k', team: 'Eruption', ovr: 74, role: 'Rifler', country: 'MN' },
   { name: 'EliGE', team: 'Team Liquid', ovr: 87, role: 'Entry', country: 'US' },
   { name: 'cadiaN', team: 'Team Liquid', ovr: 85, role: 'AWPer', country: 'DK' },
   { name: 'Jame', team: 'PARIVISION', ovr: 88, role: 'AWPer', country: 'RU' },
-  { name: 'huNter-', team: 'G2 Esports', ovr: 87, role: 'IGL', country: 'BA' },
   { name: 'malbsMd', team: 'G2 Esports', ovr: 87, role: 'Rifler', country: 'GT' },
   { name: 'stavn', team: 'NiP', ovr: 85, role: 'Rifler', country: 'DK' },
   { name: 'jabbi', team: 'NiP', ovr: 84, role: 'Rifler', country: 'DK' },
@@ -1026,10 +1059,29 @@ export const proOverrideFor = (name: string): ProPlayer2026 | undefined => PRO_B
 
 const PRO_PORTRAIT_BY_LOWER = new Map(Object.entries(PRO_PORTRAITS).map(([name, url]) => [name.toLowerCase(), url]));
 
+/**
+ * Nickname variants that share one portrait. Without these a card labelled
+ * `Techno` or `ElectroNic` would miss the photo filed under the other spelling.
+ */
+const PRO_PORTRAIT_ALIASES: Record<string, string> = {
+  Techno: 'Techno4K',
+  ElectroNic: 'electronic',
+  KRIMZ: 'krimz',
+  azr: 'AZR',
+  Liazz: 'liazz',
+};
+const PRO_PORTRAIT_ALIAS_BY_LOWER = new Map(
+  Object.entries(PRO_PORTRAIT_ALIASES).map(([alias, target]) => [alias.toLowerCase(), target])
+);
+
+const portraitByKey = (key: string): string | undefined =>
+  PRO_PORTRAITS[key] ?? PRO_PORTRAIT_BY_LOWER.get(key.toLowerCase());
+
 export const proPortraitFor = (name: string): string | undefined => {
   const key = name.trim();
-  return PRO_PORTRAITS[key]
-    ?? PRO_PORTRAIT_BY_LOWER.get(key.toLowerCase())
+  const alias = PRO_PORTRAIT_ALIASES[key] ?? PRO_PORTRAIT_ALIAS_BY_LOWER.get(key.toLowerCase());
+  return portraitByKey(key)
+    ?? (alias ? portraitByKey(alias) : undefined)
     ?? PRO_PORTRAITS[PRO_PLAYERS_2026.find((player) => player.name.toLowerCase() === key.toLowerCase())?.name ?? ''];
 };
 

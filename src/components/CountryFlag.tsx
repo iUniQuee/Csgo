@@ -77,10 +77,19 @@ export function CountryFlag({ code, className = '' }: { code: string; className?
   );
 }
 
-/** A sleek, neutral pro-player silhouette used behind the flag badge. */
-export function PlayerSilhouette({ compact = false }: { compact?: boolean }) {
+/**
+ * Pro-player silhouette used behind the flag badge. Low-tier cards pass a role
+ * and team accent so the fallback reads as a role-themed tactical operator
+ * (scope for AWP, mic for IGL, plate carrier for entry, sling for rifler,
+ * utility pack for support) instead of a blank portrait.
+ */
+export function PlayerSilhouette({ compact = false, role, accent }: { compact?: boolean; role?: string; accent?: string }) {
+  const operator = Boolean(role);
+  const accentColor = accent || '#22d3ee';
+  const slot = (role || '').trim().toLowerCase();
+  const isSupport = slot === 'support' || slot === 'lurker';
   return (
-    <svg className={`player-silhouette ${compact ? 'compact' : ''}`.trim()} viewBox="0 0 64 64" aria-hidden="true">
+    <svg className={`player-silhouette ${compact ? 'compact' : ''} ${operator ? 'operator' : ''}`.trim()} viewBox="0 0 64 64" aria-hidden="true">
       <circle cx="32" cy="21" r="11" fill="currentColor" />
       <path d="M10 62c.7-13.7 9.8-22 22-22s21.3 8.3 22 22z" fill="currentColor" opacity=".82" />
       <path d="M22 62c1.2-9.2 4.6-14.1 10-14.1S40.8 52.8 42 62z" fill="#0b1220" opacity=".24" />
@@ -89,6 +98,34 @@ export function PlayerSilhouette({ compact = false }: { compact?: boolean }) {
       <rect x="42.3" y="19" width="4.2" height="7" rx="2.1" fill="#0b1220" opacity=".55" />
       <path d="M40 24.5c2.4 1.6 3.2 4 3 6.6" fill="none" stroke="#0b1220" strokeWidth="1.5" opacity=".5" />
       <path d="M25 55l7 4 7-4" fill="none" stroke="#fff" strokeWidth="1.1" opacity=".18" />
+      {operator && (
+        <g stroke={accentColor} strokeLinecap="round" strokeLinejoin="round" fill="none">
+          {slot === 'awper' && (<>
+            <circle cx="32" cy="21" r="4.4" strokeWidth="1.8" />
+            <path d="M32 16.4v-2.2M32 27.8v-2.2M26.4 21h-2.2M37.8 21h2.2" strokeWidth="1.5" />
+            <path d="M12 45h27" strokeWidth="2.4" />
+            <path d="M39 45l7-2" strokeWidth="2" />
+          </>)}
+          {slot === 'entry' && (<>
+            <path d="M19 13.6h26" strokeWidth="2.6" />
+            <path d="M25 9.4h14" strokeWidth="1.7" opacity=".85" />
+            <path d="M23 43.5h18M26.5 48.5h11" strokeWidth="2.1" />
+          </>)}
+          {slot === 'igl' && (<>
+            <path d="M20 18a12 12 0 0 1 24 0" strokeWidth="2" />
+            <rect x="43.4" y="18.4" width="4.8" height="8.2" rx="2.4" fill={accentColor} stroke="none" />
+            <path d="M45.8 26.6v4.4c0 2-1.7 3-3.8 3" strokeWidth="1.5" />
+          </>)}
+          {slot === 'rifler' && (<>
+            <path d="M14.5 41.5L49 18.5" strokeWidth="2.5" />
+            <path d="M25 30.5l6.5 4" strokeWidth="1.7" />
+          </>)}
+          {isSupport && (<>
+            <rect x="11.2" y="35" width="10.4" height="9.6" rx="2.4" fill={accentColor} stroke="none" opacity=".95" />
+            <path d="M16.4 37.2v5.2M13.8 39.8h5.2" stroke="#0b1220" strokeWidth="1.3" />
+          </>)}
+        </g>
+      )}
     </svg>
   );
 }

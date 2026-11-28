@@ -339,6 +339,8 @@ const perkScale = (level: number, slot: 1 | 2, values: [number, number, number])
 const PLACEHOLDER_CLUB = /^(the\s*mongolz|tmz|your club)$/i;
 const clubLabel = (teamName?: string): string => { const trimmed = (teamName ?? '').trim(); if (!trimmed || PLACEHOLDER_CLUB.test(trimmed)) return document.documentElement.lang === 'mn' ? 'ТАНЫ КЛУБ' : 'YOUR CLUB'; return trimmed; };
 const clubMonogram = (teamName?: string): string => { const letters = clubLabel(teamName).replace(/[^a-z0-9]/gi, ''); return letters.slice(0, 3).toUpperCase() || 'MON'; };
+/** Stable per-club colour for the low-tier fallback operator badge. */
+const clubAccent = (teamName?: string): string => { const label = clubLabel(teamName); let hash = 7; for (let index = 0; index < label.length; index += 1) hash = (hash * 31 + label.charCodeAt(index)) % 360; return `hsl(${hash} 78% 62%)`; };
 const roleLabel = (role: string): string => role === 'Lurker' ? 'SUPPORT' : role === 'AWPer' ? 'AWPER' : role.toUpperCase();
 const roleBonusLabel: Record<Role, string> = {
   Entry: 'OPENING PRESSURE',
@@ -1163,10 +1165,10 @@ const extraPros: PlayerCard[] = PRO_PLAYERS_2026
     name: player.name,
     team: player.team,
     country: player.country,
-    role: player.role,
+    role: roleFromEco(player.role),
     ovr: player.ovr,
     tier: tierFromOvr(player.ovr),
-    ...roleSubStats(player.ovr, player.role, 5000 + index),
+    ...roleSubStats(player.ovr, roleFromEco(player.role), 5000 + index),
   }));
 
 const bestSeedByName = new Map<string, PlayerCard>();
@@ -1181,7 +1183,7 @@ const database: PlayerCard[] = [...seededDatabase, ...extraPros].map((card, inde
   const isLeadCard = bestSeedByName.get(card.name.trim().toLowerCase())?.id === card.id;
   const ovr = override && isLeadCard ? override.ovr : scaleLegacyOvr(card.ovr);
   const tier = tierFromOvr(ovr);
-  const role = override && isLeadCard ? override.role : card.role;
+  const role = override && isLeadCard ? roleFromEco(override.role) : card.role;
   // The ecosystem still carries malbsMd's legacy TeamOne row; keep that file
   // untouched and correct the visible card team here.
   const team = card.name.trim().toLowerCase() === 'malbsmd' ? 'G2 Esports' : override && isLeadCard ? override.team : card.team;
@@ -3369,6 +3371,7 @@ function FutCard({ card, compact = false, onClick, locked = false, isNew = false
   useEffect(() => { setPortraitFailed(false); }, [card.portrait, card.myProPhoto]);
   const edition = isSpecialTier(card.tier) ? card.tier === 'Major MVP' ? 'MVP' : card.tier === 'TOTW' ? 'TOTW' : 'WK' : card.era ? 'ERA' : '';
   const serialFrame = card.oneOfOne || card.rarity === '1 of 1' || card.serial === '1 OF 1' ? 'is-one-of-one' : card.serial?.endsWith('/50') ? 'is-mythic' : card.serial?.endsWith('/100') ? 'is-legendary' : '';
+  const operatorFallback = card.tier === 'Bronze' || card.tier === 'Silver';
   return <button className={`fut-card tier-${tierSlug(card.tier)} ${card.era ? 'is-era' : ''} ${serialFrame} ${isMyPro ? `is-mypro ${myProFrame}` : ''} ${compact ? 'compact' : ''} ${locked ? 'locked' : ''} ${!locked && power.ovr >= 99 ? 'maxed' : ''}`} onClick={onClick} style={{ '--tier-color': config.color, '--tier-soft': config.soft } as React.CSSProperties}>
     <span className="card-shield" aria-hidden="true" />
     <span className="card-shine" aria-hidden="true" />
@@ -3390,7 +3393,7 @@ function FutCard({ card, compact = false, onClick, locked = false, isNew = false
           </> : <>
             {card.portrait && !portraitFailed && <img className="card-pro-photo" src={card.portrait} alt="" loading="lazy" onError={() => setPortraitFailed(true)} />}
             <span className="card-watermark" aria-hidden="true"><CountryFlag code={card.country} /></span>
-            <PlayerSilhouette compact={compact} />
+            <PlayerSilhouette compact={compact} role={operatorFallback ? card.role : undefined} accent={operatorFallback ? clubAccent(card.team) : undefined} />
             <span className="card-variant-spot" aria-hidden="true" />
             {card.tier === 'Major MVP' && !card.era && <span className="card-variant-trophy" aria-hidden="true"><Trophy size={compact ? 17 : 21} /></span>}
             {(card.oneOfOne || card.rarity === '1 of 1' || card.serial === '1 OF 1') && <span className="card-variant-crown" aria-hidden="true"><Crown size={compact ? 11 : 14} /></span>}
