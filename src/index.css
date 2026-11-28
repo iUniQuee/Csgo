@@ -3018,3 +3018,133 @@ body { -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
   .evolution-hero h2 { font-size: 1.05rem; }
   .evolution-progress { grid-template-columns: 1fr; gap: .4rem; }
 }
+
+/* ── MY PRO ─────────────────────────────────────────────────────────── */
+.mypro-panel {
+  position: relative;
+  display: grid;
+  grid-template-columns: 128px minmax(0, 1fr);
+  align-items: center;
+  gap: 1rem;
+  margin-bottom: 1.25rem;
+  overflow: hidden;
+  border: 1px solid rgba(251, 146, 60, .35);
+  border-radius: 1rem;
+  background:
+    radial-gradient(circle at 8% 20%, rgba(251, 146, 60, .16), transparent 38%),
+    linear-gradient(135deg, #1c2432, #101926);
+  padding: 1rem 1.25rem;
+}
+.mypro-panel::after {
+  content: "";
+  position: absolute;
+  right: -3rem;
+  top: -4rem;
+  width: 12rem;
+  height: 12rem;
+  border-radius: 50%;
+  background: rgba(251, 146, 60, .08);
+  filter: blur(30px);
+  pointer-events: none;
+}
+.mypro-panel.is-locked { border-color: rgba(100, 116, 139, .35); background: linear-gradient(135deg, #161e2b, #0c1420); }
+.mypro-panel-art { display: flex; align-items: center; justify-content: center; min-height: 132px; }
+.mypro-panel-art .fut-card { width: 104px; pointer-events: none; }
+.mypro-panel-art .fut-card:hover { transform: none; }
+.mypro-lock-icon {
+  display: flex;
+  width: 86px;
+  height: 112px;
+  align-items: center;
+  justify-content: center;
+  border: 1px dashed rgba(148, 163, 184, .35);
+  border-radius: .85rem;
+  background: rgba(15, 23, 42, .55);
+  font-size: 1.9rem;
+  filter: grayscale(.25);
+}
+.mypro-panel-copy { position: relative; z-index: 1; min-width: 0; }
+.mypro-panel-copy h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap: .45rem; margin: .25rem 0 0; font-size: 1.1rem; font-weight: 900; color: #fff; }
+.mypro-panel-copy h3 span { border: 1px solid rgba(251, 191, 36, .4); border-radius: 9999px; background: rgba(251, 191, 36, .1); padding: .12rem .45rem; font-size: 8px; font-weight: 900; letter-spacing: .08em; color: #fbbf24; }
+.mypro-panel-copy p { margin: .3rem 0 0; font-size: 9px; line-height: 1.5; color: #94a3b8; }
+.mypro-level-lock { display: inline-flex; margin-top: .5rem; border: 1px solid rgba(251, 146, 60, .28); border-radius: 9999px; background: rgba(251, 146, 60, .08); padding: .22rem .5rem; font-size: 8px; font-weight: 900; letter-spacing: .04em; color: #fdba74; }
+.mypro-action { margin-top: .6rem; padding: .5rem .8rem; font-size: 9px; }
+.mypro-action:disabled { opacity: .45; cursor: not-allowed; }
+.mypro-stat-strip { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .45rem; }
+.mypro-stat-strip span { display: inline-flex; gap: .25rem; border: 1px solid #314055; border-radius: .35rem; background: rgba(15, 23, 42, .6); padding: .16rem .35rem; font-size: 7px; font-weight: 800; letter-spacing: .08em; color: #64748b; }
+.mypro-stat-strip b { color: #f8fafc; font-size: 9px; }
+.mypro-progress { margin-top: .5rem; }
+.mypro-progress > div { height: 5px; overflow: hidden; border-radius: 9999px; background: rgba(148, 163, 184, .18); }
+.mypro-progress i { display: block; height: 100%; border-radius: 9999px; background: linear-gradient(90deg, #f97316, #fbbf24); box-shadow: 0 0 10px rgba(251, 191, 36, .45); }
+.mypro-progress small { display: block; margin-top: .25rem; font-size: 7px; font-weight: 700; color: #64748b; font-variant-numeric: tabular-nums; }
+
+.fut-card.is-mypro { border-color: #fbbf24; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .32), 0 0 24px rgba(251, 191, 36, .4), 0 14px 28px rgba(0, 0, 0, .4); }
+.mypro-card-glow { position: absolute; inset: 12%; border-radius: 50%; background: radial-gradient(circle, rgba(251, 191, 36, .32), transparent 70%); filter: blur(4px); }
+.mypro-card-avatar { position: relative; z-index: 2; display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; filter: drop-shadow(0 4px 10px rgba(0, 0, 0, .55)); }
+.mypro-card-avatar svg { width: 56%; height: 56%; }
+.fut-card.compact .mypro-card-avatar svg { width: 52%; height: 52%; }
+.card-body .card-level.mypro-card-level { flex-direction: column; gap: 1px; border-color: rgba(251, 191, 36, .55); background: rgba(69, 46, 8, .92); color: #fde68a; padding: .12rem .4rem; }
+.card-body .card-level.mypro-card-level span { font-size: 6px; letter-spacing: .07em; }
+.card-body .card-level.mypro-card-level i { color: #fbbf24; font-size: 6px; }
+
+.mypro-create-overlay { z-index: 86; }
+.mypro-create-modal {
+  position: relative;
+  width: 100%;
+  max-width: 930px;
+  max-height: calc(100vh - 2rem);
+  overflow-y: auto;
+  border: 1px solid #3b4658;
+  border-radius: 1rem;
+  background:
+    radial-gradient(circle at 88% 0%, rgba(251, 146, 60, .12), transparent 38%),
+    linear-gradient(155deg, #172231, #0c1420);
+  padding: 1.25rem 1.4rem;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, .7);
+}
+.mypro-create-modal h2 { margin: .3rem 0 0; font-size: 1.55rem; font-weight: 900; color: #fff; }
+.mypro-create-lead { margin: .35rem 0 0; max-width: 650px; font-size: 10px; line-height: 1.55; color: #94a3b8; }
+.mypro-create-layout { display: grid; grid-template-columns: minmax(0, 1fr) 190px; gap: 1.1rem; margin-top: 1rem; }
+.mypro-create-form { display: grid; gap: .75rem; }
+.mypro-field > span { display: block; margin-bottom: .3rem; font-size: 8px; font-weight: 900; letter-spacing: .12em; text-transform: uppercase; color: #94a3b8; }
+.mypro-field > input { width: 100%; border: 1px solid #334155; border-radius: .5rem; background: #0b1220; padding: .55rem .65rem; font-size: 12px; font-weight: 700; color: #f8fafc; outline: none; }
+.mypro-field > input:focus { border-color: #f97316; }
+.mypro-country-grid { display: grid; grid-template-columns: repeat(11, minmax(0, 1fr)); gap: .25rem; }
+.mypro-country-grid button { display: flex; flex-direction: column; align-items: center; gap: 1px; border: 1px solid #2b3648; border-radius: .4rem; background: #0e1826; padding: .25rem .1rem; }
+.mypro-country-grid button:hover { border-color: #64748b; }
+.mypro-country-grid button.selected { border-color: #f97316; background: rgba(249, 115, 22, .14); box-shadow: 0 0 0 1px rgba(249, 115, 22, .25); }
+.mypro-country-grid svg { width: 20px; height: 13px; border-radius: 2px; }
+.mypro-country-grid small { font-size: 6px; font-weight: 800; color: #94a3b8; }
+.mypro-role-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .3rem; }
+.mypro-role-grid button { display: grid; gap: 2px; border: 1px solid #2b3648; border-radius: .45rem; background: #0e1826; padding: .4rem .25rem; text-align: center; }
+.mypro-role-grid button:hover { border-color: #64748b; }
+.mypro-role-grid button.selected { border-color: #f97316; background: rgba(249, 115, 22, .12); }
+.mypro-role-grid b { font-size: 9px; font-weight: 900; color: #f8fafc; }
+.mypro-role-grid small { font-size: 6px; line-height: 1.25; color: #64748b; }
+.mypro-style-grid { flex-wrap: nowrap; gap: .35rem; margin-top: .1rem; }
+.mypro-style-grid button { flex: 1; padding: .35rem .2rem; }
+.mypro-style-grid button > span { width: 2rem; height: 2rem; }
+.mypro-create-note { border: 1px solid rgba(251, 191, 36, .22); border-radius: .5rem; background: rgba(251, 191, 36, .055); padding: .45rem .55rem; font-size: 8px; line-height: 1.55; color: #fcd34d; }
+.mypro-create-preview { display: flex; flex-direction: column; align-items: center; gap: .5rem; border: 1px solid #263244; border-radius: .75rem; background: rgba(10, 18, 30, .6); padding: .7rem; }
+.mypro-create-preview .fut-card { width: 100%; max-width: 154px; pointer-events: none; }
+.mypro-create-preview .fut-card:hover { transform: none; }
+.mypro-preview-stats { display: grid; width: 100%; grid-template-columns: repeat(4, 1fr); gap: .2rem; }
+.mypro-preview-stats span { display: grid; gap: 1px; border-radius: .3rem; background: #0f1a28; padding: .22rem .1rem; text-align: center; font-size: 6px; font-weight: 800; color: #64748b; }
+.mypro-preview-stats b { font-size: 9px; color: #f8fafc; }
+.mypro-create-preview > small { text-align: center; font-size: 7px; line-height: 1.4; color: #64748b; }
+.mypro-lock-warning { display: block; margin-top: .4rem; text-align: right; font-size: 8px; font-weight: 800; color: #fdba74; }
+.mypro-inspect-level { display: grid; gap: .4rem; }
+
+@media (max-width: 760px) {
+  .mypro-panel { grid-template-columns: 92px minmax(0, 1fr); padding: .8rem; }
+  .mypro-panel-art { min-height: 108px; }
+  .mypro-panel-art .fut-card { width: 82px; }
+  .mypro-lock-icon { width: 70px; height: 96px; font-size: 1.5rem; }
+  .mypro-create-modal { padding: 1rem; }
+  .mypro-create-layout { grid-template-columns: 1fr; }
+  .mypro-create-preview { display: grid; grid-template-columns: 120px minmax(0, 1fr); }
+  .mypro-create-preview > small { grid-column: 1 / -1; }
+  .mypro-country-grid { grid-template-columns: repeat(8, minmax(0, 1fr)); }
+  .mypro-role-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .mypro-style-grid { flex-wrap: wrap; }
+}
