@@ -24,6 +24,7 @@ import { challengeService, type ChallengeManager } from './services/challengeSer
 import { buildScoreboard, type MatchScoreboard } from './services/matchStats';
 import { TacticalRadar, type RadarDuelist, type RadarMapId } from './components/TacticalRadar';
 import { CountryFlag, PlayerSilhouette } from './components/CountryFlag';
+import { useI18n } from './i18n';
 const RARITY_RANK: Record<Tier, number> = { Bronze: 0, Silver: 1, Gold: 2, Star: 3, Icon: 4, Wonderkid: 5, TOTW: 6, 'Major MVP': 7 };
 const RADAR_MAPS: RadarMapId[] = ['Mirage', 'Inferno', 'Ancient', 'Dust2', 'Nuke'];
 const pickRadarMap = (): RadarMapId => RADAR_MAPS[Math.floor(Math.random() * RADAR_MAPS.length)];
@@ -1625,6 +1626,11 @@ function App() {
       emblem: profile.emblem ?? 'shield',
       accent: profile.accent || DEFAULT_ACCENT,
       claimedClubs,
+      teamOvr: Math.max(50, teamRating, userRow?.ovr ?? 0),
+      wins: userRow?.wins ?? 0,
+      losses: userRow?.losses ?? 0,
+      roundDiff: userRow?.roundDiff ?? 0,
+      points: userRow?.points ?? 0,
       saveData,
     };
     let cancelled = false;
@@ -1991,15 +1997,17 @@ function SeasonRolloverModal({ info, onClose }: { info: { season: number; from: 
 }
 
 function Sidebar({ page, setPage, profile, league }: { page: Page; setPage: (page: Page) => void; profile: Profile; league: LeagueState }) {
+  const { t } = useI18n();
   const [now, setNow] = useState(Date.now());
   useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 30000); return () => window.clearInterval(timer); }, []);
   const items: Array<{ id: Page; label: string; icon: typeof Users; note?: string }> = [
     { id: 'squad', label: 'My Squad', icon: Users, note: 'LINEUP' }, { id: 'store', label: 'Store / Packs', icon: Store, note: 'PACKS' }, { id: 'club', label: 'My Club', icon: LayoutGrid, note: 'COLLECTION' }, { id: 'market', label: 'Market', icon: ArrowLeftRight, note: 'TRANSFERS' }, { id: 'arena', label: 'Play Arena', icon: Swords, note: 'STEP 2' }, { id: 'profile', label: 'Profile', icon: UserRound, note: 'MANAGER' },
   ];
-  return <aside className="ut-sidebar"><div className="ut-logo"><div className="ut-logo-icon"><Crosshair size={19} /></div><div><strong>CS2</strong><span>ULTIMATE TEAM</span></div></div><div className="manager-mini"><div className="avatar-circle" style={{ backgroundColor: avatarDetails[profile.avatar].color }}>{avatarDetails[profile.avatar].icon}</div><div><strong>{profile.nickname || 'New Manager'}</strong><span>{clubLabel(profile.teamName)}</span></div></div><div className="sidebar-label">MAIN MENU</div><nav>{items.map(({ id, label, icon: Icon, note }) => <button key={id} className={`ut-nav ${page === id ? 'active' : ''}`} onClick={() => setPage(id)}><Icon size={17} /><span>{label}</span><small>{note}</small></button>)}</nav><div className="sidebar-bottom"><div className="season-card"><Sparkles size={15} className="text-orange-400" /><div><strong>{seasonLabel(league.season)}</strong><span>Road to the Major</span></div></div><div className="season-timer"><small>ENDS IN</small><strong>{seasonCountdown(now)}</strong></div><div className="sidebar-version">ULTIMATE TEAM · 2026</div></div></aside>;
+  return <aside className="ut-sidebar"><div className="ut-logo"><div className="ut-logo-icon"><Crosshair size={19} /></div><div><strong>CS2</strong><span>ULTIMATE TEAM</span></div></div><div className="manager-mini"><div className="avatar-circle" style={{ backgroundColor: avatarDetails[profile.avatar].color }}>{avatarDetails[profile.avatar].icon}</div><div><strong>{profile.nickname || 'New Manager'}</strong><span>{clubLabel(profile.teamName)}</span></div></div><div className="sidebar-label">{t('MAIN MENU')}</div><nav>{items.map(({ id, label, icon: Icon, note }) => <button key={id} className={`ut-nav ${page === id ? 'active' : ''}`} onClick={() => setPage(id)}><Icon size={17} /><span>{t(label)}</span><small>{t(note ?? '')}</small></button>)}</nav><div className="sidebar-bottom"><div className="season-card"><Sparkles size={15} className="text-orange-400" /><div><strong>{seasonLabel(league.season)}</strong><span>{t('Road to the Major')}</span></div></div><div className="season-timer"><small>ENDS IN</small><strong>{seasonCountdown(now)}</strong></div><div className="sidebar-version">ULTIMATE TEAM · 2026</div></div></aside>;
 }
 
 function MobileTabBar({ page, setPage }: { page: Page; setPage: (page: Page) => void }) {
+  const { t } = useI18n();
   const items: Array<{ id: Page; label: string; icon: typeof Users }> = [
     { id: 'squad', label: 'Squad', icon: Users },
     { id: 'club', label: 'Club', icon: LayoutGrid },
@@ -2008,10 +2016,11 @@ function MobileTabBar({ page, setPage }: { page: Page; setPage: (page: Page) => 
     { id: 'arena', label: 'Arena', icon: Swords },
     { id: 'profile', label: 'Profile', icon: UserRound },
   ];
-  return <nav className="mobile-tabbar" aria-label="Main navigation">{items.map(({ id, label, icon: Icon }) => <button key={id} type="button" className={page === id ? 'active' : ''} aria-current={page === id ? 'page' : undefined} onClick={() => setPage(id)}><Icon size={18} /><span>{label}</span></button>)}</nav>;
+  return <nav className="mobile-tabbar" aria-label="Main navigation">{items.map(({ id, label, icon: Icon }) => <button key={id} type="button" className={page === id ? 'active' : ''} aria-current={page === id ? 'page' : undefined} onClick={() => setPage(id)}><Icon size={18} /><span>{t(label)}</span></button>)}</nav>;
 }
 
 function Header({ profile, coins, cloud, quests, onOpenQuests, quizDone, onOpenQuiz, onLogout }: { profile: Profile; coins: number; cloud: CloudSync; quests: QuestState; onOpenQuests: () => void; quizDone: boolean; onOpenQuiz: () => void; onLogout: () => void }) {
+  const { language, toggleLanguage, t } = useI18n();
   const [muted, setMuted] = useState(isSoundMuted);
   useEffect(() => subscribeSoundMuted(setMuted), []);
   const toggleMute = (): void => { const next = !isSoundMuted(); setSoundMuted(next); if (!next) playSound('click'); };
@@ -2021,7 +2030,7 @@ function Header({ profile, coins, cloud, quests, onOpenQuests, quizDone, onOpenQ
     ? 'Local mode: add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to save and play online'
     : cloud === 'error' ? 'Cloud save failed. Check your Supabase keys and run the SQL script.'
       : cloud === 'idle' ? 'Syncing your club with Supabase...' : 'Club, squad and division seat saved to Supabase';
-  return <header className="ut-header"><div className="mobile-title">CS2 <span>UT</span></div><div className="header-spacer" /><button className="sound-toggle" onClick={toggleMute} title={muted ? 'Sound off – click to unmute' : 'Sound on – click to mute'} aria-label={muted ? 'Unmute sound' : 'Mute sound'} aria-pressed={muted}>{muted ? <VolumeX size={16} /> : <Volume2 size={16} />}</button><button type="button" className={`daily-quiz-button ${quizDone ? 'done' : ''}`} onClick={onOpenQuiz} aria-haspopup="dialog" aria-label={quizDone ? 'Open Daily Quiz, already completed today' : 'Open Daily Quiz, one guess available'}><span className="quiz-emoji" aria-hidden="true">🎮</span><span className="quiz-label">Daily Quiz</span>{quizDone ? <b><Check size={11} /></b> : <i />}</button><button type="button" className="quest-header-button" onClick={onOpenQuests} aria-haspopup="dialog" aria-label={`Open daily quests, ${claimedQuests} of ${dailyQuests.length} claimed`}><Target size={15} /><span>Quests</span><b>({claimedQuests}/{dailyQuests.length})</b></button><div className={`cloud-state ${cloud}`} title={cloudHint}><i />{cloudLabel}</div><div className="header-manager"><div className="avatar-circle small" style={{ backgroundColor: avatarDetails[profile.avatar].color }}>{avatarDetails[profile.avatar].icon}</div><div className="header-manager-name"><span>MANAGER</span><strong>{profile.nickname || 'New Manager'}</strong></div></div><div className="header-team"><span>TEAM</span><strong>{profile.badge && <i className="club-badge" title={`${profile.badge} club badge`}>{clubMonogram(profile.badge)}</i>}{clubLabel(profile.teamName)}</strong></div><div className="coin-balance"><Coins size={16} /><div><span>COINS</span><strong>{coins.toLocaleString()}</strong></div></div><button className="logout-profile" onClick={onLogout} aria-label="Log out"><LogOut size={14} /><span>Log Out</span></button></header>;
+  return <header className="ut-header"><div className="mobile-title">CS2 <span>UT</span></div><div className="header-spacer" /><button type="button" className="language-toggle" onClick={toggleLanguage} aria-label={language === 'mn' ? 'Switch to English' : 'Монгол хэл рүү шилжих'} title={language === 'mn' ? 'Switch to English' : 'Монгол хэл рүү шилжих'}><span className={language === 'mn' ? 'active' : ''}>MN</span><i>/</i><span className={language === 'en' ? 'active' : ''}>EN</span></button><button className="sound-toggle" onClick={toggleMute} title={muted ? 'Sound off – click to unmute' : 'Sound on – click to mute'} aria-label={muted ? 'Unmute sound' : 'Mute sound'} aria-pressed={muted}>{muted ? <VolumeX size={16} /> : <Volume2 size={16} />}</button><button type="button" className={`daily-quiz-button ${quizDone ? 'done' : ''}`} onClick={onOpenQuiz} aria-haspopup="dialog" aria-label={quizDone ? 'Open Daily Quiz, already completed today' : 'Open Daily Quiz, one guess available'}><span className="quiz-emoji" aria-hidden="true">🎮</span><span className="quiz-label">{t('Daily Quiz')}</span>{quizDone ? <b><Check size={11} /></b> : <i />}</button><button type="button" className="quest-header-button" onClick={onOpenQuests} aria-haspopup="dialog" aria-label={`Open daily quests, ${claimedQuests} of ${dailyQuests.length} claimed`}><Target size={15} /><span>{t('Quests')}</span><b>({claimedQuests}/{dailyQuests.length})</b></button><div className={`cloud-state ${cloud}`} title={cloudHint}><i />{t(cloudLabel)}</div><div className="header-manager"><div className="avatar-circle small" style={{ backgroundColor: avatarDetails[profile.avatar].color }}>{avatarDetails[profile.avatar].icon}</div><div className="header-manager-name"><span>{t('MANAGER')}</span><strong>{profile.nickname || 'New Manager'}</strong></div></div><div className="header-team"><span>{t('TEAM')}</span><strong>{profile.badge && <i className="club-badge" title={`${profile.badge} club badge`}>{clubMonogram(profile.badge)}</i>}{clubLabel(profile.teamName)}</strong></div><div className="coin-balance"><Coins size={16} /><div><span>{t('COINS')}</span><strong>{coins.toLocaleString()}</strong></div></div><button className="logout-profile" onClick={onLogout} aria-label="Log out"><LogOut size={14} /><span>{t('Log Out')}</span></button></header>;
 }
 
 function AuthScreen({ onAuthenticated }: { onAuthenticated: (session: AuthSession) => void }) {
@@ -2150,6 +2159,7 @@ function chemistrySources(cards: OwnedCard[], perks: Perk[], tactChemBonus = 0):
 }
 
 function TeamChemistryBar({ cards, perks, chemistry, tactChemBonus = 0 }: { cards: OwnedCard[]; perks: Perk[]; chemistry: number; tactChemBonus?: number }) {
+  const { t } = useI18n();
   const sources = chemistrySources(cards, perks, tactChemBonus);
   const rawTotal = sources.reduce((sum, row) => sum + row.points, 0);
   const rows = sources.map((row) => ({ ...row, pct: rawTotal > 0 ? Math.round((row.points / rawTotal) * chemistry) : 0 }));
@@ -2162,14 +2172,14 @@ function TeamChemistryBar({ cards, perks, chemistry, tactChemBonus = 0 }: { card
   const aimPct = chemistry > 0 ? Math.ceil(chemistry / 20) : 0;
   return <div className="chem-breakdown">
     <div className="chem-breakdown-head">
-      <div><div className="eyebrow orange">TEAM CHEMISTRY</div><h3>{chemistry}<small>/100</small></h3></div>
+      <div><div className="eyebrow orange">{t('TEAM CHEMISTRY')}</div><h3>{chemistry}<small>/100</small></h3></div>
       <div className="chem-breakdown-bonus"><span className={ovrBonus ? 'on' : ''}>+{ovrBonus} OVR</span><span className={aimPct ? 'on' : ''}>+{aimPct}% AIM</span></div>
     </div>
     <div className="chem-breakdown-bar" role="img" aria-label={`Team chemistry ${chemistry} of 100`}>
       {rows.map((row) => <i key={row.key} className={`chem-seg ${row.key}`} style={{ width: `${row.pct}%` }} />)}
     </div>
     {rows.length
-      ? <div className="chem-breakdown-list">{rows.map((row) => <span key={row.key} className={`chem-chip ${row.key}`}><i />{row.label}<b>+{row.pct}%</b></span>)}</div>
+      ? <div className="chem-breakdown-list">{rows.map((row) => <span key={row.key} className={`chem-chip ${row.key}`}><i />{t(row.label)}<b>+{row.pct}%</b></span>)}</div>
       : <p className="chem-breakdown-empty">Add players to your lineup to start earning chemistry bonuses.</p>}
     <p className="chem-breakdown-note">Segments show how much of the 100-point chemistry meter each link covers · every 25 chemistry ≈ +1 Team OVR.</p>
   </div>;
@@ -2193,17 +2203,17 @@ function RecentForm({ entries }: { entries: MatchForm[] }) {
 }
 
 function DailyQuizModal({ quiz, onGuess, onClose }: { quiz: QuizState; onGuess: (name: string) => void; onClose: () => void }) {
+  const { t } = useI18n();
   const daily = dailyQuizFor(quiz.day);
   const done = quiz.completed;
-  const rewardLabel = daily.rewardKind === 'pack' ? 'Free Starter Pack' : `${daily.reward.toLocaleString()} coins`;
   return <ModalPortal><div className="league-overlay" onClick={onClose}><div className="daily-quiz-modal" role="dialog" aria-modal="true" aria-label="Daily Guess the Pro quiz" onClick={(event) => event.stopPropagation()}>
     <button className="overlay-close" onClick={onClose} aria-label="Close Daily Quiz"><X size={18} /></button>
-    <div className="quiz-head"><span className="quiz-head-icon" aria-hidden="true">🎮</span><div><div className="eyebrow orange">DAILY CS2 MINI-GAME</div><h2>Guess the Pro</h2><p>Four clues. One guess. Resets every day at 00:00.</p></div></div>
+    <div className="quiz-head"><span className="quiz-head-icon" aria-hidden="true">🎮</span><div><div className="eyebrow orange">{t('DAILY CS2 MINI-GAME')}</div><h2>{t('Guess the Pro')}</h2><p>{t('Four clues. One guess. Resets every day at 00:00.')}</p></div></div>
     <div className="quiz-clues">
-      <div><small>TEAM</small><strong>{clubLabel(daily.answer.team)}</strong></div>
-      <div><small>COUNTRY</small><strong><CountryFlag code={daily.answer.country} /> {daily.answer.country}</strong></div>
-      <div><small>ROLE</small><strong>{daily.answer.role}</strong></div>
-      <div><small>MAJOR WINS</small><strong>{daily.majors} <span>{daily.majors === 1 ? 'Major' : 'Majors'}</span></strong></div>
+      <div><small>{t('TEAM')}</small><strong>{clubLabel(daily.answer.team)}</strong></div>
+      <div><small>{t('COUNTRY')}</small><strong><CountryFlag code={daily.answer.country} /> {daily.answer.country}</strong></div>
+      <div><small>{t('ROLE')}</small><strong>{daily.answer.role}</strong></div>
+      <div><small>{t('MAJOR WINS')}</small><strong>{daily.majors} <span>{daily.majors === 1 ? t('Major') : t('Majors')}</span></strong></div>
     </div>
     <div className="quiz-options">{daily.options.map((option) => {
       const isCorrect = option.id === daily.answer.id;
@@ -2216,39 +2226,42 @@ function DailyQuizModal({ quiz, onGuess, onClose }: { quiz: QuizState; onGuess: 
       ? <div className={`quiz-result ${quiz.correct ? 'win' : 'loss'}`}>{quiz.correct
         ? <><BadgeCheck size={20} /><div><strong>Correct — {quiz.guess}.</strong><span>{daily.rewardKind === 'pack' ? 'Free Starter Pack added to My Club.' : `+${daily.reward.toLocaleString()} coins added to your balance.`}</span></div></>
         : <><CircleHelp size={20} /><div><strong>Today's pro was {daily.answer.name}.</strong><span>No reward this time. A fresh pro arrives tomorrow.</span></div></>}</div>
-      : <div className="quiz-foot"><span><Gift size={14} /> TODAY'S REWARD</span><strong>{rewardLabel}</strong><small>One guess per day</small></div>}
+      : <div className="quiz-foot"><span><Gift size={14} /> {t("TODAY'S REWARD")}</span><strong>{daily.rewardKind === 'pack' ? t('Free Starter Pack') : `${daily.reward.toLocaleString()} ${t('coins')}`}</strong><small>{t('One guess per day')}</small></div>}
   </div></div></ModalPortal>;
 }
 
 function CoachSquadSlot({ coach, onOpen }: { coach?: CoachCard; onOpen: () => void }) {
+  const { t } = useI18n();
   return <div className="squad-slot coach-squad-slot">
-    <button type="button" className={`coach-card-slot ${coach ? 'equipped' : ''}`} onClick={onOpen} aria-label={coach ? `Head coach ${coach.name}, ${coach.team}. Change coach` : 'Add a head coach' }>
+    <button type="button" className={`coach-card-slot ${coach ? 'equipped' : ''}`} onClick={onOpen} aria-label={coach ? `${t('Head Coach')} ${coach.name}, ${coach.team}` : t('Add Coach')}>
       <span className="coach-card-glow" />
-      <span className="coach-card-top"><span>HEAD COACH</span><b>{coach ? coach.ovr : '--'}</b></span>
+      <span className="coach-card-top"><span>{t('HEAD COACH')}</span><b>{coach ? coach.ovr : '--'}</b></span>
       <span className="coach-card-avatar">{coach ? coachInitials(coach.name) : <Plus size={22} />}</span>
-      <strong>{coach ? coach.name : 'Add Coach'}</strong>
-      <small>{coach ? coach.team : 'Sixth squad slot'}</small>
+      <strong>{coach ? coach.name : t('Add Coach')}</strong>
+      <small>{coach ? coach.team : t('Sixth squad slot')}</small>
       <span className="coach-card-effect">{coach ? `+${COACH_CHEMISTRY_BONUS} CHEM · +${COACH_TACTICAL_BONUS} TACTICAL` : 'CHEMISTRY +5 · TACTICAL +2'}</span>
     </button>
-    <div className="slot-label">Head Coach</div>
+    <div className="slot-label">{t('Head Coach')}</div>
   </div>;
 }
 
 function CoachPickerModal({ selected, onSelect, onClose }: { selected?: CoachCard; onSelect: (coach?: CoachCard) => void; onClose: () => void }) {
-  return <ModalPortal><div className="league-overlay" onClick={onClose}><div className="coach-modal" role="dialog" aria-modal="true" aria-label="Choose a head coach" onClick={(event) => event.stopPropagation()}>
+  const { t } = useI18n();
+  return <ModalPortal><div className="league-overlay" onClick={onClose}><div className="coach-modal" role="dialog" aria-modal="true" aria-label={t('Choose your coach')} onClick={(event) => event.stopPropagation()}>
     <button className="overlay-close" onClick={onClose} aria-label="Close coach picker"><X size={18} /></button>
-    <div className="coach-modal-head"><div className="eyebrow orange">SIXTH SLOT / HEAD COACH</div><h2>Choose your coach</h2><p>A coach adds <strong>+{COACH_CHEMISTRY_BONUS} Chemistry</strong> and <strong>+{COACH_TACTICAL_BONUS} Tactical OVR</strong>. Only one coach can be equipped at a time.</p></div>
+    <div className="coach-modal-head"><div className="eyebrow orange">SIXTH SLOT / {t('HEAD COACH')}</div><h2>{t('Choose your coach')}</h2><p>{t('A coach adds +5 Chemistry and +2 Tactical OVR. Only one coach can be equipped at a time.')}</p></div>
     <div className="coach-picker-grid">{COACHES.map((coach) => <button type="button" key={coach.id} className={`coach-picker-card ${selected?.id === coach.id ? 'selected' : ''}`} onClick={() => onSelect(coach)}>
       <span className="coach-picker-avatar">{coachInitials(coach.name)}</span>
       <span className="coach-picker-copy"><strong>{coach.name}</strong><small><CountryFlag code={coach.country} /> {coach.team} · {coach.specialty}</small></span>
       <span className="coach-picker-ovr">{coach.ovr}<small>OVR</small></span>
       {selected?.id === coach.id && <Check size={15} className="coach-picked" />}
     </button>)}</div>
-    <div className="coach-modal-foot"><span><Shield size={14} /> Icon coach · boosts apply to your active five</span>{selected && <button type="button" className="coach-unequip" onClick={() => onSelect(undefined)}>Unequip {selected.name}</button>}</div>
+    <div className="coach-modal-foot"><span><Shield size={14} /> {t('Icon coach · boosts apply to your active five')}</span>{selected && <button type="button" className="coach-unequip" onClick={() => onSelect(undefined)}>{t('Unequip')} {selected.name}</button>}</div>
   </div></div></ModalPortal>;
 }
 
 function SquadPage({ owned, squad, setSquad, coachCard, setCoachCard, teamRating, chemistry, perks, tactChemBonus, profile, onGoClub, rosterSync }: { owned: OwnedCard[]; squad: Record<Role, string>; setSquad: (squad: Record<Role, string>) => void; coachCard: string; setCoachCard: (id: string) => void; teamRating: number; chemistry: number; perks: Perk[]; tactChemBonus: number; profile: Profile; onGoClub: () => void; rosterSync: RosterSyncState }) {
+  const { t } = useI18n();
   const chemAimPct = chemistry > 0 ? Math.ceil(chemistry / 20) : 0;
   const equippedCoach = coachFor(coachCard);
   const [inspect, setInspect] = useState<OwnedCard | null>(null);
@@ -2275,29 +2288,29 @@ function SquadPage({ owned, squad, setSquad, coachCard, setCoachCard, teamRating
     setSquad(next);
   };
   return <>
-    <PageTitle eyebrow="MY CLUB / ACTIVE LINEUP" title="My Squad" subtitle={clubLabel(profile.teamName)} action={<div className="page-title-actions"><HltvSyncBadge sync={rosterSync} /><button className="outline-button auto-optimize-button" onClick={autoOptimize} disabled={upgradeCount === 0} title={upgradeCount ? `${upgradeCount} stronger card${upgradeCount === 1 ? '' : 's'} available` : 'Your strongest lineup is already equipped'}><TrendingUp size={15} /> Auto-Optimize Squad{upgradeCount > 0 && <b>{upgradeCount}</b>}</button><button className="outline-button" onClick={onGoClub}><Grid2X2 size={15} /> Browse Club</button></div>} />
+    <PageTitle eyebrow="MY CLUB / ACTIVE LINEUP" title="My Squad" subtitle={clubLabel(profile.teamName)} action={<div className="page-title-actions"><HltvSyncBadge sync={rosterSync} /><button className="outline-button auto-optimize-button" onClick={autoOptimize} disabled={upgradeCount === 0} title={upgradeCount ? `${upgradeCount} stronger card${upgradeCount === 1 ? '' : 's'} available` : 'Your strongest lineup is already equipped'}><TrendingUp size={15} /> {t('Auto-Optimize Squad')}{upgradeCount > 0 && <b>{upgradeCount}</b>}</button><button className="outline-button" onClick={onGoClub}><Grid2X2 size={15} /> {t('Browse Club')}</button></div>} />
     <div className="squad-hero">
       <div className="squad-hero-copy">
-        <div className="eyebrow orange">ACTIVE SQUAD</div>
+        <div className="eyebrow orange">{t('ACTIVE SQUAD')}</div>
         <h2>{clubLabel(profile.teamName)}</h2>
-        <p>Five roles. One head coach. Make every card count.</p>
+        <p>{t('Five roles. One head coach. Make every card count.')}</p>
         <div className="squad-stat-row">
-          <div><span>TEAM OVR</span><strong>{teamRating || '--'}</strong></div>
-          <div><span>CHEMISTRY</span><strong className="green-text">{chemistry}<small>/100</small></strong><em>+{chemAimPct}% AIM</em></div>
-          <div><span>HEAD COACH</span><strong className={equippedCoach ? 'green-text' : ''}>{equippedCoach ? `+${COACH_CHEMISTRY_BONUS} CHEM` : '--'}</strong><em>{equippedCoach ? `+${COACH_TACTICAL_BONUS} TACTICAL` : 'NO COACH EQUIPPED'}</em></div>
-          <div><span>CARDS</span><strong>{owned.length}</strong></div>
+          <div><span>{t('TEAM OVR')}</span><strong>{teamRating || '--'}</strong></div>
+          <div><span>{t('CHEMISTRY')}</span><strong className="green-text">{chemistry}<small>/100</small></strong><em>+{chemAimPct}% AIM</em></div>
+          <div><span>{t('HEAD COACH')}</span><strong className={equippedCoach ? 'green-text' : ''}>{equippedCoach ? `+${COACH_CHEMISTRY_BONUS} CHEM` : '--'}</strong><em>{equippedCoach ? `+${COACH_TACTICAL_BONUS} TACTICAL` : t('NO COACH EQUIPPED')}</em></div>
+          <div><span>{t('CARDS')}</span><strong>{owned.length}</strong></div>
         </div>
       </div>
       <div className="squad-emblem" style={{ '--emblem-color': avatarDetails[profile.avatar].color } as React.CSSProperties}>{avatarDetails[profile.avatar].icon}<span>{clubMonogram(profile.teamName)}</span></div>
     </div>
     <div className="section-row">
-      <div><div className="eyebrow">STARTING FIVE + COACH</div><h3>Active Lineup • 5 Roles + Coach</h3></div>
+      <div><div className="eyebrow">{t('STARTING FIVE + COACH')}</div><h3>{t('Active Lineup • 5 Roles + Coach')}</h3></div>
     </div>
     <TeamChemistryBar cards={roles.map((role) => owned.find((card) => card.instanceId === squad[role])).filter((card): card is OwnedCard => Boolean(card))} perks={perks} chemistry={chemistry} tactChemBonus={tactChemBonus} />
     <div className="chem-legend"><span className="chem-key team"><i />SAME PRO TEAM</span><span className="chem-key country"><i />SAME COUNTRY</span><span className="chem-key region"><i />SAME REGION</span><span className="chem-key icon"><i />ICON 90+ UNIVERSAL</span></div>
     <ChemistryLinks owned={owned} squad={squad} />
     <div className="squad-grid coach-grid">{roles.map((role) => <SquadSlot key={role} role={role} card={owned.find((item) => item.instanceId === squad[role])} onGoClub={onGoClub} onRemove={() => setSquad({ ...squad, [role]: '' })} onInspect={() => { const equipped = owned.find((item) => item.instanceId === squad[role]); if (equipped) setInspect(equipped); }} />)}<CoachSquadSlot coach={equippedCoach} onOpen={() => setCoachOpen(true)} /></div>
-    {benchCards.length > 0 && <><div className="section-row bench-heading"><div><div className="eyebrow">BENCH · STRONGEST FIRST</div><h3>Reserves</h3></div><button className="outline-button" onClick={onGoClub}>Manage club <ChevronRight size={14} /></button></div><div className="squad-bench">{benchCards.map((card) => <div className="bench-item" key={card.instanceId}>{isUpgrade(card) && <span className="upgrade-badge">▲ UPGRADE</span>}<FutCard card={card} compact onClick={() => setInspect(card)} /></div>)}</div></>}
+    {benchCards.length > 0 && <><div className="section-row bench-heading"><div><div className="eyebrow">{t('BENCH · STRONGEST FIRST')}</div><h3>{t('Reserves')}</h3></div><button className="outline-button" onClick={onGoClub}>{t('Manage club')} <ChevronRight size={14} /></button></div><div className="squad-bench">{benchCards.map((card) => <div className="bench-item" key={card.instanceId}>{isUpgrade(card) && <span className="upgrade-badge">▲ UPGRADE</span>}<FutCard card={card} compact onClick={() => setInspect(card)} /></div>)}</div></>}
     <div className="squad-tip"><Sparkles size={16} /><span><strong>Squad tip:</strong> Stack same pro team links for the strongest boost, then same country, then shared region ({'Europe/CIS'} · {'Asia-Pacific'} · {'Americas'}). Every 90+ Icon links green with anyone. A head coach adds <strong>+{COACH_CHEMISTRY_BONUS} Chemistry</strong> and <strong>+{COACH_TACTICAL_BONUS} Tactical OVR</strong>.</span></div>
     {inspect && <CardInspectModal card={inspect} onClose={() => setInspect(null)} action={squadIds.has(inspect.instanceId) ? { label: 'Remove from Squad', onClick: () => { setSquad({ ...squad, [inspect.role]: '' }); setInspect(null); } } : { label: 'Add to Squad', onClick: () => { setSquad({ ...squad, [inspect.role]: inspect.instanceId }); setInspect(null); } }} />}
     {coachOpen && <CoachPickerModal selected={equippedCoach} onSelect={(coach) => { setCoachCard(coach?.id ?? ''); setCoachOpen(false); }} onClose={() => setCoachOpen(false)} />}
@@ -2305,26 +2318,28 @@ function SquadPage({ owned, squad, setSquad, coachCard, setCoachCard, teamRating
 }
 
 function DailyQuestsPanel({ quests, onClaim, compact = false }: { quests: QuestState; onClaim: (id: QuestId) => void; compact?: boolean }) {
+  const { t } = useI18n();
   const claimedCount = quests.claimed.length;
   return <div className={`quest-panel ${compact ? 'compact' : ''}`}>
-    <div className="quest-head"><div><div className="eyebrow orange">DAILY QUESTS</div><h3>Extra coin routes</h3></div><span>Resets at 00:00 · {claimedCount}/{dailyQuests.length} claimed</span></div>
+    <div className="quest-head"><div><div className="eyebrow orange">{t('DAILY QUESTS')}</div><h3>{t('Extra coin routes')}</h3></div><span>{t('Resets at 00:00')} · {claimedCount}/{dailyQuests.length} {t('Claimed').toLowerCase()}</span></div>
     <div className="quest-list">{dailyQuests.map((quest) => {
       const value = Math.min(quest.target, questValue(quests, quest.id));
       const done = quests.claimed.includes(quest.id);
       const ready = !done && value >= quest.target;
       return <div key={quest.id} className={`quest-row ${done ? 'done' : ''} ${ready ? 'ready' : ''}`}>
         <span className="quest-icon">{done ? <BadgeCheck size={15} /> : <Target size={15} />}</span>
-        <div className="quest-copy"><strong>{quest.title}</strong><small>{quest.note}</small><div className="quest-bar"><i style={{ width: `${Math.round((value / quest.target) * 100)}%` }} /></div></div>
+        <div className="quest-copy"><strong>{t(quest.title)}</strong><small>{t(quest.note)}</small><div className="quest-bar"><i style={{ width: `${Math.round((value / quest.target) * 100)}%` }} /></div></div>
         <span className="quest-progress">{value}/{quest.target}</span>
         <b className="quest-reward"><Coins size={12} /> +{quest.reward}</b>
-        <button type="button" className="quest-claim" disabled={!ready} onClick={() => { playSound('click'); onClaim(quest.id); }}>{done ? 'Claimed' : ready ? 'Claim' : `${value}/${quest.target}`}</button>
+        <button type="button" className="quest-claim" disabled={!ready} onClick={() => { playSound('click'); onClaim(quest.id); }}>{done ? t('Claimed') : ready ? t('Claim') : `${value}/${quest.target}`}</button>
       </div>;
     })}</div>
   </div>;
 }
 
 function SquadSlot({ role, card, onGoClub, onRemove, onInspect }: { role: Role; card?: OwnedCard; onGoClub: () => void; onRemove: () => void; onInspect: () => void }) {
-  return <div className={`squad-slot ${card ? 'filled' : ''}`}>{card ? <><button className="remove-slot" onClick={onRemove}><X size={13} /></button><FutCard card={card} compact onClick={onInspect} /></> : <button className="empty-slot" onClick={onGoClub}><div className="plus-mark">+</div><strong>{roleLabel(role)}</strong><span>ADD PLAYER</span></button>}<div className="slot-label">{roleLabel(role)}</div></div>;
+  const { t } = useI18n();
+  return <div className={`squad-slot ${card ? 'filled' : ''}`}>{card ? <><button className="remove-slot" onClick={onRemove}><X size={13} /></button><FutCard card={card} compact onClick={onInspect} /></> : <button className="empty-slot" onClick={onGoClub}><div className="plus-mark">+</div><strong>{roleLabel(role)}</strong><span>{t('ADD PLAYER')}</span></button>}<div className="slot-label">{roleLabel(role)}</div></div>;
 }
 
 function FutCard({ card, compact = false, onClick, locked = false, isNew = false }: { card: PlayerCard & { level?: number; xp?: number }; compact?: boolean; onClick?: () => void; locked?: boolean; isNew?: boolean }) {
@@ -2444,6 +2459,7 @@ function CardInspectModal({ card, onClose, action }: { card: InspectCard; onClos
 }
 
 function StorePage({ coins, level, dailyReadyAt, iconPity, onBuyPack, rosterSync }: { coins: number; level: number; dailyReadyAt: number; iconPity: number; onBuyPack: (id: PackId, times?: number) => void; rosterSync: RosterSyncState }) {
+  const { t } = useI18n();
   const [now, setNow] = useState(Date.now());
   useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 1000); return () => window.clearInterval(timer); }, []);
   const discountPct = storeDiscount(level);
@@ -2451,9 +2467,9 @@ function StorePage({ coins, level, dailyReadyAt, iconPity, onBuyPack, rosterSync
   const dailyReady = remaining === 0;
   const pityProgress = Math.min(100, Math.round((iconPity / PITY_LIMIT) * 100));
   return <>
-    <PageTitle eyebrow="TRANSFER MARKET" title="Store / Packs" subtitle="Five focused packs, from the free daily to the 1-of-1 chase. Every card is saved to My Club instantly." action={<HltvSyncBadge sync={rosterSync} />} />
-    {discountPct > 0 && <div className="vip-strip"><Percent size={15} /><strong>MANAGER STORE DISCOUNT</strong><span>Level {level} manager: every pack is {Math.round(discountPct * 100)}% cheaper ({storeDiscountLabel(level)}).</span></div>}
-    <div className="pity-strip"><Crown size={15} /><strong>MYTHIC PITY</strong><div className="pity-meter"><i style={{ width: `${pityProgress}%` }} /></div><span>{iconPity} / {PITY_LIMIT} paid packs without a Mythic · Major MVP guaranteed on pack {PITY_LIMIT + 1}</span></div>
+    <PageTitle eyebrow="STORE / PACKS" title="Store / Packs" subtitle="Five focused packs, from the free daily to the 1-of-1 chase. Every card is saved to My Club instantly." action={<HltvSyncBadge sync={rosterSync} />} />
+    {discountPct > 0 && <div className="vip-strip"><Percent size={15} /><strong>{t('MANAGER STORE DISCOUNT')}</strong><span>Level {level} manager: every pack is {Math.round(discountPct * 100)}% cheaper ({storeDiscountLabel(level)}).</span></div>}
+    <div className="pity-strip"><Crown size={15} /><strong>{t('MYTHIC PITY')}</strong><div className="pity-meter"><i style={{ width: `${pityProgress}%` }} /></div><span>{iconPity} / {PITY_LIMIT} paid packs without a Mythic · Major MVP guaranteed on pack {PITY_LIMIT + 1}</span></div>
     <div className="pack-grid pack-grid-five">
       {packCatalog.map((pack) => {
         const price = Math.round(pack.price * (1 - discountPct));
@@ -2511,6 +2527,7 @@ function PackFoil({ pack, icon }: { pack: PackDefinition; icon: ReactNode }) {
 }
 
 function PackProduct({ pack, price, discountPct, disabled, bulkDisabled, cooldownLabel, onBuy, onBuyBulk }: { pack: PackDefinition; price: number; discountPct: number; disabled: boolean; bulkDisabled?: boolean; cooldownLabel?: string; onBuy: () => void; onBuyBulk?: () => void }) {
+  const { t } = useI18n();
   const config = tierConfig[pack.tier];
   const accent = pack.color ?? config.color;
   const soft = pack.soft ?? config.soft;
@@ -2518,22 +2535,23 @@ function PackProduct({ pack, price, discountPct, disabled, bulkDisabled, cooldow
   const symbol = isDaily ? <Gift size={36} /> : pack.id === 'starter' ? <Shield size={36} /> : pack.id === 'prime' ? <Trophy size={36} /> : pack.id === 'wonderkid' ? <Sparkles size={36} /> : <Crown size={36} />;
   return <div className={`pack-product ${pack.badge === 'MOST POPULAR' ? 'featured' : ''} ${isDaily ? 'daily-pack' : ''}`} style={{ '--pack-color': accent, '--pack-soft': soft } as React.CSSProperties}>
     {pack.badge && <div className="featured-label">{pack.badge}</div>}
-    <div className="pack-art"><div className="pack-glow" /><PackFoil pack={pack} icon={symbol} /><strong>{pack.art}</strong><span>PLAYER PACK · {pack.count} CARDS</span></div>
+    <div className="pack-art"><div className="pack-glow" /><PackFoil pack={pack} icon={symbol} /><strong>{pack.art}</strong><span>{t('PLAYER PACK')} · {pack.count} {t('CARDS')}</span></div>
     <div className="pack-copy">
       <div className="pack-title-row"><h3>{pack.name}</h3><span>{pack.tagline}</span></div>
       <p>{pack.description}</p>
-      <div className="pack-odds"><span>DROP RATES</span><strong>{pack.odds}</strong></div>
+      <div className="pack-odds"><span>{t('DROP RATES')}</span><strong>{pack.odds}</strong></div>
       <div className={`pack-buy-row ${onBuyBulk ? 'has-bulk flex flex-col gap-2 w-full' : ''}`}>
-        <button className={`buy-button ${onBuyBulk ? 'w-full py-3' : ''}`} disabled={disabled} onClick={onBuy}>{isDaily ? <Gift size={15} /> : <Coins size={15} />}{isDaily ? 'FREE' : price.toLocaleString()}<span>{cooldownLabel ? `READY IN ${cooldownLabel}` : isDaily ? 'CLAIM PACK' : 'BUY PACK'}</span></button>
-        {onBuyBulk && <button className="buy-button buy-bulk w-full py-2.5" disabled={bulkDisabled} onClick={onBuyBulk} title={`Open 5 packs for ${(price * 5).toLocaleString()} coins`}><span>BUY 5×</span><b>{(price * 5).toLocaleString()}</b></button>}
+        <button className={`buy-button ${onBuyBulk ? 'w-full py-3' : ''}`} disabled={disabled} onClick={onBuy}>{isDaily ? <Gift size={15} /> : <Coins size={15} />}{isDaily ? t('FREE') : price.toLocaleString()}<span>{cooldownLabel ? `${t('READY IN')} ${cooldownLabel}` : isDaily ? t('CLAIM PACK') : t('BUY PACK')}</span></button>
+        {onBuyBulk && <button className="buy-button buy-bulk w-full py-2.5" disabled={bulkDisabled} onClick={onBuyBulk} title={`Open 5 packs for ${(price * 5).toLocaleString()} coins`}><span>{t('BUY 5×')}</span><b>{(price * 5).toLocaleString()}</b></button>}
       </div>
       {discountPct > 0 && pack.price > 0 && <small className="pack-vip">MANAGER −{Math.round(discountPct * 100)}% <s>{pack.price.toLocaleString()}</s></small>}
-      {isDaily && <small className="pack-cooldown">{cooldownLabel ? 'One free pack every 24 hours' : 'Free pack ready to claim'}</small>}
+      {isDaily && <small className="pack-cooldown">{cooldownLabel ? t('One free pack every 24 hours') : t('Free pack ready to claim')}</small>}
     </div>
   </div>;
 }
 
 function ClubPage({ owned, squad, setSquad, newCardIds, badge, claimedClubs, onClaimClub, onEquipBadge, onSell, onUpgrade, onTradeUp }: { owned: OwnedCard[]; squad: Record<Role, string>; setSquad: (squad: Record<Role, string>) => void; newCardIds: string[]; badge?: string; claimedClubs: string[]; onClaimClub: (team: string) => void; onEquipBadge: (team?: string) => void; onSell: (card: OwnedCard) => void; onUpgrade: (card: OwnedCard) => void; onTradeUp: (cards: OwnedCard[]) => void }) {
+  const { t } = useI18n();
   const [view, setView] = useState<'owned' | 'catalog' | 'teams' | 'trade'>('owned');
   const [tierFilter, setTierFilter] = useState<Tier | 'All'>('All');
   const [roleFilter, setRoleFilter] = useState<Role | 'All'>('All');
@@ -2554,7 +2572,7 @@ function ClubPage({ owned, squad, setSquad, newCardIds, badge, claimedClubs, onC
   const ownedIds = new Set(owned.map((card) => card.id));
   const completedClubs = CLUB_GROUPS.filter((club) => club.players.every((player) => ownedIds.has(player.id))).length;
   const copies = (card: OwnedCard): number => owned.filter((item) => item.id === card.id).length;
-  return <><PageTitle eyebrow="YOUR COLLECTION" title="My Club" subtitle={view === 'owned' ? `${owned.length} player cards collected across every card tier.` : view === 'teams' ? `Complete a real club's five-man roster to claim its badge and 5,000 coins.` : view === 'trade' ? 'Exchange 10 cards of the same rarity for 1 guaranteed card of the next rarity.' : `Explore every player available in the ${database.length}-card database.`} action={<div className="club-tabs"><button className={view === 'owned' ? 'active' : ''} onClick={() => setView('owned')}>My Owned Cards <span>{owned.length}</span></button><button className={view === 'trade' ? 'active' : ''} onClick={() => setView('trade')}>Trade-Up <span>10 → 1</span></button><button className={view === 'catalog' ? 'active' : ''} onClick={() => setView('catalog')}>All Players Catalog <span>{database.length}</span></button><button className={view === 'teams' ? 'active' : ''} onClick={() => setView('teams')}>Teams <span>{completedClubs}/{CLUB_GROUPS.length}</span></button></div>} />{view === 'owned' ? <><div className="club-toolbar"><div className="search-box"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search player..." /></div><Filter size={14} className="text-slate-500" /><div className="pill-row">{(['All', 'Major MVP', 'TOTW', 'Wonderkid', 'Icon', 'Star', 'Gold', 'Silver', 'Bronze'] as (Tier | 'All')[]).map((tier) => <button key={tier} className={`filter-pill ${tierFilter === tier ? 'active' : ''}`} onClick={() => setTierFilter(tier)}>{tier}<span>{tier === 'All' ? owned.length : owned.filter((card) => card.tier === tier).length}</span></button>)}</div><div className="pill-row">{(['All', ...roles] as (Role | 'All')[]).map((role) => <button key={role} className={`filter-pill ${roleFilter === role ? 'active' : ''}`} onClick={() => setRoleFilter(role)}>{role === 'Lurker' ? 'Support' : role}</button>)}</div></div>{filtered.length ? <div className="club-grid">{filtered.map((card) => <div className="club-item" key={card.instanceId}>{isUpgrade(card) && <span className="upgrade-badge">▲ UPGRADE</span>}<FutCard card={card} isNew={newCardIds.includes(card.instanceId)} onClick={() => setInspect(card)} /><div className="club-actions"><button onClick={() => addToSquad(card)} className={Object.values(squad).includes(card.instanceId) ? 'active' : ''}>{Object.values(squad).includes(card.instanceId) ? <BadgeCheck size={14} /> : <Shield size={14} />} {Object.values(squad).includes(card.instanceId) ? 'In Squad' : 'Add to Squad'}</button>{copies(card) > 1 && cardLevel(card.level) < CARD_MAX_LEVEL && <button onClick={() => onUpgrade(card)} className="upgrade-button"><TrendingUp size={13} /> Upgrade (Lvl +1)<b>×{copies(card)}</b></button>}<button onClick={() => setSellTarget(card)} className="sell-button"><Coins size={13} /> Quick Sell +{(card.oneOfOne ? 100000 : tierConfig[card.tier].sell).toLocaleString()}</button></div></div>)}</div> : <div className="empty-club"><Box size={32} /><h3>No cards found</h3><p>Try another filter or open a pack to grow your club.</p></div>}</> : view === 'teams' ? <TeamsPanel owned={owned} badge={badge} claimedClubs={claimedClubs} onClaim={onClaimClub} onEquip={onEquipBadge} /> : view === 'trade' ? <TradeUpPanel owned={owned} onTradeUp={onTradeUp} /> : <Catalog ownedIds={ownedIds} newCardIds={newCardIds} />}{sellTarget && <div className="league-overlay" onClick={() => setSellTarget(null)}><div className="confirm-modal" onClick={(event) => event.stopPropagation()}><div className="eyebrow orange">QUICK SELL</div><h3>Quick Sell {sellTarget.name}?</h3><p>{sellTarget.tier} · {sellTarget.role} · OVR {sellTarget.ovr}. This card leaves your club permanently.</p><strong className="confirm-value">+{(sellTarget.oneOfOne ? 100000 : tierConfig[sellTarget.tier].sell).toLocaleString()} Coins</strong><div className="confirm-actions"><button className="league-ghost" onClick={() => setSellTarget(null)}>Cancel</button><button className="primary-button" onClick={() => { onSell(sellTarget); setSellTarget(null); }}><Coins size={14} /> Quick Sell</button></div></div></div>}{inspect && <CardInspectModal card={inspect} onClose={() => setInspect(null)} action={{ label: Object.values(squad).includes(inspect.instanceId) ? 'In Squad' : 'Add to Squad', disabled: Object.values(squad).includes(inspect.instanceId), onClick: () => { addToSquad(inspect); setInspect(null); } }} />}</>;
+  return <><PageTitle eyebrow="YOUR COLLECTION" title="My Club" subtitle={view === 'owned' ? `${owned.length} player cards collected across every card tier.` : view === 'teams' ? `Complete a real club's five-man roster to claim its badge and 5,000 coins.` : view === 'trade' ? 'Exchange 10 cards of the same rarity for 1 guaranteed card of the next rarity.' : `Explore every player available in the ${database.length}-card database.`} action={<div className="club-tabs"><button className={view === 'owned' ? 'active' : ''} onClick={() => setView('owned')}>{t('My Owned Cards')} <span>{owned.length}</span></button><button className={view === 'trade' ? 'active' : ''} onClick={() => setView('trade')}>{t('Trade-Up')} <span>10 → 1</span></button><button className={view === 'catalog' ? 'active' : ''} onClick={() => setView('catalog')}>{t('All Players Catalog')} <span>{database.length}</span></button><button className={view === 'teams' ? 'active' : ''} onClick={() => setView('teams')}>{t('Teams')} <span>{completedClubs}/{CLUB_GROUPS.length}</span></button></div>} />{view === 'owned' ? <><div className="club-toolbar"><div className="search-box"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('Search player...')} /></div><Filter size={14} className="text-slate-500" /><div className="pill-row">{(['All', 'Major MVP', 'TOTW', 'Wonderkid', 'Icon', 'Star', 'Gold', 'Silver', 'Bronze'] as (Tier | 'All')[]).map((tier) => <button key={tier} className={`filter-pill ${tierFilter === tier ? 'active' : ''}`} onClick={() => setTierFilter(tier)}>{tier}<span>{tier === 'All' ? owned.length : owned.filter((card) => card.tier === tier).length}</span></button>)}</div><div className="pill-row">{(['All', ...roles] as (Role | 'All')[]).map((role) => <button key={role} className={`filter-pill ${roleFilter === role ? 'active' : ''}`} onClick={() => setRoleFilter(role)}>{role === 'Lurker' ? 'Support' : role}</button>)}</div></div>{filtered.length ? <div className="club-grid">{filtered.map((card) => <div className="club-item" key={card.instanceId}>{isUpgrade(card) && <span className="upgrade-badge">▲ UPGRADE</span>}<FutCard card={card} isNew={newCardIds.includes(card.instanceId)} onClick={() => setInspect(card)} /><div className="club-actions"><button onClick={() => addToSquad(card)} className={Object.values(squad).includes(card.instanceId) ? 'active' : ''}>{Object.values(squad).includes(card.instanceId) ? <BadgeCheck size={14} /> : <Shield size={14} />} {Object.values(squad).includes(card.instanceId) ? t('In Squad') : t('Add to Squad')}</button>{copies(card) > 1 && cardLevel(card.level) < CARD_MAX_LEVEL && <button onClick={() => onUpgrade(card)} className="upgrade-button"><TrendingUp size={13} /> Upgrade (Lvl +1)<b>×{copies(card)}</b></button>}<button onClick={() => setSellTarget(card)} className="sell-button"><Coins size={13} /> {t('Quick Sell')} +{(card.oneOfOne ? 100000 : tierConfig[card.tier].sell).toLocaleString()}</button></div></div>)}</div> : <div className="empty-club"><Box size={32} /><h3>{t('No cards found')}</h3><p>Try another filter or open a pack to grow your club.</p></div>}</> : view === 'teams' ? <TeamsPanel owned={owned} badge={badge} claimedClubs={claimedClubs} onClaim={onClaimClub} onEquip={onEquipBadge} /> : view === 'trade' ? <TradeUpPanel owned={owned} onTradeUp={onTradeUp} /> : <Catalog ownedIds={ownedIds} newCardIds={newCardIds} />}{sellTarget && <div className="league-overlay" onClick={() => setSellTarget(null)}><div className="confirm-modal" onClick={(event) => event.stopPropagation()}><div className="eyebrow orange">{t('QUICK SELL')}</div><h3>{t('Quick Sell')} {sellTarget.name}?</h3><p>{sellTarget.tier} · {sellTarget.role} · OVR {sellTarget.ovr}. This card leaves your club permanently.</p><strong className="confirm-value">+{(sellTarget.oneOfOne ? 100000 : tierConfig[sellTarget.tier].sell).toLocaleString()} Coins</strong><div className="confirm-actions"><button className="league-ghost" onClick={() => setSellTarget(null)}>{t('Cancel')}</button><button className="primary-button" onClick={() => { onSell(sellTarget); setSellTarget(null); }}><Coins size={14} /> {t('Quick Sell')}</button></div></div></div>}{inspect && <CardInspectModal card={inspect} onClose={() => setInspect(null)} action={{ label: Object.values(squad).includes(inspect.instanceId) ? 'In Squad' : 'Add to Squad', disabled: Object.values(squad).includes(inspect.instanceId), onClick: () => { addToSquad(inspect); setInspect(null); } }} />}</>;
 }
 
 function TradeUpPanel({ owned, onTradeUp }: { owned: OwnedCard[]; onTradeUp: (cards: OwnedCard[]) => void }) {
@@ -2695,6 +2713,7 @@ const readBotMarket = (): BotMarketRotation => {
 };
 
 function MarketPage({ userId, coins, owned, squad, onList, onBuy, onCancel, onClaim }: { userId: string | null; coins: number; owned: OwnedCard[]; squad: Record<Role, string>; onList: (card: OwnedCard, price: number) => Promise<boolean>; onBuy: (listing: MarketListing) => Promise<boolean>; onCancel: (listing: MarketListing) => Promise<boolean>; onClaim: (listing: MarketListing) => Promise<boolean> }) {
+  const { t } = useI18n();
   const [tab, setTab] = useState<'browse' | 'sell' | 'mine'>('browse');
   const [shop, setShop] = useState<MarketListing[]>([]);
   const [mine, setMine] = useState<MarketListing[]>([]);
@@ -2735,7 +2754,7 @@ function MarketPage({ userId, coins, owned, squad, onList, onBuy, onCancel, onCl
   const botRemaining = Math.max(0, botRotation.at + BOT_MARKET_MS - marketNow);
   const botCountdown = clockCountdown(botRemaining);
   const term = query.trim().toLowerCase();
-  const listed = [...shop, ...bots].filter((listing) => {
+  const matchesListing = (listing: MarketListing): boolean => {
     const card = listing.card as { name?: string; team?: string; role?: string; tier?: string };
     if (term && !`${card.name ?? ''} ${card.team ?? ''} ${listing.sellerClub}`.toLowerCase().includes(term)) return false;
     if (roleFilter !== 'All') {
@@ -2744,7 +2763,11 @@ function MarketPage({ userId, coins, owned, squad, onList, onBuy, onCancel, onCl
     }
     if (rarityFilter !== 'All' && String(card.tier ?? 'Gold') !== rarityFilter) return false;
     return true;
-  }).sort((a, b) => priceSort === 'price-low' ? a.price - b.price : priceSort === 'price-high' ? b.price - a.price : b.createdAt - a.createdAt);
+  };
+  const sortListings = (a: MarketListing, b: MarketListing): number => priceSort === 'price-low' ? a.price - b.price : priceSort === 'price-high' ? b.price - a.price : b.createdAt - a.createdAt;
+  const liveListings = shop.filter(matchesListing).sort(sortListings);
+  const botListings = bots.filter(matchesListing).sort(sortListings);
+  const listed = [...liveListings, ...botListings];
   const claimable = mine.filter((listing) => listing.status === 'sold' && !listing.claimed);
   const submitListing = async (): Promise<void> => {
     if (!sellTarget) return;
@@ -2771,80 +2794,88 @@ function MarketPage({ userId, coins, owned, squad, onList, onBuy, onCancel, onCl
   };
   const runCancel = async (listing: MarketListing): Promise<void> => { const ok = await onCancel(listing); setNote(ok ? 'Listing cancelled and card returned.' : 'Could not cancel this listing.'); if (ok) void reload(); };
   const runClaim = async (listing: MarketListing): Promise<void> => { const ok = await onClaim(listing); setNote(ok ? 'Payout added to your coins.' : 'Payout already claimed.'); if (ok) void reload(); };
-  return <><PageTitle eyebrow="TRANSFERS" title="Market" subtitle="List surplus cards for your own price and buy from real managers. AI bot managers keep at least 10 listings live. Seller payouts are taxed 5%." action={<div className="page-title-actions"><span className="market-refresh-badge"><Timer size={12} /> Refreshes in <b>{botCountdown}</b></span><div className="club-tabs"><button className={tab === 'browse' ? 'active' : ''} onClick={() => setTab('browse')}>Browse <span>{shop.length + bots.length}</span></button><button className={tab === 'sell' ? 'active' : ''} onClick={() => setTab('sell')}>Sell a card <span>{owned.length}</span></button><button className={tab === 'mine' ? 'active' : ''} onClick={() => setTab('mine')}>My listings <span>{mine.length}</span></button></div></div>} />
+  const renderListing = (listing: MarketListing) => {
+    const card = listing.card as { name?: string; team?: string; tier?: string; role?: string; ovr?: number; level?: number };
+    const name = typeof card.name === 'string' ? card.name : 'Unknown player';
+    const ovr = Math.min(99, Math.round(Number(card.ovr) || 0));
+    const affordable = coins >= listing.price;
+    const botListing = listing.sellerId.startsWith('bot:');
+    const inspectCard = toInspectCard(listing.card);
+    const cardKey = listing.cardId || (typeof (card as { id?: string }).id === 'string' ? String((card as { id?: string }).id) : '');
+    const copies = owned.filter((item) => item.id === cardKey);
+    const ownedLabel = copies.length ? (copies.some((item) => inSquad.has(item.instanceId)) ? 'IN CLUB' : 'OWNED') : null;
+    const openCard = (): void => { const next = toInspectCard(listing.card); if (next) setInspect(next); };
+    return <div className={`market-card market-listing ${ownedLabel ? 'is-owned' : ''}`} key={listing.id} role="button" tabIndex={0} onClick={openCard} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openCard(); } }}>
+      <div className="market-card-visual">
+        {inspectCard ? <FutCard card={inspectCard} compact /> : <div className="market-card-placeholder">{name}</div>}
+        {ownedLabel && <span className={`market-owned-badge ${ownedLabel === 'IN CLUB' ? 'in-club' : ''}`}><BadgeCheck size={11} /> {ownedLabel}</span>}
+        {botListing && <span className="market-ai-badge floating">{t('AI BOT')}</span>}
+      </div>
+      <div className="market-listing-line"><span>{String(card.tier ?? 'Gold')} · {card.role === 'Lurker' ? 'Support' : String(card.role ?? 'Rifler')}</span><b>OVR {ovr}</b></div>
+      <div className="market-seller"><span>{t('SELLER')}</span><strong>{listing.sellerClub}</strong></div>
+      <div className="market-price"><Coins size={15} /><strong>{listing.price.toLocaleString()}</strong><span>{t('coins')}</span></div>
+      <button className="primary-button" disabled={!affordable || Boolean(ownedLabel) || buying === listing.id} onClick={(event) => { event.stopPropagation(); void runBuy(listing); }}>{ownedLabel ? t('Already in your club') : buying === listing.id ? t('Buying...') : affordable ? t('Buy now') : t('Not enough coins')}</button>
+    </div>;
+  };
+  return <><PageTitle eyebrow="TRANSFERS" title="Market" subtitle="List surplus cards for your own price and buy from real managers. AI bot managers keep at least 10 listings live. Seller payouts are taxed 5%." action={<div className="page-title-actions"><span className="market-refresh-badge"><Timer size={12} /> {t('Refreshes in')} <b>{botCountdown}</b></span><div className="club-tabs"><button className={tab === 'browse' ? 'active' : ''} onClick={() => setTab('browse')}>{t('Browse')} <span>{shop.length + bots.length}</span></button><button className={tab === 'sell' ? 'active' : ''} onClick={() => setTab('sell')}>{t('Sell a card')} <span>{owned.length}</span></button><button className={tab === 'mine' ? 'active' : ''} onClick={() => setTab('mine')}>{t('My listings')} <span>{mine.length}</span></button></div></div>} />
     {!userId && <div className="market-offline market-offline-banner"><Globe size={21} /><div><h3>AI market preview</h3><p>Bot managers are keeping 10 listings live. Connect Supabase to sell your own cards and trade with real managers.</p></div></div>}
     {tab === 'browse' ? <>
       <div className="market-toolbar">
         <div className="market-toolbar-top">
-          <div className="search-box"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search player, club or seller..." /></div>
-          <button className="league-ghost" onClick={() => void reload()} disabled={busy}>{busy ? 'Refreshing...' : 'Refresh'}</button>
+          <div className="search-box"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('Search player, club or seller...')} /></div>
+          <button className="league-ghost" onClick={() => void reload()} disabled={busy}>{busy ? t('Refreshing...') : t('Refresh')}</button>
         </div>
         <div className="market-filter-row">
-          <div className="market-filter-group"><span>ROLE</span><div className="pill-row">{(['All', 'AWPer', 'IGL', 'Entry', 'Rifler', 'Support'] as const).map((role) => <button key={role} className={`filter-pill ${roleFilter === role ? 'active' : ''}`} onClick={() => setRoleFilter(role)}>{role}</button>)}</div></div>
-          <div className="market-filter-group"><span>RARITY</span><div className="pill-row">{(['All', 'Bronze', 'Silver', 'Gold', 'Star', 'Icon', 'Wonderkid', 'TOTW', 'Major MVP'] as const).map((tier) => <button key={tier} className={`filter-pill ${rarityFilter === tier ? 'active' : ''}`} onClick={() => setRarityFilter(tier)}>{tier}</button>)}</div></div>
-          <div className="market-filter-group"><span>PRICE</span><div className="pill-row"><button className={`filter-pill ${priceSort === 'newest' ? 'active' : ''}`} onClick={() => setPriceSort('newest')}>Newest</button><button className={`filter-pill ${priceSort === 'price-low' ? 'active' : ''}`} onClick={() => setPriceSort('price-low')}>Price ↑</button><button className={`filter-pill ${priceSort === 'price-high' ? 'active' : ''}`} onClick={() => setPriceSort('price-high')}>Price ↓</button></div></div>
-          <small className="market-result-count">{listed.length} listings · {bots.length} AI managed</small>
+          <div className="market-filter-group"><span>{t('ROLE')}</span><div className="pill-row">{(['All', 'AWPer', 'IGL', 'Entry', 'Rifler', 'Support'] as const).map((role) => <button key={role} className={`filter-pill ${roleFilter === role ? 'active' : ''}`} onClick={() => setRoleFilter(role)}>{role}</button>)}</div></div>
+          <div className="market-filter-group"><span>{t('RARITY')}</span><div className="pill-row">{(['All', 'Bronze', 'Silver', 'Gold', 'Star', 'Icon', 'Wonderkid', 'TOTW', 'Major MVP'] as const).map((tier) => <button key={tier} className={`filter-pill ${rarityFilter === tier ? 'active' : ''}`} onClick={() => setRarityFilter(tier)}>{tier}</button>)}</div></div>
+          <div className="market-filter-group"><span>{t('PRICE')}</span><div className="pill-row"><button className={`filter-pill ${priceSort === 'newest' ? 'active' : ''}`} onClick={() => setPriceSort('newest')}>{t('Newest')}</button><button className={`filter-pill ${priceSort === 'price-low' ? 'active' : ''}`} onClick={() => setPriceSort('price-low')}>{t('Price ↑')}</button><button className={`filter-pill ${priceSort === 'price-high' ? 'active' : ''}`} onClick={() => setPriceSort('price-high')}>{t('Price ↓')}</button></div></div>
+          <small className="market-result-count">{listed.length} {t('listings')} · {bots.length} {t('AI managed')}</small>
         </div>
       </div>
-      {listed.length ? <div className="market-grid">{listed.map((listing) => {
-        const card = listing.card as { name?: string; team?: string; tier?: string; role?: string; ovr?: number; level?: number };
-        const name = typeof card.name === 'string' ? card.name : 'Unknown player';
-        const ovr = Math.min(99, Math.round(Number(card.ovr) || 0));
-        const affordable = coins >= listing.price;
-        const botListing = listing.sellerId.startsWith('bot:');
-        const inspectCard = toInspectCard(listing.card);
-        const cardKey = listing.cardId || (typeof (card as { id?: string }).id === 'string' ? String((card as { id?: string }).id) : '');
-        const copies = owned.filter((item) => item.id === cardKey);
-        const ownedLabel = copies.length ? (copies.some((item) => inSquad.has(item.instanceId)) ? 'IN CLUB' : 'OWNED') : null;
-        const openCard = (): void => { const next = toInspectCard(listing.card); if (next) setInspect(next); };
-        return <div className={`market-card market-listing ${ownedLabel ? 'is-owned' : ''}`} key={listing.id} role="button" tabIndex={0} onClick={openCard} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openCard(); } }}>
-          <div className="market-card-visual">
-            {inspectCard ? <FutCard card={inspectCard} compact /> : <div className="market-card-placeholder">{name}</div>}
-            {ownedLabel && <span className={`market-owned-badge ${ownedLabel === 'IN CLUB' ? 'in-club' : ''}`}><BadgeCheck size={11} /> {ownedLabel}</span>}
-            {botListing && <span className="market-ai-badge floating">AI BOT</span>}
-          </div>
-          <div className="market-listing-line"><span>{String(card.tier ?? 'Gold')} · {card.role === 'Lurker' ? 'Support' : String(card.role ?? 'Rifler')}</span><b>OVR {ovr}</b></div>
-          <div className="market-seller"><span>SELLER</span><strong>{listing.sellerClub}</strong></div>
-          <div className="market-price"><Coins size={15} /><strong>{listing.price.toLocaleString()}</strong><span>coins</span></div>
-          <button className="primary-button" disabled={!affordable || Boolean(ownedLabel) || buying === listing.id} onClick={(event) => { event.stopPropagation(); void runBuy(listing); }}>{ownedLabel ? 'Already in your club' : buying === listing.id ? 'Buying...' : affordable ? 'Buy now' : 'Not enough coins'}</button>
-        </div>;
-      })}</div> : <div className="empty-club"><Tag size={32} /><h3>{busy ? 'Loading listings...' : 'No cards on the market'}</h3><p>{query || roleFilter !== 'All' || rarityFilter !== 'All' ? 'No listing matches those filters.' : 'Be the first: list a surplus card from the Sell tab.'}</p></div>}
+      {liveListings.length > 0 && <section className="market-live-section">
+        <div className="market-live-head"><div><div className="eyebrow orange"><i className="market-live-dot" /> {t('LIVE PLAYER LISTINGS')}</div><h3>{t('Real manager listings')}</h3><p>{t('Buying a live listing transfers the exact card to your club and closes the listing.')}</p></div><span className="market-live-count">{liveListings.length}</span></div>
+        <div className="market-grid">{liveListings.map(renderListing)}</div>
+      </section>}
+      {userId && liveListings.length === 0 && <div className="market-live-empty"><div><div className="eyebrow orange">{t('LIVE PLAYER LISTINGS')}</div><h3>{t('No real listings yet')}</h3><p>{t('List a surplus card to appear here for other real managers.')}</p></div></div>}
+      <div className="section-row market-ai-heading"><div><div className="eyebrow">{t('AI FALLBACK LISTINGS')}</div><h3>{t('AI fallback inventory')}</h3></div><small>{botListings.length} {t('AI BOT')}</small></div>
+      {botListings.length ? <div className="market-grid">{botListings.map(renderListing)}</div> : <div className="empty-club"><Tag size={32} /><h3>{busy ? 'Loading listings...' : t('No cards on the market')}</h3><p>{query || roleFilter !== 'All' || rarityFilter !== 'All' ? 'No listing matches those filters.' : 'Be the first: list a surplus card from the Sell tab.'}</p></div>}
     </> : tab === 'sell' ? <>
       {sellTarget ? <div className="market-sell-panel">
         <div className="market-card-top"><span className="team-emblem">{clubMonogram(sellTarget.team)}</span><div><strong>{sellTarget.name}</strong><small>{sellTarget.tier} · {sellTarget.role} · OVR {sellTarget.ovr}{sellTarget.level > 1 ? ` · Lvl ${sellTarget.level}` : ''}</small></div></div>
-        <label className="market-price-input"><span>Your price (coins) · Suggested {marketPriceRange(sellTarget.tier)[0].toLocaleString()}–{marketPriceRange(sellTarget.tier)[1].toLocaleString()}</span><input type="number" min={1} max={999999} value={price} onChange={(event) => setPrice(event.target.value)} /></label>
-        <div className="market-payout"><span>You receive</span><strong>{marketPayout(Math.max(0, Math.floor(Number(price) || 0))).toLocaleString()} coins</strong><small>{Math.round(MARKET_TAX * 100)}% market tax · {Math.max(0, Math.floor(Number(price) || 0)).toLocaleString()} − {Math.max(0, Math.floor(Number(price) || 0) - marketPayout(Math.max(0, Math.floor(Number(price) || 0)))).toLocaleString()}</small></div>
-        <div className="confirm-actions"><button className="league-ghost" onClick={() => setSellTarget(null)}>Back</button><button className="primary-button" onClick={() => void submitListing()} disabled={!Number(price)}><Tag size={14} /> List on market</button></div>
+        <label className="market-price-input"><span>{t('Your price (coins) · Suggested')} {marketPriceRange(sellTarget.tier)[0].toLocaleString()}–{marketPriceRange(sellTarget.tier)[1].toLocaleString()}</span><input type="number" min={1} max={999999} value={price} onChange={(event) => setPrice(event.target.value)} /></label>
+        <div className="market-payout"><span>{t('You receive')}</span><strong>{marketPayout(Math.max(0, Math.floor(Number(price) || 0))).toLocaleString()} {t('coins')}</strong><small>{Math.round(MARKET_TAX * 100)}% {t('market tax')} · {Math.max(0, Math.floor(Number(price) || 0)).toLocaleString()} − {Math.max(0, Math.floor(Number(price) || 0) - marketPayout(Math.max(0, Math.floor(Number(price) || 0)))).toLocaleString()}</small></div>
+        <div className="confirm-actions"><button className="league-ghost" onClick={() => setSellTarget(null)}>{t('Back')}</button><button className="primary-button" onClick={() => void submitListing()} disabled={!Number(price)}><Tag size={14} /> {t('List on market')}</button></div>
       </div> : owned.length ? <div className="market-grid">{owned.map((card) => {
         const starting = inSquad.has(card.instanceId);
         return <div className={`market-card market-listing ${starting ? 'in-squad' : ''}`} key={card.instanceId} role="button" tabIndex={0} onClick={() => setInspect(card)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setInspect(card); } }}>
           <div className="market-card-visual"><FutCard card={card} compact />{starting && <span className="market-owned-badge in-club"><BadgeCheck size={11} /> IN CLUB</span>}</div>
           <div className="market-listing-line"><span>{card.tier} · {roleLabel(card.role)}</span><b>OVR {card.ovr}</b></div>
-          <div className="market-seller"><span>QUICK SELL VALUE</span><strong>{tierConfig[card.tier].sell.toLocaleString()}</strong></div>
-          <button className="primary-button" disabled={starting} onClick={(event) => { event.stopPropagation(); setSellTarget(card); setPrice(String(marketPriceFor(card.tier, card.ovr, card.oneOfOne))); }}>{starting ? 'In your squad' : 'Choose price'}</button>
+          <div className="market-seller"><span>{t('QUICK SELL VALUE')}</span><strong>{tierConfig[card.tier].sell.toLocaleString()}</strong></div>
+          <button className="primary-button" disabled={starting} onClick={(event) => { event.stopPropagation(); setSellTarget(card); setPrice(String(marketPriceFor(card.tier, card.ovr, card.oneOfOne))); }}>{starting ? t('In your squad') : t('Choose price')}</button>
         </div>;
-      })}</div> : <div className="empty-club"><Box size={32} /><h3>No cards to sell</h3><p>Open a pack or complete a league day to find surplus players.</p></div>}
+      })}</div> : <div className="empty-club"><Box size={32} /><h3>{t('No cards to sell')}</h3><p>Open a pack or complete a league day to find surplus players.</p></div>}
     </> : <>
       {note && <div className="market-note">{note}</div>}
-      {claimable.length > 0 && <div className="market-claims">{claimable.map((listing) => { const card = listing.card as { name?: string }; return <div className="market-claim-row" key={listing.id}><div><strong>Sale · {typeof card.name === 'string' ? card.name : 'Card'}</strong><small>Sold for {listing.price.toLocaleString()} coins</small></div><button className="primary-button" onClick={() => void runClaim(listing)}><Coins size={13} /> Claim {marketPayout(listing.price).toLocaleString()}</button></div>; })}</div>}
+      {claimable.length > 0 && <div className="market-claims">{claimable.map((listing) => { const card = listing.card as { name?: string }; return <div className="market-claim-row" key={listing.id}><div><strong>{t('Sale')} · {typeof card.name === 'string' ? card.name : 'Card'}</strong><small>{t('Sold for')} {listing.price.toLocaleString()} {t('coins')}</small></div><button className="primary-button" onClick={() => void runClaim(listing)}><Coins size={13} /> {t('Claim')} {marketPayout(listing.price).toLocaleString()}</button></div>; })}</div>}
       {mine.length ? <div className="market-list">{mine.map((listing) => {
         const card = listing.card as { name?: string; team?: string; tier?: string; ovr?: number };
         return <div className="market-list-row" key={listing.id}>
           <div className="market-card-top"><span className="team-emblem">{clubMonogram(String(card.team ?? ''))}</span><div><strong>{typeof card.name === 'string' ? card.name : 'Card'}</strong><small>{String(card.tier ?? 'Gold')} · OVR {Number(card.ovr) || 0}</small></div></div>
-          <span className={`market-status ${listing.status}`}>{listing.status === 'sold' ? (listing.claimed ? 'Paid out' : 'Sold · payout ready') : 'Live'}</span>
+          <span className={`market-status ${listing.status}`}>{listing.status === 'sold' ? (listing.claimed ? t('Paid out') : t('Sold · payout ready')) : t('Live')}</span>
           <strong className="market-list-price">{listing.price.toLocaleString()}</strong>
-          {listing.status === 'open' ? <button className="league-ghost" onClick={() => void runCancel(listing)}>Cancel & return card</button> : listing.claimed ? <span className="market-muted">Settled</span> : <button className="primary-button" onClick={() => void runClaim(listing)}>Claim {marketPayout(listing.price).toLocaleString()}</button>}
+          {listing.status === 'open' ? <button className="league-ghost" onClick={() => void runCancel(listing)}>{t('Cancel & return card')}</button> : listing.claimed ? <span className="market-muted">{t('Settled')}</span> : <button className="primary-button" onClick={() => void runClaim(listing)}>{t('Claim')} {marketPayout(listing.price).toLocaleString()}</button>}
         </div>;
-      })}</div> : <div className="empty-club"><Tag size={32} /><h3>{busy ? 'Loading your listings...' : 'No listings yet'}</h3><p>Cards you put up for sale appear here with their status and payout.</p></div>}
+      })}</div> : <div className="empty-club"><Tag size={32} /><h3>{busy ? 'Loading your listings...' : t('No listings yet')}</h3><p>Cards you put up for sale appear here with their status and payout.</p></div>}
     </>}
     {inspect && <CardInspectModal card={inspect} onClose={() => setInspect(null)} />}
   </>;
 }
 
 function PreMatchTactics({ tactic, onChange }: { tactic: Tactic; onChange: (tactic: Tactic) => void }) {
+  const { t } = useI18n();
   const active = TACTICS.find((item) => item.id === tactic) ?? TACTICS[1];
   return <div className="prematch-tactics">
-    <div className="prematch-tactics-head"><span className="eyebrow orange">PRE-MATCH TACTICS</span><strong>{tactic}</strong><small>{active.note}</small></div>
+    <div className="prematch-tactics-head"><span className="eyebrow orange">{t('PRE-MATCH TACTICS')}</span><strong>{tactic}</strong><small>{active.note}</small></div>
     <div className="tactic-options">{TACTICS.map((item) => <button key={item.id} className={`tactic-option ${item.id === tactic ? 'active' : ''}`} onClick={() => onChange(item.id)}><span className="tactic-radio" /><b>{item.id}</b><small>{item.note}</small></button>)}</div>
   </div>;
 }
@@ -2869,11 +2900,12 @@ function ClubCrest({ seed, size = 22 }: { seed: string; size?: number }) {
 }
 
 function LeagueStandings({ teams, division, divisionName, zone, teamName, emblem, accent, onTeam }: { teams: LeagueTeam[]; division: number; divisionName: string; zone: string; teamName: string; emblem?: EmblemId; accent?: string; onTeam: (team: LeagueTeam) => void }) {
+  const { t } = useI18n();
   const relegateFrom = 14;
   return <div className="standings-card">
-    <div className="standings-head"><div><div className="eyebrow orange">LEAGUE STANDINGS · 16 TEAMS</div><h3>{divisionName} · {zone}</h3></div><span>Click any club to scout its roster · FORM = last 5</span></div>
+    <div className="standings-head"><div><div className="eyebrow orange">{t('LEAGUE STANDINGS · 16 TEAMS')}</div><h3>{divisionName} · {zone}</h3></div><span>Click any club to scout its roster · FORM = last 5</span></div>
     <div className="league-table standings-table">
-      <div className="league-table-head"><span>#</span><span>TEAM</span><span>FORM</span><span>W/L</span><span>RD</span><span>PTS</span></div>
+      <div className="league-table-head"><span>#</span><span>{t('TEAM')}</span><span>{t('FORM')}</span><span>{t('W/L')}</span><span>{t('RD')}</span><span>{t('PTS')}</span></div>
       {teams.map((team, index) => {
         const rank = index + 1;
         const promote = rank <= 3;
@@ -2908,6 +2940,7 @@ function LeagueStandings({ teams, division, divisionName, zone, teamName, emblem
   </div>;
 }
 function ArenaPage({ userId, teamRating, chemistry, perks, league, setLeague, onWin, onMvpBonus, squad, scrimWins, scrimsPlayed, onScrimmage, onCareerMatch, recentForm, ecosystem, teamName, emblem, accent, liveSlotRef, onOpenQuiz, quizDone }: { teamRating: number; chemistry: number; perks: Perk[]; teamName: string; emblem?: EmblemId; accent?: string; league: LeagueState; setLeague: (next: LeagueState) => void; onWin: (reward: number, xp: number, message?: string) => void; onMvpBonus: (amount: number) => void; squad: Duelist[]; scrimWins: number; onScrimmage: (won: boolean, asScrim?: boolean) => void; onCareerMatch: (won: boolean, map: RadarMapId, score: { us: number; them: number }, opponent: string) => void; recentForm: MatchForm[]; scrimsPlayed: number; ecosystem: EcoTeam[]; userId: string | null; liveSlotRef: { current: number | null }; onOpenQuiz: () => void; quizDone: boolean }) {
+  const { t } = useI18n();
   const [opponentId, setOpponentId] = useState('tier2');
   const [live, setLive] = useState(false);
   const [paused, setPaused] = useState(false);
@@ -3203,12 +3236,12 @@ function ArenaPage({ userId, teamRating, chemistry, perks, league, setLeague, on
   };
   const scrimModal = scrimOpen ? <div className="league-overlay" onClick={() => setScrimOpen(false)}><div className="challenge-modal" onClick={(event) => event.stopPropagation()}>
     <div className="eyebrow orange">ARENA MATCHMAKING · FRIENDLY</div>
-    <h2>{scrimLimitReached ? 'Daily scrim limit reached.' : 'Choose your opponent.'}</h2>
+    <h2>{scrimLimitReached ? 'Daily scrim limit reached.' : t('Choose your opponent.')}</h2>
     <p className="challenge-sub">Your active five, chemistry and manager perks shape every round. Each friendly consumes one of your {SCRIM_DAILY_LIMIT} daily scrims, win or loss — the counter resets with the daily quests.</p>
-    <div className="arena-stat-line"><span><small>TEAM OVR</small><strong>{teamRating || '--'}</strong></span><span><small>CHEMISTRY</small><strong>{chemistry}</strong></span><span><small>DAILY SCRIMS</small><strong>{scrimsToday}/{SCRIM_DAILY_LIMIT}</strong></span></div>
+    <div className="arena-stat-line"><span><small>{t('TEAM OVR')}</small><strong>{teamRating || '--'}</strong></span><span><small>{t('CHEMISTRY')}</small><strong>{chemistry}</strong></span><span><small>{t('Daily Scrims').toUpperCase()}</small><strong>{scrimsToday}/{SCRIM_DAILY_LIMIT}</strong></span></div>
     <div className="opponent-list">{quickOpponents.map((item) => <button key={item.id} className={`opponent-option ${opponentId === item.id ? 'selected' : ''}`} onClick={() => setOpponentId(item.id)}><span className={`opponent-tier ${item.color}`}>{item.ovr}</span><span><strong>{item.name}</strong><small>{item.ovr} OVR AI opponent</small></span><b><Coins size={13} /> +{item.reward.toLocaleString()}</b></button>)}</div>
     {scrimLimitReached && <div className="auth-message error" role="status">{scrimLimitLabel}</div>}
-    <div className="confirm-actions"><button className="league-ghost" onClick={() => setScrimOpen(false)}>Cancel</button><button className="primary-button" disabled={scrimLimitReached} onClick={startScrim}><Play size={15} fill="currentColor" /> {scrimLimitReached ? `LIMIT REACHED (${SCRIM_DAILY_LIMIT}/${SCRIM_DAILY_LIMIT})` : `START MATCH · ${scrimsToday}/${SCRIM_DAILY_LIMIT} SCRIMS USED`}</button></div>
+    <div className="confirm-actions"><button className="league-ghost" onClick={() => setScrimOpen(false)}>{t('Cancel')}</button><button className="primary-button" disabled={scrimLimitReached} onClick={startScrim}><Play size={15} fill="currentColor" /> {scrimLimitReached ? `LIMIT REACHED (${SCRIM_DAILY_LIMIT}/${SCRIM_DAILY_LIMIT})` : `START MATCH · ${scrimsToday}/${SCRIM_DAILY_LIMIT} SCRIMS USED`}</button></div>
   </div></div> : null;
   const roadmap = showRoadmap ? <LeagueRoadmap current={league.division} onClose={() => setShowRoadmap(false)} onOpen={(division) => { setShowRoadmap(false); setBrowseDivision(division); }} /> : null;
   if (live || result) return <><ArenaLive teamName={teamName} emblem={emblem} accent={accent} lineup={squad} opponentRoster={opponentRoster} economy={economy} tactic={tactic} radarMap={radarMap} highlight={highlight} broadcast={leagueLive} resultNote={resultNote} opponent={opponent} score={score} round={round} roundLog={roundLog} ourSide={ourSide} feed={feed} alive={alive} paused={paused} speed={speed} setSpeed={setSpeed} onPause={() => setPaused((current) => !current)} onRound={playRound} onSkip={skipToResult} result={result} onExit={() => { setLive(false); setResult(null); setScoreboard(null); setLeagueLive(false); setScrimLive(false); liveSlotRef.current = null; slotStartRef.current = null; }} />{scoreboardModal}{recapModal}</>;
@@ -3216,13 +3249,13 @@ function ArenaPage({ userId, teamRating, chemistry, perks, league, setLeague, on
     <div className="league-shell"><div className="league-hero"><div className="league-rank-badge"><Crown size={20} /><strong>{league.division + 1}</strong><span>DIVISION</span></div><div className="league-hero-copy"><div className="eyebrow orange">DIVISION {league.division + 1} OF 15 · {zoneLabel(zoneIndex).toUpperCase()} · {seasonLabel(league.season).toUpperCase()} · ENDS IN {seasonCountdown(Date.now()).toUpperCase()}</div><div className="zone-badges"><span className="zone-badge">DIV {league.division + 1} • {zoneLabel(zoneIndex).toUpperCase()}</span>{zoneCount > 1 && <span className="zone-badge soft">{zoneCount} ZONES</span>}<span className="zone-badge soft">{humanCount} REAL MANAGERS · {ZONE_SIZE - humanCount} BOTS</span></div><h2>{division.name}</h2><p>16-team room · 24 hourly matches per day · Opponent OVR {division.ovrMin}–{division.ovrMax}{league.division === divisions.length - 1 ? ' · Top 16 World Elite' : ''}</p><div className="league-zone-legend"><span className="promotion">Promote 1–{promoteCount} after all {SLOTS_PER_DAY} matches</span>{league.division > 0 && <span className="relegation">Relegate 14–16 when the table closes</span>}<span><Coins size={12} /> +{LEAGUE_WIN_COINS} win / +{LEAGUE_LOSS_COINS} loss</span></div></div><div className="league-progress"><span>TODAY</span><strong>{Math.min(slot, SLOTS_PER_DAY)} / {SLOTS_PER_DAY}</strong><div className="league-progress-bar"><i style={{ width: `${Math.round((Math.min(slot, SLOTS_PER_DAY) / SLOTS_PER_DAY) * 100)}%` }} /></div><small>{leagueOpponentTeam ? `Next: ${leagueOpponentTeam.name} · ${leagueOpponentTeam.ovr} OVR` : 'Next opponent loading'}</small></div></div>
       <RecentForm entries={recentForm} />
       <PreMatchTactics tactic={tactic} onChange={setTactic} />
-      <div className="league-actions"><button className="primary-button" onClick={() => setScrimOpen(true)}><Swords size={16} /> {scrimLimitReached ? <span className="scrim-limit-label">{scrimLimitLabel}</span> : <>Play Scrimmage (Friendly) <span className="scrim-count">{scrimsToday}/{SCRIM_DAILY_LIMIT} Daily Scrims</span></>}</button><button className={`league-ghost quiz-arena-button ${quizDone ? 'done' : ''}`} onClick={onOpenQuiz}><span aria-hidden="true">🎮</span> Daily Quiz {quizDone ? '· Completed' : '· Play'}</button><button className="league-ghost" onClick={openChallenge}><Users size={15} /> Challenge Friend</button><button className="league-ghost" onClick={() => setShowRoadmap(true)}><LayoutGrid size={15} /> View League Roadmap</button><button className="league-ghost" onClick={() => setShowTopClubs(true)}><Globe size={15} /> Global Top Clubs</button><span className="league-prize"><Trophy size={13} /> Friendly wins +{SCRIM_WIN_COINS} · {scrimWins}/{SCRIM_WIN_CAP} paid wins · {scrimsToday}/{SCRIM_DAILY_LIMIT} Daily Scrims</span></div><div className={`league-season-progress ${ourRank <= promoteCount ? 'in-zone' : ''}`}><div className="season-progress-main"><span className="eyebrow orange">SEASON PROGRESS</span><strong>Matches Played: {Math.min(slot, SLOTS_PER_DAY)} / {SLOTS_PER_DAY}</strong><small>{atTopDivision ? (ourRank <= promoteCount ? `In the promotion zone · finish Top ${promoteCount} when all ${SLOTS_PER_DAY} matches are played to defend the top division.` : `${SLOTS_PER_DAY - slot} matches left · climb into the Top ${promoteCount} before match ${SLOTS_PER_DAY} to defend your seat.`) : ourRank <= promoteCount ? `In the promotion zone · finish Top ${promoteCount} when all ${SLOTS_PER_DAY} matches are played to move up to ${divisions[league.division + 1].name}.` : `${SLOTS_PER_DAY - slot} matches left · you must climb into the Top ${promoteCount} before match ${SLOTS_PER_DAY} to be promoted.`}</small></div><div className="season-progress-metrics"><div><small>PROMOTION ZONE</small><strong>TOP {promoteCount}</strong></div><div><small>YOUR POSITION</small><strong>#{ourRank}</strong></div><div><small>DIVISION PRIZE</small><strong><Coins size={12} /> {division.reward.toLocaleString()}</strong></div></div><div className="league-progress-bar season"><i style={{ width: `${Math.round((Math.min(slot, SLOTS_PER_DAY) / SLOTS_PER_DAY) * 100)}%` }} /></div></div>
+      <div className="league-actions"><button className="primary-button" onClick={() => setScrimOpen(true)}><Swords size={16} /> {scrimLimitReached ? <span className="scrim-limit-label">{scrimLimitLabel}</span> : <>{t('Play Scrimmage (Friendly)')} <span className="scrim-count">{scrimsToday}/{SCRIM_DAILY_LIMIT} {t('Daily Scrims')}</span></>}</button><button className={`league-ghost quiz-arena-button ${quizDone ? 'done' : ''}`} onClick={onOpenQuiz}><span aria-hidden="true">🎮</span> {t('Daily Quiz')} {quizDone ? `· ${t('Claimed')}` : `· ${t('Available')}`}</button><button className="league-ghost" onClick={openChallenge}><Users size={15} /> {t('Challenge Friend')}</button><button className="league-ghost" onClick={() => setShowRoadmap(true)}><LayoutGrid size={15} /> {t('View League Roadmap')}</button><button className="league-ghost" onClick={() => setShowTopClubs(true)}><Globe size={15} /> {t('Global Top Clubs')}</button><span className="league-prize"><Trophy size={13} /> Friendly wins +{SCRIM_WIN_COINS} · {scrimWins}/{SCRIM_WIN_CAP} paid wins · {scrimsToday}/{SCRIM_DAILY_LIMIT} Daily Scrims</span></div><div className={`league-season-progress ${ourRank <= promoteCount ? 'in-zone' : ''}`}><div className="season-progress-main"><span className="eyebrow orange">{t('SEASON PROGRESS')}</span><strong>{t('Matches Played')}: {Math.min(slot, SLOTS_PER_DAY)} / {SLOTS_PER_DAY}</strong><small>{atTopDivision ? (ourRank <= promoteCount ? `In the promotion zone · finish Top ${promoteCount} when all ${SLOTS_PER_DAY} matches are played to defend the top division.` : `${SLOTS_PER_DAY - slot} matches left · climb into the Top ${promoteCount} before match ${SLOTS_PER_DAY} to defend your seat.`) : ourRank <= promoteCount ? `In the promotion zone · finish Top ${promoteCount} when all ${SLOTS_PER_DAY} matches are played to move up to ${divisions[league.division + 1].name}.` : `${SLOTS_PER_DAY - slot} matches left · you must climb into the Top ${promoteCount} before match ${SLOTS_PER_DAY} to be promoted.`}</small></div><div className="season-progress-metrics"><div><small>{t('PROMOTION ZONE')}</small><strong>TOP {promoteCount}</strong></div><div><small>{t('YOUR POSITION')}</small><strong>#{ourRank}</strong></div><div><small>{t('DIVISION PRIZE')}</small><strong><Coins size={12} /> {division.reward.toLocaleString()}</strong></div></div><div className="league-progress-bar season"><i style={{ width: `${Math.round((Math.min(slot, SLOTS_PER_DAY) / SLOTS_PER_DAY) * 100)}%` }} /></div></div>
       <LeagueStandings teams={sortedTeams} division={league.division} divisionName={division.name} zone={zoneLabel(zoneIndex)} teamName={teamName} emblem={emblem} accent={accent} onTeam={openStandingsTeam} />
     </div>
     {scrimModal}
     {roadmap}
     {challengeModal}
-    {showTopClubs && <GlobalClubsBoard onClose={() => setShowTopClubs(false)} />}
+    {showTopClubs && <GlobalClubsBoard userId={userId} onClose={() => setShowTopClubs(false)} />}
     {browseDivision !== null && <DivisionBrowser teamName={teamName} division={browseDivision} ecosystem={ecosystem} liveTeams={browseDivision === league.division ? sortedTeams : null} onDivision={setBrowseDivision} onTeam={setScoutTeam} onClose={() => setBrowseDivision(null)} />}
     {scoutTeam && <TeamRosterModal team={scoutTeam} onClose={() => setScoutTeam(null)} />}
     {managerTeam && <ManagerRosterModal team={managerTeam} division={league.division} zone={zoneLabel(zoneIndex)} onClose={() => setManagerTeam(null)} />}
@@ -3357,7 +3390,8 @@ function LeagueRoadmap({ current, onClose, onOpen }: { current: number; onClose:
   </div>;
 }
 
-function GlobalClubsBoard({ onClose }: { onClose: () => void }) {
+function GlobalClubsBoard({ userId, onClose }: { userId: string | null; onClose: () => void }) {
+  const { t } = useI18n();
   const [rows, setRows] = useState<TopClubRow[] | null>(null);
   useEffect(() => {
     let active = true;
@@ -3367,17 +3401,17 @@ function GlobalClubsBoard({ onClose }: { onClose: () => void }) {
   return <div className="league-overlay division-overlay" onClick={onClose}><div className="division-modal" onClick={(event) => event.stopPropagation()}>
     <button className="overlay-close" onClick={onClose}><X size={18} /></button>
     <div className="division-modal-head">
-      <div className="division-modal-copy"><div className="eyebrow orange">GLOBAL LEADERBOARD · {rows?.length ?? 0} CLUBS</div><h2>Global Top Clubs</h2><p>Ranked by division, then points, then team rating (OVR).</p></div>
+      <div className="division-modal-copy"><div className="eyebrow orange">{t('GLOBAL LEADERBOARD')} · {rows?.length ?? 0} {t('CLUBS')}</div><h2>{t('Global Top Clubs')}</h2><p>{t('Ranked by division, then points, then team rating (OVR).')}</p></div>
     </div>
     <div className="league-table division-table">
-      <div className="league-table-head"><span>#</span><span>CLUB</span><span>DIV</span><span>W</span><span>L</span><span>RD</span><span>PTS</span></div>
-      {rows?.map((club) => { const emblem = club.emblem as EmblemId; return <div key={club.userId} className="league-row">
+      <div className="league-table-head"><span>#</span><span>{t('CLUB')}</span><span>{t('DIV')}</span><span>{t('W')}</span><span>{t('L')}</span><span>{t('RD')}</span><span>{t('PTS')}</span></div>
+      {rows?.map((club) => { const emblem = club.emblem as EmblemId; const isUser = Boolean(userId && club.userId === userId); return <div key={club.userId} className={`league-row ${isUser ? 'is-user' : ''}`}>
         <span className="league-rank">{club.rank}</span>
-        <span className="league-club"><TeamEmblem emblem={emblem} size={16} /><b>{clubLabel(club.clubName)}</b><small>{club.managerName} · OVR {club.teamOvr}</small></span>
+        <span className="league-club"><TeamEmblem emblem={emblem} size={16} /><b>{clubLabel(club.clubName)}</b>{isUser && <i>{t('YOU')}</i>}<small>{club.managerName} · OVR {club.teamOvr}</small></span>
         <span>{club.division + 1}</span><span>{club.wins}</span><span>{club.losses}</span><span>{club.roundDiff > 0 ? `+${club.roundDiff}` : club.roundDiff}</span><strong>{club.points}</strong>
       </div>; })}
-      {rows && !rows.length && <div className="division-empty">No clubs on the global leaderboard yet.</div>}
-      {!rows && <div className="division-empty">Loading the global leaderboard…</div>}
+      {rows && !rows.length && <div className="division-empty">{t('No clubs on the global leaderboard yet.')}</div>}
+      {!rows && <div className="division-empty">{t('Loading the global leaderboard…')}</div>}
     </div>
   </div></div>;
 }
@@ -3492,6 +3526,7 @@ function ArenaLive({ opponent, score, round, roundLog, ourSide, feed, alive, pau
 }
 
 function ProfilePage({ profile, setProfile, managerXp, trophies, career }: { profile: Profile; setProfile: (profile: Profile) => void; managerXp: number; trophies: LeagueTrophy[]; career: CareerStats }) {
+  const { t } = useI18n();
   const totalMatches = career.matches;
   const winRate = totalMatches > 0 ? Math.round((career.wins / totalMatches) * 100) : 0;
   const favoriteMap = Object.entries(career.mapCounts).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0] ?? '—';
@@ -3515,7 +3550,7 @@ function ProfilePage({ profile, setProfile, managerXp, trophies, career }: { pro
         <h2>{profile.nickname || 'New Manager'}</h2>
         <p className="profile-club-line"><TeamEmblem emblem={profile.emblem} accent={profile.accent} size={16} /> {clubMonogram(profile.teamName)} · {clubLabel(profile.teamName)}</p>
         <div className="profile-level">
-          <span>MANAGER LEVEL</span>
+          <span>{t('MANAGER LEVEL')}</span>
           <strong>{level >= MANAGER_MAX_LEVEL ? '50 MAX' : `${level} / ${MANAGER_MAX_LEVEL}`}</strong>
           <div><i style={{ width: `${progress}%` }} /></div>
           <small>{level >= MANAGER_MAX_LEVEL ? 'MAX LEVEL · every perk tier unlocked' : `${managerXp - levelFloorXp(level)} / ${XP_STEP} XP · next level +${levelReward(level + 1).toLocaleString()} coins`}</small>
@@ -3528,35 +3563,35 @@ function ProfilePage({ profile, setProfile, managerXp, trophies, career }: { pro
           <div className={`level-reward ${level >= MANAGER_MAX_LEVEL ? 'unlocked' : ''}`}>{level >= MANAGER_MAX_LEVEL ? <BadgeCheck size={13} /> : <Lock size={13} />}<span>LV 50</span><strong>MAX cap</strong></div>
         </div>
         <div className="trophy-cabinet">
-          <div className="eyebrow">TROPHY CABINET {trophies.length > 0 && <b className="trophy-count">{trophies.length}</b>}</div>
+          <div className="eyebrow">{t('TROPHY CABINET')} {trophies.length > 0 && <b className="trophy-count">{trophies.length}</b>}</div>
           {trophies.length ? <div className="trophy-list">{[...trophies].reverse().map((trophy) => <div className="trophy-item" key={`${trophy.season}-${trophy.division}-${trophy.place}`}><Trophy size={16} /><span><strong>{trophy.division}</strong><small>Season {trophy.season} · #{trophy.place}</small></span></div>)}</div> : <p className="trophy-empty">Finish top 3 in a league season to lift your first trophy.</p>}
         </div>
       </div>
       <div className="profile-settings">
         <div className="career-card">
-          <div className="career-card-head"><div><div className="eyebrow orange">CAREER STATISTICS</div><h3>Manager record</h3></div><Trophy size={22} /></div>
+          <div className="career-card-head"><div><div className="eyebrow orange">{t('CAREER STATISTICS')}</div><h3>{t('Manager record')}</h3></div><Trophy size={22} /></div>
           <div className="career-grid">
-            <div><small>TOTAL MATCHES PLAYED</small><strong>{totalMatches}</strong><span>played</span></div>
-            <div><small>WIN RATE %</small><strong>{winRate}%</strong><span>{career.wins} wins</span></div>
-            <div><small>FAVORITE MAP</small><strong>{favoriteMap}</strong><span>{career.mapCounts[favoriteMap] ?? 0} matches</span></div>
-            <div><small>TOTAL TROPHIES WON</small><strong>{trophies.length}</strong><span>lifted</span></div>
+            <div><small>{t('TOTAL MATCHES PLAYED')}</small><strong>{totalMatches}</strong><span>played</span></div>
+            <div><small>{t('WIN RATE %')}</small><strong>{winRate}%</strong><span>{career.wins} wins</span></div>
+            <div><small>{t('FAVORITE MAP')}</small><strong>{favoriteMap}</strong><span>{career.mapCounts[favoriteMap] ?? 0} matches</span></div>
+            <div><small>{t('TOTAL TROPHIES WON')}</small><strong>{trophies.length}</strong><span>lifted</span></div>
           </div>
         </div>
         <div className="settings-block">
-          <div className="eyebrow">MANAGER DETAILS</div>
+          <div className="eyebrow">{t('MANAGER DETAILS')}</div>
           <div className="field-grid">
-            <label><span>Manager Nickname</span><input value={nickname} onChange={(event) => setNickname(event.target.value)} maxLength={22} /></label>
-            <label><span>Team Name</span><input value={teamName} onChange={(event) => setTeamName(event.target.value)} maxLength={22} /></label>
+            <label><span>{t('Manager Nickname')}</span><input value={nickname} onChange={(event) => setNickname(event.target.value)} maxLength={22} /></label>
+            <label><span>{t('Team Name')}</span><input value={teamName} onChange={(event) => setTeamName(event.target.value)} maxLength={22} /></label>
           </div>
         </div>
         <div className="settings-block">
-          <div className="eyebrow">CHOOSE AVATAR</div>
+          <div className="eyebrow">{t('CHOOSE AVATAR')}</div>
           <div className="avatar-picker">
             {(Object.keys(avatarDetails) as Avatar[]).map((avatar) => <button key={avatar} onClick={() => setProfile({ ...profile, avatar })} className={profile.avatar === avatar ? 'selected' : ''} style={{ '--avatar-color': avatarDetails[avatar].color } as React.CSSProperties}><span>{avatarDetails[avatar].icon}</span><small>{avatarDetails[avatar].label}</small></button>)}
           </div>
         </div>
         <div className="settings-block">
-          <div className="eyebrow">CLUB EMBLEM &amp; ACCENT</div>
+          <div className="eyebrow">{t("CLUB EMBLEM & ACCENT")}</div>
           <p className="perk-hint">Your crest appears next to your club name in League Standings and on every post-match scoreboard.</p>
           <div className="emblem-picker">{EMBLEMS.map((item) => <button key={item.id} type="button" onClick={() => setProfile({ ...profile, emblem: item.id })} className={profile.emblem === item.id ? 'selected' : ''}><TeamEmblem emblem={item.id} accent={profile.accent} size={22} /><small>{item.label}</small></button>)}</div>
           <div className="accent-picker">
@@ -3564,7 +3599,7 @@ function ProfilePage({ profile, setProfile, managerXp, trophies, career }: { pro
           </div>
         </div>
         <div className="settings-block">
-          <div className="eyebrow">MANAGER PERKS</div>
+          <div className="eyebrow">{t('MANAGER PERKS')}</div>
           <p className="perk-hint">Slot 1 is always active and scales at LVL 15 / 30. Slot 2 unlocks at Level {SECOND_PERK_LEVEL} and scales at LVL 20 / 40{discount ? ` · Store discount ${storeDiscountLabel(level)} active` : ''}.</p>
           <div className="perk-slot-label">SLOT 1 · ACTIVE · TIER {perkTier(level, 1)}/3</div>
           <div className="perk-picker">{SLOT1_PERKS.map((perk) => perkButton(perk, 1))}</div>
@@ -3573,7 +3608,7 @@ function ProfilePage({ profile, setProfile, managerXp, trophies, career }: { pro
             ? <div className="perk-picker">{SLOT2_PERKS.map((perk) => perkButton(perk, 2))}</div>
             : <div className="perk-locked"><Lock size={16} /><span><strong>Second perk slot locked</strong><small>Reach Level {SECOND_PERK_LEVEL} to run two perks at once.</small></span></div>}
         </div>
-        <button onClick={save} className="primary-button profile-save"><Pencil size={14} /> Save Profile</button>
+        <button onClick={save} className="primary-button profile-save"><Pencil size={14} /> {t('Save Profile')}</button>
       </div>
     </div>
   </>;
@@ -3618,7 +3653,7 @@ function HltvSyncBadge({ sync }: { sync: RosterSyncState }) {
   </span>;
 }
 
-function PageTitle({ eyebrow, title, subtitle, action }: { eyebrow: string; title: string; subtitle: string; action?: ReactNode }) { return <div className="page-title-row"><div><div className="eyebrow">{eyebrow}</div><h1>{title}</h1><p>{subtitle}</p></div>{action}</div>; }
+function PageTitle({ eyebrow, title, subtitle, action }: { eyebrow: string; title: string; subtitle: string; action?: ReactNode }) { const { t } = useI18n(); return <div className="page-title-row"><div><div className="eyebrow">{t(eyebrow)}</div><h1>{t(title)}</h1><p>{t(subtitle)}</p></div>{action}</div>; }
 const CHEM_REGION: Record<string, string> = {
   SK: 'Europe/CIS', UA: 'Europe/CIS', RU: 'Europe/CIS', DE: 'Europe/CIS', PL: 'Europe/CIS', RO: 'Europe/CIS', IL: 'Europe/CIS',
   LT: 'Europe/CIS', FI: 'Europe/CIS', DK: 'Europe/CIS', HU: 'Europe/CIS', EE: 'Europe/CIS', BA: 'Europe/CIS', FR: 'Europe/CIS',

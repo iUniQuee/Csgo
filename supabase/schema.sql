@@ -22,6 +22,11 @@ create table if not exists public.profiles (
   claimed_clubs jsonb       not null default '[]'::jsonb,
   emblem        text        not null default 'shield',
   accent        text        not null default '#f97316',
+  team_ovr      integer     not null default 50,
+  wins          integer     not null default 0,
+  losses        integer     not null default 0,
+  round_diff    integer     not null default 0,
+  points        integer     not null default 0,
   created_at    timestamptz not null default now(),
   updated_at    timestamptz not null default now()
 );
@@ -32,6 +37,16 @@ alter table public.profiles add column if not exists club_badge text not null de
 alter table public.profiles add column if not exists claimed_clubs jsonb not null default '[]'::jsonb;
 alter table public.profiles add column if not exists emblem text not null default 'shield';
 alter table public.profiles add column if not exists accent text not null default '#f97316';
+alter table public.profiles add column if not exists team_ovr integer not null default 50;
+alter table public.profiles add column if not exists wins integer not null default 0;
+alter table public.profiles add column if not exists losses integer not null default 0;
+alter table public.profiles add column if not exists round_diff integer not null default 0;
+alter table public.profiles add column if not exists points integer not null default 0;
+
+-- Global leaderboard reads public.profiles directly; this index keeps the
+-- division → points → team OVR ordering fast as more clubs register.
+create index if not exists profiles_global_rank_idx
+  on public.profiles (division desc, points desc, team_ovr desc);
 
 -- 2. league_teams: one row per real manager, the live division seat + season record.
 create table if not exists public.league_teams (
@@ -178,3 +193,14 @@ grant select on public.profiles, public.league_teams to anon;
 grant select, insert, update, delete on public.profiles, public.league_teams to authenticated;
 grant select, insert, update, delete on public.market_listings to authenticated;
 grant all on public.profiles, public.league_teams, public.market_listings to service_role;
+
+-- 7. Backfill the global leaderboard columns from existing live seats.
+update public.profiles as p
+set division = coalesce(lt.division, p.division, 0),
+    team_ovr = coalesce(lt.squad_ovr, p.team_ovr, 50),
+    wins = coalesce(lt.wins, p.wins, 0),
+    losses = coalesce(lt.losses, p.losses, 0),
+    round_diff = coalesce(lt.round_diff, p.round_diff, 0),
+    points = coalesce(lt.points, p.points, 0)
+from public.league_teams as lt
+where lt.user_id = p.id;

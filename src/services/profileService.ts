@@ -31,6 +31,12 @@ export type CloudProfile = {
   emblem: string;
   /** Primary club accent colour as a hex string. */
   accent: string;
+  /** Leaderboard snapshot written alongside the save_data row. */
+  teamOvr: number;
+  wins: number;
+  losses: number;
+  roundDiff: number;
+  points: number;
   updatedAt: number;
 };
 
@@ -54,12 +60,17 @@ type ProfileRow = {
   claimed_clubs?: unknown;
   emblem?: string | null;
   accent?: string | null;
+  team_ovr?: number | null;
+  wins?: number | null;
+  losses?: number | null;
+  round_diff?: number | null;
+  points?: number | null;
   updated_at?: string | null;
 };
 
 const BASE_PROFILE_COLUMNS = 'club_name, manager_name, avatar, level, xp, perks, coins, division, zone, owned_cards, active_squad, daily_quests, updated_at';
 const SAVE_DATA_COLUMNS = `${BASE_PROFILE_COLUMNS}, save_data`;
-const PROFILE_COLUMNS = `${SAVE_DATA_COLUMNS}, club_badge, claimed_clubs, emblem, accent`;
+const PROFILE_COLUMNS = `${SAVE_DATA_COLUMNS}, club_badge, claimed_clubs, emblem, accent, team_ovr, wins, losses, round_diff, points`;
 
 /** Older installs may not have run the optional-column migration yet. */
 const isMissingOptionalColumn = (error: unknown): boolean => {
@@ -120,6 +131,11 @@ export async function loadCloudProfile(userId: string): Promise<CloudProfile | n
       claimedClubs: list(row.claimed_clubs).filter((club): club is string => typeof club === 'string'),
       emblem: text(row.emblem, 'shield'),
       accent: text(row.accent, '#f97316'),
+      teamOvr: number(row.team_ovr, 50),
+      wins: number(row.wins, 0),
+      losses: number(row.losses, 0),
+      roundDiff: number(row.round_diff, 0),
+      points: number(row.points, 0),
       updatedAt: row.updated_at ? Date.parse(row.updated_at) : 0,
     };
   } catch (error) {
@@ -157,6 +173,11 @@ export async function saveCloudProfile(userId: string, snapshot: CloudProfileSav
       claimed_clubs: snapshot.claimedClubs,
       emblem: snapshot.emblem,
       accent: snapshot.accent,
+      team_ovr: Math.max(0, Math.floor(Number(snapshot.teamOvr) || 50)),
+      wins: Math.max(0, Math.floor(Number(snapshot.wins) || 0)),
+      losses: Math.max(0, Math.floor(Number(snapshot.losses) || 0)),
+      round_diff: Math.floor(Number(snapshot.roundDiff) || 0),
+      points: Math.max(0, Math.floor(Number(snapshot.points) || 0)),
     };
     let result = await client.from('profiles').upsert(full, { onConflict: 'id' });
     if (result.error && isMissingOptionalColumn(result.error)) {
