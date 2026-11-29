@@ -36,8 +36,58 @@ const ROLES: SimRole[] = ['Entry', 'AWPer', 'IGL', 'Rifler', 'Lurker'];
 const ENEMY_ROLES: SimRole[] = ['Entry', 'AWPer', 'Rifler', 'Lurker', 'IGL'];
 const ENEMY_OFFSETS = [-2, 1, 2, -1, 0];
 
+export type Rng = () => number;
+
 const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));
-const pick = <T,>(items: T[]): T => items[Math.floor(Math.random() * items.length)];
+const pick = <T,>(items: T[], rng: Rng): T => items[Math.floor(rng() * items.length)];
+
+/** FNV-1a: stable string → 32-bit seed, identical on every client. */
+export const hashString = (value: string): number => {
+  let hash = 2166136261;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+};
+
+/** Mulberry32: tiny deterministic PRNG so both managers replay the same rounds. */
+export const mulberry32 = (seed: number): Rng => {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+};
+
+/**
+ * Shared match seed: match id + season + round + locked-lineup signature.
+ * League and challenge clients derive the same value, so their round engines
+ * can never drift into a 13:0 on one screen and a 10:13 on the other.
+ */
+export const matchSeed = (matchId: string, season: number, round: number, lineups = ''): number =>
+  hashString(`${matchId}|s${season}|r${round}|${lineups}`);
+
+/**
+ * Deterministic MR12 series from the home side's perspective.
+ * `true` means the home team won that round; the list ends at 13 rounds won.
+ */
+export function seededSeries(homeOvr: number, awayOvr: number, seed: number): boolean[] {
+  const rng = mulberry32(seed);
+  const homeChance = clamp(1 / (1 + Math.pow(10, ((awayOvr || 60) - (homeOvr || 60)) / 6)), 0.08, 0.92);
+  const plan: boolean[] = [];
+  let home = 0;
+  let away = 0;
+  while (home < 13 && away < 13 && plan.length < 40) {
+    const homeWon = rng() < homeChance;
+    plan.push(homeWon);
+    if (homeWon) home += 1; else away += 1;
+  }
+  return plan;
+}
 
 /** Weighted duel rating: aim dominates, reflexes support it. */
 export const duelRating = (player: Duelist, bonus = 0): number => clamp(player.aim * 0.62 + player.rfl * 0.38 + bonus, 0, 120);
@@ -79,7 +129,7 @@ const buildOpponent = (input: RoundInput): Alive[] =>
     return { unit, bonus: 0 };
   });
 
-export function simulateRound(input: RoundInput): RoundSim {
+export function simulateRound(input: RoundInput, rng: Rng = Math.random): RoundSim {
   const round = input.round;
   const perks = input.perks;
   const teamBonus = clamp(input.chemistry / TEAM_CHEM_SCALE, 0, 4) + (perks.includes('Aim Coach') ? 2 : 0) + (perks.includes('Tactical Genius') ? 1 : 0);
@@ -105,13 +155,13 @@ export function simulateRound(input: RoundInput): RoundSim {
   const theirEntry = them.find((entry) => entry.unit.role === 'Entry') ?? them[0];
   const awpChance = clamp(0.22 + ((ourAwp?.unit.sns ?? 70) - 70) / 110 + teamBonus / 45, 0.12, 0.62);
 
-  if (ourAwp && Math.random() < awpChance) {
-    const victim = pick(them);
+  if (ourAwp && rng() < awpChance) {
+    const victim = pick(them, rng);
     bump(ourAwp);
     them.splice(them.indexOf(victim), 1);
     lines.push({ tag: 'AWP', text: `R${round} [${ourAwp.unit.name}] AWP opening pick on ${victim.unit.name} — long angle held, ${them.length} left.` });
   } else if (ourEntry) {
-    const won = Math.random() < duelWinChance(ourEntry.unit, theirEntry.unit, ourEntry.bonus + 2, theirEntry.bonus);
+    const won = rng() < duelWinChance(ourEntry.unit, theirEntry.unit, ourEntry.bonus + 2, theirEntry.bonus);
     if (won) {
       bump(ourEntry);
       them.splice(them.indexOf(theirEntry), 1);
@@ -132,11 +182,11 @@ export function simulateRound(input: RoundInput): RoundSim {
       clutchHero = clutches(clutchHero, us[0]);
       if (!clutchEnemies) clutchEnemies = them.length;
     }
-    const attacker = pick(us);
-    const defender = pick(them);
+    const attacker = pick(us, rng);
+    const defender = pick(them, rng);
     const clutchEdge = us.length === 1 ? clutchBonus(attacker.unit) : 0;
     const enemyEdge = them.length === 1 ? clutchBonus(defender.unit) : 0;
-    const usWins = Math.random() < duelWinChance(attacker.unit, defender.unit, attacker.bonus + clutchEdge, defender.bonus + enemyEdge);
+    const usWins = rng() < duelWinChance(attacker.unit, defender.unit, attacker.bonus + clutchEdge, defender.bonus + enemyEdge);
     if (usWins) {
       bump(attacker);
       them.splice(them.indexOf(defender), 1);

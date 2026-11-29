@@ -3028,7 +3028,7 @@ body { -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
   position: relative;
   z-index: 19;
   display: flex;
-  height: 54px;
+  height: 60px;
   align-items: stretch;
   overflow: hidden;
   border-bottom: 1px solid rgba(51, 65, 85, .7);
@@ -3048,22 +3048,21 @@ body { -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
 .live-drops-title small { font-size: 7px; font-weight: 800; letter-spacing: .12em; color: #64748b; white-space: nowrap; }
 .live-drops-dot { width: 6px; height: 6px; border-radius: 9999px; background: #34d399; box-shadow: 0 0 9px rgba(52, 211, 153, .9); animation: liveDropPulse 1.8s ease-in-out infinite; }
 @keyframes liveDropPulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .45; transform: scale(.8); } }
-.live-drops-track { display: flex; min-width: 0; flex: 1; align-items: center; overflow: hidden; padding: .35rem 0; }
-.live-drops-marquee {
+/* Static feed row: the newest drop stays pinned on the far left, no marquee. */
+.live-drops-track { display: flex; min-width: 0; flex: 1; align-items: center; padding: .15rem 0; }
+.live-drops-row {
   display: flex;
-  width: max-content;
+  width: 100%;
   align-items: center;
   gap: .45rem;
-  padding-left: .45rem;
-  animation: liveDropsMarquee var(--marquee-duration, 90s) linear infinite;
-  will-change: transform;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: .05rem .45rem .15rem;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(251, 146, 60, .35) transparent;
 }
-.live-drops-marquee:hover { animation-play-state: paused; }
-@keyframes liveDropsMarquee { from { transform: translateX(0); } to { transform: translateX(var(--marquee-shift, -50%)); } }
-@media (prefers-reduced-motion: reduce) {
-  .live-drops-track { overflow-x: auto; }
-  .live-drops-marquee { animation: none; width: max-content; }
-}
+.live-drops-row::-webkit-scrollbar { height: 5px; }
+.live-drops-row::-webkit-scrollbar-thumb { border-radius: 999px; background: rgba(251, 146, 60, .32); }
 .live-drop-pill {
   display: flex; flex-shrink: 0; align-items: center; gap: .45rem;
   width: 218px; overflow: hidden; border: 1px solid rgba(71, 85, 105, .65); border-radius: .55rem;
@@ -3078,7 +3077,7 @@ body { -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
 .live-drop-pill.major { border-color: rgba(251, 146, 60, .4); }
 .live-drop-thumb { position: relative; display: flex; width: 31px; height: 40px; flex-shrink: 0; align-items: center; justify-content: center; overflow: hidden; border: 1px solid rgba(251, 191, 36, .55); border-radius: .32rem; background: linear-gradient(150deg, #334155, #0f172a); color: #f8fafc; }
 .live-drop-thumb img { width: 100%; height: 100%; object-fit: cover; object-position: center 12%; }
-.live-drop-thumb b { font-size: 9px; font-weight: 900; }
+.live-drop-thumb svg { width: 68%; height: 68%; color: #cbd5e1; }
 .live-drop-thumb i { position: absolute; right: 1px; bottom: 1px; border-radius: 2px; background: rgba(2, 6, 23, .82); padding: 0 2px; font-size: 6px; font-style: normal; font-weight: 900; color: #fde68a; }
 .live-drop-thumb.tier-bronze { border-color: #b0794b; } .live-drop-thumb.tier-silver { border-color: #cbd5e1; } .live-drop-thumb.tier-gold { border-color: #facc15; } .live-drop-thumb.tier-star { border-color: #f97316; } .live-drop-thumb.tier-icon { border-color: #a78bfa; } .live-drop-thumb.tier-wonderkid { border-color: #34f5c5; } .live-drop-thumb.tier-totw { border-color: #38bdf8; } .live-drop-thumb.tier-major-mvp { border-color: #fb7185; }
 .live-drop-copy { display: grid; min-width: 0; gap: 1px; line-height: 1.1; }
@@ -3193,10 +3192,10 @@ body { -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
 .evolution-confirm:disabled { opacity: .45; cursor: not-allowed; }
 
 @media (max-width: 700px) {
-  .live-drops-bar { height: 46px; }
+  .live-drops-bar { height: 54px; }
   .live-drops-title { padding: 0 .55rem; }
   .live-drops-title small { display: none; }
-  .live-drops-marquee { gap: .35rem; padding-left: .35rem; }
+  .live-drops-row { gap: .35rem; padding-left: .35rem; }
   .live-drop-pill { width: 176px; gap: .35rem; }
   .live-drop-thumb { width: 27px; height: 35px; }
   .live-drop-copy small { font-size: 6px; }

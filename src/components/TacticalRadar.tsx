@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Volume2, VolumeX } from 'lucide-react';
 import { isSoundMuted, setSoundMuted, subscribeSoundMuted } from '../utils/sound';
+import { mulberry32, type Rng } from '../matchEngine';
 import {
   playRadarAwpShot,
   playRadarC4Beep,
@@ -375,11 +376,11 @@ const turnToward = (current: number, target: number, maxStep: number): number =>
 const powerOf = (agent: Agent): number => agent.aim * 0.55 + agent.ovr * 0.3 + agent.rfl * 0.15 + (agent.role === 'AWPer' ? 11 : 0);
 
 /** Weapon flavour for the kill feed; the AWP is the only loud sniper crack. */
-const weaponFor = (agent: Agent, type: Tracer['type']): Weapon => {
-  if (agent.role === 'AWPer' && Math.random() < 0.86) return 'AWP';
-  if (type === 'flank' && Math.random() < 0.12) return 'Knife';
-  if (agent.side === 't') return Math.random() < 0.84 ? 'AK-47' : 'Glock-18';
-  return Math.random() < 0.82 ? 'M4A1-S' : 'USP-S';
+const weaponFor = (agent: Agent, type: Tracer['type'], rng: Rng = Math.random): Weapon => {
+  if (agent.role === 'AWPer' && rng() < 0.86) return 'AWP';
+  if (type === 'flank' && rng() < 0.12) return 'Knife';
+  if (agent.side === 't') return rng() < 0.84 ? 'AK-47' : 'Glock-18';
+  return rng() < 0.82 ? 'M4A1-S' : 'USP-S';
 };
 
 function WeaponGlyph({ weapon }: { weapon: Weapon }) {
@@ -496,7 +497,7 @@ const canSee = (viewer: Agent, target: Agent, smokes: Smoke[], now: number): boo
   return !smokes.some((smoke) => pointSegmentDistance({ x: smoke.x, y: smoke.y }, viewer, target) < smoke.radius);
 };
 
-const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], theirs: RadarDuelist[], economy: RadarEconomy, tactic: RadarTactic, swapSides = false, elapsedMs = 250): RadarState => {
+const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], theirs: RadarDuelist[], economy: RadarEconomy, tactic: RadarTactic, swapSides = false, elapsedMs = 250, rng: Rng = Math.random): RadarState => {
   const now = Date.now();
   if (state.respawnAt !== null) {
     if (now < state.respawnAt) return state;
@@ -750,11 +751,11 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
         const ctRating = (ready(pair.ct) ? powerOf(pair.ct) : 0) + (pair.ct.holding ? 9 : 2) + antiEco;
         const tRating = ready(pair.t) ? powerOf(pair.t) : 0;
         const ctChance = clamp(1 / (1 + Math.pow(10, -(ctRating - tRating) / 22)), 0.12, 0.88);
-        const ctWins = Math.random() < ctChance;
+        const ctWins = rng() < ctChance;
         winner = ctWins ? pair.ct : pair.t;
         loser = ctWins ? pair.t : pair.ct;
         type = 'front';
-        weapon = weaponFor(winner, type);
+        weapon = weaponFor(winner, type, rng);
         pair.ct.nextShotAt = now + pair.ct.rechamberMs;
         pair.t.nextShotAt = now + pair.t.rechamberMs;
         tracers.push({ id: `${now}-win-${winner.id}`, from: { x: winner.x, y: winner.y }, to: { x: loser.x, y: loser.y }, side: winner.side, type, weapon, at: now });
@@ -764,12 +765,12 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
         if (!ready(attacker)) continue;
         const victim = ctSees ? pair.t : pair.ct;
         const behind = angleGap(victim.angle, angleTo(victim, attacker)) > 100;
-        const flankChance = 0.9 + Math.random() * 0.05;
-        const attackerWins = Math.random() < flankChance;
+        const flankChance = 0.9 + rng() * 0.05;
+        const attackerWins = rng() < flankChance;
         winner = attackerWins ? attacker : victim;
         loser = attackerWins ? victim : attacker;
         type = behind ? 'flank' : 'angle';
-        weapon = weaponFor(winner, type);
+        weapon = weaponFor(winner, type, rng);
         attacker.nextShotAt = now + attacker.rechamberMs;
         tracers.push({ id: `${now}-${winner.id}`, from: { x: winner.x, y: winner.y }, to: { x: loser.x, y: loser.y }, side: winner.side, type, weapon, at: now });
         event = behind
@@ -841,7 +842,7 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
   return { tick, roundElapsed, agents, markers, rings, tracers, smokes, fires, flashes, c4, postPlant, defuse, kills, fakeUsed, clutch, event, respawnAt };
 };
 
-export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused, speed, broadcast, economy, tactic, opponentTactic = 'Balanced', swapSides = false, onRoundEnd }: {
+export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused, speed, broadcast, economy, tactic, opponentTactic = 'Balanced', swapSides = false, seed, onRoundEnd }: {
   mapId: RadarMapId;
   ours: RadarDuelist[];
   theirs: RadarDuelist[];
@@ -854,6 +855,8 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
   tactic: RadarTactic;
   opponentTactic?: RadarTactic;
   swapSides?: boolean;
+  /** Shared deterministic match seed: both clients replay the same radar beats. */
+  seed?: number;
   /** Fires exactly once when this radar round resolves (elimination, defuse or C4). */
   onRoundEnd?: () => void;
 }) {
@@ -870,6 +873,10 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
   economyRef.current = economy;
   const tacticRef = useRef(tactic);
   tacticRef.current = tactic;
+  // League/challenge pass a shared seed; friendlies keep organic randomness.
+  const rngFor = (nextRound: number): Rng => seed === undefined ? Math.random : mulberry32(seed + nextRound * 7919);
+  const rngRef = useRef<Rng>(rngFor(round));
+  useEffect(() => { rngRef.current = rngFor(round); }, [seed, round]);
   const initial = useRef<RadarState | null>(null);
   if (!initial.current) initial.current = createRadarRound(map, ourRoster, theirRoster, swapSides);
   const [state, setState] = useState<RadarState>(() => initial.current as RadarState);
@@ -887,7 +894,7 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
     const interval = speed >= 4 ? 60 : speed === 2 ? 125 : 250;
     const gameStep = Math.round(interval * speed);
     const timer = window.setInterval(() => {
-      const next = advanceRadar(stateRef.current, MAPS[mapId], rosterRef.current.ours, rosterRef.current.theirs, economyRef.current, tacticRef.current, swapSides, gameStep);
+      const next = advanceRadar(stateRef.current, MAPS[mapId], rosterRef.current.ours, rosterRef.current.theirs, economyRef.current, tacticRef.current, swapSides, gameStep, rngRef.current);
       stateRef.current = next;
       setState(next);
     }, interval);

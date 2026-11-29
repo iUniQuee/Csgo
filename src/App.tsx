@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { simulateRound, type Duelist, type FeedLine } from './matchEngine';
+import { matchSeed, mulberry32, seededSeries, simulateRound, type Duelist, type FeedLine } from './matchEngine';
 import {
   assignHumanToDivision,
   createHumanTeam,
@@ -19,7 +19,8 @@ import {
 import { leagueService, type OnlineTeamRow, type TopClubRow } from './services/leagueService';
 import { isSoundMuted, playSound, setSoundMuted, subscribeSoundMuted } from './utils/sound';
 import { playRadarDefeatChime, playRadarFanfare, playRadarRoundWin, stopRadarAudio } from './utils/radarSound';
-import { broadcastMarketEvent, buyListing, cancelListing, claimSale, createListing, fetchMyListings, fetchOpenListings, marketPayout, subscribeMarket, MARKET_TAX, type MarketEvent, type MarketListing } from './services/marketService';
+import { broadcastMarketEvent, buyListing, cancelListing, claimSale, createListing, fetchMyListings, fetchOpenListings, fetchSavedListings, makeLocalListing, marketPayout, normalizeSavedListings, subscribeMarket, MARKET_TAX, type MarketEvent, type MarketListing } from './services/marketService';
+import { broadcastMatchEvent, subscribeMatchSync, type MatchSyncEvent } from './services/matchSyncService';
 import { challengeService, fetchClubPreview, type ChallengeManager, type ClubPreview, type ClubPreviewPlayer } from './services/challengeService';
 import { buildScoreboard, type MatchScoreboard } from './services/matchStats';
 import { TacticalRadar, type RadarDuelist, type RadarMapId } from './components/TacticalRadar';
@@ -58,7 +59,7 @@ import { claimOneOfOne } from './services/oneOfOneService';
 import { useI18n } from './i18n';
 const RARITY_RANK: Record<Tier, number> = { Bronze: 0, Silver: 1, Gold: 2, Star: 3, Icon: 4, Wonderkid: 5, TOTW: 6, 'Major MVP': 7 };
 const RADAR_MAPS: RadarMapId[] = ['Mirage', 'Inferno', 'Ancient', 'Dust2', 'Nuke'];
-const pickRadarMap = (): RadarMapId => RADAR_MAPS[Math.floor(Math.random() * RADAR_MAPS.length)];
+const pickRadarMap = (seed?: number): RadarMapId => RADAR_MAPS[Math.abs(Math.floor(seed ?? Math.random() * RADAR_MAPS.length)) % RADAR_MAPS.length];
 import { DEFAULT_ACCENT, EMBLEM_ACCENTS, EMBLEMS, TeamEmblem, type EmblemId } from './emblems';
 import { loadCloudProfile, saveCloudProfile } from './services/profileService';
 import { isSupabaseConfigured } from './services/supabase';
@@ -448,7 +449,7 @@ const normalizeCareer = (value?: Partial<CareerStats>): CareerStats => ({
     : {},
   recent: normalizeForm(value?.recent),
 });
-type SaveData = { profile: Profile; coins: number; owned: OwnedCard[]; squad: Record<Role, string>; albumLocks?: AlbumLocks; albumBonusClubs?: string[]; coachCard?: string; ownedCoaches?: string[]; tactic?: Tactic; page: Page; newCardIds: string[]; managerXp: number; league?: LeagueState; dailyClaimAt?: number; rewardedLevel?: number; lastActiveAt?: number; quests?: QuestState; dailyQuiz?: QuizState; claimedClubs?: string[]; career?: CareerStats; myProCard?: OwnedCard | null; seasonZero?: boolean; streak?: StreakState; achievements?: AchievementState; savedAt?: number };
+type SaveData = { profile: Profile; coins: number; owned: OwnedCard[]; squad: Record<Role, string>; albumLocks?: AlbumLocks; albumBonusClubs?: string[]; coachCard?: string; ownedCoaches?: string[]; tactic?: Tactic; page: Page; newCardIds: string[]; managerXp: number; league?: LeagueState; dailyClaimAt?: number; rewardedLevel?: number; lastActiveAt?: number; quests?: QuestState; dailyQuiz?: QuizState; claimedClubs?: string[]; career?: CareerStats; myProCard?: OwnedCard | null; seasonZero?: boolean; streak?: StreakState; achievements?: AchievementState; marketListings?: MarketListing[]; savedAt?: number };
 type PackCard = OwnedCard & { revealed?: boolean };
 type Division = { name: string; ovr: number; ovrMin: number; ovrMax: number; reward: number };
 type LeagueTrophy = { season: number; division: string; place: number };
@@ -613,7 +614,7 @@ function divisionBots(divisionIndex: number): BotSeed[] {
  * A fresh 16-seat room for a division. Real managers keep their seats, the lowest-ranked
  * bot is replaced by the local player, and every other seat is an AI pro team.
  */
-function createLeagueTeams(divisionIndex: number, seasonSeed = monthKeyOf(Date.now())): LeagueTeam[] {
+function createLeagueTeams(divisionIndex: number): LeagueTeam[] {
   const bots = divisionBots(divisionIndex);
   // Division 1 is the shared entry room: only the fixed AI pool fills it, so
   // every newly registered account starts from the same 15-club table and each
@@ -622,7 +623,9 @@ function createLeagueTeams(divisionIndex: number, seasonSeed = monthKeyOf(Date.n
   const user = createHumanTeam({ id: 'user', name: 'YOUR CLUB', manager: 'YOU', kind: 'player' });
   const room = createZone({ division: divisionIndex, bots, humans: rivals });
   const join = joinZone(room, user);
-  return seedBotStats((join ? join.teams : room).slice(0, ZONE_SIZE), divisionIndex, Date.now(), seasonSeed);
+  // Every seat starts 0/0/0. AI clubs earn their points from the same hourly
+  // slots as real managers instead of being pre-seeded with a full day's table.
+  return (join ? join.teams : room).slice(0, ZONE_SIZE).map(emptyTeamStats);
 }
 
 /**
@@ -656,7 +659,7 @@ function reconcileLeagueTeams(league: LeagueState, ecoTeams: EcoTeam[]): LeagueS
   pool.filter((eco) => !used.has(eco.id)).slice(0, free).forEach((eco) => {
     bots.push({ id: `${eco.id}-d${league.division + 1}-z${zone + 1}`, name: eco.name, ovr: eco.ovr, kind: 'bot', played: 0, wins: 0, losses: 0, roundDiff: 0, points: 0 });
   });
-  const teams = seedBotStats([...humans, ...bots].slice(0, ZONE_SIZE), league.division, Date.now(), leagueSeedKey(league));
+  const teams = [...humans, ...bots].slice(0, ZONE_SIZE);
   const unchanged = teams.length === league.teams.length && teams.every((team, index) => team === league.teams[index]);
   return unchanged ? league : { ...league, teams };
 }
@@ -699,7 +702,7 @@ function mergeOnlineRivals(league: LeagueState, online: LeagueTeam[]): LeagueSta
   for (let filler = 1; room.length < ZONE_SIZE; filler += 1) {
     room.push({ id: `ai-fill-d${league.division + 1}-${filler}`, name: `AI Club ${filler}`, ovr: divisions[league.division].ovrMax, kind: 'bot', played: 0, wins: 0, losses: 0, roundDiff: 0, points: 0 });
   }
-  const teams = seedBotStats(room.slice(0, ZONE_SIZE), league.division, Date.now(), leagueSeedKey(league));
+  const teams = room.slice(0, ZONE_SIZE);
   const unchanged = teams.length === league.teams.length && teams.every((team, index) => team === league.teams[index]);
   return unchanged ? league : { ...league, teams };
 }
@@ -711,7 +714,7 @@ function createSeason(divisionIndex: number, season: number, trophies: LeagueTro
   const elapsed = completedSlotsToday(now);
   return {
     division: divisionIndex, season, monthKey, matchday: elapsed,
-    teams: createLeagueTeams(divisionIndex, `${monthKey}|s${season}`), trophies, summary: null,
+    teams: createLeagueTeams(divisionIndex), trophies, summary: null,
     zone: 0, zoneCount: 1, slot: elapsed,
     lastSlotAt: elapsed > 0 ? slotStartOfDay(dayStartOf(now), elapsed - 1) : dayStartOf(now),
   };
@@ -787,15 +790,10 @@ const completedSlotsToday = (now: number): number => {
 };
 
 /**
- * Bots are one shared season table, not a fresh 0/0 room per account. Their
- * record and form are a pure function of the season, the day, the completed
- * hourly slots, the division and the club id — so every client derives the
- * exact same BOT rows, and a manager joining later only takes one BOT seat
- * instead of rebuilding the division with zeroed AI clubs.
+ * Ecosystem display only: the world-ranking clubs keep a seeded season record
+ * so the 15-division ladder is populated. League rooms never use this — every
+ * seat there starts 0/0/0 and earns points from the hourly slots.
  */
-const leagueSeedKey = (league: { season: number; monthKey?: string; division: number }): string =>
-  `${league.monthKey ?? monthKeyOf(Date.now())}|s${league.season}|d${league.division + 1}`;
-
 function seedBotStats(teams: LeagueTeam[], divisionIndex: number, now = Date.now(), seasonSeed = monthKeyOf(now)): LeagueTeam[] {
   const played = completedSlotsToday(now);
   const dayKey = dayKeyOf(now);
@@ -1013,12 +1011,31 @@ function advanceLeague(league: LeagueState, now: number, teamRating: number, hol
   let coins = 0;
   let dayResult: LeagueDayResult | null = null;
   let processed = 0;
+  // 00:00 transition: apply promotion/relegation and zero every seat as soon as
+  // the calendar flips, instead of waiting for the 5-minute slot window.
+  const midnight = dayStartOf(now);
+  // A live match that started before midnight owns the 23:30 slot; let it settle
+  // first so its result is never discarded by the day flip.
+  const liveOwnsSlot = holdSlot !== null && holdSlot >= (state.lastSlotAt ?? 0);
+  if (!liveOwnsSlot && state.dayKey && state.dayKey !== dayKeyOf(now) && midnight > (state.lastSlotAt ?? 0)) {
+    if ((state.slot ?? 0) > 0) {
+      const finalized = finalizeLeagueDay(state, teamRating);
+      state = { ...finalized.league, lastSlotAt: midnight };
+      dayResult = finalized.dayResult;
+      coins += finalized.coins;
+    } else {
+      state = { ...state, dayKey: dayKeyOf(now), teams: state.teams.map(emptyTeamStats), slot: 0, matchday: 0, lastSlotAt: midnight, dayResult: null };
+    }
+  }
   while (processed < 720) {
     const boundary = slotBoundaryAfter(state.lastSlotAt ?? 0);
     if (boundary > cutoff) break;
     // A live league match owns its slot: wait for the player's result instead of
     // simulating the decisive match and discarding it when the match ends.
     if (holdSlot !== null && boundary >= holdSlot) break;
+    // Match 24 (23:30) closes the day, but promotion/relegation is applied at
+    // 00:00, never mid-evening. Hold the finished table until midnight flips it.
+    if ((state.slot ?? 0) >= SLOTS_PER_DAY && dayKeyOf(boundary) === state.dayKey) break;
     processed += 1;
     if (state.dayKey !== dayKeyOf(boundary)) {
       if ((state.slot ?? 0) > 0) {
@@ -1036,12 +1053,6 @@ function advanceLeague(league: LeagueState, now: number, teamRating: number, hol
     state = { ...played.league, lastSlotAt: boundary };
     matches.push(played.log);
     coins += played.coins;
-    if ((state.slot ?? 0) >= SLOTS_PER_DAY) {
-      const finalized = finalizeLeagueDay(state, teamRating);
-      state = finalized.league;
-      dayResult = finalized.dayResult;
-      coins += finalized.coins;
-    }
   }
   return { league: state, matches, coins, dayResult };
 }
@@ -1064,15 +1075,10 @@ function settleLiveLeagueSlot(league: LeagueState, slotStart: number, teamRating
   applyLeaguePairs(teams, pairs.filter((pair) => !pair.includes('user')));
   const done = slot + 1;
   let state: LeagueState = { ...league, teams, slot: done, matchday: done, lastSlotAt: slotStart, dayResult: null };
-  let coins = won ? LEAGUE_WIN_COINS : LEAGUE_LOSS_COINS;
-  let dayResult: LeagueDayResult | null = null;
-  if (done >= SLOTS_PER_DAY) {
-    const finalized = finalizeLeagueDay(state, teamRating);
-    state = finalized.league;
-    dayResult = finalized.dayResult;
-    coins += finalized.coins;
-  }
-  return { league: state, coins, dayResult };
+  const coins = won ? LEAGUE_WIN_COINS : LEAGUE_LOSS_COINS;
+  // The 23:30 finale only closes the table. Promotion/relegation and the 0/0
+  // reset for all 16 clubs land at 00:00 through the league clock.
+  return { league: state, coins, dayResult: null };
 }
 
 const roles: Role[] = ['Entry', 'AWPer', 'IGL', 'Rifler', 'Lurker'];
@@ -1981,6 +1987,10 @@ function App() {
   const [career, setCareer] = useState<CareerStats>(createCareer);
   const [streak, setStreak] = useState<StreakState>(createStreak);
   const [achievements, setAchievements] = useState<AchievementState>(createAchievements);
+  // Market listings mirrored into save_data: they survive a missing
+  // `market_listings` table and are restored with the rest of the club.
+  const [savedMarketListings, setSavedMarketListings] = useState<MarketListing[]>([]);
+  const marketSaleClaimRef = useRef<Set<string>>(new Set());
   const [trades, setTrades] = useState<P2PTrade[]>([]);
   const [tradeTarget, setTradeTarget] = useState<TradeTarget | null>(null);
   const [tradeInboxOpen, setTradeInboxOpen] = useState(false);
@@ -2149,15 +2159,15 @@ function App() {
       ...data.profile,
       perk: SLOT1_PERKS.includes(data.profile.perk) ? data.profile.perk : 'Tactical Genius',
       perk2: data.profile.perk2 && SLOT2_PERKS.includes(data.profile.perk2) ? data.profile.perk2 : undefined,
-    }); setCoins(nextCoins); setOwned(nextOwned); setAlbumLocks(nextLocks); setAlbumBonusClubs(Array.isArray(data.albumBonusClubs) ? data.albumBonusClubs.filter((club): club is string => typeof club === 'string') : []); setSquad(sanitizeSquad(data.squad, nextLocks)); setPage(data.page); setNewCardIds(freshIds); setManagerXp(nextXp); setRewardedLevel(data.rewardedLevel ?? managerLevel(savedXp)); setDailyClaimAt(data.dailyClaimAt ?? 0); setLeague(nextLeague); setClaimedClubs(Array.isArray(data.claimedClubs) ? data.claimedClubs : []);     setCareer(nextCareer); setStreak(normalizeStreak(data.streak)); setAchievements(normalizeAchievements(data.achievements)); setLastActiveAt(now);
+    }); setCoins(nextCoins); setOwned(nextOwned); setAlbumLocks(nextLocks); setAlbumBonusClubs(Array.isArray(data.albumBonusClubs) ? data.albumBonusClubs.filter((club): club is string => typeof club === 'string') : []); setSquad(sanitizeSquad(data.squad, nextLocks)); setPage(data.page); setNewCardIds(freshIds); setManagerXp(nextXp); setRewardedLevel(data.rewardedLevel ?? managerLevel(savedXp)); setDailyClaimAt(data.dailyClaimAt ?? 0); setLeague(nextLeague); setClaimedClubs(Array.isArray(data.claimedClubs) ? data.claimedClubs : []);     setCareer(nextCareer); setStreak(normalizeStreak(data.streak)); setAchievements(normalizeAchievements(data.achievements)); setSavedMarketListings(normalizeSavedListings(data.marketListings)); setLastActiveAt(now);
     setHydrated(true);
   }, [session?.userId]);
 
   useEffect(() => {
     if (!hydrated || showCreation || !session) return;
-    const data: SaveData = { profile, coins, owned, squad, albumLocks, albumBonusClubs, coachCard, ownedCoaches, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, lastActiveAt, quests, dailyQuiz: quiz, claimedClubs, career, myProCard: owned.find((card) => card.myPro) ?? null, seasonZero: true, streak, achievements, savedAt: Date.now() };
+    const data: SaveData = { profile, coins, owned, squad, albumLocks, albumBonusClubs, coachCard, ownedCoaches, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, lastActiveAt, quests, dailyQuiz: quiz, claimedClubs, career, myProCard: owned.find((card) => card.myPro) ?? null, seasonZero: true, streak, achievements, marketListings: savedMarketListings, savedAt: Date.now() };
     localStorage.setItem(`${SAVE_KEY}:${session.userId}`, JSON.stringify(data));
-  }, [hydrated, showCreation, session?.userId, profile, coins, owned, squad, albumLocks, albumBonusClubs, coachCard, ownedCoaches, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, quests, quiz, claimedClubs, career, streak, achievements]);
+  }, [hydrated, showCreation, session?.userId, profile, coins, owned, squad, albumLocks, albumBonusClubs, coachCard, ownedCoaches, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, quests, quiz, claimedClubs, career, streak, achievements, savedMarketListings]);
 
   // Only Supabase-backed sessions own cloud rows; local fallback accounts stay device-only.
   const cloudUserId = session && session.provider !== 'local' && isSupabaseConfigured ? session.userId : null;
@@ -2249,6 +2259,7 @@ function App() {
         setCareer(restoredCareer);
         setStreak(normalizeStreak(snapshot.streak));
         setAchievements(normalizeAchievements(snapshot.achievements));
+        setSavedMarketListings(normalizeSavedListings(snapshot.marketListings));
         setLeague(restoredLeague);
         setLastActiveAt(now);
         setShowCreation(false);
@@ -2702,7 +2713,7 @@ function App() {
     if (!hydrated || showCreation || !cloudUserId || cloudReadyFor !== cloudUserId) return;
     const userId = cloudUserId;
     const userRow = league.teams.find((team) => team.id === 'user');
-    const saveData: SaveData = { profile, coins, owned, squad, albumLocks, albumBonusClubs, coachCard, ownedCoaches, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, lastActiveAt, quests, dailyQuiz: quiz, claimedClubs, career, myProCard: owned.find((card) => card.myPro) ?? null, seasonZero: true, streak, achievements, savedAt: Date.now() };
+    const saveData: SaveData = { profile, coins, owned, squad, albumLocks, albumBonusClubs, coachCard, ownedCoaches, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, lastActiveAt, quests, dailyQuiz: quiz, claimedClubs, career, myProCard: owned.find((card) => card.myPro) ?? null, seasonZero: true, streak, achievements, marketListings: savedMarketListings, savedAt: Date.now() };
     const snapshot = {
       clubName: clubLabel(profile.teamName),
       managerName: profile.nickname || 'NEW MANAGER',
@@ -2749,7 +2760,7 @@ function App() {
       })();
     }, 1000);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [hydrated, showCreation, cloudUserId, cloudReadyFor, profile, managerXp, perks, coins, level, teamRating, league, page, newCardIds, dailyClaimAt, rewardedLevel, owned, squad, albumLocks, albumBonusClubs, coachCard, ownedCoaches, tactic, quests, quiz, claimedClubs, career, streak, achievements]);
+  }, [hydrated, showCreation, cloudUserId, cloudReadyFor, profile, managerXp, perks, coins, level, teamRating, league, page, newCardIds, dailyClaimAt, rewardedLevel, owned, squad, albumLocks, albumBonusClubs, coachCard, ownedCoaches, tactic, quests, quiz, claimedClubs, career, streak, achievements, savedMarketListings]);
 
   // Live division: every real manager registered in this division shares one
   // 16-seat table (PLAYER rows) and only the remaining seats are AI clubs.
@@ -2825,7 +2836,7 @@ function App() {
     const freshQuests = createQuestState();
     leagueRef.current = freshLeague;
     questsRef.current = freshQuests;
-    setProfile(createProfile()); setClaimedClubs([]); setCoins(2500); setStreak(createStreak()); setAchievements(createAchievements()); setOwned([]); setAlbumLocks({}); setAlbumBonusClubs([]); setSquad(emptySquad); setCoachCard(STARTER_COACH_ID); setOwnedCoaches([STARTER_COACH_ID]); setTactic('Balanced'); setPage('squad'); setShowCreation(false); setNewCardIds([]); setManagerXp(0); setRewardedLevel(managerLevel(0)); setDailyClaimAt(0); setLevelUp(null); setLeague(freshLeague); setQuests(freshQuests); setQuiz(createQuizState(dayKeyOf(Date.now()))); setQuizOpen(false); setPack(null); setPackCoaches([]); setRecap(null); setSeasonNotice(null); setCareer(createCareer()); setLastActiveAt(Date.now());
+    setProfile(createProfile()); setClaimedClubs([]); setCoins(2500); setStreak(createStreak()); setAchievements(createAchievements()); setSavedMarketListings([]); setOwned([]); setAlbumLocks({}); setAlbumBonusClubs([]); setSquad(emptySquad); setCoachCard(STARTER_COACH_ID); setOwnedCoaches([STARTER_COACH_ID]); setTactic('Balanced'); setPage('squad'); setShowCreation(false); setNewCardIds([]); setManagerXp(0); setRewardedLevel(managerLevel(0)); setDailyClaimAt(0); setLevelUp(null); setLeague(freshLeague); setQuests(freshQuests); setQuiz(createQuizState(dayKeyOf(Date.now()))); setQuizOpen(false); setPack(null); setPackCoaches([]); setRecap(null); setSeasonNotice(null); setCareer(createCareer()); setLastActiveAt(Date.now());
   }
   const handleLogout = (): void => {
     setSession(null);
@@ -3128,8 +3139,13 @@ function App() {
     if (albumLockedIds.has(card.instanceId)) { setToast(t('🔒 Locked to the album — unlock it before listing it on the market.')); return false; }
     if (card.myPro) { setToast(t('MY PRO cards are permanent and cannot be traded.')); return false; }
     if (!cloudUserId) { setToast(t('Sign in with Supabase to trade on the transfer market.')); return false; }
-    const listing = await createListing({ sellerId: cloudUserId, sellerClub: clubLabel(profile.teamName), price, cardId: card.id, card: { ...card } });
-    if (!listing) { setToast(t('Could not list the card. Is the market_listings table created?')); return false; }
+    const input = { sellerId: cloudUserId, sellerClub: clubLabel(profile.teamName), price, cardId: card.id, card: { ...card } };
+    // Try the shared table first; if it is missing or blocked, the listing lives
+    // in this manager's save_data and rides the realtime channel instead, so
+    // LIST ON MARKET always succeeds without manual SQL.
+    const remoteListing = await createListing(input);
+    const listing = remoteListing ?? makeLocalListing(input);
+    setSavedMarketListings((current) => [listing, ...current.filter((item) => item.id !== listing.id)].slice(0, 60));
     setOwned((current) => current.filter((item) => item.instanceId !== card.instanceId));
     setNewCardIds((current) => current.filter((id) => id !== card.instanceId));
     setSquad((current) => Object.fromEntries(Object.entries(current).map(([role, id]) => [role, id === card.instanceId ? '' : id])) as Record<Role, string>);
@@ -3141,8 +3157,10 @@ function App() {
     if (coach.starter || coach.id === STARTER_COACH_ID) { setToast(t('The starter coach cannot be sold.')); return false; }
     if (coach.id === coachCard) { setToast(t('Unequip the coach before listing it on the market.')); return false; }
     if (!cloudUserId) { setToast(t('Sign in with Supabase to trade on the transfer market.')); return false; }
-    const listing = await createListing({ sellerId: cloudUserId, sellerClub: clubLabel(profile.teamName), price, cardId: coach.id, card: coachSnapshot(coach) });
-    if (!listing) { setToast(t('Could not list the coach. Is the market_listings table created?')); return false; }
+    const input = { sellerId: cloudUserId, sellerClub: clubLabel(profile.teamName), price, cardId: coach.id, card: coachSnapshot(coach) };
+    const remoteListing = await createListing(input);
+    const listing = remoteListing ?? makeLocalListing(input);
+    setSavedMarketListings((current) => [listing, ...current.filter((item) => item.id !== listing.id)].slice(0, 60));
     setOwnedCoaches((current) => current.filter((id) => id !== coach.id));
     void broadcastMarketEvent({ type: 'created', listing });
     setToast(`${coach.name} ${t('listed for')} ${price.toLocaleString()} ${t('coins')} · ${t('payout')} ${marketPayout(price).toLocaleString()} ${t('after')} ${Math.round(MARKET_TAX * 100)}% ${t('tax')}`);
@@ -3162,8 +3180,12 @@ function App() {
         return true;
       }
       if (!cloudUserId) { setToast(t('Sign in with Supabase to buy real player listings.')); return false; }
-      const coachOk = await buyListing(listing.id);
-      if (!coachOk) { setToast(t('That listing is no longer available.')); return false; }
+      // Local (save_data) listings have no row to guard: the broadcast is the
+      // sale record and the seller's client clears it on receipt.
+      if (!listing.local) {
+        const coachOk = await buyListing(listing.id);
+        if (!coachOk) { setToast(t('That listing is no longer available.')); return false; }
+      }
       void broadcastMarketEvent({ type: 'sold', listing: { ...listing, status: 'sold', buyerId: cloudUserId } });
       setOwnedCoaches((current) => normalizeOwnedCoaches([...current, coach.id]));
       setCoins((current) => current - listing.price);
@@ -3180,8 +3202,10 @@ function App() {
       return true;
     }
     if (!cloudUserId) { setToast(t('Sign in with Supabase to buy real player listings.')); return false; }
-    const ok = await buyListing(listing.id);
-    if (!ok) { setToast(t('That listing is no longer available.')); return false; }
+    if (!listing.local) {
+      const ok = await buyListing(listing.id);
+      if (!ok) { setToast(t('That listing is no longer available.')); return false; }
+    }
     void broadcastMarketEvent({ type: 'sold', listing: { ...listing, status: 'sold', buyerId: cloudUserId } });
     setOwned((current) => [...current, imported]);
     setNewCardIds((current) => [...current, imported.instanceId]);
@@ -3191,14 +3215,19 @@ function App() {
   };
   const cancelMarketListing = async (listing: MarketListing): Promise<boolean> => {
     if (!cloudUserId) return false;
-    const ok = await cancelListing(listing.id, cloudUserId);
-    if (!ok) { setToast(t('Could not cancel this listing.')); return false; }
+    const persisted = savedMarketListings.find((item) => item.id === listing.id);
+    const localOnly = Boolean(listing.local || persisted?.local);
+    const ok = localOnly ? false : await cancelListing(listing.id, cloudUserId);
+    // A locally persisted listing (or a table row we already mirror) can always
+    // be cancelled, even when the table is absent and the delete returns false.
+    if (!ok && !persisted && !localOnly) { setToast(t('Could not cancel this listing.')); return false; }
+    setSavedMarketListings((current) => current.filter((item) => item.id !== listing.id));
     void broadcastMarketEvent({ type: 'cancelled', listing });
     const restored = cardFromSnapshot(listing.card, 'cancel');
-    if (restored) setOwned((current) => [...current, restored]);
+    if (restored && !owned.some((card) => card.instanceId === restored.instanceId)) setOwned((current) => [...current, restored]);
     else {
       const coach = coachFromSnapshot(listing.card);
-      if (coach) setOwnedCoaches((current) => normalizeOwnedCoaches([...current, coach.id]));
+      if (coach && !ownedCoaches.includes(coach.id)) setOwnedCoaches((current) => normalizeOwnedCoaches([...current, coach.id]));
     }
     setToast(`${restored?.name ?? coachFromSnapshot(listing.card)?.name ?? t('Card')} ${t('returned to your club.')}`);
     return true;
@@ -3213,8 +3242,13 @@ function App() {
   };
   const claimMarketSale = async (listing: MarketListing): Promise<boolean> => {
     if (!cloudUserId) return false;
-    const ok = await claimSale(listing.id, cloudUserId);
-    if (!ok) { setToast(t('This payout was already claimed.')); return false; }
+    if (marketSaleClaimRef.current.has(listing.id)) return false;
+    const persisted = savedMarketListings.find((item) => item.id === listing.id);
+    const localSale = Boolean(listing.local || persisted?.local);
+    const ok = localSale ? false : await claimSale(listing.id, cloudUserId);
+    if (!ok && !localSale) { setToast(t('This payout was already claimed.')); return false; }
+    marketSaleClaimRef.current.add(listing.id);
+    setSavedMarketListings((current) => current.filter((item) => item.id !== listing.id));
     const payout = marketPayout(listing.price);
     setCoins((current) => current + payout);
     setAchievements((current) => ({ ...current, stats: { ...current.stats, marketSales: current.stats.marketSales + 1 } }));
@@ -3346,7 +3380,7 @@ function App() {
         {page === 'squad' && <SquadPage owned={inventory} squad={squad} setSquad={updateSquad} coachCard={coachCard} setCoachCard={setCoachCard} ownedCoaches={COACHES.filter((coach) => ownedCoaches.includes(coach.id))} tactic={tactic} setTactic={setTactic} teamRating={teamRating} chemistry={chemistry} perks={perks} tactChemBonus={perkValues.chemistry} profile={profile} onGoClub={() => setPage('club')} rosterSync={rosterSync} myPro={myProCard} managerLevel={level} onCreateMyPro={() => setMyProOpen(true)} onInspectMyPro={() => { if (myProCard) { setLiveInspectOnly(false); setLiveInspect(myProCard); } }} onAbsorbMyPro={() => setMyProAbsorbOpen(true)} onMyProPhotoChange={updateMyProPhoto} />}
         {page === 'store' && <StorePage coins={coins} level={level} dailyReadyAt={dailyReadyAt} onBuyPack={purchasePack} rosterSync={rosterSync} streak={streak} onClaimStreak={claimDailyStreak} />}
         {page === 'club' && <ClubPage coins={coins} owned={owned} albumLocks={albumLocks} albumBonusClubs={albumBonusClubs} onToggleAlbumLock={toggleAlbumLock} squad={squad} coachCard={coachCard} ownedCoaches={COACHES.filter((coach) => ownedCoaches.includes(coach.id))} setSquad={updateSquad} newCardIds={newCardIds} badge={profile.badge} claimedClubs={claimedClubs} onClaimClub={claimClubMilestone} onEquipBadge={equipClubBadge} onSell={quickSell} onSellCoach={quickSellCoach} onUpgrade={upgradeCard} onTradeUp={tradeUpCards} />}
-        {page === 'market' && <MarketPage userId={cloudUserId} coins={coins} owned={inventory} ownedCoaches={ownedCoaches} coachCard={coachCard} squad={squad} onList={listOnMarket} onListCoach={listCoachOnMarket} onBuy={buyMarketCard} onCancel={cancelMarketListing} onClaim={claimMarketSale} />}
+        {page === 'market' && <MarketPage userId={cloudUserId} coins={coins} owned={inventory} ownedCoaches={ownedCoaches} coachCard={coachCard} squad={squad} saved={savedMarketListings} onList={listOnMarket} onListCoach={listCoachOnMarket} onBuy={buyMarketCard} onCancel={cancelMarketListing} onClaim={claimMarketSale} />}
         {page === 'arena' && <ArenaPage userId={cloudUserId} teamRating={teamRating} chemistry={chemistry} perks={perks} teamName={profile.teamName} emblem={profile.emblem} accent={profile.accent} league={league} setLeague={applyLeague} onWin={awardArenaWin} onMvpBonus={awardMvpBonus} squad={squadDuelists} ecosystem={ecosystem.teams} scrimWins={quests.day === dayKeyOf(Date.now()) ? quests.scrimWins : 0} scrimsPlayed={quests.day === dayKeyOf(Date.now()) ? quests.scrims : 0} onScrimmage={resolveScrimmage} onCareerMatch={recordCareerMatch} recentForm={career.recent} liveSlotRef={liveSlotRef} onOpenQuiz={() => setQuizOpen(true)} quizDone={quizDone} tactic={tactic} setTactic={setTactic} onTrade={openTradeWith} />}
         {page === 'profile' && <ProfilePage profile={profile} setProfile={setProfile} managerXp={managerXp} trophies={league.trophies} career={career} myPro={myProCard} onCreateMyPro={() => setMyProOpen(true)} onInspectMyPro={() => { if (myProCard) { setLiveInspectOnly(false); setLiveInspect(myProCard); } }} onAbsorbMyPro={() => setMyProAbsorbOpen(true)} onMyProPhotoChange={updateMyProPhoto} achievements={achievements} achievementCtx={achievementCtx} onClaimAchievement={claimAchievement} onEquipTitle={equipTitle} />}
       </div>
@@ -4808,7 +4842,7 @@ const readBotMarket = (): BotMarketRotation => {
   return freshBotMarket();
 };
 
-function MarketPage({ userId, coins, owned, ownedCoaches, coachCard, squad, onList, onListCoach, onBuy, onCancel, onClaim }: { userId: string | null; coins: number; owned: OwnedCard[]; ownedCoaches: string[]; coachCard: string; squad: Record<Role, string>; onList: (card: OwnedCard, price: number) => Promise<boolean>; onListCoach: (coach: CoachCard, price: number) => Promise<boolean>; onBuy: (listing: MarketListing) => Promise<boolean>; onCancel: (listing: MarketListing) => Promise<boolean>; onClaim: (listing: MarketListing) => Promise<boolean> }) {
+function MarketPage({ userId, coins, owned, ownedCoaches, coachCard, squad, saved = [], onList, onListCoach, onBuy, onCancel, onClaim }: { userId: string | null; coins: number; owned: OwnedCard[]; ownedCoaches: string[]; coachCard: string; squad: Record<Role, string>; saved?: MarketListing[]; onList: (card: OwnedCard, price: number) => Promise<boolean>; onListCoach: (coach: CoachCard, price: number) => Promise<boolean>; onBuy: (listing: MarketListing) => Promise<boolean>; onCancel: (listing: MarketListing) => Promise<boolean>; onClaim: (listing: MarketListing) => Promise<boolean> }) {
   const { t } = useI18n();
   const [tab, setTab] = useState<'browse' | 'sell' | 'mine'>('browse');
   const [shop, setShop] = useState<MarketListing[]>([]);
@@ -4838,14 +4872,28 @@ function MarketPage({ userId, coins, owned, ownedCoaches, coachCard, squad, onLi
   const reload = useCallback(async () => {
     if (!userId) { setShop([]); setMine([]); return; }
     setBusy(true);
-    const [open, own] = await Promise.all([fetchOpenListings(), fetchMyListings(userId)]);
+    const [open, own, savedFeed] = await Promise.all([fetchOpenListings(), fetchMyListings(userId), fetchSavedListings()]);
     const remoteIds = new Set([...open, ...own].map((listing) => listing.id));
     const cutoff = Date.now() - 30 * 60 * 1000;
     const liveOnly = [...liveRef.current.values()].filter((listing) => !remoteIds.has(listing.id) && listing.status === 'open' && listing.createdAt > cutoff);
-    setShop([...open.filter((listing) => listing.sellerId !== userId), ...liveOnly.filter((listing) => listing.sellerId !== userId)]);
-    setMine([...own, ...liveOnly.filter((listing) => listing.sellerId === userId)].sort((a, b) => b.createdAt - a.createdAt));
+    // Listings mirrored in save_data survive a missing market_listings table and
+    // a page reload, so "My listings" never loses a card the manager just listed.
+    const savedMine = saved.filter((listing) => !remoteIds.has(listing.id));
+    const byId = new Map<string, MarketListing>();
+    [...own, ...liveOnly.filter((listing) => listing.sellerId === userId), ...savedMine].forEach((listing) => {
+      if (listing && !byId.has(listing.id)) byId.set(listing.id, listing);
+    });
+    // Shared table rows + broadcast listings + save_data fallback listings
+    // (the last group is what makes the market work without the SQL table).
+    const shopById = new Map<string, MarketListing>();
+    [...open, ...savedFeed, ...liveOnly].forEach((listing) => {
+      if (!listing || listing.sellerId === userId || listing.status !== 'open') return;
+      if (!shopById.has(listing.id)) shopById.set(listing.id, listing);
+    });
+    setShop([...shopById.values()]);
+    setMine([...byId.values()].sort((a, b) => b.createdAt - a.createdAt));
     setBusy(false);
-  }, [userId]);
+  }, [userId, saved]);
   useEffect(() => { void reload(); }, [reload, tab]);
   useEffect(() => {
     if (!userId) return;
@@ -5138,6 +5186,11 @@ function ArenaPage({ userId, teamRating, chemistry, perks, league, setLeague, on
   const { t } = useI18n();
   const [opponentId, setOpponentId] = useState('tier2');
   const [opponentStance, setOpponentStance] = useState<Tactic>('Balanced');
+  // Shared seeded MR12 plan for league/challenge: both managers derive the same
+  // rounds from matchId + season + locked lineups, so the final score cannot split.
+  const [matchPlan, setMatchPlan] = useState<{
+    matchId: string; seed: number; localPlan: boolean[]; weAreHome: boolean; homeId: string; season: number;
+  } | null>(null);
   const [live, setLive] = useState(false);
   const [paused, setPaused] = useState(false);
   const [speed, setSpeed] = useState(1);
@@ -5220,11 +5273,47 @@ function ArenaPage({ userId, teamRating, chemistry, perks, league, setLeague, on
   const challengeRoster: RadarDuelist[] = challengeMatch && challengeOpponent
     ? challengeOpponent.roster.slice(0, 5).map((spot) => ({ name: spot.name, role: spot.role, ovr: spot.ovr, aim: Math.min(99, spot.ovr + 2), rfl: Math.min(99, spot.ovr), sns: Math.min(99, spot.ovr + 1), clt: Math.max(50, spot.ovr - 1) }))
     : [];
-  const opponentRoster: RadarDuelist[] = challengeRoster.length > 0
+  // League rows only carry the rival's userId, so fetch their published active
+  // five from profiles/save_data instead of showing generic Stand-in names.
+  const leagueRivalId = leagueLive ? leagueOpponentTeam?.userId ?? '' : '';
+  const [leagueRivalRoster, setLeagueRivalRoster] = useState<RadarDuelist[]>([]);
+  useEffect(() => {
+    if (!leagueLive || !leagueRivalId) { setLeagueRivalRoster([]); return; }
+    let alive = true;
+    void fetchClubPreview(leagueRivalId).then((preview) => {
+      if (!alive || !preview) return;
+      setLeagueRivalRoster(preview.players.slice(0, 5).map((player) => ({
+        name: player.name,
+        role: player.role,
+        ovr: player.ovr,
+        aim: player.aim,
+        rfl: player.rfl,
+        sns: player.sns,
+        clt: player.clt,
+      })));
+    });
+    return () => { alive = false; };
+  }, [leagueLive, leagueRivalId]);
+  const squadRoster: RadarDuelist[] = opponentSquad.slice(0, 5).map((card) => ({ name: card.name, role: card.role, ovr: card.ovr, aim: Math.min(99, card.ovr + 2), rfl: Math.min(99, card.ovr), sns: Math.min(99, card.ovr + 1), clt: Math.max(50, card.ovr - 1) }));
+  const baseRoster: RadarDuelist[] = challengeRoster.length > 0
     ? challengeRoster
-    : opponentEco
-      ? teamRoster(opponentEco).map((player) => ({ name: player.name, role: player.role, ovr: player.ovr, aim: player.aim, rfl: player.rfl, sns: player.sns, clt: player.clt }))
-      : opponentSquad.slice(0, 5).map((card) => ({ name: card.name, role: card.role, ovr: card.ovr, aim: Math.min(99, card.ovr + 2), rfl: Math.min(99, card.ovr), sns: Math.min(99, card.ovr + 1), clt: Math.max(50, card.ovr - 1) }));
+    : leagueRivalRoster.length > 0
+      ? leagueRivalRoster
+      : squadRoster.length > 0
+        ? squadRoster
+        : opponentEco
+          ? teamRoster(opponentEco).map((player) => ({ name: player.name, role: player.role, ovr: player.ovr, aim: player.aim, rfl: player.rfl, sns: player.sns, clt: player.clt }))
+          : [];
+  // Always hand the radar a full five: fill from the AI roster before the
+  // radar's generic "Stand-in" padding can ever appear.
+  const opponentRoster: RadarDuelist[] = [...baseRoster];
+  if (opponentRoster.length < 5 && opponentEco) {
+    for (const player of teamRoster(opponentEco)) {
+      if (opponentRoster.length >= 5) break;
+      if (opponentRoster.some((entry) => entry.name === player.name)) continue;
+      opponentRoster.push({ name: player.name, role: player.role, ovr: player.ovr, aim: player.aim, rfl: player.rfl, sns: player.sns, clt: player.clt });
+    }
+  }
   const slot = league.slot ?? 0;
   const liveHour = liveSlotHour(now);
   const liveWindowStart = liveHour === null ? null : slotStartOfDay(dayStartOf(now), liveHour);
@@ -5252,8 +5341,36 @@ function ArenaPage({ userId, teamRating, chemistry, perks, league, setLeague, on
     }
     if (highlightTimerRef.current) { window.clearTimeout(highlightTimerRef.current); highlightTimerRef.current = null; }
     setHighlight(null);
-    setRadarMap(pickRadarMap());
-    setOpponentStance(TACTICS[Math.floor(Math.random() * TACTICS.length)]);
+    const synced = kind === 'league' || kind === 'challenge';
+    const rivalId = kind === 'challenge' ? challenged?.userId ?? '' : leagueOpponentTeam?.userId ?? leagueOpponentTeam?.id ?? '';
+    const ourId = userId ?? 'local';
+    const pair = leagueSlotPairs(league).find((entry) => entry.includes('user')) ?? [];
+    const weAreHome = kind === 'challenge' ? ourId < rivalId : pair[0] === 'user';
+    // Sorted club/lineup names: both managers know the same locked lineups, so
+    // the signature and therefore the seed are identical on both clients.
+    const signature = kind === 'challenge'
+      ? [...squad.map((player) => player.name), ...(challenged?.roster ?? []).map((player) => player.name)].sort().join(',')
+      : [teamName, leagueOpponentTeam?.name ?? opponent.name].sort().join('|');
+    const matchId = synced
+      ? `${kind}:${league.season}:${league.division}:${kind === 'league' ? `${league.dayKey ?? ''}:${league.slot ?? 0}` : challenged?.userId ?? ''}:${[ourId, rivalId].sort().join(':')}`
+      : '';
+    const seed = matchSeed(matchId, league.season, 0, signature);
+    // AI opponents keep their real strength edge. Against a real manager the
+    // plan is strength-neutral so both clients derive byte-identical rounds.
+    const rivalUserId = kind === 'challenge' ? challenged?.userId : leagueOpponentTeam?.userId;
+    const neutral = Boolean(rivalUserId);
+    const homeStrength = neutral ? 70 : (weAreHome ? teamRating : leagueOpponentTeam?.ovr ?? opponent.ovr) || 60;
+    const awayStrength = neutral ? 70 : (weAreHome ? leagueOpponentTeam?.ovr ?? opponent.ovr : teamRating) || 60;
+    const plan = seededSeries(homeStrength, awayStrength, seed);
+    setMatchPlan(synced
+      ? { matchId, seed, localPlan: weAreHome ? plan : plan.map((won) => !won), weAreHome, homeId: weAreHome ? ourId : rivalId, season: league.season }
+      : null);
+    // Synced fixtures share the map and rival stance too; friendlies stay varied.
+    setRadarMap(pickRadarMap(synced ? seed : undefined));
+    setOpponentStance(TACTICS[synced ? (seed >>> 0) % TACTICS.length : Math.floor(Math.random() * TACTICS.length)]);
+    if (synced && userId) {
+      void broadcastMatchEvent({ type: 'start', matchId, season: league.season, round: 0, seed, score: { us: 0, them: 0 }, homeId: weAreHome ? ourId : rivalId, senderId: userId });
+    }
     settledRef.current = false;
     setSpeed(1); setLive(true); setPaused(false); setResult(null); setResultNote(''); setScoreboard(null); setRound(1);
     matchRef.current = { score: { us: 0, them: 0 }, round: 1 };
@@ -5297,6 +5414,9 @@ function ArenaPage({ userId, teamRating, chemistry, perks, league, setLeague, on
     stopRadarAudio();
     if (won) playRadarFanfare(); else playRadarDefeatChime();
     setLive(false); setResult(won ? 'win' : 'loss');
+    if (matchPlan && userId && (leagueLive || challengeLive)) {
+      void broadcastMatchEvent({ type: 'finish', matchId: matchPlan.matchId, season: matchPlan.season, round: matchRef.current.round - 1, seed: matchPlan.seed, score: finalScore, usWon: won, homeId: matchPlan.homeId, senderId: userId });
+    }
     const board = buildScoreboard(squad, { name: opponent.name, ovr: opponent.ovr }, finalScore);
     onCareerMatch(won, radarMap, finalScore, opponent.name, board, scrimLive);
     setScoreboard(board);
@@ -5351,9 +5471,14 @@ function ArenaPage({ userId, teamRating, chemistry, perks, league, setLeague, on
     const ourBuy = economyPower(roundEconomy.ours) + antiEco;
     const theirBuy = economyPower(roundEconomy.theirs);
     const roundSquad = ourBuy === 0 ? squad : squad.map((player) => ({ ...player, ovr: withEconomy(player.ovr, ourBuy), aim: withEconomy(player.aim, ourBuy), rfl: withEconomy(player.rfl, ourBuy), sns: withEconomy(player.sns, ourBuy), clt: withEconomy(player.clt, ourBuy) }));
-    const sim = simulateRound({ squad: roundSquad, teamRating: teamRating > 0 ? withEconomy(teamRating, ourBuy) : teamRating, chemistry, perks, opponentName: opponent.name, opponentOvr: withEconomy(opponent.ovr, theirBuy), round: roundNumber });
+    const synced = Boolean(matchPlan && (leagueLive || challengeLive));
+    const rng = synced && matchPlan ? mulberry32(matchPlan.seed + roundNumber * 7919) : Math.random;
+    const sim = simulateRound({ squad: roundSquad, teamRating: teamRating > 0 ? withEconomy(teamRating, ourBuy) : teamRating, chemistry, perks, opponentName: opponent.name, opponentOvr: withEconomy(opponent.ovr, theirBuy), round: roundNumber }, rng);
+    // The shared plan is authoritative: it is what both managers' screens read.
+    const planned = synced && matchPlan ? matchPlan.localPlan[roundNumber - 1] : undefined;
+    if (planned !== undefined) sim.usWon = planned;
     return { sim, roundEconomy, nextScore: { us: current.us + (sim.usWon ? 1 : 0), them: current.them + (sim.usWon ? 0 : 1) } };
-  }, [squad, teamRating, chemistry, perks, opponent.name, opponent.ovr, tactic]);
+  }, [squad, teamRating, chemistry, perks, opponent.name, opponent.ovr, tactic, matchPlan, leagueLive, challengeLive]);
 
   const playRound = useCallback((): void => {
     if (!live || paused || result) return;
@@ -5362,6 +5487,9 @@ function ArenaPage({ userId, teamRating, chemistry, perks, league, setLeague, on
     // The match-clinching 13th round gets the fanfare in finish(), not both cues.
     if (sim.usWon && nextScore.us < 13) playRadarRoundWin();
     matchRef.current = { score: nextScore, round: roundNumber + 1 };
+    if (matchPlan && userId && (leagueLive || challengeLive)) {
+      void broadcastMatchEvent({ type: 'round', matchId: matchPlan.matchId, season: matchPlan.season, round: roundNumber, seed: matchPlan.seed, score: nextScore, usWon: sim.usWon, homeId: matchPlan.homeId, senderId: userId });
+    }
     const ecoUpset = (roundEconomy.ours === 'Eco' && roundEconomy.theirs === 'Full Buy' && sim.usWon)
       || (roundEconomy.theirs === 'Eco' && roundEconomy.ours === 'Full Buy' && !sim.usWon);
     if (ecoUpset) {
@@ -5410,6 +5538,27 @@ function ArenaPage({ userId, teamRating, chemistry, perks, league, setLeague, on
     playSound('click');
     finishRef.current(state.score.us > state.score.them, state.score);
   }, [live, result, simForRound]);
+
+  // Rival-side sync: adopt the other manager's settled rounds for the same
+  // fixture. The seeded plan already matches; this covers a paused/slow client.
+  useEffect(() => {
+    if (!userId || !matchPlan || (!leagueLive && !challengeLive)) return;
+    return subscribeMatchSync((event: MatchSyncEvent) => {
+      if (event.senderId === userId || event.matchId !== matchPlan.matchId) return;
+      if (event.seed !== matchPlan.seed) return;
+      if (event.type !== 'round') return;
+      if (settledRef.current) return;
+      const mirrored = (event.homeId === event.senderId) !== matchPlan.weAreHome;
+      const next = mirrored ? { us: event.score.them, them: event.score.us } : event.score;
+      const current = matchRef.current.score;
+      if (next.us + next.them <= current.us + current.them) return;
+      matchRef.current = { score: next, round: event.round + 1 };
+      setScore(next);
+      setRound(event.round + 1);
+      setAlive({ us: 5, them: 5 });
+      if (next.us >= 13 || next.them >= 13) finishRef.current(next.us >= 13, next);
+    });
+  }, [userId, matchPlan, leagueLive, challengeLive]);
 
   // No scoreboard clock: playRound is invoked by the radar's onRoundEnd callback only.
 
@@ -5483,7 +5632,7 @@ function ArenaPage({ userId, teamRating, chemistry, perks, league, setLeague, on
     <div className="confirm-actions"><button className="league-ghost" onClick={() => setScrimOpen(false)}>{t('Cancel')}</button><button className="primary-button" disabled={scrimLimitReached} onClick={startScrim}><Play size={15} fill="currentColor" /> {scrimLimitReached ? `${t('LIMIT REACHED')} (${SCRIM_DAILY_LIMIT}/${SCRIM_DAILY_LIMIT})` : `${t('START MATCH ·')} ${scrimsToday}/${SCRIM_DAILY_LIMIT} ${t('SCRIMS USED')}`}</button></div>
   </div></div> : null;
   const roadmap = showRoadmap ? <LeagueRoadmap current={league.division} onClose={() => setShowRoadmap(false)} onOpen={(division) => { setShowRoadmap(false); setBrowseDivision(division); }} /> : null;
-  if (live || result) return <><ArenaLive teamName={teamName} emblem={emblem} accent={accent} lineup={squad} opponentRoster={opponentRoster} economy={economy} tactic={tactic} opponentStance={opponentStance} radarMap={radarMap} highlight={highlight} broadcast={leagueLive} resultNote={resultNote} opponent={opponent} score={score} round={round} roundLog={roundLog} ourSide={ourSide} alive={alive} paused={paused} speed={speed} setSpeed={setSpeed} onPause={() => setPaused((current) => !current)} onRound={playRound} onSkip={skipToResult} result={result} onExit={() => { setLive(false); setResult(null); setScoreboard(null); setLeagueLive(false); setScrimLive(false); setChallengeLive(false); setChallengeOpponent(null); liveSlotRef.current = null; slotStartRef.current = null; }} />{scoreboardModal}{recapModal}</>;
+  if (live || result) return <><ArenaLive teamName={teamName} emblem={emblem} accent={accent} lineup={squad} opponentRoster={opponentRoster} economy={economy} tactic={tactic} opponentStance={opponentStance} seed={matchPlan?.seed} radarMap={radarMap} highlight={highlight} broadcast={leagueLive} resultNote={resultNote} opponent={opponent} score={score} round={round} roundLog={roundLog} ourSide={ourSide} alive={alive} paused={paused} speed={speed} setSpeed={setSpeed} onPause={() => setPaused((current) => !current)} onRound={playRound} onSkip={skipToResult} result={result} onExit={() => { setLive(false); setResult(null); setScoreboard(null); setLeagueLive(false); setScrimLive(false); setChallengeLive(false); setChallengeOpponent(null); liveSlotRef.current = null; slotStartRef.current = null; }} />{scoreboardModal}{recapModal}</>;
   const seasonCode = String(Math.max(0, Number(league.season) || 0)).padStart(2, '0');
   return <><PageTitle eyebrow="COMPETITIVE PLAY" title="Play Arena"  action={<span className={`arena-countdown-pill ${liveReady ? 'is-live' : ''}`}><Timer size={13} /> {liveReady ? t('League match LIVE now') : <>{t('Next League Match:')} <b>{countdown}</b></>}</span>} />
     <div className="league-shell"><div className="league-hero"><div className="league-rank-badge"><Crown size={20} /><strong>{league.division + 1}</strong><span>{t('DIVISION')}</span></div><div className="league-hero-copy"><div className="eyebrow orange">{t('DIVISION')} {league.division + 1} / 15 · {t(zoneLabel(zoneIndex)).toUpperCase()} · {t('Season')} {seasonCode}{league.season === 0 ? ` · ${t('Pre-Season')}` : ''} · {t('ENDS IN')} {seasonCountdown(Date.now()).toUpperCase()}</div><h2>{t(division.name)}</h2><p>{humanCount} {t('REAL MANAGERS')} · {ZONE_SIZE - humanCount} {t('BOTS')} · OVR {division.ovrMin}–{division.ovrMax} · +{LEAGUE_WIN_COINS} / +{LEAGUE_LOSS_COINS} {t('Coins')}{league.division === divisions.length - 1 ? ` · ${t('Top 16 World Elite')}` : ''}</p></div><div className="league-progress"><span>{t('TODAY')}</span><strong>{Math.min(slot, SLOTS_PER_DAY)} / {SLOTS_PER_DAY}</strong><div className="league-progress-bar"><i style={{ width: `${Math.round((Math.min(slot, SLOTS_PER_DAY) / SLOTS_PER_DAY) * 100)}%` }} /></div><small>{leagueOpponentTeam ? `${t('Next:')} ${leagueOpponentTeam.name} · ${leagueOpponentTeam.ovr} OVR` : t('Next opponent loading')}</small></div></div>
@@ -5899,7 +6048,7 @@ function MatchRecapModal({ info, onClose }: { info: { matches: LeagueMatchLog[];
   </div></div>;
 }
 
-function ArenaLive({ opponent, score, round, roundLog, ourSide, alive, paused, speed, setSpeed, onPause, onRound, onSkip, result, onExit, broadcast, resultNote, teamName, emblem, accent, lineup, opponentRoster, economy, tactic, opponentStance, radarMap, highlight }: { opponent: { name: string; ovr: number; reward: number }; teamName: string; emblem?: EmblemId; accent?: string; lineup: Duelist[]; opponentRoster: RadarDuelist[]; economy: RoundEconomy; tactic: Tactic; opponentStance: Tactic; radarMap: RadarMapId; highlight: MatchHighlight; score: { us: number; them: number }; round: number; roundLog: Array<{ round: number; usWon: boolean; us: number; them: number }>; ourSide: 'ct' | 't'; alive: { us: number; them: number }; paused: boolean; speed: number; setSpeed: (speed: number) => void; onPause: () => void; onRound: () => void; onSkip: () => void; result: 'win' | 'loss' | null; onExit: () => void; broadcast?: boolean; resultNote?: string }) {
+function ArenaLive({ opponent, score, round, roundLog, ourSide, alive, paused, speed, setSpeed, onPause, onRound, onSkip, result, onExit, broadcast, resultNote, teamName, emblem, accent, lineup, opponentRoster, economy, tactic, opponentStance, radarMap, highlight, seed }: { opponent: { name: string; ovr: number; reward: number }; teamName: string; emblem?: EmblemId; accent?: string; lineup: Duelist[]; opponentRoster: RadarDuelist[]; economy: RoundEconomy; tactic: Tactic; opponentStance: Tactic; radarMap: RadarMapId; highlight: MatchHighlight; seed?: number; score: { us: number; them: number }; round: number; roundLog: Array<{ round: number; usWon: boolean; us: number; them: number }>; ourSide: 'ct' | 't'; alive: { us: number; them: number }; paused: boolean; speed: number; setSpeed: (speed: number) => void; onPause: () => void; onRound: () => void; onSkip: () => void; result: 'win' | 'loss' | null; onExit: () => void; broadcast?: boolean; resultNote?: string }) {
   const { t } = useI18n();
   const matchPoint = score.us >= 12 || score.them >= 12;
   return <div className="arena-live-page">{highlight && <div className={`match-highlight ${highlight.kind}`}><span className="match-highlight-icon">{highlight.kind === 'thrifty' ? <Coins size={20} /> : <Flame size={20} />}</span><div><strong>{highlight.title}</strong><small>{highlight.note}</small></div></div>}
@@ -5917,7 +6066,7 @@ function ArenaLive({ opponent, score, round, roundLog, ourSide, alive, paused, s
       </div>
       <div className="mr12-track-foot"><span>{t('CT HALF · R1–12')}</span><span>{t('HALF-TIME SIDE SWAP')}</span><span>{t('T HALF · R13–24')}</span></div>
     </div>
-    <div className="arena-live-grid"><div><TacticalRadar mapId={radarMap} ours={lineup} theirs={opponentRoster} opponentName={opponent.name} round={round} paused={paused || Boolean(result)} speed={speed} broadcast={broadcast} economy={economy} tactic={tactic} opponentTactic={opponentStance} swapSides={ourSide === 't'} onRoundEnd={onRound} /><div className="arena-round-history"><span className="arena-round-history-label">{t('ROUND HISTORY')}</span><div className="arena-round-history-strip">{roundLog.length === 0 ? <span className="arena-round-history-empty">{t('R1')} — · {t('R2')} —</span> : roundLog.slice(-16).map((entry) => <span key={entry.round} className={`arena-history-pill ${entry.usWon ? 'win' : 'loss'}`} title={`Round ${entry.round} · ${entry.us}:${entry.them}`}><b>R{entry.round}</b><i>{entry.usWon ? 'W' : 'L'}</i></span>)}</div></div><div className="arena-controls"><button onClick={onPause} className="control-button">{paused ? <Play size={14} fill="currentColor" /> : <span>Ⅱ</span>} {paused ? t('Play') : t('Pause')}</button>{broadcast && <span className="broadcast-controls"><span className="broadcast-dot" /> {t('LIVE')} · {speed}x {t('speed')}</span>}<button onClick={() => setSpeed(speed === 1 ? 2 : speed === 2 ? 4 : 1)} className={`control-button ${speed > 1 ? 'selected' : ''}`}><Zap size={14} /> {speed}x {t('Speed')}</button><button onClick={onSkip} className="control-button accent">{t('Skip to Result')} <Trophy size={14} /></button></div></div></div>{result && <div className="arena-result"><div className={result === 'win' ? 'result-icon win' : 'result-icon loss'}>{result === 'win' ? <Trophy size={28} /> : <Shield size={28} />}</div><div className="eyebrow">{t('MATCH COMPLETE · MR12')}</div><h2>{result === 'win' ? t('VICTORY') : t('DEFEAT')}</h2><p>{resultNote || (result === 'win' ? `${t('You beat')} ${opponent.name} ${score.us}–${score.them} ${t('and earned')} ${opponent.reward.toLocaleString()} ${t('coins')}.` : `${opponent.name} ${t('takes the map')} ${score.them}–${score.us}. ${t('Rebuild and try again.')}`)}</p><button className="primary-button" onClick={onExit}>{t('Return to Arena')} <ChevronRight size={15} /></button></div>}</div>;
+    <div className="arena-live-grid"><div><TacticalRadar mapId={radarMap} ours={lineup} theirs={opponentRoster} opponentName={opponent.name} round={round} paused={paused || Boolean(result)} speed={speed} broadcast={broadcast} economy={economy} tactic={tactic} opponentTactic={opponentStance} swapSides={ourSide === 't'} seed={seed} onRoundEnd={onRound} /><div className="arena-round-history"><span className="arena-round-history-label">{t('ROUND HISTORY')}</span><div className="arena-round-history-strip">{roundLog.length === 0 ? <span className="arena-round-history-empty">{t('R1')} — · {t('R2')} —</span> : roundLog.slice(-16).map((entry) => <span key={entry.round} className={`arena-history-pill ${entry.usWon ? 'win' : 'loss'}`} title={`Round ${entry.round} · ${entry.us}:${entry.them}`}><b>R{entry.round}</b><i>{entry.usWon ? 'W' : 'L'}</i></span>)}</div></div><div className="arena-controls"><button onClick={onPause} className="control-button">{paused ? <Play size={14} fill="currentColor" /> : <span>Ⅱ</span>} {paused ? t('Play') : t('Pause')}</button>{broadcast && <span className="broadcast-controls"><span className="broadcast-dot" /> {t('LIVE')} · {speed}x {t('speed')}</span>}<button onClick={() => setSpeed(speed === 1 ? 2 : speed === 2 ? 4 : 1)} className={`control-button ${speed > 1 ? 'selected' : ''}`}><Zap size={14} /> {speed}x {t('Speed')}</button><button onClick={onSkip} className="control-button accent">{t('Skip to Result')} <Trophy size={14} /></button></div></div></div>{result && <div className="arena-result"><div className={result === 'win' ? 'result-icon win' : 'result-icon loss'}>{result === 'win' ? <Trophy size={28} /> : <Shield size={28} />}</div><div className="eyebrow">{t('MATCH COMPLETE · MR12')}</div><h2>{result === 'win' ? t('VICTORY') : t('DEFEAT')}</h2><p>{resultNote || (result === 'win' ? `${t('You beat')} ${opponent.name} ${score.us}–${score.them} ${t('and earned')} ${opponent.reward.toLocaleString()} ${t('coins')}.` : `${opponent.name} ${t('takes the map')} ${score.them}–${score.us}. ${t('Rebuild and try again.')}`)}</p><button className="primary-button" onClick={onExit}>{t('Return to Arena')} <ChevronRight size={15} /></button></div>}</div>;
 }
 
 function ProfilePage({ profile, setProfile, managerXp, trophies, career, myPro, onCreateMyPro, onInspectMyPro, onAbsorbMyPro, onMyProPhotoChange, achievements, achievementCtx, onClaimAchievement, onEquipTitle }: { profile: Profile; setProfile: (profile: Profile) => void; managerXp: number; trophies: LeagueTrophy[]; career: CareerStats; myPro: OwnedCard | null; onCreateMyPro: () => void; onInspectMyPro: () => void; onAbsorbMyPro: () => void; onMyProPhotoChange: MyProPhotoChange; achievements: AchievementState; achievementCtx: AchievementContext; onClaimAchievement: (id: string) => void; onEquipTitle: (title?: string) => void }) {

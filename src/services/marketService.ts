@@ -26,6 +26,11 @@ export type MarketListing = {
   buyerId: string | null;
   claimed: boolean;
   createdAt: number;
+  /**
+   * True when `market_listings` is unavailable and this listing lives only in
+   * the seller's `save_data` + the realtime broadcast.
+   */
+  local?: boolean;
 };
 
 export type MarketEvent = {
@@ -90,6 +95,37 @@ export async function fetchOpenListings(): Promise<MarketListing[]> {
   }
 }
 
+/**
+ * Listings persisted in managers' `save_data` (the no-table fallback). A short
+ * cache keeps the 20-second market poll from re-reading every club snapshot.
+ */
+let savedFeedCache: { at: number; items: MarketListing[] } | null = null;
+export async function fetchSavedListings(): Promise<MarketListing[]> {
+  if (savedFeedCache && Date.now() - savedFeedCache.at < 60_000) return savedFeedCache.items;
+  const client = getSupabase();
+  if (!client) return [];
+  try {
+    const { data, error } = await client.from('profiles').select('id, club_name, save_data').limit(80);
+    if (error) throw error;
+    const items = (Array.isArray(data) ? data : []).flatMap((raw) => {
+      const row = raw as { id?: unknown; club_name?: unknown; save_data?: unknown };
+      const sellerId = typeof row.id === 'string' ? row.id : '';
+      if (!sellerId) return [];
+      const save = row.save_data && typeof row.save_data === 'object' ? row.save_data as { marketListings?: unknown } : null;
+      return normalizeSavedListings(save?.marketListings)
+        .filter((listing) => listing.status === 'open' && listing.local && listing.sellerId === sellerId)
+        .map((listing) => ({
+          ...listing,
+          sellerClub: String(row.club_name ?? listing.sellerClub),
+        }));
+    });
+    savedFeedCache = { at: Date.now(), items };
+    return items;
+  } catch {
+    return [];
+  }
+}
+
 /** Every listing the manager has opened, plus sold ones whose payout is unclaimed. */
 export async function fetchMyListings(userId: string): Promise<MarketListing[]> {
   const client = getSupabase();
@@ -116,33 +152,60 @@ const newListingId = (): string => {
   return `listing-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 };
 
-/**
- * Creates an open listing. The id is client-generated and inserted explicitly,
- * so the seller gets a usable listing (with a cancel button) without needing a
- * SELECT policy on `market_listings`.
- */
-export async function createListing(input: {
+type ListingInput = {
   sellerId: string;
   sellerClub: string;
   price: number;
   card: Record<string, unknown>;
   cardId: string;
-}): Promise<MarketListing | null> {
+};
+
+const buildListing = (input: ListingInput, local: boolean): MarketListing => ({
+  id: newListingId(),
+  sellerId: input.sellerId,
+  sellerClub: input.sellerClub,
+  cardId: input.cardId,
+  card: input.card,
+  price: Math.max(1, Math.floor(input.price)),
+  status: 'open',
+  buyerId: null,
+  claimed: false,
+  createdAt: Date.now(),
+  local,
+});
+
+/**
+ * A listing that needs no database table: it is persisted in the seller's own
+ * `save_data` and announced on `cs2ut-market-listings`, so LIST ON MARKET never
+ * fails because `public.market_listings` has not been created yet.
+ */
+export const makeLocalListing = (input: ListingInput): MarketListing => buildListing(input, true);
+
+/** Restores listings persisted inside a manager's save snapshot. */
+export const normalizeSavedListings = (value: unknown): MarketListing[] => {
+  if (!Array.isArray(value)) return [];
+  const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
+  return value.filter((item): item is MarketListing => Boolean(item
+    && typeof item === 'object'
+    && typeof (item as MarketListing).id === 'string'
+    && typeof (item as MarketListing).sellerId === 'string'
+    && typeof (item as MarketListing).price === 'number'
+    && (item as MarketListing).card && typeof (item as MarketListing).card === 'object'
+    && ((item as MarketListing).status === 'open' || (item as MarketListing).status === 'sold')
+    && Number((item as MarketListing).createdAt) > cutoff))
+    .slice(0, 60)
+    .map((listing) => ({ ...listing, local: Boolean(listing.local) }));
+};
+
+/**
+ * Creates an open listing. The id is client-generated and inserted explicitly,
+ * so the seller gets a usable listing (with a cancel button) without needing a
+ * SELECT policy on `market_listings`.
+ */
+export async function createListing(input: ListingInput): Promise<MarketListing | null> {
   const client = getSupabase();
   if (!client) return null;
-  const price = Math.max(1, Math.floor(input.price));
-  const listing: MarketListing = {
-    id: newListingId(),
-    sellerId: input.sellerId,
-    sellerClub: input.sellerClub,
-    cardId: input.cardId,
-    card: input.card,
-    price,
-    status: 'open',
-    buyerId: null,
-    claimed: false,
-    createdAt: Date.now(),
-  };
+  const listing = buildListing(input, false);
   try {
     const { error } = await client.from('market_listings').insert({
       id: listing.id,
@@ -246,6 +309,9 @@ const marketChannelFor = (client: SupabaseClient): RealtimeChannel => {
 
 /** Shares a listing change with every open market tab. */
 export async function broadcastMarketEvent(event: MarketEvent): Promise<void> {
+  // A listing just changed: the next market refresh re-reads save_data instead
+  // of serving the 60-second fallback cache.
+  savedFeedCache = null;
   const client = getSupabase();
   if (!client) return;
   try {
@@ -277,6 +343,8 @@ export function subscribeMarket(onEvent: (event: MarketEvent) => void): () => vo
 
 export const marketService = {
   isRemote: true,
+  local: makeLocalListing,
+  savedFeed: fetchSavedListings,
   open: fetchOpenListings,
   mine: fetchMyListings,
   create: createListing,

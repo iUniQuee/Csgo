@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Radio, Sparkles } from 'lucide-react';
 import {
   fetchLiveDropsFeed,
@@ -83,9 +83,12 @@ function DropThumb({ drop }: { drop: LiveDrop }) {
   const card = drop.card;
   const portrait = typeof card.portrait === 'string' ? card.portrait : '';
   const tier = String(card.tier ?? drop.tier ?? 'Gold').toLowerCase().replace(/\s+/g, '-');
-  const initials = drop.playerName.replace(/[^a-z0-9]/gi, '').slice(0, 2).toUpperCase() || 'CS';
   return <span className={`live-drop-thumb tier-${tier}`} aria-hidden="true">
-    {portrait ? <img src={portrait} alt="" loading="lazy" /> : <b>{initials}</b>}
+    {portrait ? <img src={portrait} alt="" loading="lazy" /> : <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M4 15v-3a8 8 0 0 1 16 0v3" />
+      <rect x="2.4" y="14.2" width="4.6" height="6.6" rx="1.7" />
+      <rect x="17" y="14.2" width="4.6" height="6.6" rx="1.7" />
+    </svg>}
     <i>{drop.ovr || '—'}</i>
   </span>;
 }
@@ -135,18 +138,6 @@ export function LiveDropsTicker({ ownDrops = [], onInspect, onServerAlert }: {
 
   useEffect(() => { writeCachedDrops(feed); }, [feed]);
 
-  // The marquee needs the row repeated so the seam is invisible; short feeds get
-  // an extra copy so the strip still covers wide screens.
-  const loopCount = feed.length >= 8 ? 2 : 3;
-  const loop = useMemo(() => {
-    if (feed.length === 0) return [];
-    return Array.from({ length: loopCount }, () => feed).flat();
-  }, [feed, loopCount]);
-  const marqueeStyle = {
-    '--marquee-shift': `-${100 / loopCount}%`,
-    '--marquee-duration': `${Math.max(30, feed.length * 9)}s`,
-  } as CSSProperties;
-
   return <section className="live-drops-bar" aria-label="Live rare drops">
     <div className="live-drops-title">
       <span className="live-drops-dot" />
@@ -156,17 +147,14 @@ export function LiveDropsTicker({ ownDrops = [], onInspect, onServerAlert }: {
     </div>
     <div className="live-drops-track">
       {feed.length === 0 && <span className="live-drops-empty">Scanning the server feed…</span>}
-      {feed.length > 0 && <div className="live-drops-marquee" style={marqueeStyle}>
-        {loop.map((drop, index) => {
-          const clone = index >= feed.length;
+      {feed.length > 0 && <div className="live-drops-row">
+        {feed.map((drop) => {
           return <button
             type="button"
             className={`live-drop-pill ${rarityClass(drop)}`}
-            key={`${dropKey(drop)}-${index}`}
+            key={dropKey(drop)}
             onClick={() => onInspect(drop.card)}
             title={`${drop.puller} pulled ${drop.playerName} ${drop.serial}`}
-            aria-hidden={clone || undefined}
-            tabIndex={clone ? -1 : undefined}
           >
             <DropThumb drop={drop} />
             <span className="live-drop-copy">
