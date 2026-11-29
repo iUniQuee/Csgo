@@ -65,7 +65,7 @@ import { loadCloudProfile, saveCloudProfile } from './services/profileService';
 import { isSupabaseConfigured } from './services/supabase';
 import { fetchMonthlyRoster, fallbackRosterSync, monthYearLabel, syncStateFromRoster, type MonthlyRoster, type RosterSyncState } from './services/rosterService';
 import { authErrorMessage, authService, type AuthSession } from './services/authService';
-import { advanceEcoState, ecoTeamById, ecoTeamsInDivision, readEcoState, saveEcoState, teamAvgOvr, teamRoster, teamTier, WORLD_PLAYERS, type EcoState, type EcoTeam, type OvrRange } from './ecosystem';
+import { advanceEcoState, BRONZE_DB, ecoTeamById, ecoTeamsInDivision, readEcoState, saveEcoState, SILVER_DB, teamAvgOvr, teamRoster, teamTier, WORLD_PLAYERS, type EcoState, type EcoTeam, type OvrRange } from './ecosystem';
 import { HLTV_NUMBER_ONE_CHAMPIONS, PRO_PLAYERS_2026, capPullOvr, championPortraitFor, coachPortraitFor, hltvChampionFor, isTier1Star, proOverrideFor, proPortraitFor, rarityForOvr, regionalPullOvr, scaleLegacyOvr, serialFor, type RarityBand } from './data/playerPhotos';
 import {
   ArrowLeftRight,
@@ -1289,6 +1289,36 @@ const database: PlayerCard[] = [...seededDatabase, ...extraPros].map((card, inde
 const emptySquad: Record<Role, string> = { Entry: '', AWPer: '', IGL: '', Rifler: '', Lurker: '' };
 
 /**
+ * Free and Starter packs are academy-only: Tier-2/Tier-3 names capped at base
+ * 79 OVR, with a rare 80–82 regional Epic. No 2026 pro or Tier-1 star may
+ * appear, even through the Epic slot or a pity guarantee.
+ */
+const isFreeOrStarterPack = (id: PackId): boolean => id === 'daily' || id === 'starter';
+const PRO_2026_NAMES = new Set(PRO_PLAYERS_2026.map((player) => player.name.trim().toLowerCase()));
+const ACADEMY_DB_NAMES = new Set([
+  ...Object.values(BRONZE_DB).flat(),
+  ...Object.values(SILVER_DB).flat(),
+].map(([name]) => name.trim().toLowerCase()));
+const FREE_STARTER_EPIC_MIN = 80;
+const FREE_STARTER_EPIC_MAX = 82;
+const freeStarterPool: PlayerCard[] = database.filter((card) => {
+  const name = card.name.trim().toLowerCase();
+  return ACADEMY_DB_NAMES.has(name)
+    && !PRO_2026_NAMES.has(name)
+    && !isTier1Star(card.name)
+    && !card.oneOfOne
+    && card.ovr <= 79;
+});
+const freeStarterEpicPool: PlayerCard[] = database.filter((card) => {
+  const name = card.name.trim().toLowerCase();
+  return !PRO_2026_NAMES.has(name)
+    && !isTier1Star(card.name)
+    && !card.oneOfOne
+    && card.ovr >= FREE_STARTER_EPIC_MIN
+    && card.ovr <= FREE_STARTER_EPIC_MAX;
+});
+
+/**
  * Sticker Album vault: one specific owned copy per catalog slot, keyed by the
  * base card id. Locked copies stay in `owned` (they hold the album slot and
  * count toward 5/5 team completion) but are hidden from every inventory action.
@@ -1524,12 +1554,16 @@ const coachMarketPrice = (coach: CoachCard): number => Math.max(5_000, Math.roun
 /** Instant sale pays half the suggested market price, like a player quick sell. */
 const coachQuickSellValue = (coach: CoachCard): number => Math.max(500, Math.round((coachMarketPrice(coach) * 0.5) / 50) * 50);
 const COACH_PACK_DROP_RATE: Record<PackId, number> = { daily: 0.10, starter: 0.10, prime: 0.11, wonderkid: 0.11, legend: 0.12 };
-const COACH_PACK_RANGE: Record<PackId, [number, number]> = { daily: [45, 64], starter: [45, 70], prime: [55, 82], wonderkid: [65, 88], legend: [80, 92] };
+const COACH_PACK_RANGE: Record<PackId, [number, number]> = { daily: [45, 64], starter: [45, 64], prime: [55, 82], wonderkid: [65, 88], legend: [80, 92] };
 const rollCoachDrop = (packId: PackId, owned: string[]): CoachCard | null => {
   if (Math.random() >= COACH_PACK_DROP_RATE[packId]) return null;
   const [min, max] = COACH_PACK_RANGE[packId];
   const inBand = ELITE_COACHES.filter((coach) => coach.ovr >= min && coach.ovr <= max && !owned.includes(coach.id));
-  const available = inBand.length ? inBand : ELITE_COACHES.filter((coach) => !owned.includes(coach.id));
+  // Budget packs must never fall back to an above-band coach when the band is exhausted.
+  const fallback = isFreeOrStarterPack(packId)
+    ? ELITE_COACHES.filter((coach) => coach.ovr <= max && !owned.includes(coach.id))
+    : ELITE_COACHES.filter((coach) => !owned.includes(coach.id));
+  const available = inBand.length ? inBand : fallback;
   return available.length ? available[Math.floor(Math.random() * available.length)] : null;
 };
 /** Coach portrait; falls back to the plain headphone silhouette like a photo-less player card. */
@@ -1942,7 +1976,14 @@ function tierOnePool(minOvr: number): PlayerCard[] {
   const pool = database.filter((card) => card.ovr >= minOvr && isTier1Star(card.name));
   return pool.length ? pool : database.filter((card) => isTier1Star(card.name)).sort((a, b) => b.ovr - a.ovr).slice(0, 12);
 }
-const randomTierCard = (tier: DropKey): PackCard => {
+const randomTierCard = (tier: DropKey, packId?: PackId): PackCard => {
+  if (packId && isFreeOrStarterPack(packId)) {
+    // The Epic slot is the only way out of the academy band, and it stays 80–82
+    // with no 2026 pros or Tier-1 stars.
+    if (tier === 'Star') return toPackCard(pickCard(freeStarterEpicPool.length ? freeStarterEpicPool : freeStarterPool));
+    const inTier = freeStarterPool.filter((card) => card.tier === tier);
+    return toPackCard(pickCard(inTier.length ? inTier : freeStarterPool));
+  }
   if (tier === 'Era' || tier === 'One of One' || isSpecialTier(tier as Tier)) return specialCard(tier as SpecialTier | 'Era' | 'One of One');
   // A Legendary /100 (Icon tier) may only be a verified Tier-1 star.
   const options = tier === 'Icon'
@@ -1956,8 +1997,8 @@ const boostedTable = (table: DropRow[], luckPct: number): DropRow[] => luckPct >
 const generatePack = (id: PackId, forceIcon = false, luckPct = 0): PackCard[] => {
   const table = boostedTable(dropTables[id], luckPct);
   const count = id === 'daily' ? 2 : id === 'legend' ? 5 : 3;
-  const cards = Array.from({ length: count }, () => randomTierCard(rollTier(table)));
-  if (forceIcon) cards[0] = specialCard('Major MVP');
+  const cards = Array.from({ length: count }, () => randomTierCard(rollTier(table), id));
+  if (forceIcon && !isFreeOrStarterPack(id)) cards[0] = specialCard('Major MVP');
   return cards;
 };
 
@@ -3295,7 +3336,8 @@ function App() {
     let pity = iconPity;
     let pityHit = false;
     for (let index = 0; index < quantity; index += 1) {
-      const guarantee = id !== 'daily' && pity >= PITY_LIMIT;
+      // A pity Mythic is never allowed to bypass the academy-only budget pools.
+      const guarantee = id !== 'daily' && id !== 'starter' && pity >= PITY_LIMIT;
       const cards = generatePack(id, guarantee, perkValues.packLuckPct);
       generated.push(...cards);
       const coachDrop = rollCoachDrop(id, [...ownedCoaches, ...coachDrops.map((coach) => coach.id)]);
