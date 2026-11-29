@@ -470,6 +470,8 @@
   .roster-form b.win { border: 1px solid rgba(52,211,153,.4); background: rgba(52,211,153,.15); color: #34d399; }
   .roster-form b.loss { border: 1px solid rgba(248,113,113,.35); background: rgba(248,113,113,.12); color: #f87171; }
   .roster-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .7rem; margin-top: 1.1rem; }
+  .roster-card-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .7rem; margin-top: 1.1rem; align-items: start; }
+  .roster-card-grid .fut-card { width: 100%; }
   .roster-card { position: relative; display: flex; flex-direction: column; overflow: hidden; border-radius: .85rem; border: 1px solid color-mix(in srgb, var(--tier-color) 55%, transparent); background: linear-gradient(160deg, color-mix(in srgb, var(--tier-color) 22%, #15202e), #111c2a 65%); padding: .6rem; }
   .roster-card:before { content: ''; position: absolute; inset: 0; background: radial-gradient(circle at 85% 0%, var(--tier-soft), transparent 62%); pointer-events: none; }
   .roster-card-top { position: relative; display: flex; align-items: center; justify-content: space-between; gap: .25rem; }
@@ -485,7 +487,8 @@
   .roster-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; margin-top: 1rem; border-top: 1px solid rgba(148,163,184,.15); padding-top: .7rem; font-size: .6rem; color: #64748b; }
   .roster-foot span { display: inline-flex; align-items: center; gap: .3rem; }
 
-  @media (min-width: 700px) { .roster-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+  @media (min-width: 700px) { .roster-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } .roster-card-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  @media (min-width: 980px) { .roster-card-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
   @media (max-width: 640px) { .division-modal, .roster-modal { padding: 1.2rem; } .division-modal-head { flex-direction: column; } }
 
 @layer components {
@@ -1745,7 +1748,10 @@
 /* ==== League standings ==== */
 .standings-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 1rem; margin-top: 1.25rem; margin-bottom: .55rem; }
 .standings-head h3 { margin-top: .15rem; font-size: .92rem; font-weight: 800; color: #e2e8f0; }
-.standings-head > span { font-size: 8px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: #64748b; }
+.standings-head > span, .standings-head-actions > span { font-size: 8px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: #64748b; }
+.standings-head-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .55rem; }
+.standings-division-switch button { width: 24px; height: 24px; font-size: .7rem; }
+.standings-division-switch b { font-size: .8rem; }
 .standings-card { margin-top: 1.25rem; }
 .standings-table .league-table-head, .standings-table .league-row { grid-template-columns: 40px minmax(170px, 1fr) 58px 50px 44px; min-width: 420px; }
 .standings-table .league-club { min-width: 0; }
@@ -1987,6 +1993,7 @@
 .market-card-placeholder { display: flex; align-items: center; justify-content: center; width: 100%; aspect-ratio: .72; max-width: 152px; border-radius: .7rem; border: 1px dashed #334155; color: #64748b; font-size: .7rem; }
 .market-owned-badge { position: absolute; top: .2rem; right: 0; display: inline-flex; align-items: center; gap: .25rem; padding: .22rem .45rem; border-radius: 999px; border: 1px solid rgba(52, 211, 153, .55); background: rgba(6, 24, 20, .88); color: #6ee7b7; font-size: 7.5px; font-weight: 900; letter-spacing: .1em; box-shadow: 0 4px 12px rgba(0, 0, 0, .45); z-index: 3; }
 .market-owned-badge.in-club { border-color: rgba(251, 146, 60, .6); background: rgba(31, 18, 8, .9); color: #fdba74; }
+.market-own-badge { position: absolute; top: .2rem; left: 0; display: inline-flex; align-items: center; padding: .22rem .45rem; border-radius: 999px; border: 1px solid rgba(251, 146, 60, .6); background: rgba(31, 18, 8, .9); color: #fdba74; font-size: 7.5px; font-weight: 900; letter-spacing: .1em; box-shadow: 0 4px 12px rgba(0, 0, 0, .45); z-index: 3; }
 .market-card.is-owned { border-color: rgba(52, 211, 153, .32); }
 .market-card.is-owned .fut-card { filter: saturate(.85); }
 .market-listing-line { display: flex; align-items: center; justify-content: space-between; gap: .5rem; border-top: 1px solid #1e293b; padding-top: .4rem; font-size: 8px; font-weight: 900; letter-spacing: .08em; text-transform: uppercase; color: #64748b; }
