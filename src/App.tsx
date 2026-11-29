@@ -20,7 +20,7 @@ import { leagueService, type OnlineTeamRow, type TopClubRow } from './services/l
 import { isSoundMuted, playSound, setSoundMuted, subscribeSoundMuted } from './utils/sound';
 import { playRadarDefeatChime, playRadarFanfare, playRadarRoundWin, stopRadarAudio } from './utils/radarSound';
 import { buyListing, cancelListing, claimSale, createListing, fetchMyListings, fetchOpenListings, marketPayout, MARKET_TAX, type MarketListing } from './services/marketService';
-import { challengeService, type ChallengeManager } from './services/challengeService';
+import { challengeService, fetchClubPreview, type ChallengeManager, type ClubPreview, type ClubPreviewPlayer } from './services/challengeService';
 import { buildScoreboard, type MatchScoreboard } from './services/matchStats';
 import { TacticalRadar, type RadarDuelist, type RadarMapId } from './components/TacticalRadar';
 import { CountryFlag, PlayerSilhouette } from './components/CountryFlag';
@@ -2844,7 +2844,7 @@ function App() {
     <Sidebar page={page} setPage={setPage} profile={profile} league={league} />
     <main className="ultimate-main">
       <Header profile={profile} coins={coins} cloud={cloudSync} quests={quests} onOpenQuests={() => setQuestsOpen(true)} quizDone={quizDone} onOpenQuiz={() => setQuizOpen(true)} onLogout={handleLogout} />
-      <LiveDropsTicker ownDrops={cloudUserId ? myLiveDrops : []} onInspect={(snapshot) => { setLiveInspectOnly(true); setLiveInspect(toInspectCard(snapshot)); }} onServerAlert={setServerAlert} />
+      <LiveDropsTicker ownDrops={myLiveDrops} onInspect={(snapshot) => { setLiveInspectOnly(true); setLiveInspect(toInspectCard(snapshot)); }} onServerAlert={setServerAlert} />
       <div className="ultimate-content">
         {page === 'squad' && <SquadPage owned={owned} squad={squad} setSquad={updateSquad} coachCard={coachCard} setCoachCard={setCoachCard} ownedCoaches={COACHES.filter((coach) => ownedCoaches.includes(coach.id))} tactic={tactic} setTactic={setTactic} teamRating={teamRating} chemistry={chemistry} perks={perks} tactChemBonus={perkValues.chemistry} profile={profile} onGoClub={() => setPage('club')} rosterSync={rosterSync} myPro={myProCard} managerLevel={level} onCreateMyPro={() => setMyProOpen(true)} onInspectMyPro={() => { if (myProCard) { setLiveInspectOnly(false); setLiveInspect(myProCard); } }} onAbsorbMyPro={() => setMyProAbsorbOpen(true)} onMyProPhotoChange={updateMyProPhoto} />}
         {page === 'store' && <StorePage coins={coins} level={level} dailyReadyAt={dailyReadyAt} onBuyPack={purchasePack} rosterSync={rosterSync} />}
@@ -3224,12 +3224,12 @@ function CoachSquadSlot({ coach, onOpen, onInspect }: { coach?: CoachCard; onOpe
         <strong>{t('Add Coach')}</strong>
         <span>{t('Sixth squad slot')}</span>
       </button>
-      <div className="slot-label">{t('Head Coach')}</div>
+      <div className="slot-label coach-slot-label">{t('Head Coach')}</div>
     </div>;
   }
   return <div className="squad-slot coach-squad-slot">
     <CoachCollectibleCard coach={coach} onClick={() => (onInspect ? onInspect(coach) : onOpen())} />
-    <div className="slot-label"><button type="button" className="slot-label-button" onClick={onOpen}>{t('Head Coach')} · {t('Change')}</button></div>
+    <div className="slot-label coach-slot-label"><button type="button" className="slot-label-button" onClick={onOpen}>{t('Head Coach')} · {t('Change')}</button></div>
   </div>;
 }
 
@@ -3444,7 +3444,7 @@ function MyProPanel({ card, managerLevel, onCreate, onInspect, onAbsorb, onPhoto
   const drillDone = Boolean(drill?.rewarded);
   const traits = card?.myProTraits ?? [];
   return <section className={`mypro-panel ${card ? 'is-created' : unlocked ? 'is-unlocked' : 'is-locked'}`}>
-    <div className="mypro-panel-art">{card ? <FutCard card={card} compact /> : <span className="mypro-lock-icon" aria-hidden="true">{unlocked ? '✨' : '🔒'}</span>}</div>
+    <div className="mypro-panel-art">{card ? <FutCard card={card} /> : <span className="mypro-lock-icon" aria-hidden="true">{unlocked ? '✨' : '🔒'}</span>}</div>
     <div className="mypro-panel-copy">
       <div className="eyebrow orange">{t('MY PRO')}</div>
       {card ? <>
@@ -3604,7 +3604,7 @@ function FutCard({ card, compact = false, onClick, locked = false, isNew = false
         </>}
       </span>
       <span className="card-name">{locked ? t('UNOWNED') : card.name}</span>
-      <span className="card-team">{isMyPro ? <><TeamEmblem emblem={card.myProCrest ?? 'shield'} accent={DEFAULT_ACCENT} size={12} />{card.myProClub || card.team}</> : <><Shield size={10} />{locked ? t('FREE AGENT') : card.team}</>}</span>
+      <span className="card-team">{isMyPro ? <><Shield size={10} />{card.myProClub || card.team}</> : <><Shield size={10} />{locked ? t('FREE AGENT') : card.team}</>}</span>
       <span className="card-stats"><span><b>{locked ? '--' : power.aim}</b>AIM</span><span><b>{locked ? '--' : power.rfl}</b>RFL</span><span><b>{locked ? '--' : power.sns}</b>SNS</span><span><b>{locked ? '--' : power.clt}</b>CLT</span></span>
       {!locked && (isMyPro
         ? <span className={`card-level mypro-card-level ${proRank >= MY_PRO_MAX_RANK ? 'max' : ''}`} title={`MY PRO rank ${proRank + 1} / 50 · ${Math.max(0, Math.floor(Number(card.myProXp) || 0)).toLocaleString()} ${t('match XP')}`}><span>MY PRO · {50 + proRank} OVR</span><i>{proRank >= MY_PRO_MAX_RANK ? t('MAX') : `${proInRank}/${proNeed} XP`}</i></span>
@@ -4695,7 +4695,7 @@ function ArenaPage({ userId, teamRating, chemistry, perks, league, setLeague, on
     {scrimModal}
     {roadmap}
     {challengeModal}
-    {showTopClubs && <GlobalClubsBoard userId={userId} onClose={() => setShowTopClubs(false)} />}
+    {showTopClubs && <GlobalClubsBoard userId={userId} onClose={() => setShowTopClubs(false)} onChallenge={(manager) => { setShowTopClubs(false); setChallengeOpen(true); startChallenge(manager); }} />}
     {browseDivision !== null && <DivisionBrowser teamName={teamName} division={browseDivision} ecosystem={ecosystem} liveTeams={browseDivision === league.division ? sortedTeams : null} onDivision={setBrowseDivision} onTeam={setScoutTeam} onClose={() => setBrowseDivision(null)} />}
     {scoutTeam && <TeamRosterModal team={scoutTeam} onClose={() => setScoutTeam(null)} />}
     {managerTeam && <ManagerRosterModal team={managerTeam} division={league.division} zone={zoneLabel(zoneIndex)} onClose={() => setManagerTeam(null)} />}
@@ -4832,9 +4832,10 @@ function LeagueRoadmap({ current, onClose, onOpen }: { current: number; onClose:
   </div>;
 }
 
-function GlobalClubsBoard({ userId, onClose }: { userId: string | null; onClose: () => void }) {
+function GlobalClubsBoard({ userId, onClose, onChallenge }: { userId: string | null; onClose: () => void; onChallenge?: (manager: ChallengeManager) => void }) {
   const { t } = useI18n();
   const [rows, setRows] = useState<TopClubRow[] | null>(null);
+  const [previewClub, setPreviewClub] = useState<TopClubRow | null>(null);
   useEffect(() => {
     let active = true;
     void leagueService.fetchTopClubs().then((result) => { if (active) setRows(result); });
@@ -4843,18 +4844,107 @@ function GlobalClubsBoard({ userId, onClose }: { userId: string | null; onClose:
   return <div className="league-overlay division-overlay" onClick={onClose}><div className="division-modal" onClick={(event) => event.stopPropagation()}>
     <button className="overlay-close" onClick={onClose}><X size={18} /></button>
     <div className="division-modal-head">
-      <div className="division-modal-copy"><div className="eyebrow orange">{t('GLOBAL LEADERBOARD')} · {rows?.length ?? 0} {t('CLUBS')}</div><h2>{t('Global Top Clubs')}</h2><p>{t('Ranked by division, then points, then team rating (OVR).')}</p></div>
+      <div className="division-modal-copy"><div className="eyebrow orange">{t('GLOBAL LEADERBOARD')} · {rows?.length ?? 0} {t('CLUBS')}</div><h2>{t('Global Top Clubs')}</h2><p>{t('Ranked by division, then points, then team rating (OVR).')}</p><p>{t('Click a club to preview its lineup and challenge it.')}</p></div>
     </div>
     <div className="league-table division-table">
       <div className="league-table-head"><span>#</span><span>{t('CLUB')}</span><span>{t('DIV')}</span><span>{t('W')}</span><span>{t('L')}</span><span>{t('RD')}</span><span>{t('PTS')}</span></div>
-      {rows?.map((club) => { const emblem = club.emblem as EmblemId; const isUser = Boolean(userId && club.userId === userId); return <div key={club.userId} className={`league-row ${isUser ? 'is-user' : ''}`}>
+      {rows?.map((club) => { const emblem = club.emblem as EmblemId; const isUser = Boolean(userId && club.userId === userId); return <button type="button" key={club.userId} className={`league-row league-row-button ${isUser ? 'is-user' : ''}`} onClick={() => setPreviewClub(club)} aria-label={`${club.clubName} · ${club.managerName} · ${t('Club squad')}`}>
         <span className="league-rank">{club.rank}</span>
         <span className="league-club"><TeamEmblem emblem={emblem} size={16} /><b>{clubLabel(club.clubName)}</b>{isUser && <i>{t('YOU')}</i>}<small>{club.managerName} · OVR {club.teamOvr}</small></span>
         <span>{club.division + 1}</span><span>{club.wins}</span><span>{club.losses}</span><span>{club.roundDiff > 0 ? `+${club.roundDiff}` : club.roundDiff}</span><strong>{club.points}</strong>
-      </div>; })}
+      </button>; })}
       {rows && !rows.length && <div className="division-empty">{t('No clubs on the global leaderboard yet.')}</div>}
       {!rows && <div className="division-empty">{t('Loading the global leaderboard…')}</div>}
     </div>
+    {previewClub && <ClubSquadPreviewModal club={previewClub} userId={userId} onClose={() => setPreviewClub(null)} onChallenge={onChallenge} />}
+  </div></div>;
+}
+
+/**
+ * World Leaderboard club preview: the manager's active five plus head coach,
+ * team rating and division record, with a direct Best-of-3 challenge.
+ */
+function ClubSquadPreviewModal({ club, userId, onClose, onChallenge }: { club: TopClubRow; userId: string | null; onClose: () => void; onChallenge?: (manager: ChallengeManager) => void }) {
+  const { t } = useI18n();
+  const [preview, setPreview] = useState<ClubPreview | null>(null);
+  const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setPreview(null);
+    void fetchClubPreview(club.userId).then((result) => {
+      if (!active) return;
+      setPreview(result);
+      setLoading(false);
+    });
+    return () => { active = false; };
+  }, [club.userId]);
+
+  const owned = useMemo(() => (preview?.players ?? []).flatMap((player: ClubPreviewPlayer) => {
+    const card = cardFromSnapshot({ ...player, id: player.instanceId }, 'preview');
+    return card ? [card] : [];
+  }), [preview]);
+  const coach = preview?.coachId ? coachFor(preview.coachId) : undefined;
+  const baseChemistry = calculateChemistry(owned, []);
+  const chemistry = Math.min(100, baseChemistry + (coach?.chemBonus ?? 0));
+  const chemBonus = owned.length ? Math.round(chemistry / 25) : 0;
+  const average = owned.length ? owned.reduce((sum, card) => sum + cardPower(card).ovr, 0) / owned.length : 0;
+  const teamOvr = owned.length ? Math.min(99, Math.round(average) + chemBonus + (coach?.tacticalBonus ?? 0)) : preview?.teamOvr ?? club.teamOvr;
+  const divisionInfo = divisions[Math.max(0, Math.min(divisions.length - 1, preview?.division ?? club.division))];
+  const isSelf = Boolean(userId && club.userId === userId);
+  const manager: ChallengeManager = {
+    userId: club.userId,
+    clubName: preview?.clubName ?? club.clubName,
+    managerName: preview?.managerName ?? club.managerName,
+    avatar: preview?.avatar ?? 'falcon',
+    division: preview?.division ?? club.division,
+    xp: 0,
+    ovr: teamOvr,
+    roster: owned.map((card) => ({ role: card.role, name: card.name, team: card.team, tier: card.tier, ovr: cardPower(card).ovr })),
+  };
+
+  return <div className="league-overlay roster-overlay club-preview-overlay" onClick={onClose}><div className="roster-modal club-preview-modal" onClick={(event) => event.stopPropagation()} role="dialog" aria-modal="true" aria-label={`${club.clubName} ${t('Club squad')}`}>
+    <button className="overlay-close" onClick={onClose} aria-label={t('Close')}><X size={18} /></button>
+    <div className="roster-head">
+      <div className="club-preview-emblem"><TeamEmblem emblem={club.emblem as EmblemId} accent={DEFAULT_ACCENT} size={34} /></div>
+      <div className="roster-head-copy">
+        <div className="eyebrow orange">{t('CLUB SQUAD')} · {t('DIV')} {(preview?.division ?? club.division) + 1}</div>
+        <h2>{clubLabel(preview?.clubName ?? club.clubName)}</h2>
+        <p>{t('Manager')} <strong>{preview?.managerName ?? club.managerName}</strong> · {t(divisionInfo.name)} · {club.wins}{t('W')}–{club.losses}{t('L')} · {club.roundDiff >= 0 ? '+' : ''}{club.roundDiff} {t('RD')} · {club.points} {t('PTS')}</p>
+      </div>
+    </div>
+    <div className="club-preview-stats">
+      <span><small>{t('TEAM OVR')}</small><strong>{teamOvr}</strong></span>
+      <span><small>{t('CHEMISTRY')}</small><strong>{chemistry}</strong></span>
+      <span><small>{t('DIVISION RECORD')}</small><strong>{club.wins}–{club.losses}</strong></span>
+      <span><small>{t('POINTS')}</small><strong>{club.points}</strong></span>
+    </div>
+    <div className="club-preview-heading"><span>{t('ACTIVE FIVE')}</span>{owned.length > 0 && <small>{owned.length}/5 {t('fielded')}</small>}</div>
+    <div className="roster-grid">
+      {owned.map((card) => {
+        const power = cardPower(card);
+        const config = tierConfig[card.tier];
+        return <div key={card.instanceId} className="roster-card" style={{ '--tier-color': config.color, '--tier-soft': config.soft } as React.CSSProperties}>
+          <div className="roster-card-top"><span className="roster-tier">{t(card.tier)}</span><span className="roster-role">{t(roleLabel(card.role))}</span></div>
+          <strong className="roster-nick">{card.name}</strong>
+          <div className="roster-ovr"><b>{power.ovr}</b><small>OVR</small></div>
+          <div className="roster-stats"><span>AIM<b>{power.aim}</b></span><span>RFL<b>{power.rfl}</b></span><span>SNS<b>{power.sns}</b></span><span>CLT<b>{power.clt}</b></span></div>
+        </div>;
+      })}
+    </div>
+    {loading && <div className="division-empty">{t('Loading the club…')}</div>}
+    {!loading && !owned.length && <div className="division-empty">{t('This club has not published a lineup yet.')}</div>}
+    <div className="club-preview-coach">
+      <span className="club-preview-coach-label">{t('Head Coach')}</span>
+      {coach
+        ? <><strong>{coach.name}</strong><small>{coach.team} · OVR {coach.ovr} · +{coach.chemBonus} {t('CHEM')} · +{coach.tacticalBonus} {t('TAC')}</small></>
+        : <><strong>{loading ? '—' : t('No coach equipped')}</strong><small>{t('No chemistry or tactical bonus')}</small></>}
+    </div>
+    <div className="confirm-actions club-preview-actions">
+      <button type="button" className="league-ghost" onClick={onClose}>{t('Close')}</button>
+      <button type="button" className="primary-button" disabled={isSelf || !owned.length || !onChallenge} onClick={() => onChallenge?.(manager)}><Swords size={14} /> {t('Challenge')}</button>
+    </div>
+    {isSelf && <div className="division-note"><span>{t('This is your own club.')}</span></div>}
   </div></div>;
 }
 

@@ -2,8 +2,9 @@
  * Server-wide social feed: rare unboxings and the global manager chat.
  *
  * Both features are optional. When Supabase is absent, or the SQL in
- * `supabase/live-social.sql` has not been applied, callers receive empty arrays
- * and keep their local fallback state instead of showing an error wall.
+ * `supabase/live-drops.sql` / `supabase/live-social.sql` has not been applied,
+ * callers receive empty arrays and keep their local fallback state instead of
+ * showing an error wall.
  */
 import { getSupabase } from './supabase';
 
@@ -84,12 +85,25 @@ export const isServerRareDrop = (drop: Pick<LiveDrop, 'rarity' | 'serial' | 'tie
     || drop.tier === 'Major MVP';
 };
 
-/** Epic 80+, Legendary /100, Mythic /50 and 1-of-1 cards feed the ticker. */
-export const isTickerRareDrop = (card: { rarity?: string; serial?: string; tier?: string; oneOfOne?: boolean }): boolean => {
+/** Epic 80+, Legendary /100, Mythic /50, Major MVP and 1-of-1 cards feed the ticker. */
+export const isTickerRareDrop = (card: { rarity?: string; serial?: string; tier?: string; oneOfOne?: boolean; ovr?: number }): boolean => {
   if (card.oneOfOne) return true;
   if (card.tier === 'Major MVP' || card.tier === 'TOTW' || card.tier === 'Icon') return true;
   if (card.serial === '1 OF 1') return true;
-  return ['Epic', 'Legendary', 'Mythic', '1 of 1'].includes(card.rarity ?? '');
+  if (card.rarity === 'Epic') return Math.max(0, Math.round(Number(card.ovr) || 0)) >= 80;
+  return ['Legendary', 'Mythic', '1 of 1'].includes(card.rarity ?? '');
+};
+
+/**
+ * A missing optional table (the SQL has not been run yet) is an expected state:
+ * the feed keeps its local fallback instead of reporting an error on every load.
+ */
+const isMissingTable = (error: unknown): boolean => {
+  const candidate = error as { code?: string; message?: string; details?: string } | null;
+  const message = `${candidate?.message ?? ''} ${candidate?.details ?? ''}`;
+  return candidate?.code === '42P01'
+    || candidate?.code === 'PGRST205'
+    || /could not find the table|relation .* does not exist|schema cache/i.test(message);
 };
 
 const toDrop = (row: DropRow): LiveDrop => {
@@ -128,7 +142,7 @@ export async function fetchLiveDrops(limit = 16): Promise<LiveDrop[]> {
     if (error) throw error;
     return (Array.isArray(data) ? data : []).map((row) => toDrop(row as DropRow));
   } catch (error) {
-    report('drops', '[live_drops] Could not load rare drops. Run supabase/live-social.sql to enable them.', error);
+    if (!isMissingTable(error)) report('drops', '[live_drops] Could not load rare drops. Run supabase/live-drops.sql to enable the shared feed.', error);
     return [];
   }
 }
@@ -155,24 +169,37 @@ export async function publishLiveDrop(input: LiveDropInput): Promise<boolean> {
     if (error) throw error;
     return true;
   } catch (error) {
-    report('drops', '[live_drops] Could not publish the pull.', error);
+    // Without the table (or before sign-in) the pull simply stays in the local
+    // ticker, so the pack reveal is never blocked by a missing server feed.
+    if (!isMissingTable(error)) report('drops', '[live_drops] Could not publish the pull.', error);
     return false;
   }
 }
 
-/** Subscribes to new server pulls. Returns a cleanup function. */
+/**
+ * Subscribes to new server pulls. Returns a cleanup function.
+ *
+ * Realtime needs the table in the `supabase_realtime` publication; when it is
+ * missing the channel simply stays quiet and the ticker's polling loop fills in
+ * the same rows, so a pull is never lost.
+ */
 export function subscribeLiveDrops(onDrop: (drop: LiveDrop) => void): () => void {
   const client = getSupabase();
   if (!client) return () => undefined;
-  const channel = client
-    .channel(`live-drops-${Math.random().toString(36).slice(2, 9)}`)
-    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'live_drops' }, (payload) => {
-      const row = payload.new as DropRow;
-      const drop = toDrop(row);
-      if (drop.cardName) onDrop(drop);
-    })
-    .subscribe();
-  return () => { void client.removeChannel(channel); };
+  try {
+    const channel = client
+      .channel(`live-drops-${Math.random().toString(36).slice(2, 9)}`)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'live_drops' }, (payload) => {
+        const row = payload.new as DropRow;
+        const drop = toDrop(row);
+        if (drop.cardName) onDrop(drop);
+      })
+      .subscribe();
+    return () => { void client.removeChannel(channel); };
+  } catch (error) {
+    report('drops', '[live_drops] Realtime subscription failed; the ticker keeps polling.', error);
+    return () => undefined;
+  }
 }
 
 export async function fetchChatMessages(limit = 50): Promise<ChatMessage[]> {

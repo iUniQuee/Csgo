@@ -745,7 +745,7 @@
 .fut-card.compact.is-mypro .card-rarity-icon { display: none; }
 .fut-card.compact.is-mypro .card-role { flex: 0 0 auto; max-width: none; overflow: visible; white-space: nowrap; font-size: 6px; letter-spacing: .04em; padding: .1rem .24rem; }
 .fut-card.compact.is-mypro .card-body .card-name { margin: 0 0 3px; line-height: 1.12; }
-.fut-card.compact.is-mypro .card-body .card-team { margin-top: 0; font-size: 7px; line-height: 1.25; }
+.fut-card.compact.is-mypro .card-body .card-team { margin-top: 0; font-size: 8.5px; line-height: 1.25; }
 
 /* MY PRO photo picker */
 .mypro-photo-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-top: .55rem; }

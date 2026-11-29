@@ -7,6 +7,13 @@ import {
   type LiveDrop,
 } from '../services/liveSocialService';
 
+const FEED_LIMIT = 16;
+/** Polling keeps the feed alive when Realtime is not enabled on the table. */
+const POLL_MS = 20000;
+const CACHE_KEY = 'cs2-live-drops-cache-v1';
+const CACHE_LIMIT = 12;
+const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+
 const timeAgo = (timestamp: number, now: number): string => {
   const seconds = Math.max(0, Math.floor((now - timestamp) / 1000));
   if (seconds < 45) return 'just now';
@@ -32,6 +39,45 @@ const rarityClass = (drop: LiveDrop): string => {
   return 'epic';
 };
 
+/** Local pulls and their server echo are the same event: collapse them by content. */
+const dropKey = (drop: LiveDrop): string => `${drop.puller}|${drop.cardName}|${drop.serial}`;
+
+/** Newest first, one row per pull, capped to the ticker length. */
+const mergeDrops = (incoming: LiveDrop[], current: LiveDrop[]): LiveDrop[] => {
+  const seen = new Set<string>();
+  return [...incoming, ...current]
+    .filter((drop) => {
+      const key = dropKey(drop);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .sort((left, right) => right.createdAt - left.createdAt)
+    .slice(0, FEED_LIMIT);
+};
+
+/** Cached feed: still shows the last server pulls when the table is not created yet. */
+const readCachedDrops = (): LiveDrop[] => {
+  try {
+    const raw = localStorage.getItem(CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const cutoff = Date.now() - CACHE_TTL_MS;
+    return (parsed as LiveDrop[])
+      .filter((drop) => drop && typeof drop.id === 'string' && typeof drop.cardName === 'string' && Number(drop.createdAt) > cutoff)
+      .slice(0, CACHE_LIMIT);
+  } catch {
+    return [];
+  }
+};
+
+const writeCachedDrops = (drops: LiveDrop[]): void => {
+  try {
+    localStorage.setItem(CACHE_KEY, JSON.stringify(drops.slice(0, CACHE_LIMIT)));
+  } catch { /* storage unavailable */ }
+};
+
 function DropThumb({ drop }: { drop: LiveDrop }) {
   const card = drop.card;
   const portrait = typeof card.portrait === 'string' ? card.portrait : '';
@@ -48,18 +94,34 @@ export function LiveDropsTicker({ ownDrops = [], onInspect, onServerAlert }: {
   onInspect: (card: Record<string, unknown>) => void;
   onServerAlert: (drop: LiveDrop) => void;
 }) {
-  const [remoteDrops, setRemoteDrops] = useState<LiveDrop[]>([]);
+  const [remoteDrops, setRemoteDrops] = useState<LiveDrop[]>(() => readCachedDrops());
   const [now, setNow] = useState(Date.now());
 
   useEffect(() => {
     let alive = true;
-    void fetchLiveDrops().then((drops) => { if (alive) setRemoteDrops(drops); });
+    const pull = (): void => {
+      void fetchLiveDrops(FEED_LIMIT).then((drops) => {
+        if (!alive || drops.length === 0) return;
+        setRemoteDrops((current) => mergeDrops(drops, current));
+      });
+    };
+    pull();
     const unsubscribe = subscribeLiveDrops((drop) => {
       if (!alive) return;
-      setRemoteDrops((current) => current.some((item) => item.id === drop.id) ? current : [drop, ...current].slice(0, 16));
+      setRemoteDrops((current) => mergeDrops([drop], current));
       if (isServerRareDrop(drop)) onServerAlert(drop);
     });
-    return () => { alive = false; unsubscribe(); };
+    // Polling fallback: the shared feed still fills in without Realtime, and a
+    // returning tab refreshes immediately instead of waiting for the next tick.
+    const timer = window.setInterval(pull, POLL_MS);
+    const onVisible = (): void => { if (document.visibilityState === 'visible') pull(); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+      unsubscribe();
+    };
   }, [onServerAlert]);
 
   useEffect(() => {
@@ -67,16 +129,9 @@ export function LiveDropsTicker({ ownDrops = [], onInspect, onServerAlert }: {
     return () => window.clearInterval(timer);
   }, []);
 
-  const feed = useMemo(() => {
-    const merged = [...ownDrops, ...remoteDrops];
-    const seen = new Set<string>();
-    const unique = merged.filter((drop) => {
-      if (seen.has(drop.id)) return false;
-      seen.add(drop.id);
-      return true;
-    });
-    return unique.slice(0, 16);
-  }, [ownDrops, remoteDrops]);
+  const feed = useMemo(() => mergeDrops(ownDrops, remoteDrops), [ownDrops, remoteDrops]);
+
+  useEffect(() => { writeCachedDrops(feed); }, [feed]);
 
   return <section className="live-drops-bar" aria-label="Live rare drops">
     <div className="live-drops-title">
@@ -88,13 +143,13 @@ export function LiveDropsTicker({ ownDrops = [], onInspect, onServerAlert }: {
     <div className="live-drops-track">
       {feed.length === 0 && <span className="live-drops-empty">Waiting for verified manager pulls…</span>}
       {feed.map((drop) => (
-        <button type="button" className={`live-drop-pill ${rarityClass(drop)}`} key={drop.id} onClick={() => onInspect(drop.card)} title={`${drop.puller} pulled ${drop.playerName} ${drop.serial}`}>
+        <button type="button" className={`live-drop-pill ${rarityClass(drop)}`} key={dropKey(drop)} onClick={() => onInspect(drop.card)} title={`${drop.puller} pulled ${drop.playerName} ${drop.serial}`}>
           <DropThumb drop={drop} />
           <span className="live-drop-copy">
             <span className="live-drop-rarity"><Sparkles size={9} /> {dropLabel(drop)}</span>
             <strong>{drop.playerName}</strong>
             <span className="live-drop-serial">{drop.serial || dropLabel(drop)}</span>
-            <small>{drop.puller} · {timeAgo(drop.createdAt || now, now)}</small>
+            <small>{drop.puller} · {drop.clubName} · {timeAgo(drop.createdAt || now, now)}</small>
           </span>
         </button>
       ))}

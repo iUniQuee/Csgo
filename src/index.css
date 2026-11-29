@@ -3156,7 +3156,7 @@ body { -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
 .mypro-panel {
   position: relative;
   display: grid;
-  grid-template-columns: 128px minmax(0, 1fr);
+  grid-template-columns: 176px minmax(0, 1fr);
   align-items: center;
   gap: 1rem;
   margin-bottom: 1.25rem;
@@ -3181,8 +3181,14 @@ body { -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
   pointer-events: none;
 }
 .mypro-panel.is-locked { border-color: rgba(100, 116, 139, .35); background: linear-gradient(135deg, #161e2b, #0c1420); }
-.mypro-panel-art { display: flex; align-items: center; justify-content: center; min-height: 132px; }
-.mypro-panel-art .fut-card { width: 104px; pointer-events: none; }
+/* The Profile preview is a full vertical card: the portrait box is square, so an
+   uploaded face, smile and jersey are never squeezed into a horizontal strip. */
+.mypro-panel-art { display: flex; align-items: flex-start; justify-content: center; min-height: 0; }
+.mypro-panel-art .fut-card { width: 150px; aspect-ratio: auto; pointer-events: none; }
+.mypro-panel-art .fut-card .card-portrait { flex: 0 0 auto; min-height: 0; aspect-ratio: 1 / 1; }
+/* The preview card is narrow: the rarity badge would crowd the OVR and role pill. */
+.mypro-panel-art .fut-card .card-rarity-icon { display: none; }
+.mypro-panel-art .fut-card .mypro-card-photo { object-position: center top; }
 .mypro-panel-art .fut-card:hover { transform: none; }
 .mypro-lock-icon {
   display: flex;
@@ -3240,9 +3246,9 @@ body { -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
 
 /* Name, club and sub-stats keep their full height so the nickname never clips. */
 .fut-card.is-mypro .card-body { gap: .16rem; }
-.fut-card.is-mypro .card-body .card-name { flex: 0 0 auto; min-height: 14px; line-height: 14px; font-size: .78rem; }
+.fut-card.is-mypro .card-body .card-name { flex: 0 0 auto; min-height: 14px; line-height: 14px; font-size: .82rem; }
 .fut-card.is-mypro .card-body .card-level.mypro-card-level { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-.fut-card.compact.is-mypro .card-body .card-name { min-height: 12px; line-height: 12px; font-size: .7rem; }
+.fut-card.compact.is-mypro .card-body .card-name { min-height: 12px; line-height: 12px; font-size: .72rem; }
 .fut-card.compact.is-mypro .card-body .card-portrait { min-height: 34px; }
 .fut-card.compact.is-mypro .card-body .card-level.mypro-card-level { flex-direction: row; gap: .16rem; padding: .04rem .28rem; }
 .fut-card.compact.is-mypro .card-body .card-level.mypro-card-level i { display: none; }
@@ -3796,3 +3802,67 @@ body { -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
 }
 .coach-picker-avatar .player-silhouette { position: static; width: 100%; height: 100%; color: rgba(226, 232, 240, .7); }
 .coach-picker-avatar .coach-portrait-img { width: 100%; height: 100%; object-fit: cover; }
+
+/* ==== Mongolian coach wording: normal case, not the uppercase pill ==== */
+html[lang="mn"] .coach-card-role,
+html[lang="mn"] .coach-slot-label { text-transform: none; letter-spacing: .04em; }
+html[lang="mn"] .coach-slot-label { font-size: 10px; letter-spacing: .06em; }
+
+/* ==== Profile MY PRO card at narrow widths ==== */
+@media (max-width: 700px) {
+  .mypro-panel { grid-template-columns: 148px minmax(0, 1fr); }
+  .mypro-panel-art .fut-card { width: 124px; }
+}
+@media (max-width: 430px) {
+  .mypro-panel { grid-template-columns: minmax(0, 1fr); }
+  .mypro-panel-art { justify-content: flex-start; }
+}
+
+/* ==== World leaderboard: clickable rows + club squad preview ==== */
+.division-table .league-row-button { border-radius: .5rem; }
+.club-preview-modal { max-width: 880px; }
+.club-preview-emblem {
+  display: flex;
+  width: 60px;
+  height: 60px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(251, 146, 60, .35);
+  border-radius: 1rem;
+  background:
+    radial-gradient(circle at 50% 0%, rgba(251, 146, 60, .18), transparent 68%),
+    rgba(15, 23, 42, .65);
+}
+.club-preview-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; margin-top: 1rem; }
+.club-preview-stats > span {
+  display: flex;
+  flex-direction: column;
+  gap: .15rem;
+  border: 1px solid rgba(71, 85, 105, .55);
+  border-radius: .65rem;
+  background: rgba(15, 23, 42, .55);
+  padding: .5rem .65rem;
+}
+.club-preview-stats small { font-size: .5rem; font-weight: 900; letter-spacing: .12em; color: #64748b; }
+.club-preview-stats strong { font-size: 1rem; font-weight: 900; color: #fff; font-variant-numeric: tabular-nums; }
+.club-preview-heading { display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; margin-top: 1.1rem; }
+.club-preview-heading span { font-size: .56rem; font-weight: 900; letter-spacing: .14em; color: #94a3b8; }
+.club-preview-heading small { font-size: .52rem; font-weight: 800; color: #64748b; }
+.club-preview-coach {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .4rem;
+  margin-top: 1rem;
+  border: 1px solid rgba(251, 191, 36, .32);
+  border-radius: .7rem;
+  background: rgba(120, 53, 15, .16);
+  padding: .55rem .7rem;
+}
+.club-preview-coach-label { font-size: .5rem; font-weight: 900; letter-spacing: .12em; color: #fcd34d; }
+.club-preview-coach strong { font-size: .78rem; font-weight: 900; color: #fff; }
+.club-preview-coach small { font-size: .56rem; font-weight: 700; color: #fcd34d; }
+.club-preview-actions { margin-top: 1rem; padding-top: .9rem; border-top: 1px solid rgba(71, 85, 105, .5); }
+.club-preview-actions .primary-button:disabled { opacity: .5; cursor: not-allowed; }
+@media (min-width: 700px) { .club-preview-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
