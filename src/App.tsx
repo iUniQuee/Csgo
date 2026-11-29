@@ -31,6 +31,7 @@ import {
   ACHIEVEMENTS,
   achievementProgress,
   BETA_TESTER_TITLE,
+  GRAND_COLLECTOR_TITLE,
   createAchievements,
   createStreak,
   normalizeAchievements,
@@ -59,7 +60,7 @@ import { isServerRareDrop, isTickerRareDrop, publishLiveDrop, type LiveDrop } fr
 import { claimCardSerial, claimMythicSerial, isMythicSerial, randomMythicSerial, ONE_OF_ONE_SERIAL } from './services/cardSerialService';
 import { useI18n } from './i18n';
 const RARITY_RANK: Record<Tier, number> = { Bronze: 0, Silver: 1, Gold: 2, Star: 3, Icon: 4, Wonderkid: 5, TOTW: 6, 'Major MVP': 7 };
-const RADAR_MAPS: RadarMapId[] = ['Mirage', 'Inferno', 'Ancient', 'Dust2', 'Nuke'];
+const RADAR_MAPS: RadarMapId[] = ['Mirage', 'Inferno', 'Dust2', 'Nuke', 'Ancient', 'Anubis', 'Train'];
 const pickRadarMap = (seed?: number): RadarMapId => RADAR_MAPS[Math.abs(Math.floor(seed ?? Math.random() * RADAR_MAPS.length)) % RADAR_MAPS.length];
 import { DEFAULT_ACCENT, EMBLEM_ACCENTS, EMBLEMS, TeamEmblem, type EmblemId } from './emblems';
 import { loadCloudProfile, saveCloudProfile } from './services/profileService';
@@ -507,7 +508,7 @@ const normalizeMatchReport = (value?: Partial<SavedMatchReport> | null): SavedMa
   };
 };
 
-type SaveData = { profile: Profile; coins: number; owned: OwnedCard[]; squad: Record<Role, string>; albumLocks?: AlbumLocks; albumBonusClubs?: string[]; coachCard?: string; ownedCoaches?: string[]; coachStars?: Record<string, number>; coachWins?: Record<string, number>; tactic?: Tactic; page: Page; newCardIds: string[]; managerXp: number; league?: LeagueState; dailyClaimAt?: number; rewardedLevel?: number; lastActiveAt?: number; quests?: QuestState; dailyQuiz?: QuizState; claimedClubs?: string[]; career?: CareerStats; myProCard?: OwnedCard | null; seasonZero?: boolean; /** 1 once the save belongs to Season 1 (the launch wipe already ran). */ seasonEpoch?: number; streak?: StreakState; achievements?: AchievementState; marketListings?: MarketListing[]; /** Last completed league/challenge report, replayed verbatim on other devices. */ lastMatchReport?: SavedMatchReport | null; savedAt?: number };
+type SaveData = { profile: Profile; coins: number; owned: OwnedCard[]; squad: Record<Role, string>; albumLocks?: AlbumLocks; albumBonusClubs?: string[]; albumCoachBonusClubs?: string[]; albumMilestoneClaims?: number[]; freePacks?: PackId[]; coachCard?: string; ownedCoaches?: string[]; coachStars?: Record<string, number>; coachWins?: Record<string, number>; tactic?: Tactic; page: Page; newCardIds: string[]; managerXp: number; league?: LeagueState; dailyClaimAt?: number; rewardedLevel?: number; lastActiveAt?: number; quests?: QuestState; dailyQuiz?: QuizState; claimedClubs?: string[]; career?: CareerStats; myProCard?: OwnedCard | null; seasonZero?: boolean; /** 1 once the save belongs to Season 1 (the launch wipe already ran). */ seasonEpoch?: number; streak?: StreakState; achievements?: AchievementState; marketListings?: MarketListing[]; /** Last completed league/challenge report, replayed verbatim on other devices. */ lastMatchReport?: SavedMatchReport | null; savedAt?: number };
 type PackCard = OwnedCard & { revealed?: boolean };
 type SavedMatchReport = {
   id: string;
@@ -1852,7 +1853,30 @@ const CLUB_GROUPS: Array<{ name: string; players: PlayerCard[] }> = (() => {
     .sort((a, b) => a.name.localeCompare(b.name));
 })();
 const CLUB_COMPLETION_TARGET = 5;
-const CLUB_COMPLETION_REWARD = 5000;
+/** 6/6 pays once per club; the extra pack and coins never change competitive OVR. */
+const ALBUM_COACH_COIN_BONUS = 1_000;
+const ALBUM_TOTAL_CARDS = 1_217;
+const ALBUM_MILESTONES: Array<{ target: number; coins: number; pack?: PackId; title?: boolean }> = [
+  { target: 100, coins: 5_000, pack: 'prime' },
+  { target: 300, coins: 10_000, pack: 'prime' },
+  { target: 600, coins: 20_000, pack: 'prime' },
+  { target: ALBUM_TOTAL_CARDS, coins: 50_000, pack: 'legend', title: true },
+];
+const normalizeAlbumMilestoneClaims = (value: unknown): number[] => Array.isArray(value)
+  ? [...new Set(value.filter((entry): entry is number => typeof entry === 'number' && ALBUM_MILESTONES.some((item) => item.target === entry)))]
+  : [];
+const normalizeClubKey = (value: string): string => value.toLowerCase().replace(/^team\s+/, '').replace(/^the\s+/, '').replace(/[^a-z0-9]/g, '');
+const CLUB_COACH_ALIASES: Record<string, string> = {
+  nip: 'ninjasinpyjamas', faze: 'fazeclan', liquid: 'teamliquid', col: 'complexity', vp: 'virtuspro',
+  mouz: 'mouz', spirit: 'teamspirit', vitality: 'teamvitality', navi: 'navi', falcons: 'falcons',
+  ence: 'ence', big: 'big', astralis: 'astralis', g2: 'g2esports', '500': '500',
+};
+/** Finds the club's head coach without assuming the card and club strings match exactly. */
+const clubHeadCoach = (clubName: string): CoachCard | undefined => {
+  const key = normalizeClubKey(clubName);
+  return COACHES.find((coach) => !coach.starter && normalizeClubKey(coach.team) === key)
+    ?? COACHES.find((coach) => !coach.starter && CLUB_COACH_ALIASES[normalizeClubKey(coach.team)] === key);
+};
 
 /**
  * Applies the monthly HLTV snapshot to the live card database. Pack pools,
@@ -2087,6 +2111,9 @@ const seasonOneSave = (source: Partial<SaveData>): SaveData => ({
   squad: { ...emptySquad },
   albumLocks: {},
   albumBonusClubs: [],
+  albumCoachBonusClubs: [],
+  albumMilestoneClaims: [],
+  freePacks: [],
   coachCard: STARTER_COACH_ID,
   ownedCoaches: [STARTER_COACH_ID],
   coachStars: {},
@@ -2422,6 +2449,11 @@ function App() {
   const [albumLocks, setAlbumLocks] = useState<AlbumLocks>({});
   // Clubs already paid the one-off 5/5 album completion XP bonus.
   const [albumBonusClubs, setAlbumBonusClubs] = useState<string[]>([]);
+  // 6/6 = the five album players plus that club's head coach.
+  const [albumCoachBonusClubs, setAlbumCoachBonusClubs] = useState<string[]>([]);
+  const [albumMilestoneClaims, setAlbumMilestoneClaims] = useState<number[]>([]);
+  /** Queued free packs from album rewards; opened one at a time so none are lost. */
+  const [freePacks, setFreePacks] = useState<PackId[]>([]);
   const [myLiveDrops, setMyLiveDrops] = useState<LiveDrop[]>([]);
   const [serverAlert, setServerAlert] = useState<LiveDrop | null>(null);
   const [liveInspect, setLiveInspect] = useState<InspectCard | null>(null);
@@ -2664,15 +2696,15 @@ function App() {
       ...data.profile,
       perk: SLOT1_PERKS.includes(data.profile.perk) ? data.profile.perk : 'Tactical Genius',
       perk2: data.profile.perk2 && SLOT2_PERKS.includes(data.profile.perk2) ? data.profile.perk2 : undefined,
-    }); setCoins(nextCoins); setOwned(nextOwned); setAlbumLocks(nextLocks); setAlbumBonusClubs(Array.isArray(data.albumBonusClubs) ? data.albumBonusClubs.filter((club): club is string => typeof club === 'string') : []); setSquad(sanitizeSquad(data.squad, nextLocks)); setPage(data.page); setNewCardIds(freshIds); setManagerXp(nextXp); setRewardedLevel(data.rewardedLevel ?? managerLevel(savedXp)); setDailyClaimAt(data.dailyClaimAt ?? 0); setLeague(nextLeague); setClaimedClubs(Array.isArray(data.claimedClubs) ? data.claimedClubs : []);     setCareer(nextCareer); setStreak(normalizeStreak(data.streak)); setAchievements(normalizeAchievements(data.achievements)); setSavedMarketListings(normalizeSavedListings(data.marketListings)); setLastMatchReport(normalizeMatchReport(data.lastMatchReport)); setLastActiveAt(now);
+    }); setCoins(nextCoins); setOwned(nextOwned); setAlbumLocks(nextLocks); setAlbumBonusClubs(Array.isArray(data.albumBonusClubs) ? data.albumBonusClubs.filter((club): club is string => typeof club === 'string') : []); setAlbumCoachBonusClubs(Array.isArray(data.albumCoachBonusClubs) ? data.albumCoachBonusClubs.filter((club): club is string => typeof club === 'string') : []); setAlbumMilestoneClaims(normalizeAlbumMilestoneClaims(data.albumMilestoneClaims)); setFreePacks(Array.isArray(data.freePacks) ? data.freePacks.filter((id): id is PackId => packCatalog.some((item) => item.id === id)) : []); setSquad(sanitizeSquad(data.squad, nextLocks)); setPage(data.page); setNewCardIds(freshIds); setManagerXp(nextXp); setRewardedLevel(data.rewardedLevel ?? managerLevel(savedXp)); setDailyClaimAt(data.dailyClaimAt ?? 0); setLeague(nextLeague); setClaimedClubs(Array.isArray(data.claimedClubs) ? data.claimedClubs : []);     setCareer(nextCareer); setStreak(normalizeStreak(data.streak)); setAchievements(normalizeAchievements(data.achievements)); setSavedMarketListings(normalizeSavedListings(data.marketListings)); setLastMatchReport(normalizeMatchReport(data.lastMatchReport)); setLastActiveAt(now);
     setHydrated(true);
   }, [session?.userId]);
 
   useEffect(() => {
     if (!hydrated || showCreation || !session) return;
-    const data: SaveData = { profile, coins, owned, squad, albumLocks, albumBonusClubs, coachCard, ownedCoaches, coachStars, coachWins, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, lastActiveAt, quests, dailyQuiz: quiz, claimedClubs, career, myProCard: owned.find((card) => card.myPro) ?? null, seasonZero: true, seasonEpoch, streak, achievements, marketListings: savedMarketListings, lastMatchReport, savedAt: Date.now() };
+    const data: SaveData = { profile, coins, owned, squad, albumLocks, albumBonusClubs, albumCoachBonusClubs, albumMilestoneClaims, freePacks, coachCard, ownedCoaches, coachStars, coachWins, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, lastActiveAt, quests, dailyQuiz: quiz, claimedClubs, career, myProCard: owned.find((card) => card.myPro) ?? null, seasonZero: true, seasonEpoch, streak, achievements, marketListings: savedMarketListings, lastMatchReport, savedAt: Date.now() };
     localStorage.setItem(`${SAVE_KEY}:${session.userId}`, JSON.stringify(data));
-  }, [hydrated, showCreation, session?.userId, profile, coins, owned, squad, albumLocks, albumBonusClubs, coachCard, ownedCoaches, coachStars, coachWins, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, quests, quiz, claimedClubs, career, streak, achievements, savedMarketListings, lastMatchReport, seasonEpoch]);
+  }, [hydrated, showCreation, session?.userId, profile, coins, owned, squad, albumLocks, albumBonusClubs, albumCoachBonusClubs, albumMilestoneClaims, freePacks, coachCard, ownedCoaches, coachStars, coachWins, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, quests, quiz, claimedClubs, career, streak, achievements, savedMarketListings, lastMatchReport, seasonEpoch]);
 
   // The orange NEW ribbon is a short-lived cue: it disappears after 60 seconds
   // instead of covering card badges and MY PRO stamps indefinitely.
@@ -2760,6 +2792,9 @@ function App() {
         setOwned(cards);
         setAlbumLocks(restoredLocks);
         setAlbumBonusClubs(Array.isArray(snapshot.albumBonusClubs) ? snapshot.albumBonusClubs.filter((club): club is string => typeof club === 'string') : []);
+        setAlbumCoachBonusClubs(Array.isArray(snapshot.albumCoachBonusClubs) ? snapshot.albumCoachBonusClubs.filter((club): club is string => typeof club === 'string') : []);
+        setAlbumMilestoneClaims(normalizeAlbumMilestoneClaims(snapshot.albumMilestoneClaims));
+        setFreePacks(Array.isArray(snapshot.freePacks) ? snapshot.freePacks.filter((id): id is PackId => packCatalog.some((item) => item.id === id)) : []);
         setSquad(restoredSquad);
         const restoredCoaches = normalizeOwnedCoaches(snapshot.ownedCoaches);
         setOwnedCoaches(restoredCoaches);
@@ -3023,6 +3058,32 @@ function App() {
     setProfile((current) => ({ ...current, title }));
     setToast(title ? `🏅 ${t('Title equipped:')} ${t(title)}` : t('Profile title removed.'));
   };
+  const albumCardCount = Object.keys(albumLocks).length;
+  const claimAlbumMilestone = (target: number): void => {
+    const reward = ALBUM_MILESTONES.find((item) => item.target === target);
+    if (!reward || albumMilestoneClaims.includes(target) || albumCardCount < target) return;
+    setAlbumMilestoneClaims((current) => current.includes(target) ? current : [...current, target]);
+    setCoins((current) => current + reward.coins);
+    if (reward.pack) setFreePacks((current) => [...current, reward.pack as PackId]);
+    setToast(`📚 ${target === ALBUM_TOTAL_CARDS ? t('FULL ALBUM COMPLETE') : `${target.toLocaleString()} ${t('album cards')}`} · +${reward.coins.toLocaleString()} ${t('coins')}${reward.pack ? ` · 1× ${t(reward.pack === 'legend' ? 'Major Legend Pack' : 'Gold Prime Pack')}` : ''}${reward.title ? ` · ${t('Title unlocked:')} ${GRAND_COLLECTOR_TITLE}` : ''}`);
+    playSound('win');
+  };
+  // 6/6 = all five album players plus the club's head coach. The reward is
+  // intentionally small: 1,000 coins and one cosmetic Gold Prime pack.
+  useEffect(() => {
+    if (!hydrated) return;
+    const newly = albumBonusClubs.filter((clubName) => {
+      if (albumCoachBonusClubs.includes(clubName)) return false;
+      const coach = clubHeadCoach(clubName);
+      return Boolean(coach && ownedCoaches.includes(coach.id));
+    });
+    if (!newly.length) return;
+    setAlbumCoachBonusClubs((current) => [...new Set([...current, ...newly])]);
+    setCoins((current) => current + newly.length * ALBUM_COACH_COIN_BONUS);
+    setFreePacks((current) => [...current, ...newly.map(() => 'prime' as PackId)]);
+    setToast(`🎧 ${newly.join(', ')} · 6/6 ${t('TEAM + COACH')} · +${(newly.length * ALBUM_COACH_COIN_BONUS).toLocaleString()} ${t('coins')} · 1× ${t('Gold Prime Pack')}`);
+    playSound('win');
+  }, [hydrated, albumBonusClubs, albumCoachBonusClubs, ownedCoaches]);
 
   /* ---------------------------------------------------- daily streak ----- */
   const claimDailyStreak = (): void => {
@@ -3250,7 +3311,7 @@ function App() {
     if (!hydrated || showCreation || !cloudUserId || cloudReadyFor !== cloudUserId) return;
     const userId = cloudUserId;
     const userRow = league.teams.find((team) => team.id === 'user');
-    const saveData: SaveData = { profile, coins, owned, squad, albumLocks, albumBonusClubs, coachCard, ownedCoaches, coachStars, coachWins, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, lastActiveAt, quests, dailyQuiz: quiz, claimedClubs, career, myProCard: owned.find((card) => card.myPro) ?? null, seasonZero: true, seasonEpoch, streak, achievements, marketListings: savedMarketListings, lastMatchReport, savedAt: Date.now() };
+    const saveData: SaveData = { profile, coins, owned, squad, albumLocks, albumBonusClubs, albumCoachBonusClubs, albumMilestoneClaims, freePacks, coachCard, ownedCoaches, coachStars, coachWins, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, lastActiveAt, quests, dailyQuiz: quiz, claimedClubs, career, myProCard: owned.find((card) => card.myPro) ?? null, seasonZero: true, seasonEpoch, streak, achievements, marketListings: savedMarketListings, lastMatchReport, savedAt: Date.now() };
     const snapshot = {
       clubName: clubLabel(profile.teamName),
       managerName: profile.nickname || 'NEW MANAGER',
@@ -3297,7 +3358,7 @@ function App() {
       })();
     }, 1000);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [hydrated, showCreation, cloudUserId, cloudReadyFor, profile, managerXp, perks, coins, level, teamRating, league, page, newCardIds, dailyClaimAt, rewardedLevel, owned, squad, albumLocks, albumBonusClubs, coachCard, ownedCoaches, coachStars, coachWins, tactic, quests, quiz, claimedClubs, career, streak, achievements, savedMarketListings, lastMatchReport]);
+  }, [hydrated, showCreation, cloudUserId, cloudReadyFor, profile, managerXp, perks, coins, level, teamRating, league, page, newCardIds, dailyClaimAt, rewardedLevel, owned, squad, albumLocks, albumBonusClubs, albumCoachBonusClubs, albumMilestoneClaims, freePacks, coachCard, ownedCoaches, coachStars, coachWins, tactic, quests, quiz, claimedClubs, career, streak, achievements, savedMarketListings, lastMatchReport]);
 
   // Live division: every real manager registered in this division shares one
   // 16-seat table (PLAYER rows) and only the remaining seats are AI clubs.
@@ -3360,7 +3421,7 @@ function App() {
     const freshLeague = seasonOneIsLive() ? createSeasonOneLeague() : createSeason(0, 0, []);
     leagueRef.current = freshLeague;
     const startCoins = startingCoins();
-    setLeague(freshLeague); setCoins(startCoins); setProfile(nextProfile); setOwned(starters); setAlbumLocks({}); setAlbumBonusClubs([]); setSquad(nextSquad);     setCoachCard(STARTER_COACH_ID); setOwnedCoaches([STARTER_COACH_ID]); setCoachStars({}); setCoachWins({}); setTactic('Balanced');     setShowCreation(false); setCareer(createCareer()); setAchievements(createAchievements()); setStreak(createStreak()); setSeasonEpoch(seasonOneIsLive() ? SEASON_1 : 0); setToast(`${t('Club created. Starter Coach equipped · Division 1 · Zone A with')} ${startCoins.toLocaleString()} ${t('coins')}.`);
+    setLeague(freshLeague); setCoins(startCoins); setProfile(nextProfile); setOwned(starters); setAlbumLocks({}); setAlbumBonusClubs([]); setAlbumCoachBonusClubs([]); setAlbumMilestoneClaims([]); setFreePacks([]); setSquad(nextSquad);     setCoachCard(STARTER_COACH_ID); setOwnedCoaches([STARTER_COACH_ID]); setCoachStars({}); setCoachWins({}); setTactic('Balanced');     setShowCreation(false); setCareer(createCareer()); setAchievements(createAchievements()); setStreak(createStreak()); setSeasonEpoch(seasonOneIsLive() ? SEASON_1 : 0); setToast(`${t('Club created. Starter Coach equipped · Division 1 · Zone A with')} ${startCoins.toLocaleString()} ${t('coins')}.`);
   };
   /** Clears the loaded club between accounts; world state (ecosystem, pity) stays global. */
   function resetClub(): void {
@@ -3368,7 +3429,7 @@ function App() {
     const freshQuests = createQuestState();
     leagueRef.current = freshLeague;
     questsRef.current = freshQuests;
-    setProfile(createProfile()); setClaimedClubs([]); setSeasonEpoch(0); setCoins(startingCoins()); setStreak(createStreak()); setAchievements(createAchievements()); setSavedMarketListings([]); setOwned([]); setAlbumLocks({}); setAlbumBonusClubs([]); setSquad(emptySquad); setCoachCard(STARTER_COACH_ID); setOwnedCoaches([STARTER_COACH_ID]); setCoachStars({}); setCoachWins({}); setTactic('Balanced'); setPage('squad'); setShowCreation(false); setNewCardIds([]); setManagerXp(0); setRewardedLevel(managerLevel(0)); setDailyClaimAt(0); setLevelUp(null); setLeague(freshLeague); setQuests(freshQuests); setQuiz(createQuizState(dayKeyOf(Date.now()))); setQuizOpen(false); setPack(null); setPackCoaches([]); setRecap(null); setSeasonNotice(null); setCareer(createCareer()); setLastActiveAt(Date.now());
+    setProfile(createProfile()); setClaimedClubs([]); setSeasonEpoch(0); setCoins(startingCoins()); setStreak(createStreak()); setAchievements(createAchievements()); setSavedMarketListings([]); setOwned([]); setAlbumLocks({}); setAlbumBonusClubs([]); setAlbumCoachBonusClubs([]); setAlbumMilestoneClaims([]); setFreePacks([]); setSquad(emptySquad); setCoachCard(STARTER_COACH_ID); setOwnedCoaches([STARTER_COACH_ID]); setCoachStars({}); setCoachWins({}); setTactic('Balanced'); setPage('squad'); setShowCreation(false); setNewCardIds([]); setManagerXp(0); setRewardedLevel(managerLevel(0)); setDailyClaimAt(0); setLevelUp(null); setLeague(freshLeague); setQuests(freshQuests); setQuiz(createQuizState(dayKeyOf(Date.now()))); setQuizOpen(false); setPack(null); setPackCoaches([]); setRecap(null); setSeasonNotice(null); setCareer(createCareer()); setLastActiveAt(Date.now());
   }
   const handleLogout = (): void => {
     setSession(null);
@@ -3576,7 +3637,7 @@ function App() {
     const nextLocks: AlbumLocks = { ...albumLocks, [card.id]: card.instanceId };
     // Completing a club's five-card album page pays a one-off bonus per club.
     const club = CLUB_GROUPS.find((group) => group.players.some((player) => player.id === card.id));
-    const completeClub = club && !albumBonusClubs.includes(club.name)
+    const completeClub = club && club.players.length >= CLUB_COMPLETION_TARGET && !albumBonusClubs.includes(club.name)
       && club.players.every((player) => Boolean(nextLocks[player.id]))
       ? club.name
       : '';
@@ -3586,7 +3647,7 @@ function App() {
     if (completeClub) setCoins((value) => value + ALBUM_TEAM_COIN_BONUS);
     setManagerXp((value) => value + MANAGER_XP.albumLock + bonusXp);
     setToast(completeClub
-      ? `🔒 ${card.name} ${t('locked to the album. It cannot be sold, traded, traded up or sacrificed.')} · +${MANAGER_XP.albumLock} ${t('Manager XP')} · 👑 ${completeClub} 5/5 ${t('ALBUM TEAM')} · +${ALBUM_TEAM_COIN_BONUS.toLocaleString()} ${t('coins')} · +${bonusXp} ${t('Manager XP')}`
+      ? `🔒 ${card.name} ${t('locked to the album. It cannot be sold, traded, traded up or sacrificed.')} · +${MANAGER_XP.albumLock} ${t('Manager XP')} · 👑 ${completeClub} 5/5 ${t('ALBUM TEAM')} · +${ALBUM_TEAM_COIN_BONUS.toLocaleString()} ${t('coins')} · ${t('Official Crest unlocked')} · +${bonusXp} ${t('Manager XP')}`
       : `🔒 ${card.name} ${t('locked to the album. It cannot be sold, traded, traded up or sacrificed.')} · +${MANAGER_XP.albumLock} ${t('Manager XP')}`);
   };
   const quickSell = (card: OwnedCard): void => {
@@ -3661,15 +3722,6 @@ function App() {
     setNewCardIds((current) => current.filter((id) => !consumed.has(id)));
     setToast(`${target.name} ${t('evolved to')} ★${requirement.star} · +1 ${t('OVR')} (${t('cap')} 99) · ${requirement.coins.toLocaleString()} ${t('coins')} + ${requirement.fodder} ${t('fodder')}`);
     bumpQuest('train');
-  };
-  const claimClubMilestone = (team: string): void => {
-    const club = CLUB_GROUPS.find((group) => group.name === team);
-    if (!club || claimedClubs.includes(team)) return;
-    if (!club.players.every((player) => owned.some((card) => card.id === player.id))) return;
-    setClaimedClubs((current) => current.includes(team) ? current : [...current, team]);
-    setCoins((current) => current + CLUB_COMPLETION_REWARD);
-    setProfile((current) => ({ ...current, badge: team }));
-    setToast(`${team} ${t('completed')} · +${CLUB_COMPLETION_REWARD.toLocaleString()} ${t('coins')} · ${t('club badge equipped')}`);
   };
   const equipClubBadge = (team?: string): void => setProfile((current) => ({ ...current, badge: team }));
   const listOnMarket = async (card: OwnedCard, price: number): Promise<boolean> => {
@@ -3810,14 +3862,14 @@ function App() {
     setToast(`${t('Sale payout claimed')} · +${payout.toLocaleString()} ${t('coins')} ${t('after')} ${Math.round(MARKET_TAX * 100)}% ${t('market tax')}`);
     return true;
   };
-  const purchasePack = async (id: PackId, times = 1): Promise<void> => {
+  const purchasePack = async (id: PackId, times = 1, free = false): Promise<void> => {
     const definition = packCatalog.find((item) => item.id === id);
     if (!definition) return;
     const quantity = id === 'daily' ? 1 : Math.max(1, Math.min(5, Math.floor(times)));
     const unitPrice = Math.round(definition.price * (1 - storeDiscount(level)));
     const totalPrice = unitPrice * quantity;
     if (id === 'daily') { if (Date.now() < dailyReadyAt) return; }
-    else if (coins < totalPrice) return;
+    else if (!free && coins < totalPrice) return;
     if (packPurchaseRef.current) return;
     packPurchaseRef.current = true;
     const generated: PackCard[] = [];
@@ -3888,9 +3940,9 @@ function App() {
     setManagerXp((value) => value + packXp);
     if (id === 'daily') { setDailyClaimAt(Date.now()); setToast(`${t('Daily free pack claimed. The next one unlocks in 24 hours.')} · +${packXp} ${t('Manager XP')}`); }
     else {
-      setCoins((current) => current - totalPrice);
+      if (!free) setCoins((current) => current - totalPrice);
       setIconPity(pity);
-      setToast(`${quantity > 1 ? `${quantity}× ` : ''}${t(definition.name)} ${t('secured.')} ${generated.length} ${t('cards added to Collection.')}${coachDrops.length ? ` ${t('Coach pull:')} ${coachDrops.map((coach) => coach.name).join(', ')}!` : ''}${pityHit ? ` ${t('MYTHIC PITY TRIGGERED!')}` : ''}${oneOfOneReplaced ? ` ${t('That 1 OF 1 was already claimed — replaced with a Mythic card.')}` : ''}${serialReplaced ? ` ${t('That Mythic print run is fully claimed — it dropped unnumbered.')}` : ''} · +${packXp} ${t('Manager XP')}`);
+      setToast(`${free ? `🎁 ${t('Free')} ` : quantity > 1 ? `${quantity}× ` : ''}${t(definition.name)} ${t('secured.')} ${generated.length} ${t('cards added to Collection.')}${coachDrops.length ? ` ${t('Coach pull:')} ${coachDrops.map((coach) => coach.name).join(', ')}!` : ''}${pityHit ? ` ${t('MYTHIC PITY TRIGGERED!')}` : ''}${oneOfOneReplaced ? ` ${t('That 1 OF 1 was already claimed — replaced with a Mythic card.')}` : ''}${serialReplaced ? ` ${t('That Mythic print run is fully claimed — it dropped unnumbered.')}` : ''} · +${packXp} ${t('Manager XP')}`);
     }
     setOwned((current) => [...current, ...cardsForClub]);
     setNewCardIds((current) => [...current, ...cardsForClub.map((card) => card.instanceId)]);
@@ -3910,6 +3962,13 @@ function App() {
     bumpQuest('packs');
     packPurchaseRef.current = false;
   }; 
+  // Album rewards queue free packs instead of opening several overlays at once.
+  useEffect(() => {
+    if (!hydrated || showCreation || pack || !freePacks.length || packPurchaseRef.current) return;
+    const [next, ...rest] = freePacks;
+    setFreePacks(rest);
+    void purchasePack(next, 1, true);
+  }, [hydrated, showCreation, pack, freePacks]);
   const answerQuiz = (name: string): void => {
     if (quiz.completed || quizLockRef.current === quiz.day) return;
     quizLockRef.current = quiz.day;
@@ -3959,7 +4018,7 @@ function App() {
       <div className="ultimate-content">
         {page === 'squad' && <SquadPage owned={inventory} squad={squad} setSquad={updateSquad} coachCard={coachCard} setCoachCard={setCoachCard} ownedCoaches={ownedCoachCards} coins={coins} coachStars={coachStars} coachWins={coachWins} onEvolveCoach={evolveCoachCard} tactic={tactic} setTactic={setTactic} teamRating={teamRating} chemistry={chemistry} perks={perks} tactChemBonus={perkValues.chemistry} profile={profile} onGoClub={() => setPage('club')} rosterSync={rosterSync} myPro={myProCard} managerLevel={level} onCreateMyPro={() => setMyProOpen(true)} onInspectMyPro={() => { if (myProCard) { setLiveInspectOnly(false); setLiveInspect(myProCard); } }} onAbsorbMyPro={() => setMyProAbsorbOpen(true)} onMyProPhotoChange={updateMyProPhoto} />}
         {page === 'store' && <StorePage coins={coins} level={level} dailyReadyAt={dailyReadyAt} onBuyPack={purchasePack} rosterSync={rosterSync} streak={streak} onClaimStreak={claimDailyStreak} />}
-        {page === 'club' && <ClubPage coins={coins} owned={owned} albumLocks={albumLocks} albumBonusClubs={albumBonusClubs} onToggleAlbumLock={toggleAlbumLock} squad={squad} coachCard={coachCard} ownedCoaches={ownedCoachCards} coachStars={coachStars} coachWins={coachWins} onEvolveCoach={evolveCoachCard} onEquipCoach={setCoachCard} setSquad={updateSquad} newCardIds={newCardIds} badge={profile.badge} claimedClubs={claimedClubs} onClaimClub={claimClubMilestone} onEquipBadge={equipClubBadge} onSell={quickSell} onSellCoach={quickSellCoach} onUpgrade={upgradeCard} onTradeUp={tradeUpCards} />}
+        {page === 'club' && <ClubPage coins={coins} owned={owned} albumLocks={albumLocks} albumBonusClubs={albumBonusClubs} onToggleAlbumLock={toggleAlbumLock} squad={squad} coachCard={coachCard} ownedCoaches={ownedCoachCards} coachStars={coachStars} coachWins={coachWins} onEvolveCoach={evolveCoachCard} onEquipCoach={setCoachCard} setSquad={updateSquad} newCardIds={newCardIds} badge={profile.badge} albumCoachBonusClubs={albumCoachBonusClubs} albumMilestoneClaims={albumMilestoneClaims} onClaimAlbumMilestone={claimAlbumMilestone} onEquipBadge={equipClubBadge} onSell={quickSell} onSellCoach={quickSellCoach} onUpgrade={upgradeCard} onTradeUp={tradeUpCards} />}
         {page === 'market' && <MarketPage userId={cloudUserId} coins={coins} owned={inventory} ownedCoaches={ownedCoaches} coachCard={coachCard} squad={squad} saved={savedMarketListings} quickSellPct={perkValues.quickSellPct} onList={listOnMarket} onListCoach={listCoachOnMarket} onBuy={buyMarketCard} onCancel={cancelMarketListing} onClaim={claimMarketSale} />}
         {page === 'arena' && <ArenaPage managerTitle={profile.title} userId={cloudUserId} teamRating={teamRating} chemistry={chemistry} perks={perks} teamName={profile.teamName} emblem={profile.emblem} accent={profile.accent} league={league} setLeague={applyLeague} onWin={awardArenaWin} onMvpBonus={awardMvpBonus} squad={squadDuelists} ecosystem={ecosystem.teams} scrimWins={quests.day === dayKeyOf(Date.now()) ? quests.scrimWins : 0} scrimsPlayed={quests.day === dayKeyOf(Date.now()) ? quests.scrims : 0} onScrimmage={resolveScrimmage} onCareerMatch={recordCareerMatch} recentForm={career.recent} liveSlotRef={liveSlotRef} tactic={tactic} setTactic={setTactic} coachTactical={coachTacticalBonus} onTrade={openTradeWith} lastMatchReport={lastMatchReport} onSaveMatchReport={setLastMatchReport} />}
         {page === 'profile' && <ProfilePage profile={profile} setProfile={setProfile} managerXp={managerXp} trophies={league.trophies} career={career} myPro={myProCard} onCreateMyPro={() => setMyProOpen(true)} onInspectMyPro={() => { if (myProCard) { setLiveInspectOnly(false); setLiveInspect(myProCard); } }} onAbsorbMyPro={() => setMyProAbsorbOpen(true)} onMyProPhotoChange={updateMyProPhoto} achievements={achievements} achievementCtx={achievementCtx} onClaimAchievement={claimAchievement} onEquipTitle={equipTitle} />}
@@ -4383,7 +4442,7 @@ function CoachSquadSlot({ coach, onOpen, onInspect }: { coach?: CoachCard; onOpe
  * drift between My Squad, Collection, Market, packs, trades and inspect views.
  */
 type MasterCardStat = { label: string; value: string | number };
-function MasterCard({ extraClass = '', tierColor, tierSoft, compact = false, locked = false, maxed = false, isNew = false, onClick, ariaLabel, ovr, role, crestSeed, portrait, decor, name, team, stats, serial, serialClass = '' }: {
+function MasterCard({ extraClass = '', tierColor, tierSoft, compact = false, locked = false, maxed = false, isNew = false, onClick, ariaLabel, ovr, role, crestSeed, showCrest = true, portrait, decor, name, team, stats, serial, serialClass = '' }: {
   extraClass?: string;
   tierColor: string;
   tierSoft: string;
@@ -4396,6 +4455,7 @@ function MasterCard({ extraClass = '', tierColor, tierSoft, compact = false, loc
   ovr: number | string;
   role: string;
   crestSeed: string;
+  showCrest?: boolean;
   portrait: ReactNode;
   decor?: ReactNode;
   name: string;
@@ -4422,7 +4482,7 @@ function MasterCard({ extraClass = '', tierColor, tierSoft, compact = false, loc
       <span className="card-top">
         <span className="card-ovr-block"><b className="card-ovr">{ovr}</b><i>OVR</i></span>
         <span className="card-role">{role}</span>
-        <span className="card-crest-badge"><ClubCrest seed={crestSeed} size={compact ? 16 : 18} /></span>
+        {showCrest && <span className="card-crest-badge"><ClubCrest seed={crestSeed} size={compact ? 16 : 18} /></span>}
       </span>
       <span className="card-portrait">
         {decor}
@@ -4895,6 +4955,7 @@ function FutCard({ card, compact = false, onClick, locked = false, isNew = false
     ovr={locked ? '?' : shown.ovr}
     role={t(roleLabel(card.role))}
     crestSeed={teamName}
+    showCrest={!isMyPro}
     decor={hltvChampion ? <span className="card-gold-one" aria-hidden="true">1</span> : undefined}
     portrait={locked
       ? <LockKeyhole size={compact ? 25 : 34} />
@@ -5303,7 +5364,7 @@ function CardEvolutionModal({ target, owned, squad, coins, onClose, onConfirm }:
   </div></ModalPortal>;
 }
 
-function ClubPage({ coins, owned, albumLocks, albumBonusClubs, onToggleAlbumLock, squad, coachCard, ownedCoaches, coachStars, coachWins, onEvolveCoach, onEquipCoach, setSquad, newCardIds, badge, claimedClubs, onClaimClub, onEquipBadge, onSell, onSellCoach, onUpgrade, onTradeUp }: { coins: number; owned: OwnedCard[]; albumLocks: AlbumLocks; albumBonusClubs: string[]; onToggleAlbumLock: (card: OwnedCard) => void; squad: Record<Role, string>; coachCard: string; ownedCoaches: CoachCard[]; coachStars: Record<string, number>; coachWins: Record<string, number>; onEvolveCoach: (coach: CoachCard, fodder: CoachCard[]) => void; onEquipCoach: (id: string) => void; setSquad: (squad: Record<Role, string>) => void; newCardIds: string[]; badge?: string; claimedClubs: string[]; onClaimClub: (team: string) => void; onEquipBadge: (team?: string) => void; onSell: (card: OwnedCard) => void; onSellCoach: (coach: CoachCard) => void; onUpgrade: (card: OwnedCard, fodder: OwnedCard[]) => void; onTradeUp: (cards: OwnedCard[]) => void }) {
+function ClubPage({ coins, owned, albumLocks, albumBonusClubs, albumCoachBonusClubs, albumMilestoneClaims, onClaimAlbumMilestone, onToggleAlbumLock, squad, coachCard, ownedCoaches, coachStars, coachWins, onEvolveCoach, onEquipCoach, setSquad, newCardIds, badge, onEquipBadge, onSell, onSellCoach, onUpgrade, onTradeUp }: { coins: number; owned: OwnedCard[]; albumLocks: AlbumLocks; albumBonusClubs: string[]; albumCoachBonusClubs: string[]; albumMilestoneClaims: number[]; onClaimAlbumMilestone: (target: number) => void; onToggleAlbumLock: (card: OwnedCard) => void; squad: Record<Role, string>; coachCard: string; ownedCoaches: CoachCard[]; coachStars: Record<string, number>; coachWins: Record<string, number>; onEvolveCoach: (coach: CoachCard, fodder: CoachCard[]) => void; onEquipCoach: (id: string) => void; setSquad: (squad: Record<Role, string>) => void; newCardIds: string[]; badge?: string; onEquipBadge: (team?: string) => void; onSell: (card: OwnedCard) => void; onSellCoach: (coach: CoachCard) => void; onUpgrade: (card: OwnedCard, fodder: OwnedCard[]) => void; onTradeUp: (cards: OwnedCard[]) => void }) {
   const { t } = useI18n();
   const [view, setView] = useState<'owned' | 'catalog' | 'teams' | 'trade'>('owned');
   const [tierFilter, setTierFilter] = useState<Tier | 'All'>('All');
@@ -5338,8 +5399,8 @@ function ClubPage({ coins, owned, albumLocks, albumBonusClubs, onToggleAlbumLock
   const ownedIds = new Set(owned.map((card) => card.id));
   const activeCardIds = new Set(Object.values(squad).filter(Boolean));
   const isProtectedCard = (card: OwnedCard): boolean => card.myPro || activeCardIds.has(card.instanceId) || card.id === coachCard || albumLockedIds.has(card.instanceId);
-  const completedClubs = CLUB_GROUPS.filter((club) => club.players.every((player) => ownedIds.has(player.id))).length;
-  return <><PageTitle eyebrow="YOUR COLLECTION" title="Collection" subtitle={view === 'owned' ? undefined : view === 'teams' ? t("Complete a real club's five-man roster to claim its badge and 5,000 coins.") : view === 'trade' ? undefined : `${t('Explore every player available in the')} ${database.length}-${t('card database.')}`} action={<div className="club-tabs"><button className={view === 'owned' ? 'active' : ''} onClick={() => setView('owned')}>{t('My Owned Cards')} <span>{inventory.length}</span></button><button className={view === 'trade' ? 'active' : ''} onClick={() => setView('trade')}>{t('Trade-Up')} <span>10 → 1</span></button><button className={view === 'catalog' ? 'active' : ''} onClick={() => setView('catalog')}>{t('All Players Catalog')} <span>{database.length}</span></button><button className={view === 'teams' ? 'active' : ''} onClick={() => setView('teams')}>{t('Teams')} <span>{completedClubs}/{CLUB_GROUPS.length}</span></button></div>} />{view === 'owned' ? <><div className="club-toolbar"><div className="search-box"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('Search player...')} /></div><Filter size={14} className="text-slate-500" /><div className="pill-row">{(['All', 'Major MVP', 'TOTW', 'Wonderkid', 'Icon', 'Star', 'Gold', 'Silver', 'Bronze'] as (Tier | 'All')[]).map((tier) => <button key={tier} className={`filter-pill ${tierFilter === tier ? 'active' : ''}`} onClick={() => setTierFilter(tier)}>{tier === 'All' ? t('All') : t(tier)}<span>{tier === 'All' ? inventory.length : inventory.filter((card) => card.tier === tier).length}</span></button>)}</div><div className="pill-row">{(['All', ...roles] as (Role | 'All')[]).map((role) => <button key={role} className={`filter-pill ${roleFilter === role ? 'active' : ''}`} onClick={() => setRoleFilter(role)}>{role === 'All' ? t('All') : t(roleLabel(role))}</button>)}</div></div>{orderedCards.length ? <div className="club-grid">{orderedCards.map((card) => <div className="club-item" key={card.instanceId}>{Boolean(albumLocks[card.id]) && albumLocks[card.id] !== card.instanceId && <span className="album-duplicate-badge">✅ {t('Already in Album')}</span>}<FutCard card={card} isNew={newCardIds.includes(card.instanceId)} onClick={() => setInspect(card)} /><div className="club-actions"><button onClick={() => addToSquad(card)} className={Object.values(squad).includes(card.instanceId) ? 'active' : ''}>{Object.values(squad).includes(card.instanceId) ? <BadgeCheck size={14} /> : <Shield size={14} />} {Object.values(squad).includes(card.instanceId) ? t('In Squad') : t('Add to Squad')}</button>{!card.myPro && cardPower(card).ovr < 99 && cardLevel(card.level) < CARD_MAX_LEVEL && <button onClick={() => setEvolveTarget(card)} className="upgrade-button"><Star size={13} /> {t('Evolve')} <b>★{cardLevel(card.level) + 1}</b></button>}{!isProtectedCard(card) && <button onClick={() => setSellTarget(card)} className="sell-button"><Coins size={13} /> {t('Quick Sell')} +{quickSellValue(card).toLocaleString()}</button>}</div></div>)}</div> : <div className="empty-club"><Box size={32} /><h3>{t('No cards found')}</h3><p>{t('Try another filter or open a pack to grow your club.')}</p></div>}{ownedCoaches.length > 0 && <><div className="section-row coach-club-heading"><div><div className="eyebrow">{t('COACHES')}</div><h3>{t('Head coaches')} • {ownedCoaches.length}</h3></div></div><div className="club-grid coach-club-grid">{orderedCoaches.map((coach) => {
+  const completedClubs = CLUB_GROUPS.filter((club) => club.players.every((player) => Boolean(albumLocks[player.id]))).length;
+  return <><PageTitle eyebrow="YOUR COLLECTION" title="Collection" subtitle={view === 'owned' ? undefined : view === 'teams' ? t('Complete all five players in the Album to earn 1,500 coins and unlock that club crest. Add its head coach for the 6/6 bonus.') : view === 'trade' ? undefined : `${t('Explore every player available in the')} ${database.length}-${t('card database.')}`} action={<div className="club-tabs"><button className={view === 'owned' ? 'active' : ''} onClick={() => setView('owned')}>{t('My Owned Cards')} <span>{inventory.length}</span></button><button className={view === 'trade' ? 'active' : ''} onClick={() => setView('trade')}>{t('Trade-Up')} <span>10 → 1</span></button><button className={view === 'catalog' ? 'active' : ''} onClick={() => setView('catalog')}>{t('All Players Catalog')} <span>{database.length}</span></button><button className={view === 'teams' ? 'active' : ''} onClick={() => setView('teams')}>{t('Teams')} <span>{completedClubs}/{CLUB_GROUPS.length}</span></button></div>} />{view === 'owned' ? <><div className="club-toolbar"><div className="search-box"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('Search player...')} /></div><Filter size={14} className="text-slate-500" /><div className="pill-row">{(['All', 'Major MVP', 'TOTW', 'Wonderkid', 'Icon', 'Star', 'Gold', 'Silver', 'Bronze'] as (Tier | 'All')[]).map((tier) => <button key={tier} className={`filter-pill ${tierFilter === tier ? 'active' : ''}`} onClick={() => setTierFilter(tier)}>{tier === 'All' ? t('All') : t(tier)}<span>{tier === 'All' ? inventory.length : inventory.filter((card) => card.tier === tier).length}</span></button>)}</div><div className="pill-row">{(['All', ...roles] as (Role | 'All')[]).map((role) => <button key={role} className={`filter-pill ${roleFilter === role ? 'active' : ''}`} onClick={() => setRoleFilter(role)}>{role === 'All' ? t('All') : t(roleLabel(role))}</button>)}</div></div>{orderedCards.length ? <div className="club-grid">{orderedCards.map((card) => <div className="club-item" key={card.instanceId}>{Boolean(albumLocks[card.id]) && albumLocks[card.id] !== card.instanceId && <span className="album-duplicate-badge">✅ {t('Already in Album')}</span>}<FutCard card={card} isNew={newCardIds.includes(card.instanceId)} onClick={() => setInspect(card)} /><div className="club-actions"><button onClick={() => addToSquad(card)} className={Object.values(squad).includes(card.instanceId) ? 'active' : ''}>{Object.values(squad).includes(card.instanceId) ? <BadgeCheck size={14} /> : <Shield size={14} />} {Object.values(squad).includes(card.instanceId) ? t('In Squad') : t('Add to Squad')}</button>{!card.myPro && cardPower(card).ovr < 99 && cardLevel(card.level) < CARD_MAX_LEVEL && <button onClick={() => setEvolveTarget(card)} className="upgrade-button"><Star size={13} /> {t('Evolve')} <b>★{cardLevel(card.level) + 1}</b></button>}{!isProtectedCard(card) && <button onClick={() => setSellTarget(card)} className="sell-button"><Coins size={13} /> {t('Quick Sell')} +{quickSellValue(card).toLocaleString()}</button>}</div></div>)}</div> : <div className="empty-club"><Box size={32} /><h3>{t('No cards found')}</h3><p>{t('Try another filter or open a pack to grow your club.')}</p></div>}{ownedCoaches.length > 0 && <><div className="section-row coach-club-heading"><div><div className="eyebrow">{t('COACHES')}</div><h3>{t('Head coaches')} • {ownedCoaches.length}</h3></div></div><div className="club-grid coach-club-grid">{orderedCoaches.map((coach) => {
           const equipped = coach.id === coachCard;
           const starter = coach.starter || coach.id === STARTER_COACH_ID;
           const nextStar = coachNextStar(coachStarCount(coachStars[coach.id]));
@@ -5351,7 +5412,7 @@ function ClubPage({ coins, owned, albumLocks, albumBonusClubs, onToggleAlbumLock
               {!equipped && !starter && <button onClick={() => setCoachSellTarget(coach)} className="sell-button"><Coins size={13} /> {t('Quick Sell')} +{coachQuickSellValue(coach).toLocaleString()}</button>}
             </div>
           </div>;
-        })}</div></>}</> : view === 'teams' ? <TeamsPanel owned={owned} badge={badge} claimedClubs={claimedClubs} onClaim={onClaimClub} onEquip={onEquipBadge} /> : view === 'trade' ? <TradeUpPanel owned={inventory} squad={squad} coachCard={coachCard} onTradeUp={onTradeUp} /> : <Catalog owned={owned} ownedIds={ownedIds} albumLocks={albumLocks} newCardIds={newCardIds} albumBonusClubs={albumBonusClubs} onInspect={setInspect} />}{sellTarget && <div className="league-overlay" onClick={() => setSellTarget(null)}><div className="confirm-modal" onClick={(event) => event.stopPropagation()}><div className="eyebrow orange">{t('QUICK SELL')}</div><h3>{t('Quick Sell')} {sellTarget.name}?</h3><p>{t(sellTarget.tier)} · {t(roleLabel(sellTarget.role))} · OVR {sellTarget.ovr}. {t('This card leaves your club permanently.')}</p><strong className="confirm-value">+{quickSellValue(sellTarget).toLocaleString()} {t('Coins')}</strong><div className="confirm-actions"><button className="league-ghost" onClick={() => setSellTarget(null)}>{t('Cancel')}</button><button className="primary-button" onClick={() => { onSell(sellTarget); setSellTarget(null); }}><Coins size={14} /> {t('Quick Sell')}</button></div></div></div>}{coachSellTarget && <div className="league-overlay" onClick={() => setCoachSellTarget(null)}><div className="confirm-modal" onClick={(event) => event.stopPropagation()}><div className="eyebrow orange">{t('QUICK SELL')}</div><h3>{t('Quick Sell')} {coachSellTarget.name}?</h3><p>{t(coachTierFor(coachSellTarget.ovr))} · COACH · OVR {coachSellTarget.ovr}. {t('This coach leaves your club permanently.')}</p><strong className="confirm-value">+{coachQuickSellValue(coachSellTarget).toLocaleString()} {t('Coins')}</strong><div className="confirm-actions"><button className="league-ghost" onClick={() => setCoachSellTarget(null)}>{t('Cancel')}</button><button className="primary-button" onClick={() => { onSellCoach(coachSellTarget); setCoachSellTarget(null); }}><Coins size={14} /> {t('Quick Sell')}</button></div></div></div>}{inspect && <CardInspectModal card={inspect} onClose={() => setInspect(null)} album={{ locked: albumLockedIds.has(inspect.instanceId), alreadyInAlbum: Boolean(albumLocks[inspect.id]) && albumLocks[inspect.id] !== inspect.instanceId, disabled: Boolean(inspect.myPro) || activeCardIds.has(inspect.instanceId) || (Boolean(albumLocks[inspect.id]) && albumLocks[inspect.id] !== inspect.instanceId), onToggle: () => onToggleAlbumLock(inspect) }} action={{ label: albumLockedIds.has(inspect.instanceId) ? t('Locked in Album') : Object.values(squad).includes(inspect.instanceId) ? t('In Squad') : t('Add to Squad'), disabled: albumLockedIds.has(inspect.instanceId) || Object.values(squad).includes(inspect.instanceId), onClick: () => { addToSquad(inspect); setInspect(null); } }} />}{evolveTarget && <CardEvolutionModal target={evolveTarget} owned={inventory} squad={squad} coins={coins} onClose={() => setEvolveTarget(null)} onConfirm={(fodder) => { onUpgrade(evolveTarget, fodder); setEvolveTarget(null); }} />}    {liveCoachInspect && <CoachInspectModal coach={liveCoachInspect} onClose={() => setCoachInspect(null)} evolution={{ stars: liveCoachInspect.stars ?? 1, wins: coachWins[liveCoachInspect.id] ?? 0, coins, coaches: ownedCoaches.filter((coach) => coach.id !== coachCard), onEvolve: onEvolveCoach }} />}
+        })}</div></>}</> : view === 'teams' ? <TeamsPanel albumLocks={albumLocks} albumBonusClubs={albumBonusClubs} albumCoachBonusClubs={albumCoachBonusClubs} ownedCoaches={ownedCoaches} badge={badge} onEquip={onEquipBadge} /> : view === 'trade' ? <TradeUpPanel owned={inventory} squad={squad} coachCard={coachCard} onTradeUp={onTradeUp} /> : <Catalog owned={owned} ownedIds={ownedIds} albumLocks={albumLocks} newCardIds={newCardIds} albumBonusClubs={albumBonusClubs} onInspect={setInspect} albumMilestoneClaims={albumMilestoneClaims} onClaimAlbumMilestone={onClaimAlbumMilestone} />}{sellTarget && <div className="league-overlay" onClick={() => setSellTarget(null)}><div className="confirm-modal" onClick={(event) => event.stopPropagation()}><div className="eyebrow orange">{t('QUICK SELL')}</div><h3>{t('Quick Sell')} {sellTarget.name}?</h3><p>{t(sellTarget.tier)} · {t(roleLabel(sellTarget.role))} · OVR {sellTarget.ovr}. {t('This card leaves your club permanently.')}</p><strong className="confirm-value">+{quickSellValue(sellTarget).toLocaleString()} {t('Coins')}</strong><div className="confirm-actions"><button className="league-ghost" onClick={() => setSellTarget(null)}>{t('Cancel')}</button><button className="primary-button" onClick={() => { onSell(sellTarget); setSellTarget(null); }}><Coins size={14} /> {t('Quick Sell')}</button></div></div></div>}{coachSellTarget && <div className="league-overlay" onClick={() => setCoachSellTarget(null)}><div className="confirm-modal" onClick={(event) => event.stopPropagation()}><div className="eyebrow orange">{t('QUICK SELL')}</div><h3>{t('Quick Sell')} {coachSellTarget.name}?</h3><p>{t(coachTierFor(coachSellTarget.ovr))} · COACH · OVR {coachSellTarget.ovr}. {t('This coach leaves your club permanently.')}</p><strong className="confirm-value">+{coachQuickSellValue(coachSellTarget).toLocaleString()} {t('Coins')}</strong><div className="confirm-actions"><button className="league-ghost" onClick={() => setCoachSellTarget(null)}>{t('Cancel')}</button><button className="primary-button" onClick={() => { onSellCoach(coachSellTarget); setCoachSellTarget(null); }}><Coins size={14} /> {t('Quick Sell')}</button></div></div></div>}{inspect && <CardInspectModal card={inspect} onClose={() => setInspect(null)} album={{ locked: albumLockedIds.has(inspect.instanceId), alreadyInAlbum: Boolean(albumLocks[inspect.id]) && albumLocks[inspect.id] !== inspect.instanceId, disabled: Boolean(inspect.myPro) || activeCardIds.has(inspect.instanceId) || (Boolean(albumLocks[inspect.id]) && albumLocks[inspect.id] !== inspect.instanceId), onToggle: () => onToggleAlbumLock(inspect) }} action={{ label: albumLockedIds.has(inspect.instanceId) ? t('Locked in Album') : Object.values(squad).includes(inspect.instanceId) ? t('In Squad') : t('Add to Squad'), disabled: albumLockedIds.has(inspect.instanceId) || Object.values(squad).includes(inspect.instanceId), onClick: () => { addToSquad(inspect); setInspect(null); } }} />}{evolveTarget && <CardEvolutionModal target={evolveTarget} owned={inventory} squad={squad} coins={coins} onClose={() => setEvolveTarget(null)} onConfirm={(fodder) => { onUpgrade(evolveTarget, fodder); setEvolveTarget(null); }} />}    {liveCoachInspect && <CoachInspectModal coach={liveCoachInspect} onClose={() => setCoachInspect(null)} evolution={{ stars: liveCoachInspect.stars ?? 1, wins: coachWins[liveCoachInspect.id] ?? 0, coins, coaches: ownedCoaches.filter((coach) => coach.id !== coachCard), onEvolve: onEvolveCoach }} />}
     {coachEvolveTarget && <CoachEvolutionModal coach={coachEvolveTarget} stars={coachStarCount(coachStars[coachEvolveTarget.id])} wins={coachWins[coachEvolveTarget.id] ?? 0} coins={coins} coaches={ownedCoaches.filter((coach) => coach.id !== coachCard)} onClose={() => setCoachEvolveTarget(null)} onConfirm={(fodder) => { onEvolveCoach(coachEvolveTarget, fodder); setCoachEvolveTarget(null); }} />}
   </>;
 }
@@ -5423,13 +5484,14 @@ function TradeUpRevealModal({ cards, reward, onClose }: { cards: OwnedCard[]; re
   </div></ModalPortal>;
 }
 
-function Catalog({ owned, ownedIds, albumLocks, newCardIds, albumBonusClubs, onInspect }: { owned: OwnedCard[]; ownedIds: Set<string>; albumLocks: AlbumLocks; newCardIds: string[]; albumBonusClubs: string[]; onInspect: (card: OwnedCard) => void }) {
+function Catalog({ owned, ownedIds, albumLocks, newCardIds, albumBonusClubs, albumMilestoneClaims, onClaimAlbumMilestone, onInspect }: { owned: OwnedCard[]; ownedIds: Set<string>; albumLocks: AlbumLocks; newCardIds: string[]; albumBonusClubs: string[]; albumMilestoneClaims: number[]; onClaimAlbumMilestone: (target: number) => void; onInspect: (card: OwnedCard) => void }) {
   const { t } = useI18n();
   const catalogTiers: Tier[] = ['Icon', 'Star', 'Gold', 'Silver', 'Bronze'];
   const [shownCount, setShownCount] = useState(60);
   const [filter, setFilter] = useState<'all' | 'locked' | 'missing'>('all');
   const [query, setQuery] = useState('');
   const total = database.length;
+  const albumCards = Object.keys(albumLocks).length;
   const ownedCount = Math.min(total, ownedIds.size);
   const missingCount = Math.max(0, total - ownedCount);
   // Instant search across the 1,218 players and 242 clubs: name, team or country.
@@ -5483,6 +5545,23 @@ function Catalog({ owned, ownedIds, albumLocks, newCardIds, albumBonusClubs, onI
       <button type="button" className={`filter-pill ${filter === 'missing' ? 'active' : ''}`} onClick={() => setFilter('missing')}>{t('Missing')} <span>{missingCount.toLocaleString()}</span></button>
     </div>
     <div className="catalog-progress"><span>{t('SHOWING')} {Math.min(shownCount, visibleTotal).toLocaleString()} / {visibleTotal.toLocaleString()} {t('PLAYERS')}</span><div><i style={{ width: `${visibleTotal ? (Math.min(shownCount, visibleTotal) / visibleTotal) * 100 : 0}%` }} /></div></div>
+    <section className="album-milestones" aria-label={t('Album Collection Milestones')}>
+      <div className="catalog-team-sets-head">
+        <div><div className="eyebrow orange">{t('ALBUM COLLECTION MILESTONES')}</div><h3>{t('Album Milestones')}</h3></div>
+        <span>{albumCards.toLocaleString()} / {ALBUM_TOTAL_CARDS.toLocaleString()} {t('album cards')}</span>
+      </div>
+      <div className="album-milestone-grid">{ALBUM_MILESTONES.map((milestone) => {
+        const claimed = albumMilestoneClaims.includes(milestone.target);
+        const unlocked = albumCards >= milestone.target;
+        const pct = Math.min(100, Math.round((albumCards / milestone.target) * 100));
+        return <div key={milestone.target} className={`album-milestone ${claimed ? 'claimed' : unlocked ? 'ready' : ''}`}>
+          <div className="album-milestone-head"><strong>{milestone.target.toLocaleString()}</strong><span>{claimed ? <><Check size={12} /> {t('Claimed')}</> : `${albumCards.toLocaleString()}/${milestone.target.toLocaleString()}`}</span></div>
+          <div className="album-milestone-bar"><i style={{ width: `${pct}%` }} /></div>
+          <small><Coins size={11} /> +{milestone.coins.toLocaleString()} {t('coins')}{milestone.pack ? ` · 1× ${t(milestone.pack === 'legend' ? 'Major Legend Pack' : 'Gold Prime Pack')}` : ''}{milestone.title ? ` · ${GRAND_COLLECTOR_TITLE}` : ''}</small>
+          <button type="button" className={claimed ? 'album-milestone-done' : 'album-milestone-claim'} disabled={!unlocked || claimed} onClick={() => onClaimAlbumMilestone(milestone.target)}>{claimed ? <><Check size={12} /> {t('Claimed')}</> : unlocked ? <><Gift size={12} /> {t('Claim reward')}</> : <><Lock size={12} /> {t('Locked')}</>}</button>
+        </div>;
+      })}</div>
+    </section>
     {teamSets.length > 0 && <section className="catalog-team-sets">
       <div className="catalog-team-sets-head">
         <div><div className="eyebrow orange">{t('ALBUM TEAM SETS')} · 5/5</div><h3>{t('Team Set Completion')}</h3></div>
@@ -5535,53 +5614,64 @@ function Catalog({ owned, ownedIds, albumLocks, newCardIds, albumBonusClubs, onI
   </div>;
 }
 
-function TeamsPanel({ owned, badge, claimedClubs, onClaim, onEquip }: { owned: OwnedCard[]; badge?: string; claimedClubs: string[]; onClaim: (team: string) => void; onEquip: (team?: string) => void }) {
+function TeamsPanel({ albumLocks, albumBonusClubs, albumCoachBonusClubs, ownedCoaches, badge, onEquip }: { albumLocks: AlbumLocks; albumBonusClubs: string[]; albumCoachBonusClubs: string[]; ownedCoaches: CoachCard[]; badge?: string; onEquip: (team?: string) => void }) {
   const { t } = useI18n();
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<'all' | 'progress' | 'complete' | 'claimed'>('all');
-  const ownedIds = new Set(owned.map((card) => card.id));
-  const rows = CLUB_GROUPS.map((club) => ({
-    name: club.name,
-    players: club.players,
-    have: club.players.filter((player) => ownedIds.has(player.id)).length,
-    claimed: claimedClubs.includes(club.name),
-  }));
+  const rows = CLUB_GROUPS.map((club) => {
+    const coach = clubHeadCoach(club.name);
+    const haveCoach = Boolean(coach && ownedCoaches.some((item) => item.id === coach.id));
+    return {
+      name: club.name,
+      players: club.players,
+      have: club.players.filter((player) => Boolean(albumLocks[player.id])).length,
+      crestUnlocked: albumBonusClubs.includes(club.name)
+        || (club.players.length >= CLUB_COMPLETION_TARGET && club.players.every((player) => Boolean(albumLocks[player.id]))),
+      coach,
+      haveCoach,
+      coachClaimed: albumCoachBonusClubs.includes(club.name),
+    };
+  });
   const completed = rows.filter((row) => row.have === CLUB_COMPLETION_TARGET).length;
-  const claimedCount = rows.filter((row) => row.claimed).length;
+  const sixCompleted = rows.filter((row) => row.have === CLUB_COMPLETION_TARGET && row.haveCoach).length;
+  const unlockedCrests = rows.filter((row) => row.crestUnlocked).length;
   const term = query.trim().toLowerCase();
   const shown = rows.filter((row) => {
     if (term && !row.name.toLowerCase().includes(term)) return false;
     if (filter === 'progress') return row.have > 0 && row.have < CLUB_COMPLETION_TARGET;
     if (filter === 'complete') return row.have === CLUB_COMPLETION_TARGET;
-    if (filter === 'claimed') return row.claimed;
+    if (filter === 'claimed') return row.crestUnlocked;
     return true;
   });
   return <div className="teams-view">
     <div className="teams-summary">
       <div className="teams-stat"><span>{t('CLUBS COMPLETED')}</span><strong>{completed}<small>/{rows.length}</small></strong></div>
-      <div className="teams-stat"><span>{t('REWARDS CLAIMED')}</span><strong>{claimedCount}<small>/{rows.length}</small></strong></div>
-      <div className="teams-reward-note"><Gift size={18} /><div><strong>{t('5/5 roster completion')}</strong><p>{t('Own all five real players of a club to claim')} <b>+{CLUB_COMPLETION_REWARD.toLocaleString()} {t('Coins')}</b> {t("and that club's badge as your team emblem.")}</p></div></div>
+      <div className="teams-stat"><span>{t('CRESTS UNLOCKED')}</span><strong>{unlockedCrests}<small>/{rows.length}</small></strong></div>
+      <div className="teams-stat"><span>{t('6/6 + COACH')}</span><strong>{sixCompleted}<small>/{rows.length}</small></strong></div>
+      <div className="teams-reward-note"><Gift size={18} /><div><strong>{t('Album 5/5 + 6/6 rewards')}</strong><p>{t('Lock all five players in the Album for')} <b>+1,500 {t('Coins')}</b> {t('and the club crest. Add the head coach for')} <b>+1,000 {t('Coins')} + 1× {t('Gold Prime Pack')}</b>.</p></div></div>
       {badge && <div className="teams-equipped"><span className="team-emblem crest-large"><ClubCrest seed={badge} size={30} /></span><div><span>{t('EQUIPPED BADGE')}</span><strong>{badge}</strong></div><button onClick={() => onEquip(undefined)}>{t('Remove')}</button></div>}
     </div>
     <div className="club-toolbar">
       <div className="search-box"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('Search club...')} /></div>
       <div className="pill-row">
-        {([['all', t('All clubs')], ['progress', t('In progress')], ['complete', t('Completed')], ['claimed', t('Claimed')]] as Array<['all' | 'progress' | 'complete' | 'claimed', string]>).map(([id, label]) => <button key={id} className={`filter-pill ${filter === id ? 'active' : ''}`} onClick={() => setFilter(id)}>{label}<span>{id === 'all' ? rows.length : id === 'progress' ? rows.filter((row) => row.have > 0 && row.have < CLUB_COMPLETION_TARGET).length : id === 'complete' ? completed : claimedCount}</span></button>)}
+        {([['all', t('All clubs')], ['progress', t('In progress')], ['complete', t('Completed')], ['claimed', t('Crests')]] as Array<['all' | 'progress' | 'complete' | 'claimed', string]>).map(([id, label]) => <button key={id} className={`filter-pill ${filter === id ? 'active' : ''}`} onClick={() => setFilter(id)}>{label}<span>{id === 'all' ? rows.length : id === 'progress' ? rows.filter((row) => row.have > 0 && row.have < CLUB_COMPLETION_TARGET).length : id === 'complete' ? completed : unlockedCrests}</span></button>)}
       </div>
     </div>
     {shown.length ? <div className="teams-grid">{shown.map((row) => (
-      <div key={row.name} className={`team-card ${row.have === CLUB_COMPLETION_TARGET ? 'complete' : ''} ${row.claimed ? 'claimed' : ''} ${badge === row.name ? 'equipped' : ''}`}>
+      <div key={row.name} className={`team-card ${row.have === CLUB_COMPLETION_TARGET ? 'complete' : ''} ${row.crestUnlocked ? 'claimed' : ''} ${badge === row.name ? 'equipped' : ''}`}>
         <div className="team-card-head">
           <span className="team-emblem"><ClubCrest seed={row.name} size={28} /></span>
-          <div className="team-card-title"><strong>{row.name}</strong><small>{row.have}/{CLUB_COMPLETION_TARGET} {t('collected')}</small></div>
-          {row.claimed && <BadgeCheck size={16} className="team-check" />}
+          <div className="team-card-title"><strong>{row.name}</strong><small>{row.have}/{CLUB_COMPLETION_TARGET} {t('in album')}{row.coach ? ` · ${row.haveCoach ? '6/6' : '5/5'}` : ''}</small></div>
+          {row.crestUnlocked && <BadgeCheck size={16} className="team-check" />}
         </div>
         <div className="team-progress"><i style={{ width: `${(row.have / CLUB_COMPLETION_TARGET) * 100}%` }} /></div>
-        <ul className="team-roster">{row.players.map((player) => { const have = ownedIds.has(player.id); return (
-          <li key={player.id} className={have ? 'owned' : ''}><span>{player.name}</span><small>{t(roleLabel(player.role))} · {player.ovr}</small>{have ? <BadgeCheck size={12} /> : <Lock size={12} />}</li>); })}</ul>
-        {row.have === CLUB_COMPLETION_TARGET ? (row.claimed
-          ? <button className={`team-claim ${badge === row.name ? 'equipped' : ''}`} onClick={() => onEquip(badge === row.name ? undefined : row.name)}>{badge === row.name ? <><BadgeCheck size={13} /> {t('Badge equipped · remove')}</> : <><Shield size={13} /> {t('Equip club badge')}</>}</button>
-          : <button className="team-claim ready" onClick={() => { playSound('click'); onClaim(row.name); }}><Gift size={13} /> {t('Claim')} +{CLUB_COMPLETION_REWARD.toLocaleString()} {t('& badge')}</button>)
+        <ul className="team-roster">{row.players.map((player) => { const have = Boolean(albumLocks[player.id]); return (
+          <li key={player.id} className={have ? 'owned' : ''}><span>{player.name}</span><small>{t(roleLabel(player.role))} · {player.ovr}</small>{have ? <BadgeCheck size={12} /> : <Lock size={12} />}</li>); })}
+          {row.coach && <li className={row.haveCoach ? 'owned coach' : 'coach'}><span>🎧 {row.coach.name}</span><small>{t('HEAD COACH')} · {row.haveCoach ? (row.coachClaimed ? t('6/6 PAID') : t('6/6 BONUS')) : t('NOT OWNED')}</small>{row.haveCoach ? <BadgeCheck size={12} /> : <Lock size={12} />}</li>}
+        </ul>
+        {row.have === CLUB_COMPLETION_TARGET ? (row.crestUnlocked
+          ? <button className={`team-claim ${badge === row.name ? 'equipped' : ''}`} onClick={() => onEquip(badge === row.name ? undefined : row.name)}>{badge === row.name ? <><BadgeCheck size={13} /> {t('Crest equipped · remove')}</> : <><Shield size={13} /> {t('Equip official crest')}</>}</button>
+          : <button className="team-claim ready" disabled><Gift size={13} /> {t('Crest unlocking...')}</button>)
           : <div className="team-claim locked"><Lock size={12} /> {CLUB_COMPLETION_TARGET - row.have} {t('player')} {t('missing')}</div>}
       </div>
     ))}</div> : <div className="empty-club"><Box size={32} /><h3>{t('No clubs match')}</h3><p>{t('Try another search or filter to find your next five-man roster.')}</p></div>}
@@ -6108,6 +6198,9 @@ function ArenaPage({ managerTitle, userId, teamRating, chemistry, perks, league,
   const [highlight, setHighlight] = useState<MatchHighlight>(null);
   const highlightTimerRef = useRef<number | null>(null);
   const settledRef = useRef(false);
+  // One live radar fixture at a time: blocks a second beginMatch from a stale
+  // auto-slot effect or a double tap while the first match is still running.
+  const matchLockRef = useRef(false);
   const zoneIndex = league.zone ?? 0;
   const zoneCount = league.zoneCount ?? 1;
   const promoteCount = promotionSlots(league.division, zoneCount);
@@ -6118,8 +6211,13 @@ function ArenaPage({ managerTitle, userId, teamRating, chemistry, perks, league,
   useEffect(() => () => { if (highlightTimerRef.current) window.clearTimeout(highlightTimerRef.current); }, []);
 
   const economy = economyForRound(round);
-  // MR12 halftime: rounds 1-12 are played on CT, 13+ on T.
-  const ourSide: 'ct' | 't' = round > 12 ? 't' : 'ct';
+  // MR12 halftime: rounds 1-12 are CT, 13+ are T. In a synced manager-vs-manager
+  // fixture the home club owns CT first, so both clients render the same side
+  // assignment instead of mirroring "my team" as CT on each screen.
+  const firstHalfCt = round <= 12;
+  const ourSide: 'ct' | 't' = matchPlan && (leagueLive || challengeLive)
+    ? (matchPlan.weAreHome === firstHalfCt ? 'ct' : 't')
+    : (firstHalfCt ? 'ct' : 't');
   const quickOpponents = [
     { id: 'tier2', name: 'Tier 2 Mix', ovr: 72, reward: 500, color: 'bronze', ecoName: 'MIBR' },
     { id: 'g2', name: 'G2', ovr: 80, reward: 750, color: 'gold', ecoName: 'G2 Esports' },
@@ -6256,6 +6354,8 @@ function ArenaPage({ managerTitle, userId, teamRating, chemistry, perks, league,
 
   const beginMatch = (kind: 'quick' | 'league' | 'scrim' | 'challenge', challenged?: ChallengeManager): void => {
     if (kind === 'scrim' && scrimLimitReached) return;
+    if (matchLockRef.current) return;
+    matchLockRef.current = true;
     setLeagueLive(kind === 'league');
     setScrimLive(kind === 'scrim');
     if (kind !== 'challenge') { setChallengeLive(false); setChallengeOpponent(null); }
@@ -6340,6 +6440,7 @@ function ArenaPage({ managerTitle, userId, teamRating, chemistry, perks, league,
   const finish = (won: boolean, finalScore: { us: number; them: number }): void => {
     if (settledRef.current) return;
     settledRef.current = true;
+    matchLockRef.current = false;
     stopRadarAudio();
     if (won) playRadarFanfare(); else playRadarDefeatChime();
     setLive(false); setResult(won ? 'win' : 'loss');
@@ -6476,7 +6577,7 @@ function ArenaPage({ managerTitle, userId, teamRating, chemistry, perks, league,
     const summary: FeedLine = { tag: 'ROUND', text: `${t('R')}${roundNumber} [${t(roundEconomy.ours)}] ${sim.usWon ? t('ROUND WON') : t('ROUND LOST')} · ${t('survivors')} ${sim.usAlive}—${sim.themAlive} · ${nextScore.us}:${nextScore.them} · MVP ${sim.mvp}` };
     const radarLine: FeedLine | null = radarResult ? { tag: 'ROUND', text: radarResult.event } : null;
     const halftime: FeedLine | null = roundNumber === 12 && nextScore.us < 13 && nextScore.them < 13
-      ? { tag: 'ROUND', text: `${t('R12 HALF-TIME')} · ${nextScore.us}:${nextScore.them} · ${t('sides swap — you take the T side.')}` }
+      ? { tag: 'ROUND', text: `${t('R12 HALF-TIME')} · ${nextScore.us}:${nextScore.them} · ${t('sides swap — CT and T switch.')}` }
       : null;
     setAlive({ us: sim.usAlive, them: sim.themAlive });
     setFeed((current) => [summary, ...(radarLine ? [radarLine] : []), ...(halftime ? [halftime] : []), ...current].slice(0, 14));
@@ -6499,7 +6600,7 @@ function ArenaPage({ managerTitle, userId, teamRating, chemistry, perks, league,
       summaries.push({ tag: 'ROUND', text: `${t('R')}${state.round} [${t(roundEconomy.ours)}] ${sim.usWon ? t('ROUND WON') : t('ROUND LOST')} · ${nextScore.us}:${nextScore.them} · MVP ${sim.mvp}` });
       log.push({ round: state.round, usWon: sim.usWon, us: nextScore.us, them: nextScore.them });
       alive = { us: sim.usAlive, them: sim.themAlive };
-      if (state.round === 12 && nextScore.us < 13 && nextScore.them < 13) summaries.push({ tag: 'ROUND', text: `${t('R12 HALF-TIME')} · ${nextScore.us}:${nextScore.them} · ${t('sides swap — you take the T side.')}` });
+      if (state.round === 12 && nextScore.us < 13 && nextScore.them < 13) summaries.push({ tag: 'ROUND', text: `${t('R12 HALF-TIME')} · ${nextScore.us}:${nextScore.them} · ${t('sides swap — CT and T switch.')}` });
       state = { score: nextScore, round: state.round + 1 };
     }
     matchRef.current = state;
@@ -6602,7 +6703,7 @@ function ArenaPage({ managerTitle, userId, teamRating, chemistry, perks, league,
     {scrimLimitReached && <div className="auth-message error" role="status">{scrimLimitLabel}</div>}
     <div className="confirm-actions"><button className="league-ghost" onClick={() => setScrimOpen(false)}>{t('Cancel')}</button><button className="primary-button" disabled={scrimLimitReached} onClick={startScrim}><Play size={15} fill="currentColor" /> {scrimLimitReached ? `${t('LIMIT REACHED')} (${SCRIM_DAILY_LIMIT}/${SCRIM_DAILY_LIMIT})` : `${t('START MATCH ·')} ${scrimsToday}/${SCRIM_DAILY_LIMIT} ${t('SCRIMS USED')}`}</button></div>
   </div></div> : null;
-  if (live || result) return <><ArenaLive teamName={teamName} emblem={emblem} accent={accent} lineup={squad} opponentRoster={opponentRoster} economy={economy} tactic={tactic} coachTactical={coachTactical} opponentStance={opponentStance} seed={matchPlan?.seed} radarMap={radarMap} highlight={highlight} broadcast={leagueLive} resultNote={resultNote} opponent={opponent} score={score} round={round} roundLog={roundLog} ourSide={ourSide} alive={alive} paused={paused} speed={speed} setSpeed={setSpeed} onPause={() => setPaused((current) => !current)} onRound={playRound} onSkip={skipToResult} result={result} onExit={() => { setLive(false); setResult(null); setScoreboard(null); setLeagueLive(false); setScrimLive(false); setChallengeLive(false); setChallengeOpponent(null); liveSlotRef.current = null; slotStartRef.current = null; }} />{scoreboardModal}{recapModal}</>;
+  if (live || result) return <><ArenaLive teamName={teamName} emblem={emblem} accent={accent} lineup={squad} opponentRoster={opponentRoster} economy={economy} tactic={tactic} coachTactical={coachTactical} opponentStance={opponentStance} seed={matchPlan?.seed} radarMap={radarMap} highlight={highlight} broadcast={leagueLive} resultNote={resultNote} opponent={opponent} score={score} round={round} roundLog={roundLog} ourSide={ourSide} alive={alive} paused={paused} speed={speed} setSpeed={setSpeed} onPause={() => setPaused((current) => !current)} onRound={playRound} onSkip={skipToResult} result={result} onExit={() => { matchLockRef.current = false; setLive(false); setResult(null); setScoreboard(null); setLeagueLive(false); setScrimLive(false); setChallengeLive(false); setChallengeOpponent(null); liveSlotRef.current = null; slotStartRef.current = null; }} />{scoreboardModal}{recapModal}</>;
   const seasonCode = String(Math.max(0, Number(league.season) || 0)).padStart(2, '0');
   return <><PageTitle eyebrow="COMPETITIVE PLAY" title="Play Arena"  action={<span className={`arena-countdown-pill ${liveReady ? 'is-live' : ''}`}><Timer size={13} /> {liveReady ? t('League match LIVE now') : <>{t('Next League Match:')} <b>{countdown}</b></>}</span>} />
     <div className="league-shell">
@@ -7200,7 +7301,7 @@ function ProfilePage({ profile, setProfile, managerXp, trophies, career, myPro, 
         </div>}
       </div>
     </div>
-    <AchievementsPanel ctx={achievementCtx} state={achievements} activeTitle={profile.title} onClaim={onClaimAchievement} onEquipTitle={onEquipTitle} />
+    <AchievementsPanel ctx={achievementCtx} state={achievements} activeTitle={profile.title} extraTitles={albumMilestoneClaims.includes(ALBUM_TOTAL_CARDS) ? [GRAND_COLLECTOR_TITLE] : []} onClaim={onClaimAchievement} onEquipTitle={equipTitle} />
     {saved && <div className="toast profile-save-toast" role="status"><BadgeCheck size={17} /> {t('Profile Saved!')}</div>}
     {rewardsOpen && <LevelRewardsModal managerXp={managerXp} onClose={() => setRewardsOpen(false)} />}
   </>;

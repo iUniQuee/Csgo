@@ -62,6 +62,8 @@ export type AchievementStats = {
 
 /** Exclusive launch-week title kept by every manager who played the Beta. */
 export const BETA_TESTER_TITLE = '🧪 BETA TESTER';
+/** Cosmetic title unlocked only by completing the full sticker album. */
+export const GRAND_COLLECTOR_TITLE = '👑 GRAND COLLECTOR';
 
 export type AchievementState = {
   claimed: string[];

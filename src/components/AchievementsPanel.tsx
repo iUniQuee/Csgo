@@ -6,10 +6,11 @@ import { ACHIEVEMENTS, BETA_TESTER_TITLE, achievementProgress, type AchievementC
  * Trophy room: the 15 manager milestones, their progress, claimable coin
  * rewards and the profile titles they unlock.
  */
-export function AchievementsPanel({ ctx, state, activeTitle, onClaim, onEquipTitle }: {
+export function AchievementsPanel({ ctx, state, activeTitle, extraTitles = [], onClaim, onEquipTitle }: {
   ctx: AchievementContext;
   state: AchievementState;
   activeTitle?: string;
+  extraTitles?: string[];
   onClaim: (id: string) => void;
   onEquipTitle: (title?: string) => void;
 }) {
@@ -17,6 +18,7 @@ export function AchievementsPanel({ ctx, state, activeTitle, onClaim, onEquipTit
   const earned = ACHIEVEMENTS.filter((def) => achievementProgress(def, ctx) >= def.target).length;
   const claimed = ACHIEVEMENTS.filter((def) => state.claimed.includes(def.id)).length;
   const titles = ACHIEVEMENTS.filter((def) => def.title && state.claimed.includes(def.id));
+  const specialTitles = extraTitles.filter((title) => title && !titles.some((def) => def.title === title));
   return <section className="achievements-panel" aria-label={t('Manager Achievements')}>
     <header className="achievements-head">
       <div className="achievements-icon"><Trophy size={22} /></div>
@@ -27,12 +29,13 @@ export function AchievementsPanel({ ctx, state, activeTitle, onClaim, onEquipTit
       </div>
       <div className="achievements-count"><strong>{claimed}/{ACHIEVEMENTS.length}</strong><span>{earned} {t('unlocked')}</span></div>
     </header>
-    {(titles.length > 0 || state.betaTester) && <div className="achievements-titles">
+    {(titles.length > 0 || specialTitles.length > 0 || state.betaTester) && <div className="achievements-titles">
       <span className="eyebrow">{t('PROFILE TITLES')}</span>
       <div className="title-chip-row">
         <button type="button" className={`title-chip ${!activeTitle ? 'active' : ''}`} onClick={() => onEquipTitle(undefined)}>{t('No title')}</button>
         {state.betaTester && <button type="button" className={`title-chip beta-title-chip ${activeTitle === BETA_TESTER_TITLE ? 'active' : ''}`} onClick={() => onEquipTitle(activeTitle === BETA_TESTER_TITLE ? undefined : BETA_TESTER_TITLE)}><Medal size={12} /> {BETA_TESTER_TITLE}</button>}
         {titles.map((def) => <button type="button" key={def.id} className={`title-chip ${activeTitle === def.title ? 'active' : ''}`} onClick={() => onEquipTitle(activeTitle === def.title ? undefined : def.title)}><Medal size={12} /> {t(def.title)}</button>)}
+        {specialTitles.map((title) => <button type="button" key={title} className={`title-chip grand-collector-chip ${activeTitle === title ? 'active' : ''}`} onClick={() => onEquipTitle(activeTitle === title ? undefined : title)}><Medal size={12} /> {t(title)}</button>)}
       </div>
     </div>}
     <div className="achievements-list">

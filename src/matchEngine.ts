@@ -226,7 +226,14 @@ export function simulateRound(input: RoundInput, rng: Rng = Math.random): RoundS
     lines.push({ tag: 'CLUTCH', text: `R${round} [${clutchHero.unit.name}] closes it out with a 1v${clutchEnemies} clutch — ${clutchKills} straight duels under pressure.` });
   }
 
-  const mvp = [...kills.entries()].filter(([name]) => ourNames.has(name)).sort((a, b) => b[1] - a[1])[0]?.[0] ?? [...ourNames][0] ?? '910';
+  // Round MVP also follows the winning side: a losing entry with the most kills
+  // must not be presented as the round's MVP.
+  const winningNames = usWon ? ourNames : new Set(them.map((entry) => entry.unit.name));
+  const mvp = [...kills.entries()]
+    .filter(([name]) => winningNames.has(name))
+    .sort((a, b) => b[1] - a[1])[0]?.[0]
+    ?? [...winningNames][0]
+    ?? '910';
 
   return { usWon, lines, usAlive: us.length, themAlive: them.length, mvp };
 }

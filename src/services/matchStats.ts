@@ -146,7 +146,11 @@ export function buildScoreboard(
     return { name: player.name, role: player.role, team: side, kills: player.kills, deaths, assists, openingKills, clutches, adr, rating, mvp: false };
   });
 
-  const mvp = [...rows].sort((a, b) => b.rating - a.rating || b.kills - a.kills || a.deaths - b.deaths)[0];
+  // HLTV-style Match MVP belongs to the winning team only. Never let a big
+  // individual rating on the losing side steal the award.
+  const winningTeam: ScoreboardSide = score.us > score.them ? 'us' : 'them';
+  const winningRows = rows.filter((row) => row.team === winningTeam);
+  const mvp = [...(winningRows.length ? winningRows : rows)].sort((a, b) => b.rating - a.rating || b.kills - a.kills || a.deaths - b.deaths)[0];
   mvp.mvp = true;
   rows.sort((a, b) => (a.team === b.team ? b.rating - a.rating : a.team === 'us' ? -1 : 1));
 
@@ -219,7 +223,11 @@ export function buildScoreboardFromRounds(
   };
 
   const rows = [...ours.map((player) => toRow(player, 'us')), ...theirs.map((player) => toRow(player, 'them'))];
-  const mvp = [...rows].sort((a, b) => b.rating - a.rating || b.kills - a.kills || a.deaths - b.deaths)[0];
+  // The live radar is the source of truth, but the award rule is fixed: the
+  // best-rated player on the winning team takes Match MVP.
+  const winningTeam: ScoreboardSide = score.us > score.them ? 'us' : 'them';
+  const winningRows = rows.filter((row) => row.team === winningTeam);
+  const mvp = [...(winningRows.length ? winningRows : rows)].sort((a, b) => b.rating - a.rating || b.kills - a.kills || a.deaths - b.deaths)[0];
   mvp.mvp = true;
   rows.sort((a, b) => (a.team === b.team ? b.rating - a.rating : a.team === 'us' ? -1 : 1));
   return { opponentName: opponent.name, rows, mvp, rounds, score, bonus: mvp.team === 'us' ? 50 : 0 };

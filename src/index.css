@@ -4362,6 +4362,28 @@ html[lang="mn"] .coach-slot-label { font-size: 10px; letter-spacing: .06em; }
 .catalog-team-chip small { display: block; font-size: .52rem; color: #64748b; }
 .catalog-team-chip.complete { border-color: rgba(251, 191, 36, .75); background: linear-gradient(120deg, rgba(251, 191, 36, .18), rgba(249, 115, 22, .10)); box-shadow: 0 0 16px rgba(251, 191, 36, .22); }
 .catalog-team-chip.complete small { color: #fde68a; }
+
+/* Album collection milestones — deliberately framed as collection rewards,
+   never as an OVR or match-power boost. */
+.album-milestones { margin-top: 1rem; border: 1px solid rgba(251, 191, 36, .28); border-radius: .9rem; background: linear-gradient(160deg, rgba(251, 191, 36, .07), rgba(15, 23, 42, .5)); padding: .85rem; }
+.album-milestone-grid { margin-top: .65rem; display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: .5rem; }
+.album-milestone { display: flex; flex-direction: column; gap: .35rem; border: 1px solid rgba(51, 65, 85, .8); border-radius: .65rem; background: rgba(15, 23, 42, .55); padding: .55rem .6rem; }
+.album-milestone.ready { border-color: rgba(251, 191, 36, .7); background: linear-gradient(140deg, rgba(251, 191, 36, .14), rgba(15, 23, 42, .55)); }
+.album-milestone.claimed { border-color: rgba(52, 211, 153, .55); background: rgba(6, 78, 59, .22); }
+.album-milestone-head { display: flex; align-items: center; justify-content: space-between; gap: .4rem; }
+.album-milestone-head strong { font-size: .95rem; font-weight: 900; color: #fff; }
+.album-milestone-head span { font-size: .52rem; font-weight: 800; color: #94a3b8; }
+.album-milestone.claimed .album-milestone-head span { color: #6ee7b7; }
+.album-milestone-bar { height: 4px; border-radius: 9999px; background: rgba(30, 41, 59, .9); overflow: hidden; }
+.album-milestone-bar i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #f59e0b, #fbbf24); }
+.album-milestone small { display: flex; align-items: center; flex-wrap: wrap; gap: .18rem; font-size: .52rem; line-height: 1.35; color: #cbd5e1; }
+.album-milestone-claim, .album-milestone-done { display: inline-flex; align-items: center; justify-content: center; gap: .3rem; min-height: 26px; border-radius: .45rem; border: 1px solid rgba(51, 65, 85, .9); background: rgba(30, 41, 59, .7); color: #94a3b8; font-size: .55rem; font-weight: 800; }
+.album-milestone-claim:not(:disabled) { border-color: rgba(251, 191, 36, .65); color: #fde68a; background: rgba(251, 191, 36, .12); }
+.album-milestone-claim:disabled, .album-milestone-done { cursor: default; opacity: .75; }
+.album-milestone-done { border-color: rgba(52, 211, 153, .45); color: #6ee7b7; background: rgba(6, 78, 59, .2); }
+.grand-collector-chip { border-color: rgba(251, 191, 36, .65) !important; color: #fde68a !important; background: linear-gradient(120deg, rgba(251, 191, 36, .14), rgba(249, 115, 22, .08)) !important; }
+.grand-collector-chip.active { border-color: #fbbf24 !important; background: rgba(251, 191, 36, .24) !important; }
+
 .catalog-team-crown { margin-left: auto; font-size: .7rem; font-weight: 900; color: #fbbf24; text-shadow: 0 0 10px rgba(251, 191, 36, .7); white-space: nowrap; }
 .catalog-team-dots { display: inline-flex; gap: 2px; }
 .catalog-team-dots i { height: 5px; width: 5px; border-radius: 9999px; background: #334155; }

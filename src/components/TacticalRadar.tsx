@@ -47,7 +47,7 @@ const adjustStance = (roster: RadarDuelist[], stance: RadarTactic, counters: boo
   return { ...player, aim: bump(player.aim, aimPct), clt: bump(player.clt, cltPct), sns: bump(player.sns, snsPct) };
 });
 
-export type RadarMapId = 'Mirage' | 'Inferno' | 'Ancient' | 'Dust2' | 'Nuke';
+export type RadarMapId = 'Mirage' | 'Inferno' | 'Ancient' | 'Dust2' | 'Nuke' | 'Anubis' | 'Train';
 
 type Point = { x: number; y: number };
 type Lane = 'A' | 'B' | 'mid';
@@ -57,7 +57,7 @@ type ZoneKind = 'site' | 'spawn' | 'corridor' | 'room';
 type Zone = { d: string; kind?: ZoneKind };
 type MapLabel = { x: number; y: number; text: string; tone?: 'site' | 'spawn' | 'muted'; rotate?: number };
 type RadarMap = {
-  name: RadarMapId;
+  name: string;
   areas: Zone[];
   walls: string[];
   labels: MapLabel[];
@@ -204,7 +204,7 @@ const MAPS: Record<RadarMapId, RadarMap> = {
     holdAngles: { A: 160, B: 20, mid: 90 },
   },
   Dust2: {
-    name: 'Dust2',
+    name: 'Dust 2',
     areas: [
       zone(rect(38, 3, 24, 11), 'spawn'),
       zone(rect(68, 12, 28, 22), 'site'),
@@ -265,13 +265,14 @@ const MAPS: Record<RadarMapId, RadarMap> = {
     ],
     walls: ['M66 28H56', 'M72 40H66', 'M56 58H50', 'M72 58H56', 'M56 78H50', 'M42 54H38', 'M42 44H38', 'M38 34H26', 'M48 34V14', 'M36 44H18', 'M18 54H4'],
     labels: [
-      { x: 80, y: 20, text: 'A SITE', tone: 'site' },
-      { x: 21, y: 60, text: 'B SITE', tone: 'site' },
+      { x: 80, y: 20, text: 'A SITE · UPPER', tone: 'site' },
+      { x: 21, y: 60, text: 'B SITE · LOWER', tone: 'site' },
       { x: 83, y: 64, text: 'OUTSIDE', tone: 'muted', rotate: -90 },
       { x: 64, y: 66, text: 'RAMP', tone: 'muted' },
       { x: 67, y: 35, text: 'HUT', tone: 'muted' },
       { x: 37, y: 31, text: 'GARAGE', tone: 'muted' },
       { x: 49, y: 49, text: 'VENTS', tone: 'muted' },
+      { x: 50, y: 70, text: 'LOWER MID', tone: 'muted', rotate: -90 },
       { x: 50, y: 8, text: 'CT SPAWN', tone: 'spawn' },
       { x: 50, y: 91, text: 'T SPAWN', tone: 'spawn' },
     ],
@@ -286,6 +287,94 @@ const MAPS: Record<RadarMapId, RadarMap> = {
       A: [p(50, 94), p(72, 88), p(86, 76), p(88, 58), p(78, 44), p(78, 34)],
       B: [p(50, 94), p(44, 82), p(36, 74), p(28, 70), p(24, 62)],
       mid: [p(50, 94), p(58, 74), p(64, 58), p(72, 44), p(78, 36)],
+    },
+    holdAngles: { A: 160, B: 20, mid: 90 },
+  },
+  Anubis: {
+    name: 'Anubis',
+    areas: [
+      zone(rect(38, 3, 24, 10), 'spawn'),
+      zone(rect(68, 10, 28, 24), 'site'),
+      zone(rect(4, 50, 26, 24), 'site'),
+      zone(rect(38, 86, 24, 11), 'spawn'),
+      // The canal cuts through mid and separates the two site approaches.
+      zone(rect(45, 28, 10, 50), 'corridor'),
+      zone(rect(56, 22, 12, 18), 'corridor'),
+      zone(rect(72, 36, 14, 14)),
+      zone(rect(26, 60, 14, 18), 'corridor'),
+      zone(rect(30, 44, 16, 14), 'corridor'),
+      zone(rect(54, 48, 14, 12), 'corridor'),
+      zone(rect(60, 10, 8, 12), 'corridor'),
+      zone(rect(20, 74, 14, 10), 'corridor'),
+      zone(rect(70, 62, 16, 14)),
+    ],
+    walls: ['M68 24H60', 'M68 38H72', 'M60 22V34', 'M56 40H45', 'M55 48H54', 'M54 60H45', 'M30 44H28', 'M30 58H26', 'M40 60V74', 'M34 74H20', 'M70 62H60', 'M78 50V62'],
+    labels: [
+      { x: 82, y: 18, text: 'A SITE', tone: 'site' },
+      { x: 17, y: 58, text: 'B SITE', tone: 'site' },
+      { x: 50, y: 56, text: 'MID', tone: 'muted', rotate: -90 },
+      { x: 51, y: 38, text: 'ANUBIS CANAL', tone: 'muted', rotate: -90 },
+      { x: 79, y: 43, text: 'PALACE', tone: 'muted' },
+      { x: 61, y: 54, text: 'BRIDGE', tone: 'muted' },
+      { x: 33, y: 66, text: 'B MAIN', tone: 'muted' },
+      { x: 78, y: 69, text: 'TEMPLE', tone: 'muted' },
+      { x: 50, y: 8, text: 'CT SPAWN', tone: 'spawn' },
+      { x: 50, y: 92, text: 'T SPAWN', tone: 'spawn' },
+    ],
+    spawns: { ct: p(50, 8), t: p(50, 92) },
+    sites: { A: p(82, 22), B: p(17, 62) },
+    ctRoutes: {
+      A: [p(50, 8), p(62, 16), p(74, 22), p(80, 28)],
+      B: [p(50, 8), p(38, 20), p(28, 40), p(22, 54), p(17, 60)],
+      mid: [p(50, 8), p(50, 30), p(50, 46)],
+    },
+    tRoutes: {
+      A: [p(50, 94), p(60, 78), p(68, 58), p(76, 42), p(82, 28)],
+      B: [p(50, 94), p(38, 82), p(28, 76), p(22, 66), p(17, 58)],
+      mid: [p(50, 94), p(50, 68), p(50, 48), p(60, 36), p(74, 24)],
+    },
+    holdAngles: { A: 160, B: 20, mid: 90 },
+  },
+  Train: {
+    name: 'Train',
+    areas: [
+      zone(rect(38, 3, 24, 10), 'spawn'),
+      zone(rect(66, 10, 28, 26), 'site'),
+      zone(rect(6, 10, 28, 24), 'site'),
+      zone(rect(38, 86, 24, 11), 'spawn'),
+      zone(rect(40, 32, 20, 46), 'corridor'),
+      zone(rect(22, 40, 14, 20), 'corridor'),
+      zone(rect(60, 58, 16, 16), 'corridor'),
+      zone(rect(66, 34, 14, 16), 'corridor'),
+      zone(rect(28, 64, 22, 12), 'corridor'),
+      zone(rect(52, 24, 12, 10), 'corridor'),
+      zone(rect(54, 70, 12, 12), 'corridor'),
+      zone(rect(18, 24, 14, 12), 'corridor'),
+    ],
+    walls: ['M66 24H52', 'M66 36H60', 'M80 36V10', 'M52 24H40', 'M40 32H34', 'M60 32V24', 'M56 58H54', 'M76 50V58', 'M60 70H54', 'M50 70V76', 'M28 64H22', 'M32 40V52', 'M40 78H28'],
+    labels: [
+      { x: 81, y: 18, text: 'A SITE', tone: 'site' },
+      { x: 18, y: 18, text: 'B SITE', tone: 'site' },
+      { x: 50, y: 48, text: 'MID', tone: 'muted', rotate: -90 },
+      { x: 29, y: 50, text: 'IVY', tone: 'muted', rotate: -90 },
+      { x: 68, y: 66, text: 'POP DOG', tone: 'muted' },
+      { x: 72, y: 42, text: 'CONNECTOR', tone: 'muted' },
+      { x: 39, y: 70, text: 'TRAIN WAGONS', tone: 'muted' },
+      { x: 58, y: 29, text: 'Z', tone: 'muted' },
+      { x: 50, y: 8, text: 'CT SPAWN', tone: 'spawn' },
+      { x: 50, y: 92, text: 'T SPAWN', tone: 'spawn' },
+    ],
+    spawns: { ct: p(50, 8), t: p(50, 92) },
+    sites: { A: p(82, 23), B: p(18, 23) },
+    ctRoutes: {
+      A: [p(50, 8), p(62, 16), p(74, 20), p(80, 28)],
+      B: [p(50, 8), p(38, 16), p(26, 20), p(18, 28)],
+      mid: [p(50, 8), p(50, 26), p(50, 42)],
+    },
+    tRoutes: {
+      A: [p(50, 94), p(60, 80), p(68, 66), p(72, 48), p(80, 32)],
+      B: [p(50, 94), p(38, 82), p(28, 68), p(18, 48), p(18, 30)],
+      mid: [p(50, 94), p(50, 76), p(50, 52), p(60, 36), p(74, 24)],
     },
     holdAngles: { A: 160, B: 20, mid: 90 },
   },
@@ -346,6 +435,8 @@ type Flash = { id: string; x: number; y: number; at: number; until: number };
 type Clutch = { side: Side; name: string; enemies: number } | null;
 type C4 = { x: number; y: number; site: 'A' | 'B'; at: number; plantedElapsed: number } | null;
 type RadarState = {
+  /** The MR12 round this state belongs to, used to reject stale callbacks. */
+  round: number;
   tick: number;
   /** Game-clock milliseconds elapsed in this radar round (speed-scaled). */
   roundElapsed: number;
@@ -459,14 +550,17 @@ const padRoster = (roster: RadarDuelist[]): RadarDuelist[] => {
   return players;
 };
 
-const createRadarRound = (map: RadarMap, ours: RadarDuelist[], theirs: RadarDuelist[], swapSides = false): RadarState => {
+const createRadarRound = (map: RadarMap, ours: RadarDuelist[], theirs: RadarDuelist[], swapSides: boolean, round: number): RadarState => {
   const ourSide: Side = swapSides ? 't' : 'ct';
   const theirSide: Side = swapSides ? 'ct' : 't';
+  // Stable CT-first ordering keeps both managers' seeded RNG consumption and
+  // event order identical even when one client is the home or away side.
   const agents = [
     ...padRoster(ours).map((player, index) => createAgent(player, ourSide, map, index)),
     ...padRoster(theirs).map((player, index) => createAgent(player, theirSide, map, index)),
-  ];
+  ].sort((first, second) => first.side === second.side ? first.id.localeCompare(second.id) : first.side === 'ct' ? -1 : 1);
   return {
+    round,
     tick: 0,
     roundElapsed: 0,
     agents,
@@ -514,7 +608,7 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
   const now = Date.now();
   if (state.respawnAt !== null) {
     if (now < state.respawnAt) return state;
-    return createRadarRound(map, ours, theirs, swapSides);
+    return createRadarRound(map, ours, theirs, swapSides, state.round);
   }
 
   const agents = state.agents.map((agent) => ({ ...agent, alert: agent.alert ? { ...agent.alert } : null }));
@@ -701,7 +795,7 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
   // always plays out its 40-second fuse, even after every T is eliminated.
   if (!c4 && roundElapsed >= ROUND_MS) {
     event = 'TIME EXPIRED · no plant · Counter-Terrorists take the round.';
-    return { tick, roundElapsed, agents, markers, rings, tracers, smokes, fires, flashes, c4, postPlant, defuse, kills, fakeUsed, clutch, event, respawnAt: now + 1600 };
+    return { round: state.round, tick, roundElapsed, agents, markers, rings, tracers, smokes, fires, flashes, c4, postPlant, defuse, kills, fakeUsed, clutch, event, respawnAt: now + 1600 };
   }
 
   // Retake execution: a CT that reaches the bomb starts the fast 1.2s defuse.
@@ -712,7 +806,7 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
     const fuseLeft = Math.max(0, C4_FUSE_MS - (roundElapsed - planted.plantedElapsed));
     if (fuseLeft <= 0) {
       event = `C4 DETONATED at ${planted.site} · the Terrorists take the round.`;
-      return { tick, roundElapsed, agents, markers, rings, tracers, smokes, fires, flashes, c4, postPlant, defuse: null, kills, fakeUsed, clutch, event, respawnAt: now + 1600 };
+      return { round: state.round, tick, roundElapsed, agents, markers, rings, tracers, smokes, fires, flashes, c4, postPlant, defuse: null, kills, fakeUsed, clutch, event, respawnAt: now + 1600 };
     }
     if (postPlant === planted.site) {
       const defuser = agents.find((agent) => agent.alive && agent.side === 'ct' && distance(agent, planted) < 3.6);
@@ -725,7 +819,7 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
         const left = Math.max(0, defuse.until - now);
         if (left <= 0) {
           event = `C4 DEFUSED! ${defuser.name} completes the retake for the CT side.`;
-          return { tick, roundElapsed, agents, markers, rings, tracers, smokes, fires, flashes, c4, postPlant, defuse: null, kills, fakeUsed, clutch, event, respawnAt: now + 1600 };
+          return { round: state.round, tick, roundElapsed, agents, markers, rings, tracers, smokes, fires, flashes, c4, postPlant, defuse: null, kills, fakeUsed, clutch, event, respawnAt: now + 1600 };
         }
         event = `DEFUSE on ${planted.site} · ${defuser.name} on the bomb · ${(left / 1000).toFixed(1)}s left.`;
       } else {
@@ -829,6 +923,7 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
         }
         respawnAt = now + 1500;
         return {
+          round: state.round,
           tick,
           roundElapsed,
           agents,
@@ -852,7 +947,7 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
     }
   }
 
-  return { tick, roundElapsed, agents, markers, rings, tracers, smokes, fires, flashes, c4, postPlant, defuse, kills, fakeUsed, clutch, event, respawnAt };
+  return { round: state.round, tick, roundElapsed, agents, markers, rings, tracers, smokes, fires, flashes, c4, postPlant, defuse, kills, fakeUsed, clutch, event, respawnAt };
 };
 
 export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused, speed, broadcast, economy, tactic, opponentTactic = 'Balanced', coachTactical = 0, swapSides = false, seed, onRoundEnd }: {
@@ -893,33 +988,56 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
   const rngRef = useRef<Rng>(rngFor(round));
   useEffect(() => { rngRef.current = rngFor(round); }, [seed, round]);
   const initial = useRef<RadarState | null>(null);
-  if (!initial.current) initial.current = createRadarRound(map, ourRoster, theirRoster, swapSides);
+  if (!initial.current) initial.current = createRadarRound(map, ourRoster, theirRoster, swapSides, round);
   const [state, setState] = useState<RadarState>(() => initial.current as RadarState);
   const stateRef = useRef(state);
   stateRef.current = state;
 
   useEffect(() => {
-    const fresh = createRadarRound(MAPS[mapId], rosterRef.current.ours, rosterRef.current.theirs, swapSides);
+    const fresh = createRadarRound(MAPS[mapId], rosterRef.current.ours, rosterRef.current.theirs, swapSides, round);
     stateRef.current = fresh;
     setState(fresh);
   }, [mapId, rosterKey, swapSides, round]);
 
+  // Exactly one radar clock may exist. Recreating the effect or unmounting
+  // always clears the previous timer, so a finished/closed match cannot leave
+  // a ghost simulation ticking in the background.
+  const radarTimerRef = useRef<number | null>(null);
+  const radarActiveRef = useRef(false);
   useEffect(() => {
-    if (paused) return;
+    if (paused) {
+      radarActiveRef.current = false;
+      if (radarTimerRef.current !== null) {
+        window.clearInterval(radarTimerRef.current);
+        radarTimerRef.current = null;
+      }
+      return;
+    }
     const interval = speed >= 4 ? 60 : speed === 2 ? 125 : 250;
     const gameStep = Math.round(interval * speed);
+    radarActiveRef.current = true;
     const timer = window.setInterval(() => {
+      if (!radarActiveRef.current) return;
       const next = advanceRadar(stateRef.current, MAPS[mapId], rosterRef.current.ours, rosterRef.current.theirs, economyRef.current, tacticRef.current, swapSides, gameStep, rngRef.current);
       stateRef.current = next;
       setState(next);
     }, interval);
-    return () => window.clearInterval(timer);
-  }, [mapId, paused, speed, swapSides]);
+    radarTimerRef.current = timer;
+    return () => {
+      radarActiveRef.current = false;
+      window.clearInterval(timer);
+      if (radarTimerRef.current === timer) radarTimerRef.current = null;
+    };
+  }, [mapId, paused, speed, swapSides, round]);
 
   // The scoreboard is driven by the radar, never by a separate match timer.
   const settledRound = useRef<number | null>(null);
   useEffect(() => {
     if (state.respawnAt === null || settledRound.current === round) return;
+    // A state object belongs to exactly one round. This guard blocks the
+    // stale respawn state from firing a second callback after the parent has
+    // already advanced to the next round.
+    if (state.round !== round) return;
     settledRound.current = round;
     const ourSide: Side = swapSides ? 't' : 'ct';
     const ourAlive = state.agents.filter((agent) => agent.side === ourSide && agent.alive).length;
@@ -927,13 +1045,14 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
     const winnerSide: Side = state.event.includes('DETONATED') ? 't'
       : state.event.includes('DEFUSED') || state.event.includes('TIME EXPIRED') ? 'ct'
         : state.agents.some((agent) => agent.side === 'ct' && agent.alive) ? 'ct' : 't';
-    const ourKills = new Map<string, number>();
+    const winnerKills = new Map<string, number>();
     state.kills.forEach((kill) => {
-      if (kill.killerSide !== ourSide) return;
-      ourKills.set(kill.killer, (ourKills.get(kill.killer) ?? 0) + 1);
+      if (kill.killerSide !== winnerSide) return;
+      winnerKills.set(kill.killer, (winnerKills.get(kill.killer) ?? 0) + 1);
     });
-    const mvp = [...ourKills.entries()].sort((a, b) => b[1] - a[1])[0]?.[0]
-      ?? padRoster(rosterRef.current.ours)[0]?.name ?? '910';
+    const winnerRoster = winnerSide === ourSide ? padRoster(rosterRef.current.ours) : padRoster(rosterRef.current.theirs);
+    const mvp = [...winnerKills.entries()].sort((a, b) => b[1] - a[1])[0]?.[0]
+      ?? winnerRoster[0]?.name ?? '910';
     onRoundEnd?.({
       round,
       ourSide,
@@ -944,7 +1063,7 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
       event: state.event,
       kills: state.kills,
     });
-  }, [state.respawnAt, round, onRoundEnd, swapSides, state.agents, state.event, state.kills]);
+  }, [state.respawnAt, state.round, round, onRoundEnd, swapSides, state.agents, state.event, state.kills]);
 
   // Keep the radar header toggle in sync with the app-wide mute flag.
   const [muted, setMuted] = useState(isSoundMuted);
