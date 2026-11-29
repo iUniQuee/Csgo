@@ -1043,6 +1043,13 @@ const MN_EXTRA: Record<string, string> = {
   'This player is already collected in your album. This duplicate can be sold, traded or used in a Trade-Up.': 'Энэ тоглогч цомогт тань цуглуулсан байна. Давхар картыг зарж, арилжаалж эсвэл 10→1-д ашиглаж болно.',
   'No locked album cards': 'Цомогт түгжсэн карт алга',
   'Lock a card from My Owned Cards to start the vault.': 'Цомгийн санг эхлүүлэхийн тулд Миний картуудаас карт түгжинэ үү.',
+  'Search player name or team...': 'Тоглогч эсвэл багийн нэрээр хайх...',
+  'Clear search': 'Хайлтыг арилгах',
+  'Show All': 'Бүгдийг харах',
+  'No players matched your search': 'Хайлтад тохирох тоглогч олдсонгүй',
+  'Try another player name, club or country.': 'Өөр тоглогч, баг эсвэл улсын нэрээр хайж үзнэ үү.',
+  '4th–16th: match coins only': '4–16-р байр: зөвхөн тоглолтын зоос',
+  'Club-crafted prodigy: created at Manager LV 5 and grown inside your own academy — every stat earned on your squad.': 'Клубын академийн бүтээл: Менежерийн LV 5-д өөрийн клубт үүсч, бүх үзүүлэлтээ таны багт бүрдүүлсэн.',
 };
 
 type I18nValue = {

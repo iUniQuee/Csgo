@@ -814,12 +814,12 @@ function simulateLeagueMatch(home: LeagueTeam, away: LeagueTeam): { homeScore: n
   return Math.random() < chance ? { homeScore: 13, awayScore: loserScore } : { homeScore: loserScore, awayScore: 13 };
 }
 
+/** End-of-season prize money is Top-3 only: 100% / 65% / 40%, everyone else earns match coins. */
 function seasonPayout(reward: number, place: number): number {
   if (place === 1) return reward;
-  if (place === 2) return Math.round(reward * 0.6);
-  if (place === 3) return Math.round(reward * 0.35);
-  if (place <= 13) return Math.round(reward * 0.1);
-  return Math.round(reward * 0.05);
+  if (place === 2) return Math.round(reward * 0.65);
+  if (place === 3) return Math.round(reward * 0.4);
+  return 0;
 }
 
 const SLOTS_PER_DAY = 24;
@@ -1591,6 +1591,8 @@ const normalizeMyProCard = (card: OwnedCard): OwnedCard => {
     oneOfOne: false,
     era: false,
     portrait: undefined,
+    // A club-created card is certified as such, never as a legacy pack pull.
+    packSource: MY_PRO_PACK_SOURCE,
   };
 };
 /** Keep exactly one MY PRO card, preferring the dedicated save slot over `owned`. */
@@ -1612,6 +1614,8 @@ const refreshOwnedCard = (card: OwnedCard): OwnedCard => {
  * the market still shows who first pulled it.
  */
 const LEGACY_PULL_SOURCE = 'Legacy club pull';
+/** MY PRO cards are club-made, so their certificate never claims a pack pull. */
+const MY_PRO_PACK_SOURCE = 'MY PRO · LV 5 Үүсгэсэн';
 const withCardOrigin = (card: OwnedCard, puller: string, packSource: string, pulledAt = Date.now()): OwnedCard => ({
   ...card,
   pulledBy: card.pulledBy || puller || 'Manager',
@@ -2029,7 +2033,8 @@ function App() {
           // Season close pays the division's placement prize, then the top promotion
           // seats move up. Only clubs outside the promotion seats take the soft reset.
           coinsEarned += seasonPayout(divisions[division].reward, place);
-          bonusCards.push(...generatePack(place <= 3 ? 'legend' : 'prime'));
+          // End-of-season rewards are Top-3 only: 4th–16th keep their match coins.
+          if (place <= 3) bonusCards.push(...generatePack('legend'));
           if (movement.promoted) division = Math.min(divisions.length - 1, division + 1);
           else if (!promotionZone) division = Math.max(0, division - rolloverDrop(division));
           season += 1;
@@ -2628,6 +2633,10 @@ function App() {
     const result = withMyProXp(pro, gained + drillXp, {
       wins: cardWins(pro.wins) + (won ? 1 : 0),
       kills: cardKills(pro.kills) + matchKills,
+      // Career tracking is written here too: this card replaces the one the
+      // starter loop above updated, so its MVP/match counters would be lost.
+      matches: Math.max(cardWins(pro.wins), Math.floor(Number(pro.matches) || 0)) + 1,
+      mvps: Math.max(0, Math.floor(Number(pro.mvps) || 0)) + (row.mvp ? 1 : 0),
       myProClutches: Math.max(0, Number(pro.myProClutches) || 0) + row.clutches,
       myProPicks: Math.max(0, Number(pro.myProPicks) || 0) + row.openingKills,
       myProDrill: drillReady ? { ...drillProgress, rewarded: true, resetAt: Date.now() + MY_PRO_DRILL_COOLDOWN } : drillProgress,
@@ -2674,6 +2683,7 @@ function App() {
       myProStyle: input.style,
       myProClub: clubLabel(profile.teamName),
       myProCrest: profile.emblem ?? 'shield',
+      packSource: MY_PRO_PACK_SOURCE,
       myProDrill: myProDrillFor({ myProDrill: undefined }),
       myProClutches: 0,
       myProPicks: 0,
@@ -3853,6 +3863,7 @@ const toInspectCard = (value: unknown): InspectCard | null => {
 
 /** A short, deterministic scouting line for the card-back certificate. */
 const cardScoutingNote = (card: InspectCard): string => {
+  if (card.myPro) return 'Club-crafted prodigy: created at Manager LV 5 and grown inside your own academy — every stat earned on your squad.';
   const rarity = card.rarity ?? rarityForOvr(card.ovr);
   if (card.oneOfOne || rarity === '1 of 1' || card.ovr >= 95) return 'Server-unique 1 OF 1 — a franchise-defining pull no rival club can own.';
   if (card.tier === 'Major MVP' || rarity === 'Major MVP' || rarity === 'Mythic') return 'Tier-1 superstar with Mythic /50 pedigree and a tournament-winning ceiling.';
@@ -4248,11 +4259,19 @@ function TradeUpRevealModal({ cards, reward, onClose }: { cards: OwnedCard[]; re
 function Catalog({ owned, ownedIds, albumLocks, newCardIds, onInspect }: { owned: OwnedCard[]; ownedIds: Set<string>; albumLocks: AlbumLocks; newCardIds: string[]; onInspect: (card: OwnedCard) => void }) {
   const { t } = useI18n();
   const catalogTiers: Tier[] = ['Icon', 'Star', 'Gold', 'Silver', 'Bronze'];
-  const [shownCount, setShownCount] = useState(24);
+  const [shownCount, setShownCount] = useState(60);
   const [filter, setFilter] = useState<'all' | 'locked' | 'missing'>('all');
+  const [query, setQuery] = useState('');
   const total = database.length;
   const ownedCount = Math.min(total, ownedIds.size);
   const missingCount = Math.max(0, total - ownedCount);
+  // Instant search across the 1,218 players and 242 clubs: name, team or country.
+  const term = query.trim().toLowerCase();
+  const matchesSearch = (card: { name: string; team?: string; country?: string }): boolean => !term
+    || [card.name, card.team, card.country].some((value) => (value ?? '').toLowerCase().includes(term));
+  const matchingTotal = filter === 'missing'
+    ? database.filter((card) => !ownedIds.has(card.id) && matchesSearch(card)).length
+    : database.filter(matchesSearch).length;
   // The vault is always surfaced first: one locked copy per base card, so album
   // cards never get buried among the full catalog.
   const lockedCards = Object.entries(albumLocks)
@@ -4260,19 +4279,33 @@ function Catalog({ owned, ownedIds, albumLocks, newCardIds, onInspect }: { owned
     .filter((card): card is OwnedCard => Boolean(card))
     .sort((left, right) => cardPower(right).ovr - cardPower(left).ovr || left.name.localeCompare(right.name));
   const lockedCount = lockedCards.length;
-  const resetKey = `${ownedIds.size}|${lockedCount}|${newCardIds.join(',')}`;
-  useEffect(() => { setShownCount(24); }, [resetKey]);
+  const visibleLockedCards = term ? lockedCards.filter((card) => matchesSearch(card)) : lockedCards;
+  const resetKey = `${ownedIds.size}|${lockedCount}|${newCardIds.join(',')}|${query}`;
+  useEffect(() => { setShownCount(60); }, [resetKey]);
   // The album slot holds one specific copy: the locked instance, or any owned copy.
   const copyFor = (baseId: string): OwnedCard | undefined => {
     const lockedId = albumLocks[baseId];
     if (lockedId) return owned.find((card) => card.instanceId === lockedId);
     return owned.find((card) => card.id === baseId);
   };
-  const visibleTotal = filter === 'missing' ? missingCount : total;
+  const visibleTotal = filter === 'locked' ? visibleLockedCards.length : term ? matchingTotal : (filter === 'missing' ? missingCount : total);
   const hasMore = shownCount < visibleTotal;
-  const loadMore = (): void => setShownCount((current) => Math.min(visibleTotal, current + 24));
+  const loadMore = (): void => setShownCount((current) => Math.min(visibleTotal, current + 60));
+  const showAll = (): void => setShownCount(visibleTotal);
   let budget = shownCount;
   return <div className="catalog-view">
+    <div className="catalog-search">
+      <div className="search-box">
+        <Search size={15} />
+        <input
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder={t('Search player name or team...')}
+          aria-label={t('Search player name or team...')}
+        />
+      </div>
+      {query && <button type="button" className="catalog-search-clear" onClick={() => setQuery('')} aria-label={t('Clear search')}><X size={13} /> {t('Clear search')}</button>}
+    </div>
     <div className="catalog-note"><Gem size={15} /> {t('Owned cards are shown in full color. Locked cards reveal their tier and player details once collected.')}{lockedCount > 0 && <strong className="catalog-note-album">🔒 {lockedCount} {t('IN ALBUM')}</strong>}</div>
     <div className="catalog-filters">
       <button type="button" className={`filter-pill ${filter === 'all' ? 'active' : ''}`} onClick={() => setFilter('all')}>{t('All')} <span>{total.toLocaleString()}</span></button>
@@ -4280,12 +4313,12 @@ function Catalog({ owned, ownedIds, albumLocks, newCardIds, onInspect }: { owned
       <button type="button" className={`filter-pill ${filter === 'missing' ? 'active' : ''}`} onClick={() => setFilter('missing')}>{t('Missing')} <span>{missingCount.toLocaleString()}</span></button>
     </div>
     <div className="catalog-progress"><span>{t('SHOWING')} {Math.min(shownCount, visibleTotal).toLocaleString()} / {visibleTotal.toLocaleString()} {t('PLAYERS')}</span><div><i style={{ width: `${visibleTotal ? (Math.min(shownCount, visibleTotal) / visibleTotal) * 100 : 0}%` }} /></div></div>
-    {lockedCount > 0 && filter !== 'missing' && <section className="catalog-section catalog-locked-section">
+    {visibleLockedCards.length > 0 && filter !== 'missing' && <section className="catalog-section catalog-locked-section">
       <div className="catalog-heading">
         <div><div className="eyebrow album-vault-eyebrow">🔒 {t('LOCKED IN ALBUM')}</div><h3>{t('Your album vault')}</h3></div>
-        <span>{lockedCount} {t('cards')}</span>
+        <span>{visibleLockedCards.length} {t('cards')}</span>
       </div>
-      <div className="catalog-grid">{lockedCards.map((card) => <div className="catalog-item" key={`album-${card.instanceId}`}>
+      <div className="catalog-grid">{visibleLockedCards.map((card) => <div className="catalog-item" key={`album-${card.instanceId}`}>
         <span className="catalog-album-badge">🔒 {t('IN ALBUM')}</span>
         <FutCard card={card} isNew={newCardIds.includes(card.instanceId)} onClick={() => onInspect(card)} />
         <div className="catalog-status album"><LockKeyhole size={12} /> {t('IN ALBUM')} · {t('tap to unlock')}</div>
@@ -4293,7 +4326,7 @@ function Catalog({ owned, ownedIds, albumLocks, newCardIds, onInspect }: { owned
     </section>}
     {filter !== 'locked' && catalogTiers.map((tier) => {
       const tierPool = database.filter((card) => card.tier === tier);
-      const visiblePool = filter === 'missing' ? tierPool.filter((card) => !ownedIds.has(card.id)) : tierPool;
+      const visiblePool = (filter === 'missing' ? tierPool.filter((card) => !ownedIds.has(card.id)) : tierPool).filter(matchesSearch);
       const tierSlice = visiblePool.slice(0, Math.max(0, budget));
       budget -= visiblePool.length;
       if (!tierSlice.length) return null;
@@ -4312,8 +4345,12 @@ function Catalog({ owned, ownedIds, albumLocks, newCardIds, onInspect }: { owned
         })}</div>
       </section>;
     })}
-    {filter === 'locked' && lockedCount === 0 && <div className="empty-club"><LockKeyhole size={32} /><h3>{t('No locked album cards')}</h3><p>{t('Lock a card from My Owned Cards to start the vault.')}</p></div>}
-    {filter !== 'locked' && (hasMore ? <button className="catalog-show-more" onClick={loadMore}><Plus size={14} /> {t('Show More')} <span>+24</span></button> : <div className="catalog-show-more catalog-show-more-empty"><Check size={14} /> {t('All cards loaded')}</div>)}
+    {filter === 'locked' && visibleLockedCards.length === 0 && <div className="empty-club"><LockKeyhole size={32} /><h3>{t(term ? 'No players matched your search' : 'No locked album cards')}</h3><p>{t(term ? 'Try another player name, club or country.' : 'Lock a card from My Owned Cards to start the vault.')}</p></div>}
+    {filter !== 'locked' && term && matchingTotal === 0 && <div className="empty-club"><Search size={32} /><h3>{t('No players matched your search')}</h3><p>{t('Try another player name, club or country.')}</p></div>}
+    {filter !== 'locked' && matchingTotal > 0 && (hasMore ? <div className="catalog-more-actions">
+      <button className="catalog-show-more" onClick={loadMore}><Plus size={14} /> {t('Show More')} <span>+60</span></button>
+      <button className="catalog-show-more catalog-show-all" onClick={showAll}>{t('Show All')} <span>{visibleTotal.toLocaleString()}</span></button>
+    </div> : <div className="catalog-show-more catalog-show-more-empty"><Check size={14} /> {t('All cards loaded')}</div>)}
   </div>;
 }
 
@@ -5158,6 +5195,13 @@ function LeagueRoadmap({ current, onClose, onOpen }: { current: number; onClose:
         <div className="roadmap-climb-track"><i style={{ width: `${climbPercent}%` }} /><em style={{ left: `${climbPercent}%` }} /></div>
       </div>
 
+      <div className="roadmap-prize-split">
+        <Trophy size={13} />
+        <strong>1–3-Р БАЙР ШАГНАЛТАЙ</strong>
+        <span>1st 100% · 2nd 65% · 3rd 40%</span>
+        <small>{t('4th–16th: match coins only')}</small>
+      </div>
+
       <div className="roadmap-list">
         {rows.map((item, rowIndex) => {
           const isCurrent = item.index === active;
@@ -5326,7 +5370,7 @@ function DivisionBrowser({ division, ecosystem, liveTeams, onDivision, onTeam, o
   return <div className="league-overlay division-overlay" onClick={onClose}><div className="division-modal" onClick={(event) => event.stopPropagation()}>
     <button className="overlay-close" onClick={onClose}><X size={18} /></button>
     <div className="division-modal-head">
-      <div className="division-modal-copy"><div className="eyebrow orange">{t('DIVISION')} {division + 1} / 15 · {clubs.length} {t('CLUBS')}</div><h2>{t(info.name)}</h2><p>OVR {info.ovrMin}–{info.ovrMax} · {t('Season prize')} <Coins size={12} /> {info.reward.toLocaleString()} · {t('Click any club to open its scouting report.')}</p></div>
+      <div className="division-modal-copy"><div className="eyebrow orange">{t('DIVISION')} {division + 1} / 15 · {clubs.length} {t('CLUBS')}</div><h2>{t(info.name)}</h2><p>OVR {info.ovrMin}–{info.ovrMax} · {t('Season prize')} <Coins size={12} /> {info.reward.toLocaleString()}</p><p className="division-prize-split">1–3-Р БАЙР ШАГНАЛТАЙ · 1st 100% · 2nd 65% · 3rd 40%</p><p>{t('Click any club to open its scouting report.')}</p></div>
       <div className="division-switch"><button onClick={() => onDivision(Math.max(0, division - 1))} disabled={division === 0} aria-label={t('Lower division')}>−</button><span><b>{division + 1}</b><small>/ 15</small></span><button onClick={() => onDivision(Math.min(divisions.length - 1, division + 1))} disabled={division === divisions.length - 1} aria-label={t('Higher division')}>+</button></div>
     </div>
     <div className="league-table division-table">

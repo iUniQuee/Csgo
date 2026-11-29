@@ -812,7 +812,7 @@
 .card-ovr-block{ display:flex; flex-direction:column; line-height:1; }
 .card-ovr-block .card-ovr{ font-size:1.7rem; line-height:1; font-weight:900; letter-spacing:-.03em; font-variant-numeric:tabular-nums; text-shadow:0 1px 0 rgba(255,255,255,.5),0 1px 2px rgba(2,6,23,.28); }
 .card-ovr-block i{ margin-top:.14rem; font-style:normal; font-size:6.5px; font-weight:900; letter-spacing:.22em; opacity:.8; text-shadow:0 1px 0 rgba(255,255,255,.35); }
-.card-body .card-role{ margin:0; max-width:none; overflow:visible; white-space:nowrap; border-radius:999px; border:1px solid rgba(2,6,23,.5); background:rgba(255,255,255,.24); padding:.16rem .46rem; font-size:8px; font-weight:900; letter-spacing:.1em; text-transform:uppercase; box-shadow:0 1px 1px rgba(255,255,255,.25); }
+.card-body .card-role{ margin:.375rem 0 0; max-width:none; overflow:visible; white-space:nowrap; border-radius:999px; border:1px solid rgba(2,6,23,.5); background:rgba(255,255,255,.24); padding:.16rem .46rem; font-size:8px; font-weight:900; letter-spacing:.1em; text-transform:uppercase; box-shadow:0 1px 1px rgba(255,255,255,.25); }
 .card-rarity-icon{ display:inline-flex; align-items:center; justify-content:center; width:1.05rem; height:1.05rem; border-radius:999px; background:rgba(2,6,23,.14); color:inherit; opacity:.85; }
 .card-body .card-portrait{
   position:relative; z-index:10; flex:1 1 auto; min-height:0; width:100%; height:auto; margin:.05rem 0 0;
@@ -3828,7 +3828,7 @@ body { -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
 .fut-card.compact.coach-fut-card .card-body .card-name { min-height: 13px; line-height: 13px; font-size: .7rem; }
 .coach-fut-card .card-role.coach-card-role {
   align-self: center;
-  margin: -.1rem 0 .05rem;
+  margin: .375rem 0 .05rem;
   border-color: rgba(2, 6, 23, .38);
   background: rgba(2, 6, 23, .56);
   color: #f8fafc;
@@ -4064,3 +4064,47 @@ html[lang="mn"] .coach-slot-label { font-size: 10px; letter-spacing: .06em; }
 }
 .chat-new-indicator:hover { border-color: #38bdf8; }
 .chat-new-indicator i { width: .4rem; height: .4rem; border-radius: 999px; background: #34d399; box-shadow: 0 0 8px rgba(52, 211, 153, .9); }
+
+/* ==== Catalog instant search + 60-card paging ==== */
+.catalog-search { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; margin-bottom: .75rem; }
+.catalog-search .search-box { flex: 1 1 260px; min-width: 0; }
+.catalog-search-clear {
+  display: inline-flex;
+  align-items: center;
+  gap: .3rem;
+  border-radius: .5rem;
+  border: 1px solid rgba(148, 163, 184, .3);
+  background: rgba(15, 23, 42, .6);
+  padding: .5rem .7rem;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: .04em;
+  color: #cbd5e1;
+  white-space: nowrap;
+}
+.catalog-search-clear:hover { border-color: #fb923c; color: #fdba74; }
+.catalog-more-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: .6rem; margin-top: 1.75rem; }
+.catalog-more-actions .catalog-show-more { margin: 0; }
+.catalog-show-all { max-width: 220px; border-color: rgba(56, 189, 248, .4); background: linear-gradient(180deg, rgba(8, 47, 73, .4), #0b1220); }
+.catalog-show-all:hover { border-color: #38bdf8; }
+.catalog-show-all span { color: #7dd3fc; }
+
+/* ==== Season prize split: Top-3 only ==== */
+.roadmap-prize-split {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .45rem .6rem;
+  margin: 0 0 .8rem;
+  border-radius: .7rem;
+  border: 1px solid rgba(245, 196, 81, .32);
+  background: linear-gradient(110deg, rgba(245, 196, 81, .12), rgba(2, 6, 23, .32));
+  padding: .5rem .7rem;
+  color: #fcd34d;
+}
+.roadmap-prize-split strong { font-size: .62rem; font-weight: 900; letter-spacing: .06em; color: #fde68a; }
+.roadmap-prize-split span { font-size: .58rem; font-weight: 800; color: #e2e8f0; }
+.roadmap-prize-split small { margin-left: auto; font-size: .52rem; font-weight: 700; letter-spacing: .04em; color: #94a3b8; }
+.division-prize-split { color: #fcd34d !important; font-weight: 800; }
