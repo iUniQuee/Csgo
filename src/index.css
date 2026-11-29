@@ -1249,6 +1249,8 @@
 .postmatch-block-head span:not(:first-child){ text-align:right; }
 .scoreboard-row{ display:grid; grid-template-columns:minmax(0,1fr) 2rem 2rem 2rem 3.1rem 3.1rem; align-items:center; gap:.5rem; padding:.42rem .65rem; border-radius:8px; border:1px solid transparent; font-size:.74rem; color:#cbd5e1; font-variant-numeric:tabular-nums; }
 .scoreboard-row + .scoreboard-row{ margin-top:2px; }
+/* pb-3: keep the fifth player's AWPER/SUPPORT role label clear of the table edge. */
+.scoreboard-row.scoreboard-row-last{ padding-bottom:.75rem; }
 .scoreboard-row > span:not(.scoreboard-player), .scoreboard-row > strong{ text-align:right; }
 .scoreboard-row > strong{ color:#f8fafc; font-family:'Rajdhani','Inter',sans-serif; font-size:.86rem; }
 .scoreboard-player{ display:flex; flex-direction:column; align-items:flex-start; gap:1px; min-width:0; }

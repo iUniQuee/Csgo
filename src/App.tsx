@@ -6781,7 +6781,7 @@ function PostMatchScoreboard({ board, teamName, emblem, accent, opponentName, on
       </div>
       {(['us', 'them'] as const).map((side) => <div className="postmatch-block" key={side}>
         <div className="postmatch-block-head"><span>{t('PLAYER')}</span><span>K</span><span>A</span><span>D</span><span>ADR</span><span>{t('RATING')}</span></div>
-        {rowsFor(side).map((row) => <div key={`${row.team}-${row.name}`} className={`scoreboard-row ${row.mvp ? 'is-mvp' : ''}`}>
+        {rowsFor(side).map((row, index, rows) => <div key={`${row.team}-${row.name}`} className={`scoreboard-row ${row.mvp ? 'is-mvp' : ''} ${index === rows.length - 1 ? 'scoreboard-row-last pb-3' : ''}`}>
           <span className="scoreboard-player">{row.mvp && <i className="mvp-badge">★ {t('MATCH MVP')}</i>}<b>{row.name}</b><small>{t(roleLabel(row.role))}</small></span>
           <span>{row.kills}</span><span>{row.assists}</span><span>{row.deaths}</span><span>{row.adr}</span><strong>{row.rating.toFixed(2)}</strong>
         </div>)}

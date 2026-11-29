@@ -13,6 +13,8 @@ export type ScoreboardRow = {
   assists: number;
   openingKills: number;
   clutches: number;
+  /** Rounds in which the player recorded at least two kills. */
+  multiKills?: number;
   adr: number;
   rating: number;
   mvp: boolean;
@@ -29,6 +31,43 @@ export type MatchScoreboard = {
 
 const SLOTS: SimRole[] = ['Entry', 'AWPer', 'IGL', 'Rifler', 'Lurker'];
 const ROLE_LABEL: Record<SimRole, string> = { Entry: 'Entry', AWPer: 'AWPer', IGL: 'IGL', Rifler: 'Rifler', Lurker: 'Lurker' };
+
+/**
+ * The radar occasionally ends a lost round on the bomb timer or a defuse with
+ * survivors still shown. A report's death column must still track the rounds a
+ * team lost, so every role gets a realistic participation floor: entry players
+ * die in almost every lost round, while the IGL/lurker survive slightly more.
+ */
+const LOST_ROUND_DEATH_RATE: Record<SimRole, number> = {
+  Entry: 0.95,
+  AWPer: 0.88,
+  IGL: 0.8,
+  Rifler: 0.9,
+  Lurker: 0.84,
+};
+
+const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));
+
+/**
+ * HLTV-style rating weighted by round impact, not a raw K/D ratio. KPR and ADR
+ * carry most of the score; assists, opening picks, multi-kill rounds and
+ * clutches add the rest. This keeps a 3-1-1 stat line around 0.85 even though
+ * its K/D is 3.00, while a 22-kill, 145-ADR carry clears 1.65.
+ */
+const ratingFor = (stats: {
+  kills: number;
+  assists: number;
+  openingKills: number;
+  clutches: number;
+  multiKills: number;
+  adr: number;
+  rounds: number;
+}): number => {
+  const rounds = Math.max(1, stats.rounds);
+  const kpr = stats.kills / rounds;
+  const impact = (stats.assists * 0.12 + stats.multiKills * 0.35 + stats.openingKills * 0.22 + stats.clutches * 0.45) / rounds;
+  return Number(clamp(0.6 + kpr * 0.55 + (stats.adr / 100) * 0.2 + impact, 0.35, 1.95).toFixed(2));
+};
 
 type Acc = { name: string; role: SimRole; skill: number; kills: number; deaths: number };
 
@@ -136,14 +175,14 @@ export function buildScoreboard(
     const killsPerRound = player.kills / rounds;
     const deathsPerRound = player.deaths / rounds;
     const adr = Math.max(28, Math.min(158, Math.round(48 + killsPerRound * 52 + rand() * 16 - deathsPerRound * 3)));
-    const kd = player.deaths === 0 ? player.kills : player.kills / player.deaths;
-    const rating = Math.max(0.35, Math.min(1.95, Number((0.58 + kd * 0.28 + (adr - 70) / 320 + rand() * 0.06).toFixed(2))));
     const assists = Math.max(0, Math.round(player.kills * 0.28 + rand() * 4));
     const openingKills = Math.max(0, Math.round(player.kills * (player.role === 'Entry' || player.role === 'AWPer' ? 0.3 : 0.14) + rand() * 1.5));
-    const clutches = rand() < 0.22 ? 1 : 0;
+    const multiKills = Math.max(0, Math.round(player.kills * 0.2));
+    const clutches = player.deaths <= 2 && rand() < 0.35 ? 1 : 0;
     // Belt and braces: no player can ever log more deaths than rounds played.
     const deaths = Math.min(player.deaths, rounds);
-    return { name: player.name, role: player.role, team: side, kills: player.kills, deaths, assists, openingKills, clutches, adr, rating, mvp: false };
+    const rating = ratingFor({ kills: player.kills, assists, openingKills, clutches, multiKills, adr, rounds });
+    return { name: player.name, role: player.role, team: side, kills: player.kills, deaths, assists, openingKills, clutches, multiKills, adr, rating, mvp: false };
   });
 
   // HLTV-style Match MVP belongs to the winning team only. Never let a big
@@ -167,9 +206,9 @@ export type RoundKillEvent = {
 export type MatchRoundEvent = { usWon: boolean; kills: RoundKillEvent[] };
 
 /**
- * The single source of truth for the post-match report: every K/D comes from
- * the same radar kill events the player just watched, so the live feed, round
- * score and scoreboard can never disagree.
+ * The single source of truth for the post-match report: kills, assists and
+ * round outcomes come from the radar events the player just watched; deaths are
+ * reconciled against lost rounds so a bomb-timer finish cannot hide deaths.
  */
 export function buildScoreboardFromRounds(
   squad: Duelist[],
@@ -184,6 +223,8 @@ export function buildScoreboardFromRounds(
   const theirRows = new Map(theirs.map((player) => [player.name, player]));
   const opening = new Map<string, number>();
   const clutches = new Map<string, number>();
+  const multiKills = new Map<string, number>();
+  const lostRounds: Record<ScoreboardSide, number> = { us: 0, them: 0 };
 
   events.forEach((event) => {
     event.kills.forEach((kill, killIndex) => {
@@ -201,23 +242,35 @@ export function buildScoreboardFromRounds(
     event.kills.forEach((kill) => perSide.set(kill.killer, (perSide.get(kill.killer) ?? 0) + 1));
     const best = [...perSide.entries()].sort((a, b) => b[1] - a[1])[0];
     if (best && best[1] >= 2) clutches.set(best[0], (clutches.get(best[0]) ?? 0) + 1);
+    perSide.forEach((count, name) => {
+      if (count >= 2) multiKills.set(name, (multiKills.get(name) ?? 0) + 1);
+    });
+    if (event.usWon) lostRounds.them += 1; else lostRounds.us += 1;
   });
 
   const toRow = (player: Acc, team: ScoreboardSide): ScoreboardRow => {
     const killsPerRound = player.kills / rounds;
     const adr = Math.max(25, Math.min(165, Math.round(42 + killsPerRound * 72 + (player.role === 'AWPer' ? 5 : 0) + (player.skill - 70) * 0.18)));
-    const kd = player.deaths === 0 ? player.kills : player.kills / player.deaths;
+    const assists = Math.max(0, Math.round(player.kills * 0.24));
+    const multi = multiKills.get(player.name) ?? 0;
+    // Radar events are still the source of kills, but a player cannot finish a
+    // 2-13 loss with two deaths while their side lost thirteen rounds. The floor
+    // reflects the rounds their team actually lost, preserving a realistic 9-14
+    // death line without changing any player card or radar kill event.
+    const deathFloor = Math.round(lostRounds[team] * LOST_ROUND_DEATH_RATE[player.role]);
+    const deaths = Math.min(rounds, Math.max(player.deaths, deathFloor));
     return {
       name: player.name,
       role: player.role,
       team,
       kills: player.kills,
-      deaths: Math.min(player.deaths, rounds),
-      assists: Math.max(0, Math.round(player.kills * 0.24)),
+      deaths,
+      assists,
       openingKills: opening.get(player.name) ?? 0,
       clutches: clutches.get(player.name) ?? 0,
+      multiKills: multi,
       adr,
-      rating: Math.max(0.35, Math.min(1.95, Number((0.58 + kd * 0.28 + (adr - 70) / 330).toFixed(2)))),
+      rating: ratingFor({ kills: player.kills, assists, openingKills: opening.get(player.name) ?? 0, clutches: clutches.get(player.name) ?? 0, multiKills: multi, adr, rounds }),
       mvp: false,
     };
   };
