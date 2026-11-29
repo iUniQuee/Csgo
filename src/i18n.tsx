@@ -1008,6 +1008,31 @@ const MN_EXTRA: Record<string, string> = {
   '🔒 Album-locked cards cannot be traded up. Unlock them first.': '🔒 Цомогт түгжигдсэн картыг 10→1-д ашиглахгүй. Эхлээд буцаана уу.',
   '🔒 Locked to the album — unlock it before listing it on the market.': '🔒 Цомогт түгжигдсэн — зах зээлд тавихын өмнө буцаана уу.',
   'Scanning the server feed…': 'Серверийн мэдээллийг шалгаж байна…',
+  // Head coach sixth card + live club challenge
+  'HEAD COACH · 6TH CARD': 'АХЛАХ ДАСГАЛЖУУЛАГЧ · 6-Р КАРТ',
+  'Friendly challenge won vs': 'Найрсаг сорилтод хожлоо —',
+  'Friendly challenge lost vs': 'Найрсаг сорилтод хожигдлоо —',
+  'Friendly challenge vs': 'Найрсаг сорилт —',
+  'Rival manager': 'Өрсөлдөгч менежер',
+  'cards levelled up': 'картууд түвшин ахисан',
+  'the daily quest still counted': 'өдрийн даалгаварт тооцогдсон хэвээр',
+  'ALBUM TEAM': 'ЦОМГИЙН БАГ',
+  // Manager XP guide
+  'How to earn XP': 'XP хэрхэн авах',
+  'HOW TO EARN MANAGER XP': 'МЕНЕЖЕРИЙН XP ХЭРХЭН АВАХ',
+  'League match': 'Лигийн тоглолт',
+  'win': 'хожил',
+  'Friend Scrimmage': 'Найрсаг тоглолт',
+  'Quick Arena win': 'Арена хурдан хожил',
+  'reward bonus': 'шагналын нэмэгдэл',
+  'Free Daily Pack': 'Үнэгүй өдрийн багц',
+  'Starter / Prime Pack': 'Starter / Prime багц',
+  'Wonderkid / Major Pack': 'Wonderkid / Major багц',
+  'Album Vault lock': 'Цомгийн санд түгжих',
+  'per card': 'карт тутамд',
+  'Album 5/5 team': 'Цомгийн 5/5 баг',
+  'Trade-Up 10 → 1': '10 → 1 солилцоо',
+  'LV 2–5 need 400 / 500 / 600 / 800 XP · then 1,000 XP per level.': 'LV 2–5-д 400 / 500 / 600 / 800 XP, дараа нь түвшин тутамд 1,000 XP.',
 };
 
 type I18nValue = {

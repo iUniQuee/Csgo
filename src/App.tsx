@@ -407,7 +407,7 @@ const normalizeCareer = (value?: Partial<CareerStats>): CareerStats => ({
     : {},
   recent: normalizeForm(value?.recent),
 });
-type SaveData = { profile: Profile; coins: number; owned: OwnedCard[]; squad: Record<Role, string>; albumLocks?: AlbumLocks; coachCard?: string; ownedCoaches?: string[]; tactic?: Tactic; page: Page; newCardIds: string[]; managerXp: number; league?: LeagueState; dailyClaimAt?: number; rewardedLevel?: number; lastActiveAt?: number; quests?: QuestState; dailyQuiz?: QuizState; claimedClubs?: string[]; career?: CareerStats; myProCard?: OwnedCard | null; seasonZero?: boolean; savedAt?: number };
+type SaveData = { profile: Profile; coins: number; owned: OwnedCard[]; squad: Record<Role, string>; albumLocks?: AlbumLocks; albumBonusClubs?: string[]; coachCard?: string; ownedCoaches?: string[]; tactic?: Tactic; page: Page; newCardIds: string[]; managerXp: number; league?: LeagueState; dailyClaimAt?: number; rewardedLevel?: number; lastActiveAt?: number; quests?: QuestState; dailyQuiz?: QuizState; claimedClubs?: string[]; career?: CareerStats; myProCard?: OwnedCard | null; seasonZero?: boolean; savedAt?: number };
 type PackCard = OwnedCard & { revealed?: boolean };
 type Division = { name: string; ovr: number; ovrMin: number; ovrMax: number; reward: number };
 type LeagueTrophy = { season: number; division: string; place: number };
@@ -1693,8 +1693,18 @@ const rollTier = (table: DropRow[]): DropKey => {
   return table[table.length - 1][0];
 };
 
-const XP_STEP = 1000;
 const MANAGER_MAX_LEVEL = 50;
+/**
+ * Early levels are deliberately short, so LV 5 (the MY PRO unlock) is a
+ * comfortable first-day goal: 400 + 500 + 600 + 800 = 2,300 XP to reach it.
+ * From LV 5 onwards the curve settles back to a flat 1,000 XP per level.
+ */
+const EARLY_LEVEL_XP = [400, 500, 600, 800];
+const STANDARD_LEVEL_XP = 1000;
+const levelUpCost = (level: number): number => EARLY_LEVEL_XP[level - 1] ?? STANDARD_LEVEL_XP;
+/** Manager XP paid out by the core loops. */
+const MANAGER_XP = { leagueWin: 80, leagueLoss: 40, scrimWin: 100, scrimLoss: 50, albumLock: 30, albumTeam: 250, tradeUp: 60 } as const;
+const PACK_XP: Record<PackId, number> = { daily: 40, starter: 75, prime: 75, wonderkid: 150, legend: 150 };
 const SECOND_PERK_LEVEL = 5;
 const STORE_DISCOUNT_LEVEL = 10;
 const STORE_DISCOUNT_DEEP_LEVEL = 35;
@@ -1719,9 +1729,29 @@ const readIconPity = (): number => {
   } catch { return 0; }
 };
 
-const managerLevel = (xp: number): number => Math.min(MANAGER_MAX_LEVEL, Math.floor(Math.max(0, xp) / XP_STEP) + 1);
-const levelProgress = (xp: number): number => managerLevel(xp) >= MANAGER_MAX_LEVEL ? 100 : ((Math.max(0, xp) % XP_STEP) / XP_STEP) * 100;
-const levelFloorXp = (level: number): number => (level - 1) * XP_STEP;
+const levelFloorXp = (level: number): number => {
+  const target = Math.max(1, Math.min(MANAGER_MAX_LEVEL, Math.floor(level) || 1));
+  let total = 0;
+  for (let step = 1; step < target; step += 1) total += levelUpCost(step);
+  return total;
+};
+const managerLevel = (xp: number): number => {
+  let remaining = Math.max(0, Math.floor(Number(xp) || 0));
+  let level = 1;
+  while (level < MANAGER_MAX_LEVEL && remaining >= levelUpCost(level)) {
+    remaining -= levelUpCost(level);
+    level += 1;
+  }
+  return level;
+};
+const levelProgress = (xp: number): number => {
+  const level = managerLevel(xp);
+  if (level >= MANAGER_MAX_LEVEL) return 100;
+  const earned = Math.max(0, xp) - levelFloorXp(level);
+  return Math.max(0, Math.min(100, (earned / levelUpCost(level)) * 100));
+};
+const levelXpInto = (xp: number): number => Math.max(0, Math.max(0, xp) - levelFloorXp(managerLevel(xp)));
+const levelXpNeeded = (xp: number): number => levelUpCost(managerLevel(xp));
 const countdownLabel = (ms: number): string => {
   const total = Math.max(0, Math.ceil(ms / 1000));
   const hours = Math.floor(total / 3600);
@@ -1850,6 +1880,8 @@ function App() {
   const [owned, setOwned] = useState<OwnedCard[]>([]);
   const [squad, setSquad] = useState<Record<Role, string>>(emptySquad);
   const [albumLocks, setAlbumLocks] = useState<AlbumLocks>({});
+  // Clubs already paid the one-off 5/5 album completion XP bonus.
+  const [albumBonusClubs, setAlbumBonusClubs] = useState<string[]>([]);
   const [myLiveDrops, setMyLiveDrops] = useState<LiveDrop[]>([]);
   const [serverAlert, setServerAlert] = useState<LiveDrop | null>(null);
   const [liveInspect, setLiveInspect] = useState<InspectCard | null>(null);
@@ -2039,15 +2071,15 @@ function App() {
       ...data.profile,
       perk: SLOT1_PERKS.includes(data.profile.perk) ? data.profile.perk : 'Tactical Genius',
       perk2: data.profile.perk2 && SLOT2_PERKS.includes(data.profile.perk2) ? data.profile.perk2 : undefined,
-    }); setCoins(nextCoins); setOwned(nextOwned); setAlbumLocks(nextLocks); setSquad(sanitizeSquad(data.squad, nextLocks)); setPage(data.page); setNewCardIds(freshIds); setManagerXp(nextXp); setRewardedLevel(data.rewardedLevel ?? managerLevel(savedXp)); setDailyClaimAt(data.dailyClaimAt ?? 0); setLeague(nextLeague); setClaimedClubs(Array.isArray(data.claimedClubs) ? data.claimedClubs : []); setCareer(nextCareer); setLastActiveAt(now);
+    }); setCoins(nextCoins); setOwned(nextOwned); setAlbumLocks(nextLocks); setAlbumBonusClubs(Array.isArray(data.albumBonusClubs) ? data.albumBonusClubs.filter((club): club is string => typeof club === 'string') : []); setSquad(sanitizeSquad(data.squad, nextLocks)); setPage(data.page); setNewCardIds(freshIds); setManagerXp(nextXp); setRewardedLevel(data.rewardedLevel ?? managerLevel(savedXp)); setDailyClaimAt(data.dailyClaimAt ?? 0); setLeague(nextLeague); setClaimedClubs(Array.isArray(data.claimedClubs) ? data.claimedClubs : []); setCareer(nextCareer); setLastActiveAt(now);
     setHydrated(true);
   }, [session?.userId]);
 
   useEffect(() => {
     if (!hydrated || showCreation || !session) return;
-    const data: SaveData = { profile, coins, owned, squad, albumLocks, coachCard, ownedCoaches, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, lastActiveAt, quests, dailyQuiz: quiz, claimedClubs, career, myProCard: owned.find((card) => card.myPro) ?? null, seasonZero: true, savedAt: Date.now() };
+    const data: SaveData = { profile, coins, owned, squad, albumLocks, albumBonusClubs, coachCard, ownedCoaches, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, lastActiveAt, quests, dailyQuiz: quiz, claimedClubs, career, myProCard: owned.find((card) => card.myPro) ?? null, seasonZero: true, savedAt: Date.now() };
     localStorage.setItem(`${SAVE_KEY}:${session.userId}`, JSON.stringify(data));
-  }, [hydrated, showCreation, session?.userId, profile, coins, owned, squad, albumLocks, coachCard, ownedCoaches, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, quests, quiz, claimedClubs, career]);
+  }, [hydrated, showCreation, session?.userId, profile, coins, owned, squad, albumLocks, albumBonusClubs, coachCard, ownedCoaches, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, quests, quiz, claimedClubs, career]);
 
   // Only Supabase-backed sessions own cloud rows; local fallback accounts stay device-only.
   const cloudUserId = session && session.provider !== 'local' && isSupabaseConfigured ? session.userId : null;
@@ -2122,6 +2154,7 @@ function App() {
         setCoins(Math.max(0, Math.floor(Number(snapshot.coins ?? remote.coins) || 0)));
         setOwned(cards);
         setAlbumLocks(restoredLocks);
+        setAlbumBonusClubs(Array.isArray(snapshot.albumBonusClubs) ? snapshot.albumBonusClubs.filter((club): club is string => typeof club === 'string') : []);
         setSquad(restoredSquad);
         const restoredCoaches = normalizeOwnedCoaches(snapshot.ownedCoaches);
         setOwnedCoaches(restoredCoaches);
@@ -2395,7 +2428,7 @@ function App() {
     if (!hydrated || showCreation || !cloudUserId || cloudReadyFor !== cloudUserId) return;
     const userId = cloudUserId;
     const userRow = league.teams.find((team) => team.id === 'user');
-    const saveData: SaveData = { profile, coins, owned, squad, albumLocks, coachCard, ownedCoaches, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, lastActiveAt, quests, dailyQuiz: quiz, claimedClubs, career, myProCard: owned.find((card) => card.myPro) ?? null, seasonZero: true, savedAt: Date.now() };
+    const saveData: SaveData = { profile, coins, owned, squad, albumLocks, albumBonusClubs, coachCard, ownedCoaches, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, lastActiveAt, quests, dailyQuiz: quiz, claimedClubs, career, myProCard: owned.find((card) => card.myPro) ?? null, seasonZero: true, savedAt: Date.now() };
     const snapshot = {
       clubName: clubLabel(profile.teamName),
       managerName: profile.nickname || 'NEW MANAGER',
@@ -2442,7 +2475,7 @@ function App() {
       })();
     }, 1000);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [hydrated, showCreation, cloudUserId, cloudReadyFor, profile, managerXp, perks, coins, level, teamRating, league, page, newCardIds, dailyClaimAt, rewardedLevel, owned, squad, albumLocks, coachCard, ownedCoaches, tactic, quests, quiz, claimedClubs, career]);
+  }, [hydrated, showCreation, cloudUserId, cloudReadyFor, profile, managerXp, perks, coins, level, teamRating, league, page, newCardIds, dailyClaimAt, rewardedLevel, owned, squad, albumLocks, albumBonusClubs, coachCard, ownedCoaches, tactic, quests, quiz, claimedClubs, career]);
 
   // Live division: every real manager registered in this division shares one
   // 16-seat table (PLAYER rows) and only the remaining seats are AI clubs.
@@ -2510,7 +2543,7 @@ function App() {
     starters.forEach((card) => { nextSquad[card.role] = card.instanceId; });
     const freshLeague = createSeason(0, 0, []);
     leagueRef.current = freshLeague;
-    setLeague(freshLeague); setCoins(2500); setProfile(nextProfile); setOwned(starters); setAlbumLocks({}); setSquad(nextSquad); setCoachCard(STARTER_COACH_ID); setOwnedCoaches([STARTER_COACH_ID]); setTactic('Slow Default'); setShowCreation(false); setCareer(createCareer()); setToast(t('Club created. Starter Coach equipped · Division 1 · Zone A with 2,500 coins.'));
+    setLeague(freshLeague); setCoins(2500); setProfile(nextProfile); setOwned(starters); setAlbumLocks({}); setAlbumBonusClubs([]); setSquad(nextSquad); setCoachCard(STARTER_COACH_ID); setOwnedCoaches([STARTER_COACH_ID]); setTactic('Slow Default'); setShowCreation(false); setCareer(createCareer()); setToast(t('Club created. Starter Coach equipped · Division 1 · Zone A with 2,500 coins.'));
   };
   /** Clears the loaded club between accounts; world state (ecosystem, pity) stays global. */
   function resetClub(): void {
@@ -2518,7 +2551,7 @@ function App() {
     const freshQuests = createQuestState();
     leagueRef.current = freshLeague;
     questsRef.current = freshQuests;
-    setProfile(createProfile()); setClaimedClubs([]); setCoins(2500); setOwned([]); setAlbumLocks({}); setSquad(emptySquad); setCoachCard(STARTER_COACH_ID); setOwnedCoaches([STARTER_COACH_ID]); setTactic('Slow Default'); setPage('squad'); setShowCreation(false); setNewCardIds([]); setManagerXp(0); setRewardedLevel(managerLevel(0)); setDailyClaimAt(0); setLevelUp(null); setLeague(freshLeague); setQuests(freshQuests); setQuiz(createQuizState(dayKeyOf(Date.now()))); setQuizOpen(false); setPack(null); setPackCoaches([]); setRecap(null); setSeasonNotice(null); setCareer(createCareer()); setLastActiveAt(Date.now());
+    setProfile(createProfile()); setClaimedClubs([]); setCoins(2500); setOwned([]); setAlbumLocks({}); setAlbumBonusClubs([]); setSquad(emptySquad); setCoachCard(STARTER_COACH_ID); setOwnedCoaches([STARTER_COACH_ID]); setTactic('Slow Default'); setPage('squad'); setShowCreation(false); setNewCardIds([]); setManagerXp(0); setRewardedLevel(managerLevel(0)); setDailyClaimAt(0); setLevelUp(null); setLeague(freshLeague); setQuests(freshQuests); setQuiz(createQuizState(dayKeyOf(Date.now()))); setQuizOpen(false); setPack(null); setPackCoaches([]); setRecap(null); setSeasonNotice(null); setCareer(createCareer()); setLastActiveAt(Date.now());
   }
   const handleLogout = (): void => {
     setSession(null);
@@ -2665,7 +2698,7 @@ function App() {
       setQuests(counted);
     }
     const scrimNote = asScrim ? ` · ${played}/${SCRIM_DAILY_LIMIT} ${t('daily scrims')}` : '';
-    const managerXpGain = won ? 80 : 35;
+    const managerXpGain = won ? MANAGER_XP.scrimWin : MANAGER_XP.scrimLoss;
     bumpQuest('scrim');
     if (!won) {
       setManagerXp((value) => value + managerXpGain);
@@ -2707,8 +2740,20 @@ function App() {
       setToast(t('Remove this card from your active lineup before locking it to the album.'));
       return;
     }
-    setAlbumLocks((current) => ({ ...current, [card.id]: card.instanceId }));
-    setToast(`🔒 ${card.name} ${t('locked to the album. It cannot be sold, traded, traded up or sacrificed.')}`);
+    const nextLocks: AlbumLocks = { ...albumLocks, [card.id]: card.instanceId };
+    // Completing a club's five-card album page pays a one-off bonus per club.
+    const club = CLUB_GROUPS.find((group) => group.players.some((player) => player.id === card.id));
+    const completeClub = club && !albumBonusClubs.includes(club.name)
+      && club.players.every((player) => Boolean(nextLocks[player.id]))
+      ? club.name
+      : '';
+    setAlbumLocks(nextLocks);
+    if (completeClub) setAlbumBonusClubs((current) => current.includes(completeClub) ? current : [...current, completeClub]);
+    const bonusXp = completeClub ? MANAGER_XP.albumTeam : 0;
+    setManagerXp((value) => value + MANAGER_XP.albumLock + bonusXp);
+    setToast(completeClub
+      ? `🔒 ${card.name} ${t('locked to the album. It cannot be sold, traded, traded up or sacrificed.')} · +${MANAGER_XP.albumLock} ${t('Manager XP')} · 🏆 ${completeClub} 5/5 ${t('ALBUM TEAM')} +${bonusXp} ${t('Manager XP')}`
+      : `🔒 ${card.name} ${t('locked to the album. It cannot be sold, traded, traded up or sacrificed.')} · +${MANAGER_XP.albumLock} ${t('Manager XP')}`);
   };
   const quickSell = (card: OwnedCard): void => {
     if (albumLockedIds.has(card.instanceId)) { setToast(t('🔒 Locked to the album — unlock it from All Players Catalog first.')); return; }
@@ -2753,6 +2798,7 @@ function App() {
     const consumed = new Set(cards.map((card) => card.instanceId));
     setOwned((current) => [...current.filter((card) => !consumed.has(card.instanceId)), reward]);
     setSquad((current) => Object.fromEntries(Object.entries(current).map(([role, id]) => [role, consumed.has(id) ? '' : id])) as Record<Role, string>);
+    setManagerXp((value) => value + MANAGER_XP.tradeUp);
     setTradeUpReveal({ cards: [...cards], reward });
   };
   const upgradeCard = (card: OwnedCard, fodder: OwnedCard[]): void => {
@@ -2912,11 +2958,13 @@ function App() {
       delete copy.revealed;
       return withCardOrigin(copy, profile.nickname || t('Manager'), definition.name);
     });
-    if (id === 'daily') { setDailyClaimAt(Date.now()); setToast(t('Daily free pack claimed. The next one unlocks in 24 hours.')); }
+    const packXp = PACK_XP[id] * quantity;
+    setManagerXp((value) => value + packXp);
+    if (id === 'daily') { setDailyClaimAt(Date.now()); setToast(`${t('Daily free pack claimed. The next one unlocks in 24 hours.')} · +${packXp} ${t('Manager XP')}`); }
     else {
       setCoins((current) => current - totalPrice);
       setIconPity(pity);
-      setToast(`${quantity > 1 ? `${quantity}× ` : ''}${t(definition.name)} ${t('secured.')} ${generated.length} ${t('cards added to Collection.')}${coachDrops.length ? ` ${t('Coach pull:')} ${coachDrops.map((coach) => coach.name).join(', ')}!` : ''}${pityHit ? ` ${t('MYTHIC PITY TRIGGERED!')}` : ''}${oneOfOneReplaced ? ` ${t('That 1 OF 1 was already claimed — replaced with a Mythic card.')}` : ''}`);
+      setToast(`${quantity > 1 ? `${quantity}× ` : ''}${t(definition.name)} ${t('secured.')} ${generated.length} ${t('cards added to Collection.')}${coachDrops.length ? ` ${t('Coach pull:')} ${coachDrops.map((coach) => coach.name).join(', ')}!` : ''}${pityHit ? ` ${t('MYTHIC PITY TRIGGERED!')}` : ''}${oneOfOneReplaced ? ` ${t('That 1 OF 1 was already claimed — replaced with a Mythic card.')}` : ''} · +${packXp} ${t('Manager XP')}`);
     }
     setOwned((current) => [...current, ...cardsForClub]);
     setNewCardIds((current) => [...current, ...cardsForClub.map((card) => card.instanceId)]);
@@ -4610,6 +4658,9 @@ function ArenaPage({ userId, teamRating, chemistry, perks, league, setLeague, on
   const [scrimLive, setScrimLive] = useState(false);
   const [scrimOpen, setScrimOpen] = useState(false);
   const [scrimOpponent, setScrimOpponent] = useState<{ id: string; name: string; ovr: number; reward: number; color: string; ecoName: string } | null>(null);
+  // Live friendly challenge launched from a rival club's squad preview.
+  const [challengeLive, setChallengeLive] = useState(false);
+  const [challengeOpponent, setChallengeOpponent] = useState<ChallengeManager | null>(null);
   const [dayResult, setDayResult] = useState<LeagueDayResult | null>(null);
   const [now, setNow] = useState(() => Date.now());
     const [showRoadmap, setShowRoadmap] = useState(false);
@@ -4652,7 +4703,10 @@ function ArenaPage({ userId, teamRating, chemistry, perks, league, setLeague, on
   const leagueOpponentTeam = league.teams.find((team) => team.id === leagueOpponentId);
   const quickOpponent = quickOpponents.find((item) => item.id === opponentId) ?? quickOpponents[0];
   const leagueOpponent = leagueOpponentTeam ? { id: leagueOpponentTeam.id, name: leagueOpponentTeam.name, ovr: leagueOpponentTeam.ovr, reward: LEAGUE_WIN_COINS, color: 'gold' } : quickOpponent;
-  const opponent = leagueLive ? leagueOpponent : scrimLive && scrimOpponent ? scrimOpponent : quickOpponent;
+  const challengeMatch = challengeLive && challengeOpponent
+    ? { id: challengeOpponent.userId, name: challengeOpponent.clubName, ovr: challengeOpponent.ovr, reward: 0, color: 'gold', ecoName: challengeOpponent.clubName }
+    : null;
+  const opponent = challengeMatch ?? (leagueLive ? leagueOpponent : scrimLive && scrimOpponent ? scrimOpponent : quickOpponent);
   const sortedTeams = sortLeague(league.teams);
   /** Standings rows open a scouting report: real managers use their cards, AI clubs their pro roster. */
   const openStandingsTeam = (team: LeagueTeam): void => {
@@ -4669,9 +4723,15 @@ function ArenaPage({ userId, teamRating, chemistry, perks, league, setLeague, on
     ? ecoTeamById(ecosystem, ecoIdOf(opponentTeam))
     : ecosystem.find((team) => team.name === (scrimLive && scrimOpponent ? scrimOpponent.ecoName : quickOpponent.ecoName)) ?? ecoTeamsInDivision(ecosystem, 0)[0];
   const opponentSquad = opponentTeam?.squad ?? [];
-  const opponentRoster: RadarDuelist[] = opponentEco
-    ? teamRoster(opponentEco).map((player) => ({ name: player.name, role: player.role, ovr: player.ovr, aim: player.aim, rfl: player.rfl, sns: player.sns, clt: player.clt }))
-    : opponentSquad.slice(0, 5).map((card) => ({ name: card.name, role: card.role, ovr: card.ovr, aim: Math.min(99, card.ovr + 2), rfl: Math.min(99, card.ovr), sns: Math.min(99, card.ovr + 1), clt: Math.max(50, card.ovr - 1) }));
+  // A challenged manager brings their real five cards onto the radar.
+  const challengeRoster: RadarDuelist[] = challengeMatch && challengeOpponent
+    ? challengeOpponent.roster.slice(0, 5).map((spot) => ({ name: spot.name, role: spot.role, ovr: spot.ovr, aim: Math.min(99, spot.ovr + 2), rfl: Math.min(99, spot.ovr), sns: Math.min(99, spot.ovr + 1), clt: Math.max(50, spot.ovr - 1) }))
+    : [];
+  const opponentRoster: RadarDuelist[] = challengeRoster.length > 0
+    ? challengeRoster
+    : opponentEco
+      ? teamRoster(opponentEco).map((player) => ({ name: player.name, role: player.role, ovr: player.ovr, aim: player.aim, rfl: player.rfl, sns: player.sns, clt: player.clt }))
+      : opponentSquad.slice(0, 5).map((card) => ({ name: card.name, role: card.role, ovr: card.ovr, aim: Math.min(99, card.ovr + 2), rfl: Math.min(99, card.ovr), sns: Math.min(99, card.ovr + 1), clt: Math.max(50, card.ovr - 1) }));
   const slot = league.slot ?? 0;
   const liveHour = liveSlotHour(now);
   const liveWindowStart = liveHour === null ? null : slotStartOfDay(dayStartOf(now), liveHour);
@@ -4689,10 +4749,11 @@ function ArenaPage({ userId, teamRating, chemistry, perks, league, setLeague, on
   const scrimLimitReached = scrimsToday >= SCRIM_DAILY_LIMIT;
   const scrimLimitLabel = `${t('Daily Scrim Limit Reached')} (${SCRIM_DAILY_LIMIT}/${SCRIM_DAILY_LIMIT}) — ${t('Resets Tomorrow')}`;
 
-  const beginMatch = (kind: 'quick' | 'league' | 'scrim'): void => {
+  const beginMatch = (kind: 'quick' | 'league' | 'scrim' | 'challenge', challenged?: ChallengeManager): void => {
     if (kind === 'scrim' && scrimLimitReached) return;
     setLeagueLive(kind === 'league');
     setScrimLive(kind === 'scrim');
+    if (kind !== 'challenge') { setChallengeLive(false); setChallengeOpponent(null); }
     if (kind === 'scrim') {
       setScrimOpponent({ id: quickOpponent.id, name: quickOpponent.name, ovr: quickOpponent.ovr, reward: SCRIM_WIN_COINS, color: quickOpponent.color, ecoName: quickOpponent.ecoName });
     }
@@ -4705,7 +4766,21 @@ function ArenaPage({ userId, teamRating, chemistry, perks, league, setLeague, on
     setRoundLog([]);
     setScore({ us: 0, them: 0 }); setAlive({ us: 5, them: 5 });
     const opening = economyForRound(1);
-    setFeed([{ text: kind === 'league' ? `${t('R1')} [${t(opening.ours)}] ${t(tactic)} · ${t(opening.ours)} ${t('vs')} ${t(opening.theirs)} · ${t('LIVE league broadcast.')}` : `${t('R1')} [${t(opening.ours)}] ${t(tactic)} · ${t('Pistol round begins. Both teams purchase.')}` }]);
+    const openingText = kind === 'league'
+      ? `${t('R1')} [${t(opening.ours)}] ${t(tactic)} · ${t(opening.ours)} ${t('vs')} ${t(opening.theirs)} · ${t('LIVE league broadcast.')}`
+      : kind === 'challenge'
+        ? `${t('R1')} [${t(opening.ours)}] ${t(tactic)} · ${t('Friendly challenge vs')} ${challenged?.clubName ?? t('Rival manager')} · ${t('Pistol round begins. Both teams purchase.')}`
+        : `${t('R1')} [${t(opening.ours)}] ${t(tactic)} · ${t('Pistol round begins. Both teams purchase.')}`;
+    setFeed([{ text: openingText }]);
+  };
+
+  /** Club Squad Preview → CHALLENGE plays the full live radar match. */
+  const beginChallenge = (manager: ChallengeManager): void => {
+    setChallengeOpponent(manager);
+    setChallengeLive(true);
+    setChallengeOpen(false);
+    setChallengeSeries(null);
+    beginMatch('challenge', manager);
   };
 
   useEffect(() => {
@@ -4738,7 +4813,8 @@ function ArenaPage({ userId, teamRating, chemistry, perks, league, setLeague, on
       liveSlotRef.current = null;
       if (settled && settled.league !== league) {
         setLeague(settled.league);
-        onWin(settled.coins, 40, `${won ? t('League win') : t('League loss')}: +${settled.coins.toLocaleString()} ${t('coins')} · +40 XP`);
+        const leagueXp = won ? MANAGER_XP.leagueWin : MANAGER_XP.leagueLoss;
+        onWin(settled.coins, leagueXp, `${won ? t('League win') : t('League loss')}: +${settled.coins.toLocaleString()} ${t('coins')} · +${leagueXp} XP`);
         if (settled.dayResult) setDayResult(settled.dayResult);
         const movementNote = settled.dayResult?.promoted
           ? ` · ${t('PROMOTED to')} ${t(divisions[settled.league.division].name)}!`
@@ -4754,6 +4830,13 @@ function ArenaPage({ userId, teamRating, chemistry, perks, league, setLeague, on
       setResultNote(won
         ? scrimWins >= SCRIM_WIN_CAP ? `${t('Friendly win')} · ${t('daily paid-win cap reached')} (${SCRIM_WIN_CAP}/${SCRIM_WIN_CAP}) — ${t('no coins this time')}` : `${t('Friendly win')} · +${SCRIM_WIN_COINS} ${t('coins')} · ${scrimWins + 1}/${SCRIM_WIN_CAP} ${t('paid wins today')}`
         : t('Friendly match lost · the daily quest still counted'));
+      return;
+    }
+    if (challengeLive) {
+      onScrimmage(won, false);
+      setResultNote(won
+        ? `${t('Friendly challenge won vs')} ${opponent.name} · +${MANAGER_XP.scrimWin} ${t('Manager XP')} · ${t('cards levelled up')}`
+        : `${t('Friendly challenge lost vs')} ${opponent.name} · +${MANAGER_XP.scrimLoss} ${t('Manager XP')} · ${t('the daily quest still counted')}`);
       return;
     }
     if (won) onWin(opponent.reward, 100 + opponent.reward / 10);
@@ -4906,7 +4989,7 @@ function ArenaPage({ userId, teamRating, chemistry, perks, league, setLeague, on
     <div className="confirm-actions"><button className="league-ghost" onClick={() => setScrimOpen(false)}>{t('Cancel')}</button><button className="primary-button" disabled={scrimLimitReached} onClick={startScrim}><Play size={15} fill="currentColor" /> {scrimLimitReached ? `${t('LIMIT REACHED')} (${SCRIM_DAILY_LIMIT}/${SCRIM_DAILY_LIMIT})` : `${t('START MATCH ·')} ${scrimsToday}/${SCRIM_DAILY_LIMIT} ${t('SCRIMS USED')}`}</button></div>
   </div></div> : null;
   const roadmap = showRoadmap ? <LeagueRoadmap current={league.division} onClose={() => setShowRoadmap(false)} onOpen={(division) => { setShowRoadmap(false); setBrowseDivision(division); }} /> : null;
-  if (live || result) return <><ArenaLive teamName={teamName} emblem={emblem} accent={accent} lineup={squad} opponentRoster={opponentRoster} economy={economy} tactic={tactic} radarMap={radarMap} highlight={highlight} broadcast={leagueLive} resultNote={resultNote} opponent={opponent} score={score} round={round} roundLog={roundLog} ourSide={ourSide} alive={alive} paused={paused} speed={speed} setSpeed={setSpeed} onPause={() => setPaused((current) => !current)} onRound={playRound} onSkip={skipToResult} result={result} onExit={() => { setLive(false); setResult(null); setScoreboard(null); setLeagueLive(false); setScrimLive(false); liveSlotRef.current = null; slotStartRef.current = null; }} />{scoreboardModal}{recapModal}</>;
+  if (live || result) return <><ArenaLive teamName={teamName} emblem={emblem} accent={accent} lineup={squad} opponentRoster={opponentRoster} economy={economy} tactic={tactic} radarMap={radarMap} highlight={highlight} broadcast={leagueLive} resultNote={resultNote} opponent={opponent} score={score} round={round} roundLog={roundLog} ourSide={ourSide} alive={alive} paused={paused} speed={speed} setSpeed={setSpeed} onPause={() => setPaused((current) => !current)} onRound={playRound} onSkip={skipToResult} result={result} onExit={() => { setLive(false); setResult(null); setScoreboard(null); setLeagueLive(false); setScrimLive(false); setChallengeLive(false); setChallengeOpponent(null); liveSlotRef.current = null; slotStartRef.current = null; }} />{scoreboardModal}{recapModal}</>;
   const seasonCode = String(Math.max(0, Number(league.season) || 0)).padStart(2, '0');
   return <><PageTitle eyebrow="COMPETITIVE PLAY" title="Play Arena"  action={<span className={`arena-countdown-pill ${liveReady ? 'is-live' : ''}`}><Timer size={13} /> {liveReady ? t('League match LIVE now') : <>{t('Next League Match:')} <b>{countdown}</b></>}</span>} />
     <div className="league-shell"><div className="league-hero"><div className="league-rank-badge"><Crown size={20} /><strong>{league.division + 1}</strong><span>{t('DIVISION')}</span></div><div className="league-hero-copy"><div className="eyebrow orange">{t('DIVISION')} {league.division + 1} / 15 · {t(zoneLabel(zoneIndex)).toUpperCase()} · {t('Season')} {seasonCode}{league.season === 0 ? ` · ${t('Pre-Season')}` : ''} · {t('ENDS IN')} {seasonCountdown(Date.now()).toUpperCase()}</div><h2>{t(division.name)}</h2><p>{humanCount} {t('REAL MANAGERS')} · {ZONE_SIZE - humanCount} {t('BOTS')} · OVR {division.ovrMin}–{division.ovrMax} · +{LEAGUE_WIN_COINS} / +{LEAGUE_LOSS_COINS} {t('Coins')}{league.division === divisions.length - 1 ? ` · ${t('Top 16 World Elite')}` : ''}</p></div><div className="league-progress"><span>{t('TODAY')}</span><strong>{Math.min(slot, SLOTS_PER_DAY)} / {SLOTS_PER_DAY}</strong><div className="league-progress-bar"><i style={{ width: `${Math.round((Math.min(slot, SLOTS_PER_DAY) / SLOTS_PER_DAY) * 100)}%` }} /></div><small>{leagueOpponentTeam ? `${t('Next:')} ${leagueOpponentTeam.name} · ${leagueOpponentTeam.ovr} OVR` : t('Next opponent loading')}</small></div></div>
@@ -4917,7 +5000,7 @@ function ArenaPage({ userId, teamRating, chemistry, perks, league, setLeague, on
     {scrimModal}
     {roadmap}
     {challengeModal}
-    {showTopClubs && <GlobalClubsBoard userId={userId} onClose={() => setShowTopClubs(false)} onChallenge={(manager) => { setShowTopClubs(false); setChallengeOpen(true); startChallenge(manager); }} />}
+    {showTopClubs && <GlobalClubsBoard userId={userId} onClose={() => setShowTopClubs(false)} onChallenge={(manager) => { setShowTopClubs(false); beginChallenge(manager); }} />}
     {browseDivision !== null && <DivisionBrowser teamName={teamName} division={browseDivision} ecosystem={ecosystem} liveTeams={browseDivision === league.division ? sortedTeams : null} onDivision={setBrowseDivision} onTeam={setScoutTeam} onClose={() => setBrowseDivision(null)} />}
     {scoutTeam && <TeamRosterModal team={scoutTeam} onClose={() => setScoutTeam(null)} />}
     {managerTeam && <ManagerRosterModal team={managerTeam} division={league.division} zone={zoneLabel(zoneIndex)} onClose={() => setManagerTeam(null)} />}
@@ -5106,7 +5189,9 @@ function ClubSquadPreviewModal({ club, userId, onClose, onChallenge }: { club: T
     const card = cardFromSnapshot({ ...player, id: player.instanceId }, 'preview');
     return card ? [card] : [];
   }), [preview]);
-  const coach = preview?.coachId ? coachFor(preview.coachId) : undefined;
+  // Every club always fields a coach; an empty id only means the rival's save
+  // predates coach persistence, so fall back to the Starter Coach.
+  const coach = preview ? coachFor(preview.coachId) ?? STARTER_COACH : undefined;
   const baseChemistry = calculateChemistry(owned, []);
   const chemistry = Math.min(100, baseChemistry + (coach?.chemBonus ?? 0));
   const chemBonus = owned.length ? Math.round(chemistry / 25) : 0;
@@ -5156,12 +5241,17 @@ function ClubSquadPreviewModal({ club, userId, onClose, onChallenge }: { club: T
     </div>
     {loading && <div className="division-empty">{t('Loading the club…')}</div>}
     {!loading && !owned.length && <div className="division-empty">{t('This club has not published a lineup yet.')}</div>}
-    <div className="club-preview-coach">
-      <span className="club-preview-coach-label">{t('Head Coach')}</span>
-      {coach
-        ? <><strong>{coach.name}</strong><small>{coach.team} · OVR {coach.ovr} · +{coach.chemBonus} {t('CHEM')} · +{coach.tacticalBonus} {t('TAC')}</small></>
-        : <><strong>{loading ? '—' : t('No coach equipped')}</strong><small>{t('No chemistry or tactical bonus')}</small></>}
+    <div className="club-preview-heading club-preview-coach-heading">
+      <span>{t('HEAD COACH · 6TH CARD')}</span>
+      {coach && <small>+{coach.chemBonus} {t('CHEM')} · +{coach.tacticalBonus} {t('TAC')}</small>}
     </div>
+    {coach
+      ? <div className="club-preview-coach-slot"><CoachCollectibleCard coach={coach} /></div>
+      : <div className="club-preview-coach">
+        <span className="club-preview-coach-label">{t('Head Coach')}</span>
+        <strong>{loading ? '—' : t('No coach equipped')}</strong>
+        <small>{t('No chemistry or tactical bonus')}</small>
+      </div>}
     <div className="confirm-actions club-preview-actions">
       <button type="button" className="league-ghost" onClick={onClose}>{t('Close')}</button>
       <button type="button" className="primary-button" disabled={isSelf || !owned.length || !onChallenge} onClick={() => onChallenge?.(manager)}><Swords size={14} /> {t('Challenge')}</button>
@@ -5221,7 +5311,9 @@ function ManagerRosterModal({ team, division, zone, onClose }: { team: LeagueTea
   const avatar = avatarDetails[(team.avatar ?? 'ghost') as Avatar] ?? avatarDetails.ghost;
   const info = divisions[Math.max(0, Math.min(divisions.length - 1, division))];
   const managerPerks = [team.perk, team.perk2].filter((perk): perk is string => Boolean(perk));
-  const coach = preview?.coachId ? coachFor(preview.coachId) : undefined;
+  // Every club always fields a coach; an empty id only means the rival's save
+  // predates coach persistence, so fall back to the Starter Coach.
+  const coach = preview ? coachFor(preview.coachId) ?? STARTER_COACH : undefined;
   const remotePlayers = preview?.players ?? [];
   const squadOvr = preview?.teamOvr ?? team.ovr;
   return <div className="league-overlay roster-overlay" onClick={onClose}><div className="roster-modal manager-modal" onClick={(event) => event.stopPropagation()}>
@@ -5245,12 +5337,19 @@ function ManagerRosterModal({ team, division, zone, onClose }: { team: LeagueTea
     </div>; })}</div>
     {loading && <div className="division-empty">{t('Loading the club…')}</div>}
     {!loading && !localSquad.length && !remotePlayers.length && <div className="division-empty">{t('This manager has not locked a 5-card squad yet.')}</div>}
-    {!localSquad.length && <div className="club-preview-coach">
-      <span className="club-preview-coach-label">{t('Head Coach')}</span>
+    {!localSquad.length && <>
+      <div className="club-preview-heading club-preview-coach-heading">
+        <span>{t('HEAD COACH · 6TH CARD')}</span>
+        {coach && <small>+{coach.chemBonus} {t('CHEM')} · +{coach.tacticalBonus} {t('TAC')}</small>}
+      </div>
       {coach
-        ? <><strong>{coach.name}</strong><small>{coach.team} · OVR {coach.ovr} · +{coach.chemBonus} {t('CHEM')} · +{coach.tacticalBonus} {t('TAC')}</small></>
-        : <><strong>{loading ? '—' : t('No coach equipped')}</strong><small>{t('No chemistry or tactical bonus')}</small></>}
-    </div>}
+        ? <div className="club-preview-coach-slot"><CoachCollectibleCard coach={coach} /></div>
+        : <div className="club-preview-coach">
+          <span className="club-preview-coach-label">{t('Head Coach')}</span>
+          <strong>{loading ? '—' : t('No coach equipped')}</strong>
+          <small>{t('No chemistry or tactical bonus')}</small>
+        </div>}
+    </>}
     <div className="division-note"><span className="promotion">{t('Promote')} 1–{promotionSlots(division, 1)} {t('after')} {SLOTS_PER_DAY} {t('matches')}</span>{division > 0 && <span className="relegation">{t('Relegate')} 14–16 {t('when the table closes')}</span>}{division === 0 && <span>{t('Division 1 is the floor — no relegation')}</span>}<span>{t('Team OVR = average of the 5 active cards')}</span></div>
   </div></div>;
 }
@@ -5327,6 +5426,7 @@ function ProfilePage({ profile, setProfile, managerXp, trophies, career, myPro, 
   const [editing, setEditing] = useState(false);
   const [saved, setSaved] = useState(false);
   const [rewardsOpen, setRewardsOpen] = useState(false);
+  const [xpGuideOpen, setXpGuideOpen] = useState(false);
   const saveTimer = useRef<number | null>(null);
   useEffect(() => () => { if (saveTimer.current) window.clearTimeout(saveTimer.current); }, []);
   const level = managerLevel(managerXp);
@@ -5352,9 +5452,25 @@ function ProfilePage({ profile, setProfile, managerXp, trophies, career, myPro, 
         <p className="profile-club-line"><TeamEmblem emblem={profile.emblem} accent={profile.accent} size={16} /> {clubLabel(profile.teamName)}</p>
         <div className="profile-level">
           <span>{t('MANAGER LEVEL')}</span>
+          <button type="button" className="xp-guide-toggle" aria-expanded={xpGuideOpen} aria-label={t('How to earn XP')} title={t('How to earn XP')} onClick={() => setXpGuideOpen((open) => !open)}>?</button>
           <strong>{level >= MANAGER_MAX_LEVEL ? t('50 MAX') : `${level} / ${MANAGER_MAX_LEVEL}`}</strong>
           <div><i style={{ width: `${progress}%` }} /></div>
-          <small>{level >= MANAGER_MAX_LEVEL ? t('MAX LEVEL') : `${managerXp - levelFloorXp(level)} / ${XP_STEP} XP · ${t('next level')} +${levelReward(level + 1).toLocaleString()} ${t('coins')}`}</small>
+          <small>{level >= MANAGER_MAX_LEVEL ? t('MAX LEVEL') : `${levelXpInto(managerXp)} / ${levelXpNeeded(managerXp)} XP · ${t('next level')} +${levelReward(level + 1).toLocaleString()} ${t('coins')}`}</small>
+          {xpGuideOpen && <aside className="xp-guide-popover" role="dialog" aria-label={t('How to earn XP')}>
+            <div className="xp-guide-head"><strong>{t('HOW TO EARN MANAGER XP')}</strong><button type="button" className="xp-guide-close" aria-label={t('Close')} onClick={() => setXpGuideOpen(false)}><X size={13} /></button></div>
+            <ul>
+              <li><span>{t('League match')}</span><b>+{MANAGER_XP.leagueWin} {t('win')} / +{MANAGER_XP.leagueLoss} {t('loss')}</b></li>
+              <li><span>{t('Friend Scrimmage')}</span><b>+{MANAGER_XP.scrimWin} {t('win')} / +{MANAGER_XP.scrimLoss} {t('loss')}</b></li>
+              <li><span>{t('Quick Arena win')}</span><b>+100 XP + {t('reward bonus')}</b></li>
+              <li><span>{t('Free Daily Pack')}</span><b>+{PACK_XP.daily} XP</b></li>
+              <li><span>{t('Starter / Prime Pack')}</span><b>+{PACK_XP.prime} XP</b></li>
+              <li><span>{t('Wonderkid / Major Pack')}</span><b>+{PACK_XP.wonderkid} XP</b></li>
+              <li><span>{t('Album Vault lock')}</span><b>+{MANAGER_XP.albumLock} XP {t('per card')}</b></li>
+              <li><span>{t('Album 5/5 team')}</span><b>+{MANAGER_XP.albumTeam} XP</b></li>
+              <li><span>{t('Trade-Up 10 → 1')}</span><b>+{MANAGER_XP.tradeUp} XP</b></li>
+            </ul>
+            <small>{t('LV 2–5 need 400 / 500 / 600 / 800 XP · then 1,000 XP per level.')}</small>
+          </aside>}
         </div>
       </div>
       <div className="profile-settings">

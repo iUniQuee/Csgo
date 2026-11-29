@@ -310,13 +310,20 @@ export async function fetchClubPreview(userId: string): Promise<ClubPreview | nu
   const average = players.length
     ? Math.round(players.reduce((sum, player) => sum + player.ovr + levelBonus(player.level), 0) / players.length)
     : 0;
+  // The equipped head coach is saved under different keys across client builds:
+  // coachCard is current, while activeCoach / equippedCoach appear in older saves.
   const coachCandidate = [
     saveData?.coachCard,
     saveData?.coachId,
     saveData?.coach,
+    saveData?.activeCoach,
+    saveData?.equippedCoach,
+    saveData?.selectedCoach,
     lineupRecord?.coach,
     lineupRecord?.coachCard,
     lineupRecord?.coachId,
+    lineupRecord?.activeCoach,
+    lineupRecord?.equippedCoach,
   ].find((value): value is string => typeof value === 'string' && Boolean(value.trim()));
 
   return {
