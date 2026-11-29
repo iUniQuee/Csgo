@@ -2736,6 +2736,11 @@ function App() {
       return;
     }
     if (card.myPro) { setToast(t('MY PRO cards cannot be locked into the album.')); return; }
+    // One player = one album slot: another copy already holds this player's slot.
+    if (albumLocks[card.id] && albumLocks[card.id] !== card.instanceId) {
+      setToast(`✅ ${card.name} · ${t('Already in Album')} — ${t('this duplicate can be sold, traded or used in a Trade-Up.')}`);
+      return;
+    }
     if (Object.values(squad).includes(card.instanceId) || card.id === coachCard) {
       setToast(t('Remove this card from your active lineup before locking it to the album.'));
       return;
@@ -3859,7 +3864,7 @@ const cardScoutingNote = (card: InspectCard): string => {
   return 'Rotation piece: solid utility, best used as evolution fodder.';
 };
 
-function CardInspectModal({ card, onClose, action, album, inspectOnly = false, onPhotoChange }: { card: InspectCard; onClose: () => void; action?: { label: string; onClick: () => void; disabled?: boolean }; album?: { locked: boolean; disabled?: boolean; onToggle: () => void }; inspectOnly?: boolean; onPhotoChange?: MyProPhotoChange }) {
+function CardInspectModal({ card, onClose, action, album, inspectOnly = false, onPhotoChange }: { card: InspectCard; onClose: () => void; action?: { label: string; onClick: () => void; disabled?: boolean }; album?: { locked: boolean; disabled?: boolean; alreadyInAlbum?: boolean; onToggle: () => void }; inspectOnly?: boolean; onPhotoChange?: MyProPhotoChange }) {
   const { t } = useI18n();
   const [flipped, setFlipped] = useState(false);
   useEffect(() => { setFlipped(false); }, [card.id, card.name]);
@@ -3958,19 +3963,22 @@ function CardInspectModal({ card, onClose, action, album, inspectOnly = false, o
           <div><small>{t('COUNTRY')}</small><strong>{card.country || '—'}</strong></div>
         </div>
         {!inspectOnly && album && <>
+          {album.alreadyInAlbum && !album.locked && <div className="album-duplicate-badge card-inspect-album-badge">✅ {t('Already in Album')}</div>}
           <button
             type="button"
-            className={`album-lock-button card-inspect-album ${album.locked ? 'is-locked' : ''}`}
-            disabled={album.disabled}
+            className={`album-lock-button card-inspect-album ${album.locked ? 'is-locked' : ''} ${album.alreadyInAlbum && !album.locked ? 'is-duplicate' : ''}`}
+            disabled={album.disabled || (album.alreadyInAlbum && !album.locked)}
             onClick={album.onToggle}
           >
             <LockKeyhole size={14} />
-            {album.locked ? <>🔓 {t('Unlock to Inventory')}</> : <>🔒 {t('Lock to Album')}</>}
+            {album.alreadyInAlbum && !album.locked ? <>✅ {t('Already in Album')}</> : album.locked ? <>🔓 {t('Unlock to Inventory')}</> : <>🔒 {t('Lock to Album')}</>}
           </button>
           <div className="card-inspect-album-note">
-            {album.locked
-              ? `🔒 ${t('Locked in the Sticker Album. Unlock it here to use it again — it counts toward team completion while locked.')}`
-              : t('Locked cards are protected: they leave your inventory but stay collected in All Players Catalog.')}
+            {album.alreadyInAlbum && !album.locked
+              ? t('This player is already collected in your album. This duplicate can be sold, traded or used in a Trade-Up.')
+              : album.locked
+                ? `🔒 ${t('Locked in the Sticker Album. Unlock it here to use it again — it counts toward team completion while locked.')}`
+                : t('Locked cards are protected: they leave your inventory but stay collected in All Players Catalog.')}
           </div>
         </>}
         {!inspectOnly && action && <button className="primary-button card-inspect-action" disabled={action.disabled} onClick={action.onClick}>{action.label}</button>}
@@ -4166,7 +4174,7 @@ function ClubPage({ coins, owned, albumLocks, onToggleAlbumLock, squad, coachCar
   const activeCardIds = new Set(Object.values(squad).filter(Boolean));
   const isProtectedCard = (card: OwnedCard): boolean => card.myPro || activeCardIds.has(card.instanceId) || card.id === coachCard || albumLockedIds.has(card.instanceId);
   const completedClubs = CLUB_GROUPS.filter((club) => club.players.every((player) => ownedIds.has(player.id))).length;
-  return <><PageTitle eyebrow="YOUR COLLECTION" title="Collection" subtitle={view === 'owned' ? undefined : view === 'teams' ? t("Complete a real club's five-man roster to claim its badge and 5,000 coins.") : view === 'trade' ? undefined : `${t('Explore every player available in the')} ${database.length}-${t('card database.')}`} action={<div className="club-tabs"><button className={view === 'owned' ? 'active' : ''} onClick={() => setView('owned')}>{t('My Owned Cards')} <span>{inventory.length}</span></button><button className={view === 'trade' ? 'active' : ''} onClick={() => setView('trade')}>{t('Trade-Up')} <span>10 → 1</span></button><button className={view === 'catalog' ? 'active' : ''} onClick={() => setView('catalog')}>{t('All Players Catalog')} <span>{database.length}</span></button><button className={view === 'teams' ? 'active' : ''} onClick={() => setView('teams')}>{t('Teams')} <span>{completedClubs}/{CLUB_GROUPS.length}</span></button></div>} />{view === 'owned' ? <><div className="club-toolbar"><div className="search-box"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('Search player...')} /></div><Filter size={14} className="text-slate-500" /><div className="pill-row">{(['All', 'Major MVP', 'TOTW', 'Wonderkid', 'Icon', 'Star', 'Gold', 'Silver', 'Bronze'] as (Tier | 'All')[]).map((tier) => <button key={tier} className={`filter-pill ${tierFilter === tier ? 'active' : ''}`} onClick={() => setTierFilter(tier)}>{tier === 'All' ? t('All') : t(tier)}<span>{tier === 'All' ? inventory.length : inventory.filter((card) => card.tier === tier).length}</span></button>)}</div><div className="pill-row">{(['All', ...roles] as (Role | 'All')[]).map((role) => <button key={role} className={`filter-pill ${roleFilter === role ? 'active' : ''}`} onClick={() => setRoleFilter(role)}>{role === 'All' ? t('All') : t(roleLabel(role))}</button>)}</div></div>{filtered.length ? <div className="club-grid">{filtered.map((card) => <div className="club-item" key={card.instanceId}>{isUpgrade(card) && <span className="upgrade-badge">▲ {t('UPGRADE')}</span>}<FutCard card={card} isNew={newCardIds.includes(card.instanceId)} onClick={() => setInspect(card)} /><div className="club-actions"><button onClick={() => addToSquad(card)} className={Object.values(squad).includes(card.instanceId) ? 'active' : ''}>{Object.values(squad).includes(card.instanceId) ? <BadgeCheck size={14} /> : <Shield size={14} />} {Object.values(squad).includes(card.instanceId) ? t('In Squad') : t('Add to Squad')}</button>{!card.myPro && cardLevel(card.level) < CARD_MAX_LEVEL && <button onClick={() => setEvolveTarget(card)} className="upgrade-button"><Star size={13} /> {t('Evolve')} <b>★{cardLevel(card.level) + 1}</b></button>}{!isProtectedCard(card) && <button onClick={() => setSellTarget(card)} className="sell-button"><Coins size={13} /> {t('Quick Sell')} +{(card.oneOfOne ? 100000 : tierConfig[card.tier].sell).toLocaleString()}</button>}</div></div>)}</div> : <div className="empty-club"><Box size={32} /><h3>{t('No cards found')}</h3><p>{t('Try another filter or open a pack to grow your club.')}</p></div>}{ownedCoaches.length > 0 && <><div className="section-row coach-club-heading"><div><div className="eyebrow">{t('COACHES')}</div><h3>{t('Head coaches')} • {ownedCoaches.length}</h3></div></div><div className="club-grid coach-club-grid">{ownedCoaches.map((coach) => <div className="club-item" key={coach.id}><CoachCollectibleCard coach={coach} onClick={() => setCoachInspect(coach)} /><div className="club-actions coach-club-actions"><span className="coach-club-tag">{t(coachTierFor(coach.ovr))} · +{coach.chemBonus} {t('CHEM')}</span></div></div>)}</div></>}</> : view === 'teams' ? <TeamsPanel owned={owned} badge={badge} claimedClubs={claimedClubs} onClaim={onClaimClub} onEquip={onEquipBadge} /> : view === 'trade' ? <TradeUpPanel owned={inventory} squad={squad} coachCard={coachCard} onTradeUp={onTradeUp} /> : <Catalog owned={owned} ownedIds={ownedIds} albumLocks={albumLocks} newCardIds={newCardIds} onInspect={setInspect} />}{sellTarget && <div className="league-overlay" onClick={() => setSellTarget(null)}><div className="confirm-modal" onClick={(event) => event.stopPropagation()}><div className="eyebrow orange">{t('QUICK SELL')}</div><h3>{t('Quick Sell')} {sellTarget.name}?</h3><p>{t(sellTarget.tier)} · {t(roleLabel(sellTarget.role))} · OVR {sellTarget.ovr}. {t('This card leaves your club permanently.')}</p><strong className="confirm-value">+{(sellTarget.oneOfOne ? 100000 : tierConfig[sellTarget.tier].sell).toLocaleString()} {t('Coins')}</strong><div className="confirm-actions"><button className="league-ghost" onClick={() => setSellTarget(null)}>{t('Cancel')}</button><button className="primary-button" onClick={() => { onSell(sellTarget); setSellTarget(null); }}><Coins size={14} /> {t('Quick Sell')}</button></div></div></div>}{inspect && <CardInspectModal card={inspect} onClose={() => setInspect(null)} album={{ locked: albumLockedIds.has(inspect.instanceId), disabled: Boolean(inspect.myPro) || activeCardIds.has(inspect.instanceId), onToggle: () => onToggleAlbumLock(inspect) }} action={{ label: albumLockedIds.has(inspect.instanceId) ? t('Locked in Album') : Object.values(squad).includes(inspect.instanceId) ? t('In Squad') : t('Add to Squad'), disabled: albumLockedIds.has(inspect.instanceId) || Object.values(squad).includes(inspect.instanceId), onClick: () => { addToSquad(inspect); setInspect(null); } }} />}{evolveTarget && <CardEvolutionModal target={evolveTarget} owned={inventory} squad={squad} coins={coins} onClose={() => setEvolveTarget(null)} onConfirm={(fodder) => { onUpgrade(evolveTarget, fodder); setEvolveTarget(null); }} />}    {coachInspect && <CoachInspectModal coach={coachInspect} onClose={() => setCoachInspect(null)} />}
+  return <><PageTitle eyebrow="YOUR COLLECTION" title="Collection" subtitle={view === 'owned' ? undefined : view === 'teams' ? t("Complete a real club's five-man roster to claim its badge and 5,000 coins.") : view === 'trade' ? undefined : `${t('Explore every player available in the')} ${database.length}-${t('card database.')}`} action={<div className="club-tabs"><button className={view === 'owned' ? 'active' : ''} onClick={() => setView('owned')}>{t('My Owned Cards')} <span>{inventory.length}</span></button><button className={view === 'trade' ? 'active' : ''} onClick={() => setView('trade')}>{t('Trade-Up')} <span>10 → 1</span></button><button className={view === 'catalog' ? 'active' : ''} onClick={() => setView('catalog')}>{t('All Players Catalog')} <span>{database.length}</span></button><button className={view === 'teams' ? 'active' : ''} onClick={() => setView('teams')}>{t('Teams')} <span>{completedClubs}/{CLUB_GROUPS.length}</span></button></div>} />{view === 'owned' ? <><div className="club-toolbar"><div className="search-box"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('Search player...')} /></div><Filter size={14} className="text-slate-500" /><div className="pill-row">{(['All', 'Major MVP', 'TOTW', 'Wonderkid', 'Icon', 'Star', 'Gold', 'Silver', 'Bronze'] as (Tier | 'All')[]).map((tier) => <button key={tier} className={`filter-pill ${tierFilter === tier ? 'active' : ''}`} onClick={() => setTierFilter(tier)}>{tier === 'All' ? t('All') : t(tier)}<span>{tier === 'All' ? inventory.length : inventory.filter((card) => card.tier === tier).length}</span></button>)}</div><div className="pill-row">{(['All', ...roles] as (Role | 'All')[]).map((role) => <button key={role} className={`filter-pill ${roleFilter === role ? 'active' : ''}`} onClick={() => setRoleFilter(role)}>{role === 'All' ? t('All') : t(roleLabel(role))}</button>)}</div></div>{filtered.length ? <div className="club-grid">{filtered.map((card) => <div className="club-item" key={card.instanceId}>{isUpgrade(card) && <span className="upgrade-badge">▲ {t('UPGRADE')}</span>}{Boolean(albumLocks[card.id]) && albumLocks[card.id] !== card.instanceId && <span className="album-duplicate-badge">✅ {t('Already in Album')}</span>}<FutCard card={card} isNew={newCardIds.includes(card.instanceId)} onClick={() => setInspect(card)} /><div className="club-actions"><button onClick={() => addToSquad(card)} className={Object.values(squad).includes(card.instanceId) ? 'active' : ''}>{Object.values(squad).includes(card.instanceId) ? <BadgeCheck size={14} /> : <Shield size={14} />} {Object.values(squad).includes(card.instanceId) ? t('In Squad') : t('Add to Squad')}</button>{!card.myPro && cardLevel(card.level) < CARD_MAX_LEVEL && <button onClick={() => setEvolveTarget(card)} className="upgrade-button"><Star size={13} /> {t('Evolve')} <b>★{cardLevel(card.level) + 1}</b></button>}{!isProtectedCard(card) && <button onClick={() => setSellTarget(card)} className="sell-button"><Coins size={13} /> {t('Quick Sell')} +{(card.oneOfOne ? 100000 : tierConfig[card.tier].sell).toLocaleString()}</button>}</div></div>)}</div> : <div className="empty-club"><Box size={32} /><h3>{t('No cards found')}</h3><p>{t('Try another filter or open a pack to grow your club.')}</p></div>}{ownedCoaches.length > 0 && <><div className="section-row coach-club-heading"><div><div className="eyebrow">{t('COACHES')}</div><h3>{t('Head coaches')} • {ownedCoaches.length}</h3></div></div><div className="club-grid coach-club-grid">{ownedCoaches.map((coach) => <div className="club-item" key={coach.id}><CoachCollectibleCard coach={coach} onClick={() => setCoachInspect(coach)} /><div className="club-actions coach-club-actions"><span className="coach-club-tag">{t(coachTierFor(coach.ovr))} · +{coach.chemBonus} {t('CHEM')}</span></div></div>)}</div></>}</> : view === 'teams' ? <TeamsPanel owned={owned} badge={badge} claimedClubs={claimedClubs} onClaim={onClaimClub} onEquip={onEquipBadge} /> : view === 'trade' ? <TradeUpPanel owned={inventory} squad={squad} coachCard={coachCard} onTradeUp={onTradeUp} /> : <Catalog owned={owned} ownedIds={ownedIds} albumLocks={albumLocks} newCardIds={newCardIds} onInspect={setInspect} />}{sellTarget && <div className="league-overlay" onClick={() => setSellTarget(null)}><div className="confirm-modal" onClick={(event) => event.stopPropagation()}><div className="eyebrow orange">{t('QUICK SELL')}</div><h3>{t('Quick Sell')} {sellTarget.name}?</h3><p>{t(sellTarget.tier)} · {t(roleLabel(sellTarget.role))} · OVR {sellTarget.ovr}. {t('This card leaves your club permanently.')}</p><strong className="confirm-value">+{(sellTarget.oneOfOne ? 100000 : tierConfig[sellTarget.tier].sell).toLocaleString()} {t('Coins')}</strong><div className="confirm-actions"><button className="league-ghost" onClick={() => setSellTarget(null)}>{t('Cancel')}</button><button className="primary-button" onClick={() => { onSell(sellTarget); setSellTarget(null); }}><Coins size={14} /> {t('Quick Sell')}</button></div></div></div>}{inspect && <CardInspectModal card={inspect} onClose={() => setInspect(null)} album={{ locked: albumLockedIds.has(inspect.instanceId), alreadyInAlbum: Boolean(albumLocks[inspect.id]) && albumLocks[inspect.id] !== inspect.instanceId, disabled: Boolean(inspect.myPro) || activeCardIds.has(inspect.instanceId) || (Boolean(albumLocks[inspect.id]) && albumLocks[inspect.id] !== inspect.instanceId), onToggle: () => onToggleAlbumLock(inspect) }} action={{ label: albumLockedIds.has(inspect.instanceId) ? t('Locked in Album') : Object.values(squad).includes(inspect.instanceId) ? t('In Squad') : t('Add to Squad'), disabled: albumLockedIds.has(inspect.instanceId) || Object.values(squad).includes(inspect.instanceId), onClick: () => { addToSquad(inspect); setInspect(null); } }} />}{evolveTarget && <CardEvolutionModal target={evolveTarget} owned={inventory} squad={squad} coins={coins} onClose={() => setEvolveTarget(null)} onConfirm={(fodder) => { onUpgrade(evolveTarget, fodder); setEvolveTarget(null); }} />}    {coachInspect && <CoachInspectModal coach={coachInspect} onClose={() => setCoachInspect(null)} />}
   </>;
 }
 
@@ -4241,10 +4249,17 @@ function Catalog({ owned, ownedIds, albumLocks, newCardIds, onInspect }: { owned
   const { t } = useI18n();
   const catalogTiers: Tier[] = ['Icon', 'Star', 'Gold', 'Silver', 'Bronze'];
   const [shownCount, setShownCount] = useState(24);
+  const [filter, setFilter] = useState<'all' | 'locked' | 'missing'>('all');
   const total = database.length;
-  const loadMore = (): void => setShownCount((current) => Math.min(total, current + 24));
-  const hasMore = shownCount < total;
-  const lockedCount = Object.keys(albumLocks).length;
+  const ownedCount = Math.min(total, ownedIds.size);
+  const missingCount = Math.max(0, total - ownedCount);
+  // The vault is always surfaced first: one locked copy per base card, so album
+  // cards never get buried among the full catalog.
+  const lockedCards = Object.entries(albumLocks)
+    .map(([baseId, instanceId]) => owned.find((card) => card.instanceId === instanceId && card.id === baseId) ?? owned.find((card) => card.id === baseId))
+    .filter((card): card is OwnedCard => Boolean(card))
+    .sort((left, right) => cardPower(right).ovr - cardPower(left).ovr || left.name.localeCompare(right.name));
+  const lockedCount = lockedCards.length;
   const resetKey = `${ownedIds.size}|${lockedCount}|${newCardIds.join(',')}`;
   useEffect(() => { setShownCount(24); }, [resetKey]);
   // The album slot holds one specific copy: the locked instance, or any owned copy.
@@ -4253,9 +4268,52 @@ function Catalog({ owned, ownedIds, albumLocks, newCardIds, onInspect }: { owned
     if (lockedId) return owned.find((card) => card.instanceId === lockedId);
     return owned.find((card) => card.id === baseId);
   };
+  const visibleTotal = filter === 'missing' ? missingCount : total;
+  const hasMore = shownCount < visibleTotal;
+  const loadMore = (): void => setShownCount((current) => Math.min(visibleTotal, current + 24));
   let budget = shownCount;
-  return <div className="catalog-view"><div className="catalog-note"><Gem size={15} /> {t('Owned cards are shown in full color. Locked cards reveal their tier and player details once collected.')}{lockedCount > 0 && <strong className="catalog-note-album">🔒 {lockedCount} {t('IN ALBUM')}</strong>}</div><div className="catalog-progress"><span>{t('SHOWING')} {Math.min(shownCount, total).toLocaleString()} / {total.toLocaleString()} {t('PLAYERS')}</span><div><i style={{ width: `${(Math.min(shownCount, total) / total) * 100}%` }} /></div></div>{catalogTiers.map((tier) => { const tierPool = database.filter((card) => card.tier === tier); const tierSlice = tierPool.slice(0, Math.max(0, budget)); budget -= tierPool.length; if (!tierSlice.length) return null; return <section className="catalog-section" key={tier}><div className="catalog-heading"><div><div className="eyebrow" style={{ color: tierConfig[tier].color }}>{tier === 'Icon' ? t('ICON / MVP') : t(tier)}</div><h3>{tier === 'Icon' ? t('Major legends') : t(tierConfig[tier].subtitle)}</h3></div><span>{database.filter((card) => card.tier === tier && ownedIds.has(card.id)).length} / {tierPool.length} {t('collected')}</span></div><div className="catalog-grid">{tierSlice.map((card) => { const copy = copyFor(card.id); const owned = Boolean(copy); const locked = Boolean(albumLocks[card.id]); const fresh = newCardIds.some((id) => owned && id.endsWith(`-${card.id}`)); return <div className="catalog-item" key={card.id}>{locked && <span className="catalog-album-badge">🔒 {t('IN ALBUM')}</span>}<FutCard card={card} locked={!owned} isNew={fresh} onClick={copy ? () => onInspect(copy) : undefined} /><div className={`catalog-status ${locked ? 'album' : owned ? 'owned' : ''}`}>{locked ? <><LockKeyhole size={12} /> {t('IN ALBUM')} · {t('tap to unlock')}</> : owned ? <><BadgeCheck size={12} /> {t('Collected')}</> : <><LockKeyhole size={12} /> {t('Not packed')}</>}</div></div>; })}</div></section>; })}
-  {hasMore ? <button className="catalog-show-more" onClick={loadMore}><Plus size={14} /> {t('Show More')} <span>+24</span></button> : <div className="catalog-show-more catalog-show-more-empty"><Check size={14} /> {t('All cards loaded')}</div>}
+  return <div className="catalog-view">
+    <div className="catalog-note"><Gem size={15} /> {t('Owned cards are shown in full color. Locked cards reveal their tier and player details once collected.')}{lockedCount > 0 && <strong className="catalog-note-album">🔒 {lockedCount} {t('IN ALBUM')}</strong>}</div>
+    <div className="catalog-filters">
+      <button type="button" className={`filter-pill ${filter === 'all' ? 'active' : ''}`} onClick={() => setFilter('all')}>{t('All')} <span>{total.toLocaleString()}</span></button>
+      <button type="button" className={`filter-pill ${filter === 'locked' ? 'active' : ''}`} onClick={() => setFilter('locked')}>🔒 {t('Locked')} <span>{lockedCount}</span></button>
+      <button type="button" className={`filter-pill ${filter === 'missing' ? 'active' : ''}`} onClick={() => setFilter('missing')}>{t('Missing')} <span>{missingCount.toLocaleString()}</span></button>
+    </div>
+    <div className="catalog-progress"><span>{t('SHOWING')} {Math.min(shownCount, visibleTotal).toLocaleString()} / {visibleTotal.toLocaleString()} {t('PLAYERS')}</span><div><i style={{ width: `${visibleTotal ? (Math.min(shownCount, visibleTotal) / visibleTotal) * 100 : 0}%` }} /></div></div>
+    {lockedCount > 0 && filter !== 'missing' && <section className="catalog-section catalog-locked-section">
+      <div className="catalog-heading">
+        <div><div className="eyebrow album-vault-eyebrow">🔒 {t('LOCKED IN ALBUM')}</div><h3>{t('Your album vault')}</h3></div>
+        <span>{lockedCount} {t('cards')}</span>
+      </div>
+      <div className="catalog-grid">{lockedCards.map((card) => <div className="catalog-item" key={`album-${card.instanceId}`}>
+        <span className="catalog-album-badge">🔒 {t('IN ALBUM')}</span>
+        <FutCard card={card} isNew={newCardIds.includes(card.instanceId)} onClick={() => onInspect(card)} />
+        <div className="catalog-status album"><LockKeyhole size={12} /> {t('IN ALBUM')} · {t('tap to unlock')}</div>
+      </div>)}</div>
+    </section>}
+    {filter !== 'locked' && catalogTiers.map((tier) => {
+      const tierPool = database.filter((card) => card.tier === tier);
+      const visiblePool = filter === 'missing' ? tierPool.filter((card) => !ownedIds.has(card.id)) : tierPool;
+      const tierSlice = visiblePool.slice(0, Math.max(0, budget));
+      budget -= visiblePool.length;
+      if (!tierSlice.length) return null;
+      return <section className="catalog-section" key={tier}>
+        <div className="catalog-heading"><div><div className="eyebrow" style={{ color: tierConfig[tier].color }}>{tier === 'Icon' ? t('ICON / MVP') : t(tier)}</div><h3>{tier === 'Icon' ? t('Major legends') : t(tierConfig[tier].subtitle)}</h3></div><span>{tierPool.filter((card) => ownedIds.has(card.id)).length} / {tierPool.length} {t('collected')}</span></div>
+        <div className="catalog-grid">{tierSlice.map((card) => {
+          const copy = copyFor(card.id);
+          const ownedCopy = Boolean(copy);
+          const locked = Boolean(albumLocks[card.id]);
+          const fresh = newCardIds.some((id) => ownedCopy && id.endsWith(`-${card.id}`));
+          return <div className="catalog-item" key={card.id}>
+            {locked && <span className="catalog-album-badge">🔒 {t('IN ALBUM')}</span>}
+            <FutCard card={card} locked={!ownedCopy} isNew={fresh} onClick={copy ? () => onInspect(copy) : undefined} />
+            <div className={`catalog-status ${locked ? 'album' : ownedCopy ? 'owned' : ''}`}>{locked ? <><LockKeyhole size={12} /> {t('IN ALBUM')} · {t('tap to unlock')}</> : ownedCopy ? <><BadgeCheck size={12} /> {t('Collected')}</> : <><LockKeyhole size={12} /> {t('Not packed')}</>}</div>
+          </div>;
+        })}</div>
+      </section>;
+    })}
+    {filter === 'locked' && lockedCount === 0 && <div className="empty-club"><LockKeyhole size={32} /><h3>{t('No locked album cards')}</h3><p>{t('Lock a card from My Owned Cards to start the vault.')}</p></div>}
+    {filter !== 'locked' && (hasMore ? <button className="catalog-show-more" onClick={loadMore}><Plus size={14} /> {t('Show More')} <span>+24</span></button> : <div className="catalog-show-more catalog-show-more-empty"><Check size={14} /> {t('All cards loaded')}</div>)}
   </div>;
 }
 

@@ -1033,6 +1033,16 @@ const MN_EXTRA: Record<string, string> = {
   'Album 5/5 team': 'Цомгийн 5/5 баг',
   'Trade-Up 10 → 1': '10 → 1 солилцоо',
   'LV 2–5 need 400 / 500 / 600 / 800 XP · then 1,000 XP per level.': 'LV 2–5-д 400 / 500 / 600 / 800 XP, дараа нь түвшин тутамд 1,000 XP.',
+  // Album vault: catalog section, quick filters and duplicate guard
+  'LOCKED IN ALBUM': 'ЦОМОГТ ТҮГЖИГДСЭН КАРТУУД',
+  'Your album vault': 'Таны цомгийн сан',
+  'Locked': 'Цомогт түгжсэн',
+  'Missing': 'Эзэмшээгүй',
+  'Already in Album': 'Цомогт цуглуулчихсан байна',
+  'this duplicate can be sold, traded or used in a Trade-Up.': 'энэ давхар картыг зарж, арилжаалж эсвэл 10→1-д ашиглаж болно.',
+  'This player is already collected in your album. This duplicate can be sold, traded or used in a Trade-Up.': 'Энэ тоглогч цомогт тань цуглуулсан байна. Давхар картыг зарж, арилжаалж эсвэл 10→1-д ашиглаж болно.',
+  'No locked album cards': 'Цомогт түгжсэн карт алга',
+  'Lock a card from My Owned Cards to start the vault.': 'Цомгийн санг эхлүүлэхийн тулд Миний картуудаас карт түгжинэ үү.',
 };
 
 type I18nValue = {

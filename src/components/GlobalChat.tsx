@@ -62,28 +62,55 @@ export function GlobalChat({ managerName, clubName, remote }: {
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [unread, setUnread] = useState(0);
+  const [newBelow, setNewBelow] = useState(0);
   const [online, setOnline] = useState(0);
   const openRef = useRef(open);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const atBottomRef = useRef(true);
 
-  /** Merge incoming server messages and count the ones the reader has not seen. */
+  /** Merge incoming server messages and flag the ones the reader has not seen. */
   const absorb = (incoming: ChatMessage[]): void => {
     if (!incoming.length) return;
     const fresh = incoming.filter((message) => !seenRef.current.has(message.id));
     fresh.forEach((message) => seenRef.current.add(message.id));
-    if (fresh.length && !openRef.current) setUnread((count) => count + fresh.length);
+    if (fresh.length) {
+      if (!openRef.current) setUnread((count) => count + fresh.length);
+      // Reading history while the drawer is open: keep a dot instead of yanking
+      // the scroll position down to the newest message.
+      else if (!atBottomRef.current) setNewBelow((count) => count + fresh.length);
+    }
     setMessages((current) => mergeMessages(current, incoming));
   };
 
   useEffect(() => {
     openRef.current = open;
-    if (open) setUnread(0);
+    if (open) {
+      setUnread(0);
+      setNewBelow(0);
+      atBottomRef.current = true;
+    }
   }, [open]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || newBelow > 0) return;
     bottomRef.current?.scrollIntoView({ block: 'end' });
-  }, [messages, open]);
+  }, [messages, open, newBelow]);
+
+  /** Only auto-follow when the reader is already at the live tail. */
+  const trackScroll = (): void => {
+    const list = listRef.current;
+    if (!list) return;
+    const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 48;
+    atBottomRef.current = nearBottom;
+    if (nearBottom) setNewBelow(0);
+  };
+
+  const jumpToLatest = (): void => {
+    bottomRef.current?.scrollIntoView({ block: 'end', behavior: 'smooth' });
+    setNewBelow(0);
+    atBottomRef.current = true;
+  };
 
   // Keep a cache of real messages so a reload shows the feed immediately.
   useEffect(() => {
@@ -182,14 +209,14 @@ export function GlobalChat({ managerName, clubName, remote }: {
         </div>
         <button type="button" onClick={() => setOpen(false)} aria-label="Close global chat"><X size={16} /></button>
       </header>
-      <div className="global-chat-messages" aria-live="polite">
+      <div className="global-chat-messages" aria-live="polite" ref={listRef} onScroll={trackScroll}>
         {messages.length === 0 && <p className="chat-empty">{remote ? 'No messages yet — say hi to the server.' : 'Sign in to chat with every manager on the server.'}</p>}
         {messages.map((message) => {
           const mine = message.userId === 'local-manager' || (message.managerName === managerName && message.clubName === clubName);
           return <div className={`chat-message ${mine ? 'is-mine' : ''}`} key={message.id}>
             <div className="chat-message-meta">
               <b>{mine ? 'You' : message.managerName}</b>
-              <span>{message.clubName}</span>
+              <span className="chat-club-tag">· {message.clubName || 'Club'}</span>
               <time>{clock(message.createdAt)}</time>
             </div>
             <p>{message.message}</p>
@@ -197,6 +224,9 @@ export function GlobalChat({ managerName, clubName, remote }: {
         })}
         <div ref={bottomRef} />
       </div>
+      {newBelow > 0 && <button type="button" className="chat-new-indicator" onClick={jumpToLatest} aria-label="Jump to new messages">
+        <i /> {newBelow} {newBelow === 1 ? 'new message' : 'new messages'}
+      </button>}
       <form onSubmit={submit} className="global-chat-form">
         <input
           value={draft}

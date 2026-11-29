@@ -4002,3 +4002,65 @@ html[lang="mn"] .coach-slot-label { font-size: 10px; letter-spacing: .06em; }
   line-height: 1.35;
   color: #94a3b8;
 }
+
+/* ==== Album vault: top-of-catalog section, filters and duplicate badge ==== */
+.catalog-filters { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .95rem; }
+.catalog-locked-section {
+  margin-top: 1.1rem;
+  padding: .9rem;
+  border: 1px solid rgba(251, 191, 36, .3);
+  border-radius: .9rem;
+  background: linear-gradient(155deg, rgba(120, 53, 15, .18), rgba(15, 23, 42, .45));
+  box-shadow: inset 0 0 40px rgba(251, 191, 36, .05);
+}
+.catalog-locked-section .catalog-heading { margin-top: 0; }
+.catalog-locked-section .catalog-heading h3 { color: #fde68a; }
+.album-vault-eyebrow { color: #fcd34d !important; }
+.album-duplicate-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: .3rem;
+  border-radius: 999px;
+  border: 1px solid rgba(52, 211, 153, .5);
+  background: rgba(6, 78, 59, .85);
+  padding: .16rem .45rem;
+  color: #a7f3d0;
+  font-size: 7.5px;
+  font-weight: 900;
+  letter-spacing: .03em;
+  white-space: nowrap;
+}
+.club-item > .album-duplicate-badge {
+  position: absolute;
+  z-index: 26;
+  top: .4rem;
+  left: .4rem;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, .45);
+}
+.card-inspect-album-badge { margin-top: .8rem; }
+.album-lock-button.is-duplicate { border-color: rgba(52, 211, 153, .5); background: rgba(6, 78, 59, .28); color: #6ee7b7; }
+.album-lock-button.is-duplicate:disabled { opacity: .8; }
+
+/* ==== Global chat: club tag + new-message indicator while scrolled up ==== */
+.chat-club-tag { color: #7dd3fc; opacity: .82; }
+.chat-new-indicator {
+  position: absolute;
+  left: 50%;
+  bottom: 4.6rem;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  transform: translateX(-50%);
+  border-radius: 999px;
+  border: 1px solid rgba(56, 189, 248, .5);
+  background: rgba(8, 47, 73, .95);
+  padding: .28rem .6rem;
+  color: #e0f2fe;
+  font-size: 8px;
+  font-weight: 900;
+  letter-spacing: .04em;
+  box-shadow: 0 10px 26px rgba(2, 6, 23, .6);
+}
+.chat-new-indicator:hover { border-color: #38bdf8; }
+.chat-new-indicator i { width: .4rem; height: .4rem; border-radius: 999px; background: #34d399; box-shadow: 0 0 8px rgba(52, 211, 153, .9); }
