@@ -2,6 +2,8 @@ import type { Duelist, SimRole } from '../matchEngine';
 
 export type ScoreboardSide = 'us' | 'them';
 
+export type ScoreboardPlayer = { name: string; role?: SimRole; ovr?: number };
+
 export type ScoreboardRow = {
   name: string;
   role: SimRole;
@@ -48,9 +50,18 @@ const addKills = (players: Acc[], amount: number): void => {
   for (let index = 0; index < amount; index += 1) players[pickWeighted(players)].kills += 1;
 };
 
-/** Spread a number of deaths across a team, weighted toward the fraggers who entry first. */
+/**
+ * Spread a round's deaths across a team, weighted toward the fraggers who entry
+ * first. Each player dies at most once per round, so match deaths can never
+ * exceed the number of rounds played.
+ */
 const addDeaths = (players: Acc[], amount: number): void => {
-  for (let index = 0; index < amount; index += 1) players[pickWeighted(players)].deaths += 1;
+  const pool = [...players];
+  for (let index = 0; index < amount && pool.length > 0; index += 1) {
+    const pick = pickWeighted(pool);
+    pool[pick].deaths += 1;
+    pool.splice(pick, 1);
+  }
 };
 
 const buildOurs = (squad: Duelist[]): Acc[] => {
@@ -71,14 +82,20 @@ const buildOurs = (squad: Duelist[]): Acc[] => {
   });
 };
 
-const buildTheirs = (opponentName: string, opponentOvr: number): Acc[] =>
-  SLOTS.map((role, index) => ({
-    name: `${opponentName} #${index + 1}`,
-    role,
-    skill: opponentOvr + (rand() - 0.5) * 8,
-    kills: 0,
-    deaths: 0,
-  }));
+/** The rival's real five when the radar roster is known, so the report never repeats the club name. */
+const buildTheirs = (opponent: { name: string; ovr: number; roster?: ScoreboardPlayer[] }): Acc[] =>
+  SLOTS.map((slotRole, index) => {
+    const listed = opponent.roster?.[index];
+    const role = listed?.role && SLOTS.includes(listed.role) ? listed.role : slotRole;
+    const ovr = Math.max(40, Math.min(99, Math.round(Number(listed?.ovr) || opponent.ovr)));
+    return {
+      name: listed?.name?.trim() || `${opponent.name} #${index + 1}`,
+      role,
+      skill: ovr + (rand() - 0.5) * 8,
+      kills: 0,
+      deaths: 0,
+    };
+  });
 
 /**
  * Builds a coherent 5v5 HLTV-style scoreboard for a finished match.
@@ -87,11 +104,11 @@ const buildTheirs = (opponentName: string, opponentOvr: number): Acc[] =>
  */
 export function buildScoreboard(
   squad: Duelist[],
-  opponent: { name: string; ovr: number },
+  opponent: { name: string; ovr: number; roster?: ScoreboardPlayer[] },
   score: { us: number; them: number },
 ): MatchScoreboard {
   const ours = buildOurs(squad);
-  const theirs = buildTheirs(opponent.name, opponent.ovr);
+  const theirs = buildTheirs(opponent);
   const rounds = Math.max(1, score.us + score.them);
 
   const winners: ScoreboardSide[] = [
@@ -124,7 +141,9 @@ export function buildScoreboard(
     const assists = Math.max(0, Math.round(player.kills * 0.28 + rand() * 4));
     const openingKills = Math.max(0, Math.round(player.kills * (player.role === 'Entry' || player.role === 'AWPer' ? 0.3 : 0.14) + rand() * 1.5));
     const clutches = rand() < 0.22 ? 1 : 0;
-    return { name: player.name, role: player.role, team: side, kills: player.kills, deaths: player.deaths, assists, openingKills, clutches, adr, rating, mvp: false };
+    // Belt and braces: no player can ever log more deaths than rounds played.
+    const deaths = Math.min(player.deaths, rounds);
+    return { name: player.name, role: player.role, team: side, kills: player.kills, deaths, assists, openingKills, clutches, adr, rating, mvp: false };
   });
 
   const mvp = [...rows].sort((a, b) => b.rating - a.rating || b.kills - a.kills || a.deaths - b.deaths)[0];

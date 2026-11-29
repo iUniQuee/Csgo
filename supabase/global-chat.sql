@@ -12,6 +12,8 @@ create table if not exists public.global_chat (
   username text not null default 'Manager',
   manager_name text not null default 'Manager',
   club_name text not null default 'Club',
+  -- Equipped profile title shown beside the manager name (optional).
+  title text not null default '',
   message text not null check (char_length(message) between 1 and 280),
   created_at timestamptz not null default now()
 );
@@ -21,6 +23,7 @@ alter table public.global_chat add column if not exists user_id uuid references 
 alter table public.global_chat add column if not exists username text not null default 'Manager';
 alter table public.global_chat add column if not exists manager_name text not null default 'Manager';
 alter table public.global_chat add column if not exists club_name text not null default 'Club';
+alter table public.global_chat add column if not exists title text not null default '';
 alter table public.global_chat add column if not exists created_at timestamptz not null default now();
 
 create index if not exists global_chat_created_at_idx on public.global_chat (created_at desc);

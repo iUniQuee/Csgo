@@ -30,6 +30,8 @@ export type ChatMessage = {
   userId: string;
   managerName: string;
   clubName: string;
+  /** Equipped profile title (English key, translated at render). */
+  title?: string;
   message: string;
   createdAt: number;
   local?: boolean;
@@ -65,6 +67,8 @@ type ChatRow = {
   /** Legacy installs created by an older supabase/global-chat.sql. */
   manager_name?: string | null;
   club_name?: string | null;
+  /** Optional equipped profile title column added by supabase/global-chat.sql. */
+  title?: string | null;
   message?: string | null;
   /** Some installs name the body column `text`. */
   text?: string | null;
@@ -178,6 +182,7 @@ const toChat = (row: ChatRow): ChatMessage => ({
   // installs and older rows readable without a schema migration.
   managerName: String(row.username ?? row.sender ?? row.manager_name ?? 'Manager'),
   clubName: String(row.club_name ?? 'Club'),
+  title: typeof row.title === 'string' && row.title.trim() ? row.title.trim().slice(0, 40) : undefined,
   // `message` is the shared column; `text` is the other known layout.
   message: String(row.message ?? row.text ?? '').slice(0, 280),
   createdAt: asTime(row.created_at),
@@ -470,7 +475,7 @@ export async function fetchActiveManagerCount(): Promise<number> {
   }
 }
 
-export async function sendChatMessage(input: { managerName: string; clubName: string; message: string }): Promise<ChatMessage | null> {
+export async function sendChatMessage(input: { managerName: string; clubName: string; title?: string; message: string }): Promise<ChatMessage | null> {
   const client = getSupabase();
   if (!client) return null;
   const message = input.message.trim().slice(0, 280);
@@ -481,9 +486,13 @@ export async function sendChatMessage(input: { managerName: string; clubName: st
     if (!userId) return null;
     const managerName = input.managerName.slice(0, 40);
     const clubName = input.clubName.slice(0, 40);
+    const title = (input.title ?? '').trim().slice(0, 40);
     // Every known column layout: username/message (shared), sender/text and the
-    // older manager_name variant. Missing columns retry with the next layout.
+    // older manager_name variant. The title column is optional, so installs
+    // without it retry the same layouts without a title. Missing columns retry
+    // with the next layout instead of dropping the message.
     const payloads: Array<Record<string, unknown>> = [
+      ...(title ? [{ user_id: userId, username: managerName, club_name: clubName, title, message }] : []),
       { user_id: userId, username: managerName, club_name: clubName, message },
       { user_id: userId, manager_name: managerName, club_name: clubName, message },
       { user_id: userId, sender: managerName, club_name: clubName, text: message },
@@ -495,7 +504,7 @@ export async function sendChatMessage(input: { managerName: string; clubName: st
       // No `.select()`: a restrictive SELECT policy must not hide a message that
       // the INSERT policy allowed. The row is read back through the feed instead.
       const { error } = await client.from('global_chat').insert(payload);
-      if (!error) return { id: `sent-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, userId, managerName, clubName, message, createdAt: Date.now() };
+      if (!error) return { id: `sent-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, userId, managerName, clubName, title: title || undefined, message, createdAt: Date.now() };
       lastError = error;
       // Only a column/NOT NULL mismatch is worth another layout.
       if (!missingColumnOf(error) && !isMissingRequired(error)) break;
@@ -529,6 +538,7 @@ const broadcastMessage = (payload: unknown): ChatMessage | null => {
     userId: String(raw.userId ?? raw.user_id ?? ''),
     managerName: String(raw.managerName ?? raw.sender ?? raw.username ?? 'Manager').slice(0, 40),
     clubName: String(raw.clubName ?? raw.club_name ?? 'Club').slice(0, 40),
+    title: typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim().slice(0, 40) : undefined,
     message: text,
     createdAt: Number.isFinite(createdAt) && createdAt > 0 ? createdAt : Date.now(),
     clientId: typeof raw.clientId === 'string' ? raw.clientId : undefined,
@@ -565,7 +575,7 @@ export async function broadcastChatMessage(message: ChatMessage): Promise<void> 
  * Two-way live chat: broadcast first (instant, schema/RLS independent), then
  * persist to `public.global_chat` for reloads and managers who were offline.
  */
-export async function sendChatLive(input: { managerName: string; clubName: string; message: string }): Promise<ChatMessage | null> {
+export async function sendChatLive(input: { managerName: string; clubName: string; title?: string; message: string }): Promise<ChatMessage | null> {
   const client = getSupabase();
   if (!client) return null;
   const text = input.message.trim().slice(0, 280);
@@ -581,6 +591,7 @@ export async function sendChatLive(input: { managerName: string; clubName: strin
     userId,
     managerName: input.managerName.slice(0, 40),
     clubName: input.clubName.slice(0, 40),
+    title: (input.title ?? '').trim().slice(0, 40) || undefined,
     message: text,
     createdAt,
     clientId,

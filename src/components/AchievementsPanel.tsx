@@ -31,7 +31,7 @@ export function AchievementsPanel({ ctx, state, activeTitle, onClaim, onEquipTit
       <span className="eyebrow">{t('PROFILE TITLES')}</span>
       <div className="title-chip-row">
         <button type="button" className={`title-chip ${!activeTitle ? 'active' : ''}`} onClick={() => onEquipTitle(undefined)}>{t('No title')}</button>
-        {titles.map((def) => <button type="button" key={def.id} className={`title-chip ${activeTitle === def.title ? 'active' : ''}`} onClick={() => onEquipTitle(activeTitle === def.title ? undefined : def.title)}><Medal size={12} /> {def.title}</button>)}
+        {titles.map((def) => <button type="button" key={def.id} className={`title-chip ${activeTitle === def.title ? 'active' : ''}`} onClick={() => onEquipTitle(activeTitle === def.title ? undefined : def.title)}><Medal size={12} /> {t(def.title)}</button>)}
       </div>
     </div>}
     <div className="achievements-list">
@@ -54,7 +54,7 @@ export function AchievementsPanel({ ctx, state, activeTitle, onClaim, onEquipTit
               ? <span className="achievement-done"><Check size={12} /> {t('Claimed')}</span>
               : unlocked
                 ? <button type="button" className="primary-button achievement-claim" onClick={() => onClaim(def.id)}><Trophy size={12} /> {t('Claim')}</button>
-                : <span className="achievement-locked"><Lock size={12} /> {t('Locked')}</span>}
+                : <span className="achievement-locked"><Lock size={12} /> {t('Locked milestone')}</span>}
           </div>
         </div>;
       })}

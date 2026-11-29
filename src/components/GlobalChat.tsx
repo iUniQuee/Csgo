@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { MessageCircle, Send, Users, X } from 'lucide-react';
+import { useI18n } from '../i18n';
 import {
   fetchActiveManagerCount,
   fetchChatMessages,
@@ -56,13 +57,16 @@ const mergeMessages = (current: ChatMessage[], incoming: ChatMessage[]): ChatMes
   return kept.slice(-MAX_MESSAGES);
 };
 
-export function GlobalChat({ managerName, clubName, userId, remote, onTrade }: {
+export function GlobalChat({ managerName, clubName, title, userId, remote, onTrade }: {
   managerName: string;
   clubName: string;
+  /** Equipped profile title, shown as a glowing badge beside the manager name. */
+  title?: string;
   userId: string | null;
   remote: boolean;
   onTrade?: (target: { userId: string; managerName: string; clubName: string }) => void;
 }) {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const seenRef = useRef<Set<string>>(new Set());
   // Recent (author, club, text) pairs: suppresses the broadcast/row double echo.
@@ -197,7 +201,7 @@ export function GlobalChat({ managerName, clubName, userId, remote, onTrade }: {
 
     let delivered: ChatMessage | null = null;
     // Broadcast reaches every open panel instantly; the row is saved behind it.
-    if (remote) delivered = await sendChatLive({ managerName, clubName, message: text });
+    if (remote) delivered = await sendChatLive({ managerName, clubName, title, message: text });
 
     if (!delivered) {
       delivered = {
@@ -205,6 +209,7 @@ export function GlobalChat({ managerName, clubName, userId, remote, onTrade }: {
         userId: 'local-manager',
         managerName,
         clubName,
+        title,
         message: text,
         createdAt: Date.now(),
         local: true,
@@ -241,9 +246,13 @@ export function GlobalChat({ managerName, clubName, userId, remote, onTrade }: {
         {messages.map((message) => {
           // Identity, not the display name: two managers may share a nickname.
           const mine = Boolean(message.local) || message.userId === 'local-manager' || (Boolean(userId) && message.userId === userId);
+          // Older stored rows have no title column; your own messages still wear
+          // the title you have equipped right now.
+          const messageTitle = message.title || (mine ? title : undefined);
           return <div className={`chat-message ${mine ? 'is-mine' : ''}`} key={message.id}>
             <div className="chat-message-meta">
               <b>{mine ? 'You' : message.managerName}</b>
+              {messageTitle && <em className="manager-title-badge chat-title-badge">🏅 {t(messageTitle)}</em>}
               <span className="chat-club-tag">· {message.clubName || 'Club'}</span>
               {onTrade && !mine && message.userId && message.userId !== 'local-manager' && <button type="button" className="chat-trade-button" onClick={() => onTrade({ userId: message.userId, managerName: message.managerName, clubName: message.clubName || 'Club' })}>🤝 Trade</button>}
               <time>{clock(message.createdAt)}</time>

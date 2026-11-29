@@ -1235,9 +1235,9 @@
 .postmatch-team.opponent > b{ color:#94a3b8; }
 .postmatch-vs{ font-size:.6rem; font-weight:900; letter-spacing:.16em; color:#475569; }
 .postmatch-block{ border-radius:12px; border:1px solid rgba(148,163,184,.14); background:rgba(2,6,23,.45); overflow:hidden; }
-.postmatch-block-head{ display:grid; grid-template-columns:minmax(0,1fr) 2.1rem 2.1rem 3.4rem 3.4rem; gap:.5rem; padding:.4rem .65rem; border-bottom:1px solid rgba(148,163,184,.12); font-size:.56rem; font-weight:800; letter-spacing:.1em; color:#64748b; }
+.postmatch-block-head{ display:grid; grid-template-columns:minmax(0,1fr) 2rem 2rem 2rem 3.1rem 3.1rem; gap:.5rem; padding:.4rem .65rem; border-bottom:1px solid rgba(148,163,184,.12); font-size:.56rem; font-weight:800; letter-spacing:.1em; color:#64748b; }
 .postmatch-block-head span:not(:first-child){ text-align:right; }
-.scoreboard-row{ display:grid; grid-template-columns:minmax(0,1fr) 2.1rem 2.1rem 3.4rem 3.4rem; align-items:center; gap:.5rem; padding:.42rem .65rem; border-radius:8px; border:1px solid transparent; font-size:.74rem; color:#cbd5e1; font-variant-numeric:tabular-nums; }
+.scoreboard-row{ display:grid; grid-template-columns:minmax(0,1fr) 2rem 2rem 2rem 3.1rem 3.1rem; align-items:center; gap:.5rem; padding:.42rem .65rem; border-radius:8px; border:1px solid transparent; font-size:.74rem; color:#cbd5e1; font-variant-numeric:tabular-nums; }
 .scoreboard-row + .scoreboard-row{ margin-top:2px; }
 .scoreboard-row > span:not(.scoreboard-player), .scoreboard-row > strong{ text-align:right; }
 .scoreboard-row > strong{ color:#f8fafc; font-family:'Rajdhani','Inter',sans-serif; font-size:.86rem; }
@@ -1257,8 +1257,8 @@
   .postmatch-team{ flex-basis:100%; }
   .postmatch-team.opponent{ justify-content:flex-start; text-align:left; flex-direction:row-reverse; }
   .postmatch-vs{ display:none; }
-  .postmatch-block-head, .scoreboard-row{ grid-template-columns:minmax(0,1fr) 1.9rem 1.9rem 3rem; }
-  .postmatch-block-head span:nth-child(4), .scoreboard-row > span:nth-child(4){ display:none; }
+  .postmatch-block-head, .scoreboard-row{ grid-template-columns:minmax(0,1fr) 1.6rem 1.6rem 1.6rem 2.7rem; }
+  .postmatch-block-head span:nth-child(5), .scoreboard-row > span:nth-child(5){ display:none; }
   .quest-row{ grid-template-columns:26px minmax(0,1fr) auto; }
   .quest-progress, .quest-reward{ display:none; }
   .emblem-picker{ grid-template-columns:repeat(auto-fill,minmax(64px,1fr)); }
@@ -4046,6 +4046,32 @@ html[lang="mn"] .coach-slot-label { font-size: 10px; letter-spacing: .06em; }
   line-height: 1.35;
   color: #94a3b8;
 }
+
+/* MY PRO rank block: the long XP paragraph lives in this compact ? popover. */
+.mypro-inspect-level { position: relative; }
+.mypro-inspect-level .xp-guide-popover { top: calc(100% + .35rem); }
+.mypro-xp-popover > small { margin-top: .45rem; padding-top: .4rem; }
+
+/* Equipped profile title: glowing badge reused by standings, leaderboard and chat. */
+.manager-title-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: .18rem;
+  margin-left: .3rem;
+  border: 1px solid rgba(251, 191, 36, .6);
+  border-radius: 999px;
+  background: rgba(251, 191, 36, .14);
+  padding: .04rem .38rem;
+  font-size: .5rem;
+  font-style: normal;
+  font-weight: 900;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: #fde68a;
+  white-space: nowrap;
+  box-shadow: 0 0 10px rgba(251, 191, 36, .35);
+}
+.chat-title-badge { margin-left: 0; font-size: .46rem; padding: .02rem .32rem; }
 
 /* ==== Album vault: top-of-catalog section, filters and duplicate badge ==== */
 .catalog-filters { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .95rem; }
