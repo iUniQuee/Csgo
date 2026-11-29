@@ -28,7 +28,7 @@ const dropLabel = (drop: LiveDrop): string => {
   if (drop.rarity === '1 of 1' || serial === '1 of 1' || Boolean(drop.card.oneOfOne)) return '1 OF 1';
   if (drop.tier === 'Major MVP') return 'MAJOR MVP';
   if (serial.includes('/50') || drop.rarity === 'Mythic') return 'MYTHIC /50';
-  if (serial.includes('/100') || drop.rarity === 'Legendary') return 'LEGENDARY /100';
+  if (drop.rarity === 'Legendary' || drop.tier === 'Icon' || drop.tier === 'TOTW') return 'LEGENDARY';
   return drop.rarity === 'Epic' ? 'EPIC 80+' : (drop.rarity || drop.tier || 'RARE').toUpperCase();
 };
 

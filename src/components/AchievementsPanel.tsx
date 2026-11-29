@@ -1,6 +1,6 @@
 import { Check, Coins, Lock, Medal, Trophy } from 'lucide-react';
 import { useI18n } from '../i18n';
-import { ACHIEVEMENTS, achievementProgress, type AchievementContext, type AchievementState } from '../achievements';
+import { ACHIEVEMENTS, BETA_TESTER_TITLE, achievementProgress, type AchievementContext, type AchievementState } from '../achievements';
 
 /**
  * Trophy room: the 15 manager milestones, their progress, claimable coin
@@ -27,10 +27,11 @@ export function AchievementsPanel({ ctx, state, activeTitle, onClaim, onEquipTit
       </div>
       <div className="achievements-count"><strong>{claimed}/{ACHIEVEMENTS.length}</strong><span>{earned} {t('unlocked')}</span></div>
     </header>
-    {titles.length > 0 && <div className="achievements-titles">
+    {(titles.length > 0 || state.betaTester) && <div className="achievements-titles">
       <span className="eyebrow">{t('PROFILE TITLES')}</span>
       <div className="title-chip-row">
         <button type="button" className={`title-chip ${!activeTitle ? 'active' : ''}`} onClick={() => onEquipTitle(undefined)}>{t('No title')}</button>
+        {state.betaTester && <button type="button" className={`title-chip beta-title-chip ${activeTitle === BETA_TESTER_TITLE ? 'active' : ''}`} onClick={() => onEquipTitle(activeTitle === BETA_TESTER_TITLE ? undefined : BETA_TESTER_TITLE)}><Medal size={12} /> {BETA_TESTER_TITLE}</button>}
         {titles.map((def) => <button type="button" key={def.id} className={`title-chip ${activeTitle === def.title ? 'active' : ''}`} onClick={() => onEquipTitle(activeTitle === def.title ? undefined : def.title)}><Medal size={12} /> {t(def.title)}</button>)}
       </div>
     </div>}

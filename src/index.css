@@ -4364,3 +4364,60 @@ html[lang="mn"] .coach-slot-label { font-size: 10px; letter-spacing: .06em; }
 .radar-stance .stance-counter { border-radius: 9999px; background: rgba(52, 211, 153, .16); padding: .08rem .4rem; font-size: 8px; font-weight: 900; color: #6ee7b7; }
 .chat-trade-button { margin-left: auto; border: 1px solid rgba(251, 146, 60, .35); border-radius: 9999px; background: rgba(249, 115, 22, .1); padding: .1rem .45rem; font-size: 8px; font-weight: 800; color: #fdba74; }
 .chat-trade-button:hover { background: rgba(249, 115, 22, .22); }
+
+/* ==== ONE CARD BLUEPRINT: players, MY PRO, Major MVP, numbered and coaches ==== */
+/* Same fixed 1:1 frame and the same portrait box on every screen (squad, rival
+   modal, collection, market), so a horizontal row of cards never drifts. */
+.fut-card,
+.fut-card.compact,
+.fut-card.coach-fut-card,
+.fut-card.compact.coach-fut-card {
+  aspect-ratio: .68;
+  max-width: 186px;
+}
+.card-body > .card-portrait,
+.card-body > .coach-fut-portrait {
+  flex: 0 0 41%;
+  height: 41%;
+  min-height: 41%;
+  margin-top: .05rem;
+}
+.coach-fut-card .card-body > .coach-fut-portrait { margin: .05rem auto 0; }
+.card-body > .card-level { margin-top: auto; }
+.coach-fut-card .card-body .card-name { margin-top: .18rem; }
+.empty-slot,
+.empty-slot.coach-empty-slot { aspect-ratio: .68; }
+
+/* ==== Season 1 launch countdown ==== */
+.season-launch-banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: .4rem;
+  border-bottom: 1px solid rgba(251, 191, 36, .28);
+  background: linear-gradient(90deg, rgba(251, 191, 36, .14), rgba(249, 115, 22, .06) 55%, rgba(251, 191, 36, .14));
+  padding: .42rem 1rem;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: .09em;
+  text-transform: uppercase;
+  color: #fde68a;
+}
+.season-launch-banner .season-launch-dot { font-size: 12px; line-height: 1; }
+.season-launch-banner strong { color: #fcd34d; font-weight: 900; }
+.season-launch-clock {
+  border: 1px solid rgba(251, 191, 36, .45);
+  border-radius: 9999px;
+  background: rgba(2, 6, 23, .55);
+  padding: .06rem .5rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .12em;
+  color: #fff7d6;
+}
+.season-launch-note { color: rgba(253, 230, 138, .62); letter-spacing: .04em; text-transform: none; }
+.beta-title-chip { border-color: rgba(52, 211, 153, .45) !important; color: #a7f3d0 !important; }
+.beta-title-chip.active { border-color: #34d399 !important; background: rgba(52, 211, 153, .16) !important; }
+@media (max-width: 700px) {
+  .season-launch-banner { font-size: 9px; padding: .35rem .6rem; gap: .3rem; }
+}

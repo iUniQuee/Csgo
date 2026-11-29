@@ -1303,19 +1303,23 @@ export const scaleLegacyOvr = (ovr: number): number => {
 export const rarityForOvr = (ovr: number): RarityBand => {
   if (ovr >= 95) return '1 of 1';
   if (ovr >= 90) return 'Mythic';
-  if (ovr >= 87) return 'Legendary';
+  if (ovr >= 85) return 'Legendary';
   if (ovr >= 80) return 'Epic';
   if (ovr >= 68) return 'Rare';
   if (ovr >= 55) return 'Uncommon';
   return 'Common';
 };
 
-/** Stable serial stamp so the same card always shows the same collectible number. */
+/**
+ * Stable serial stamp for the twenty Mythic (90–96 OVR) stars only.
+ *
+ * Legendary (85–89) cards drop clean and unnumbered — the old /100 print run is
+ * gone. 1 OF 1 is never implied here: it is minted exclusively by the Major &
+ * 1-of-1 pack slot, which stamps its serial explicitly.
+ */
 export const serialFor = (ovr: number, seed: number): string | undefined => {
-  if (ovr >= 95) return '1 OF 1';
-  if (ovr >= 90) return `#${String((seed % 50) + 1).padStart(2, '0')}/50`;
-  if (ovr >= 87) return `#${String((seed % 100) + 1).padStart(3, '0')}/100`;
-  return undefined;
+  if (ovr < 90 || ovr > 96) return undefined;
+  return `#${String((seed % 50) + 1).padStart(2, '0')}/50`;
 };
 
 /**

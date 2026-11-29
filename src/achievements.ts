@@ -57,14 +57,20 @@ export type AchievementStats = {
   bestStreak: number;
 };
 
+/** Exclusive launch-week title kept by every manager who played the Beta. */
+export const BETA_TESTER_TITLE = '🧪 BETA TESTER';
+
 export type AchievementState = {
   claimed: string[];
   stats: AchievementStats;
+  /** Beta participants keep the exclusive 🧪 BETA TESTER profile title. */
+  betaTester?: boolean;
 };
 
 export const createAchievements = (): AchievementState => ({
   claimed: [],
   stats: { bestOvr: 0, packsOpened: 0, marketSales: 0, trades: 0, bestStreak: 0 },
+  betaTester: false,
 });
 
 export const normalizeAchievements = (value: unknown): AchievementState => {
@@ -80,6 +86,7 @@ export const normalizeAchievements = (value: unknown): AchievementState => {
       trades: int(stats.trades),
       bestStreak: Math.min(7, int(stats.bestStreak)),
     },
+    betaTester: raw.betaTester === true,
   };
 };
 

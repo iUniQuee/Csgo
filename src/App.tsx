@@ -30,6 +30,7 @@ import { TradeComposer, TradeInbox, type TradeTarget } from './components/TradeC
 import {
   ACHIEVEMENTS,
   achievementProgress,
+  BETA_TESTER_TITLE,
   createAchievements,
   createStreak,
   normalizeAchievements,
@@ -55,7 +56,7 @@ import { CountryFlag, PlayerSilhouette } from './components/CountryFlag';
 import { LiveDropsTicker } from './components/LiveDropsTicker';
 import { GlobalChat } from './components/GlobalChat';
 import { isServerRareDrop, isTickerRareDrop, publishLiveDrop, type LiveDrop } from './services/liveSocialService';
-import { claimOneOfOne } from './services/oneOfOneService';
+import { claimCardSerial, claimMythicSerial, isMythicSerial, randomMythicSerial, ONE_OF_ONE_SERIAL } from './services/cardSerialService';
 import { useI18n } from './i18n';
 const RARITY_RANK: Record<Tier, number> = { Bronze: 0, Silver: 1, Gold: 2, Star: 3, Icon: 4, Wonderkid: 5, TOTW: 6, 'Major MVP': 7 };
 const RADAR_MAPS: RadarMapId[] = ['Mirage', 'Inferno', 'Ancient', 'Dust2', 'Nuke'];
@@ -358,7 +359,7 @@ const evolutionProfileFor = (card?: EvolutionCardLike): EvolutionProfile => {
   const serial = String(card.serial ?? '').toUpperCase();
   if (card.oneOfOne || card.rarity === '1 of 1' || serial === '1 OF 1') return 'oneOfOne';
   if (card.tier === 'Major MVP' || card.rarity === 'Mythic' || serial.endsWith('/50')) return 'mythic';
-  if (card.tier === 'Icon' || card.rarity === 'Legendary' || serial.endsWith('/100')) return 'legendary';
+  if (card.tier === 'Icon' || card.rarity === 'Legendary') return 'legendary';
   if (card.tier === 'Star' || card.tier === 'TOTW' || card.tier === 'Wonderkid' || card.rarity === 'Epic') return 'epic';
   return 'standard';
 };
@@ -455,7 +456,7 @@ const normalizeCareer = (value?: Partial<CareerStats>): CareerStats => ({
     : {},
   recent: normalizeForm(value?.recent),
 });
-type SaveData = { profile: Profile; coins: number; owned: OwnedCard[]; squad: Record<Role, string>; albumLocks?: AlbumLocks; albumBonusClubs?: string[]; coachCard?: string; ownedCoaches?: string[]; coachStars?: Record<string, number>; coachWins?: Record<string, number>; tactic?: Tactic; page: Page; newCardIds: string[]; managerXp: number; league?: LeagueState; dailyClaimAt?: number; rewardedLevel?: number; lastActiveAt?: number; quests?: QuestState; dailyQuiz?: QuizState; claimedClubs?: string[]; career?: CareerStats; myProCard?: OwnedCard | null; seasonZero?: boolean; streak?: StreakState; achievements?: AchievementState; marketListings?: MarketListing[]; savedAt?: number };
+type SaveData = { profile: Profile; coins: number; owned: OwnedCard[]; squad: Record<Role, string>; albumLocks?: AlbumLocks; albumBonusClubs?: string[]; coachCard?: string; ownedCoaches?: string[]; coachStars?: Record<string, number>; coachWins?: Record<string, number>; tactic?: Tactic; page: Page; newCardIds: string[]; managerXp: number; league?: LeagueState; dailyClaimAt?: number; rewardedLevel?: number; lastActiveAt?: number; quests?: QuestState; dailyQuiz?: QuizState; claimedClubs?: string[]; career?: CareerStats; myProCard?: OwnedCard | null; seasonZero?: boolean; /** 1 once the save belongs to Season 1 (the launch wipe already ran). */ seasonEpoch?: number; streak?: StreakState; achievements?: AchievementState; marketListings?: MarketListing[]; savedAt?: number };
 type PackCard = OwnedCard & { revealed?: boolean };
 type Division = { name: string; ovr: number; ovrMin: number; ovrMax: number; reward: number };
 type LeagueTrophy = { season: number; division: string; place: number };
@@ -1182,7 +1183,7 @@ const tierConfig: Record<Tier, { color: string; soft: string; price: number; sel
   Silver: { color: '#c3cbd9', soft: 'rgba(195,203,217,.14)', price: 900, sell: 150, subtitle: 'Uncommon pro' },
   Gold: { color: '#f5c451', soft: 'rgba(245,196,81,.14)', price: 1500, sell: 450, subtitle: 'Rare starter' },
   Star: { color: '#d98cff', soft: 'rgba(217,140,255,.14)', price: 0, sell: 1500, subtitle: 'Epic walkout' },
-  Icon: { color: '#55e8ef', soft: 'rgba(85,232,239,.14)', price: 0, sell: 4000, subtitle: 'Legendary /100' },
+  Icon: { color: '#55e8ef', soft: 'rgba(85,232,239,.14)', price: 0, sell: 4000, subtitle: 'Legendary' },
   Wonderkid: { color: '#34f5c5', soft: 'rgba(52,245,197,.16)', price: 0, sell: 1500, subtitle: 'Rising prodigy' },
   TOTW: { color: '#ffd76a', soft: 'rgba(255,215,106,.16)', price: 0, sell: 4000, subtitle: 'Team of the Week' },
   'Major MVP': { color: '#c084fc', soft: 'rgba(192,132,252,.18)', price: 0, sell: 10000, subtitle: 'Mythic edition' },
@@ -1397,8 +1398,10 @@ const database: PlayerCard[] = [...seededDatabase, ...extraPros].map((card, inde
     ...roleSubStats(ovr, role, index),
     portrait: proPortraitFor(card.name),
     rarity: rarityForOvr(ovr),
-    oneOfOne: ovr >= 95,
-    serial: serialFor(ovr, index * 37 + 11),
+    // 1 OF 1 is minted only by its dedicated pack slot, and numbered /50
+    // editions are rolled per pull — the base catalog itself is unnumbered.
+    oneOfOne: false,
+    serial: undefined,
   };
 });
 
@@ -1803,8 +1806,8 @@ function applyMonthlyRoster(roster: MonthlyRoster): number {
     if (typeof entry.team === 'string' && knownTeams.has(entry.team)) card.team = entry.team;
     card.tier = tierFromOvr(ovr);
     card.rarity = rarityForOvr(ovr);
-    card.oneOfOne = ovr >= 95;
-    card.serial = serialFor(ovr, card.name.length * 29 + 3);
+    card.oneOfOne = false;
+    card.serial = undefined;
     card.portrait = proPortraitFor(card.name) ?? card.portrait;
     applied += 1;
   }
@@ -1865,7 +1868,10 @@ const refreshOwnedCard = (card: OwnedCard): OwnedCard => {
   if (card.myPro || card.starter || isSpecialTier(card.tier)) return card;
   const base = database.find((item) => item.id === card.id);
   if (!base) return card;
-  return { ...card, team: base.team, country: base.country, role: base.role, tier: base.tier, ovr: base.ovr, aim: base.aim, rfl: base.rfl, sns: base.sns, clt: base.clt, portrait: base.portrait, rarity: base.rarity, serial: base.serial, oneOfOne: base.oneOfOne };
+  // A claimed serial is permanent: only fill one in when the card has none.
+  // Legacy Legendary /100 stamps are retired, so those cards load clean.
+  const keptSerial = typeof card.serial === 'string' && card.serial && !card.serial.endsWith('/100') ? card.serial : undefined;
+  return { ...card, team: base.team, country: base.country, role: base.role, tier: base.tier, ovr: base.ovr, aim: base.aim, rfl: base.rfl, sns: base.sns, clt: base.clt, portrait: base.portrait, rarity: base.rarity, serial: keptSerial ?? base.serial, oneOfOne: base.oneOfOne };
 };
 
 /**
@@ -1928,9 +1934,10 @@ const cardFromSnapshot = (snapshot: Record<string, unknown>, prefix: string): Ow
     id, name, team: typeof snapshot.team === 'string' ? snapshot.team : 'Free agent', country: typeof snapshot.country === 'string' ? snapshot.country : '',
     role, tier, ovr, aim: stat(snapshot.aim, ovr), rfl: stat(snapshot.rfl, ovr), sns: stat(snapshot.sns, ovr), clt: stat(snapshot.clt, ovr),
     portrait: typeof snapshot.portrait === 'string' ? snapshot.portrait : proPortraitFor(name),
-    serial: typeof snapshot.serial === 'string' ? snapshot.serial : undefined,
+    // Legacy Legendary /100 stamps never come back; 1 OF 1 must be explicit.
+    serial: typeof snapshot.serial === 'string' && !snapshot.serial.endsWith('/100') ? snapshot.serial : undefined,
     rarity: typeof snapshot.rarity === 'string' ? snapshot.rarity as RarityBand : rarityForOvr(ovr),
-    oneOfOne: Boolean(snapshot.oneOfOne) || ovr >= 95,
+    oneOfOne: Boolean(snapshot.oneOfOne) || snapshot.serial === '1 OF 1',
     era: Boolean(snapshot.era),
     instanceId: `${prefix}-${randomId()}-${id}`, level: cardLevel(Number(snapshot.level)), xp: cardXp(Number(snapshot.xp)),
     kills: cardKills(Number(snapshot.kills)), wins: cardWins(Number(snapshot.wins)),
@@ -1967,6 +1974,69 @@ const PACK_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 const PITY_LIMIT = 30;
 const PITY_STORAGE_KEY = 'cs2-packs-without-icon';
 const SAVE_KEY = 'cs2-ultimate-team-save';
+/**
+ * Season 1 goes live at midnight Ulaanbaatar time (UTC+8). Everything before it
+ * is the Beta: the first clean launch wipes that legacy account data once, then
+ * Season 2 and every later season only reset division standings.
+ */
+const SEASON_1_LAUNCH_AT = Date.parse('2026-12-01T00:00:00+08:00');
+const SEASON_1 = 1;
+const SEASON_START_COINS = 1500;
+const seasonOneIsLive = (now = Date.now()): boolean => now >= SEASON_1_LAUNCH_AT;
+/** Beta managers started with 2,500 coins; every Season 1+ club starts at 1,500. */
+const startingCoins = (now = Date.now()): number => (seasonOneIsLive(now) ? SEASON_START_COINS : 2500);
+/** A fresh Season 1 table: Division 1 Bronze, every seat on 0/0, clock stopped at 0. */
+const createSeasonOneLeague = (trophies: LeagueTrophy[] = []): LeagueState => {
+  const league = createSeason(0, SEASON_1, trophies);
+  return {
+    ...league,
+    slot: 0,
+    matchday: 0,
+    teams: league.teams.map((team) => ({ ...team, kind: team.kind ?? (team.id === 'user' ? 'player' : 'bot'), played: 0, wins: 0, losses: 0, roundDiff: 0, points: 0, form: [] })),
+    lastSlotAt: Date.now(),
+    dayKey: dayKeyOf(Date.now()),
+    dayResult: null,
+    movementNotice: null,
+    summary: null,
+  };
+};
+/**
+ * The one-time Season 1 launch wipe: every Beta account keeps its identity (and
+ * earns the 🧪 BETA TESTER title) but starts again from 1,500 coins, LV 1 and a
+ * clean Division 1 table. Nothing is carried over — cards, MY PRO, album locks,
+ * market listings, trades, career stats and trophy history are all cleared.
+ */
+const seasonOneSave = (source: Partial<SaveData>): SaveData => ({
+  profile: { ...(source.profile ?? createProfile()), title: BETA_TESTER_TITLE },
+  coins: SEASON_START_COINS,
+  owned: [],
+  squad: { ...emptySquad },
+  albumLocks: {},
+  albumBonusClubs: [],
+  coachCard: STARTER_COACH_ID,
+  ownedCoaches: [STARTER_COACH_ID],
+  coachStars: {},
+  coachWins: {},
+  tactic: 'Balanced',
+  page: 'squad',
+  newCardIds: [],
+  managerXp: 0,
+  league: createSeasonOneLeague(),
+  dailyClaimAt: 0,
+  rewardedLevel: 1,
+  lastActiveAt: Date.now(),
+  quests: createQuestState(),
+  dailyQuiz: createQuizState(dayKeyOf(Date.now())),
+  claimedClubs: [],
+  career: createCareer(),
+  myProCard: null,
+  seasonZero: true,
+  seasonEpoch: SEASON_1,
+  streak: createStreak(),
+  achievements: { ...createAchievements(), betaTester: true },
+  marketListings: [],
+  savedAt: Date.now(),
+});
 /** Old saves started at Season 01; move them to Season 00 exactly once. */
 const normalizeSavedSeason = (season: number, alreadyMigrated: boolean): number => {
   const value = Math.max(0, Math.floor(Number(season) || 0));
@@ -2021,15 +2091,14 @@ const packDefinitions: PackDefinition[] = [
 const packCatalog: PackDefinition[] = [...packDefinitions].sort((left, right) => left.price - right.price);
 
 const pickCard = (pool: PlayerCard[]): PlayerCard => pool[Math.floor(Math.random() * pool.length)];
-/** Numbered editions are a rare bonus roll, never the default pack result. */
-const LEGENDARY_SERIAL_CHANCE = 0.2;
-const MYTHIC_SERIAL_CHANCE = 0.15;
-const rollPackSerial = (ovr: number): string | undefined => {
-  if (ovr >= 95) return undefined; // 1 OF 1 comes only from its dedicated slot.
-  if (ovr >= 90) return Math.random() < MYTHIC_SERIAL_CHANCE ? `#${String(Math.floor(Math.random() * 50) + 1).padStart(2, '0')}/50` : undefined;
-  if (ovr >= 87) return Math.random() < LEGENDARY_SERIAL_CHANCE ? `#${String(Math.floor(Math.random() * 100) + 1).padStart(3, '0')}/100` : undefined;
-  return undefined;
-};
+/**
+ * Numbered editions are a rare bonus roll, never the default pack result.
+ * Only the twenty Mythic (90–96) stars can be numbered (~20% on their drops);
+ * Legendary cards drop clean, and 1 OF 1 only exists in its dedicated pack slot.
+ */
+const MYTHIC_SERIAL_CHANCE = 0.2;
+const rollPackSerial = (ovr: number): string | undefined =>
+  ovr >= 90 && ovr <= 96 && Math.random() < MYTHIC_SERIAL_CHANCE ? randomMythicSerial() : undefined;
 const toPackCard = (card: PlayerCard): PackCard => ({
   ...card,
   instanceId: `${randomId()}-${card.id}`,
@@ -2041,8 +2110,7 @@ const toPackCard = (card: PlayerCard): PackCard => ({
 const serverDropLabel = (drop: LiveDrop): string => drop.rarity === '1 of 1' || drop.serial === '1 OF 1' || Boolean(drop.card.oneOfOne)
   ? '1 OF 1'
   : drop.serial.includes('/50') ? 'MYTHIC /50'
-    : drop.serial.includes('/100') ? 'LEGENDARY /100'
-      : (drop.rarity || 'RARE').toUpperCase();
+    : (drop.rarity || 'RARE').toUpperCase();
 const createLiveDrop = (card: PlayerCard, puller: string, clubName: string): LiveDrop => ({
   id: `drop-${randomId()}-${card.id}`,
   playerName: card.name,
@@ -2091,7 +2159,7 @@ const specialCard = (tier: SpecialTier | 'Era' | 'One of One'): PackCard => {
     return toPackCard({ ...base, tier: 'Major MVP', ovr, aim: cap(base.aim + 3), rfl: cap(base.rfl + 2), sns: cap(base.sns + 2), clt: cap(base.clt + 3), rarity: 'Major MVP', oneOfOne: false, era: false, serial: serialFor(ovr, base.name.length * 13 + 7) });
   }
   if (tier === 'TOTW') {
-    // Legendary /100 is Tier-1 only; boosted regional pulls top out at Epic 85.
+    // Legendary is Tier-1 only; boosted regional pulls top out at Epic 85.
     const pool = tierOnePool(86);
     const base = pickCard(pool);
     const ovr = Math.min(89, Math.max(87, base.ovr));
@@ -2123,7 +2191,7 @@ const randomTierCard = (tier: DropKey, packId?: PackId): PackCard => {
     return toPackCard(pickCard(inTier.length ? inTier : freeStarterPool));
   }
   if (tier === 'Era' || tier === 'One of One' || isSpecialTier(tier as Tier)) return specialCard(tier as SpecialTier | 'Era' | 'One of One');
-  // A Legendary /100 (Icon tier) may only be a verified Tier-1 star.
+  // A Legendary (Icon tier) card may only be a verified Tier-1 star.
   const options = tier === 'Icon'
     ? database.filter((card) => card.tier === 'Icon' && isTier1Star(card.name))
     : database.filter((card) => card.tier === tier);
@@ -2145,7 +2213,7 @@ const pullAcademy = (min: number, max: number): PackCard => {
   return toPackCard(pickCard(pool.length ? pool : freeStarterPool));
 };
 const pullAcademyEpic = (): PackCard => toPackCard(pickCard(freeStarterEpicPool.length ? freeStarterEpicPool : freeStarterPool));
-/** Legendary (85–89) and Mythic (90–94) stay Tier-1, matching the /100 and /50 rules. */
+/** Legendary (85–89) and Mythic (90–96) stay Tier-1; only Mythics are numbered. */
 const pullLegendary = (): PackCard => {
   const pool = tierOnePool(85).filter((card) => card.ovr >= 85 && card.ovr <= 89);
   return toPackCard(pickCard(pool.length ? pool : tierOnePool(85)));
@@ -2218,6 +2286,34 @@ const generatePack = (id: PackId, forceIcon = false, luckPct = 0): PackCard[] =>
   return cards;
 };
 
+const seasonCountdownLabel = (ms: number): string => {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const days = Math.floor(total / 86400);
+  const hours = Math.floor((total % 86400) / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = total % 60;
+  const clock = `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+  if (days <= 0) return clock;
+  return document.documentElement.lang === 'mn' ? `${days}ө ${clock}` : `${days}d ${clock}`;
+};
+
+/** Compact pre-launch strip: counts down to the Season 1 wipe, then disappears. */
+function SeasonLaunchBanner() {
+  const { t } = useI18n();
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  if (seasonOneIsLive(now)) return null;
+  return <div className="season-launch-banner" role="status">
+    <span className="season-launch-dot" aria-hidden="true">⏳</span>
+    <strong>{t('SEASON 1 STARTS IN')}:</strong>
+    <b className="season-launch-clock">{seasonCountdownLabel(SEASON_1_LAUNCH_AT - now)}</b>
+    <span className="season-launch-note">({t('Open beta · launch wipe')})</span>
+  </div>;
+}
+
 /** Renders modal overlays at document.body so scrolling/contained page sections cannot offset them. */
 function ModalPortal({ children }: { children: ReactNode }) {
   return createPortal(children, document.body);
@@ -2231,7 +2327,7 @@ function App() {
   const [cloudSync, setCloudSync] = useState<CloudSync>(isSupabaseConfigured ? 'idle' : 'off');
   const [cloudReadyFor, setCloudReadyFor] = useState<string | null>(null);
   const [profile, setProfile] = useState<Profile>(createProfile);
-  const [coins, setCoins] = useState(2500);
+  const [coins, setCoins] = useState(() => startingCoins());
   const [owned, setOwned] = useState<OwnedCard[]>([]);
   const [squad, setSquad] = useState<Record<Role, string>>(emptySquad);
   const [albumLocks, setAlbumLocks] = useState<AlbumLocks>({});
@@ -2273,6 +2369,8 @@ function App() {
   const [career, setCareer] = useState<CareerStats>(createCareer);
   const [streak, setStreak] = useState<StreakState>(createStreak);
   const [achievements, setAchievements] = useState<AchievementState>(createAchievements);
+  // 1 only for a save that already belongs to Season 1 (created or wiped after launch).
+  const [seasonEpoch, setSeasonEpoch] = useState(0);
   // Market listings mirrored into save_data: they survive a missing
   // `market_listings` table and are restored with the rest of the club.
   const [savedMarketListings, setSavedMarketListings] = useState<MarketListing[]>([]);
@@ -2320,6 +2418,24 @@ function App() {
   }, []);
   useEffect(() => { setOwned((current) => current.map(refreshOwnedCard)); }, [rosterSync]);
 
+  // Season 1 launch wipe: a single timer armed for midnight UB (plus a check on
+  // load), so the app is not re-rendering on a countdown tick.
+  useEffect(() => {
+    if (!hydrated || !session) return;
+    const key = `${SAVE_KEY}:${session.userId}`;
+    const convertBetaClub = (): void => {
+      let stored: Partial<SaveData> | null = null;
+      try { stored = JSON.parse(localStorage.getItem(key) ?? 'null') as Partial<SaveData> | null; } catch { stored = null; }
+      // Only a real Beta club is converted; a Season 1 club already carries the epoch.
+      if (!stored?.profile || !stored.savedAt || stored.seasonEpoch === SEASON_1) return;
+      localStorage.setItem(key, JSON.stringify(seasonOneSave(stored)));
+      window.location.reload();
+    };
+    if (seasonOneIsLive()) { convertBetaClub(); return; }
+    const timer = window.setTimeout(convertBetaClub, Math.max(0, SEASON_1_LAUNCH_AT - Date.now() + 250));
+    return () => window.clearTimeout(timer);
+  }, [hydrated, session?.userId]);
+
   // Server-wide golden banner for Mythic /50 and 1-of-1 pulls.
   useEffect(() => {
     if (!serverAlert) return;
@@ -2359,7 +2475,13 @@ function App() {
     ecoRef.current = normalizedEco;
     setEcosystem(normalizedEco);
     if (!saved) { setLastActiveAt(now); setShowCreation(true); setHydrated(true); return; }
-    const data = JSON.parse(saved) as SaveData;
+    let data = JSON.parse(saved) as SaveData;
+    // The moment Season 1 goes live, the Beta club is converted exactly once.
+    if (seasonOneIsLive(now) && data.seasonEpoch !== SEASON_1) {
+      data = seasonOneSave(data);
+      localStorage.setItem(`${SAVE_KEY}:${session.userId}`, JSON.stringify(data));
+    }
+    setSeasonEpoch(Number(data.seasonEpoch) === SEASON_1 ? SEASON_1 : 0);
     localSaveAtRef.current = Number(data.savedAt) || 0;
     const savedXp = data.managerXp ?? 0;
     let nextCoins = data.coins ?? 2500;
@@ -2404,7 +2526,11 @@ function App() {
           // seats move up. Only clubs outside the promotion seats take the soft reset.
           coinsEarned += seasonPayout(divisions[division].reward, place);
           // End-of-season rewards are Top-3 only: 4th–16th keep their match coins.
-          if (place <= 3) bonusCards.push(...generatePack('legend'));
+          // Season rewards are granted offline, so they never mint an exclusive
+          // 1 OF 1 or numbered /50: those are claimed only through a real pull.
+          if (place <= 3) bonusCards.push(...generatePack('legend').map((card) => (card.oneOfOne
+            ? { ...specialCard('Major MVP'), instanceId: card.instanceId }
+            : { ...card, serial: undefined })));
           if (movement.promoted) division = Math.min(divisions.length - 1, division + 1);
           else if (!promotionZone) division = Math.max(0, division - rolloverDrop(division));
           season += 1;
@@ -2454,9 +2580,9 @@ function App() {
 
   useEffect(() => {
     if (!hydrated || showCreation || !session) return;
-    const data: SaveData = { profile, coins, owned, squad, albumLocks, albumBonusClubs, coachCard, ownedCoaches, coachStars, coachWins, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, lastActiveAt, quests, dailyQuiz: quiz, claimedClubs, career, myProCard: owned.find((card) => card.myPro) ?? null, seasonZero: true, streak, achievements, marketListings: savedMarketListings, savedAt: Date.now() };
+    const data: SaveData = { profile, coins, owned, squad, albumLocks, albumBonusClubs, coachCard, ownedCoaches, coachStars, coachWins, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, lastActiveAt, quests, dailyQuiz: quiz, claimedClubs, career, myProCard: owned.find((card) => card.myPro) ?? null, seasonZero: true, seasonEpoch, streak, achievements, marketListings: savedMarketListings, savedAt: Date.now() };
     localStorage.setItem(`${SAVE_KEY}:${session.userId}`, JSON.stringify(data));
-  }, [hydrated, showCreation, session?.userId, profile, coins, owned, squad, albumLocks, albumBonusClubs, coachCard, ownedCoaches, coachStars, coachWins, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, quests, quiz, claimedClubs, career, streak, achievements, savedMarketListings]);
+  }, [hydrated, showCreation, session?.userId, profile, coins, owned, squad, albumLocks, albumBonusClubs, coachCard, ownedCoaches, coachStars, coachWins, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, quests, quiz, claimedClubs, career, streak, achievements, savedMarketListings, seasonEpoch]);
 
   // The orange NEW ribbon is a short-lived cue: it disappears after 60 seconds
   // instead of covering card badges and MY PRO stamps indefinitely.
@@ -2487,9 +2613,13 @@ function App() {
       }
       const now = Date.now();
       const today = dayKeyOf(now);
-      const snapshot = remote.saveData && typeof remote.saveData === 'object' && !Array.isArray(remote.saveData)
+      let snapshot = remote.saveData && typeof remote.saveData === 'object' && !Array.isArray(remote.saveData)
         ? remote.saveData as Partial<SaveData>
         : null;
+      // A cloud snapshot saved during the Beta is wiped exactly once as well.
+      if (snapshot && seasonOneIsLive(now) && snapshot.seasonEpoch !== SEASON_1) {
+        snapshot = seasonOneSave(snapshot);
+      }
 
       if (snapshot && snapshot.profile && Array.isArray(snapshot.owned)) {
         const savedProfile = snapshot.profile;
@@ -2559,6 +2689,7 @@ function App() {
         setStreak(normalizeStreak(snapshot.streak));
         setAchievements(normalizeAchievements(snapshot.achievements));
         setSavedMarketListings(normalizeSavedListings(snapshot.marketListings));
+        setSeasonEpoch(Number(snapshot.seasonEpoch) === SEASON_1 ? SEASON_1 : 0);
         setLeague(restoredLeague);
         setLastActiveAt(now);
         setShowCreation(false);
@@ -3021,7 +3152,7 @@ function App() {
     if (!hydrated || showCreation || !cloudUserId || cloudReadyFor !== cloudUserId) return;
     const userId = cloudUserId;
     const userRow = league.teams.find((team) => team.id === 'user');
-    const saveData: SaveData = { profile, coins, owned, squad, albumLocks, albumBonusClubs, coachCard, ownedCoaches, coachStars, coachWins, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, lastActiveAt, quests, dailyQuiz: quiz, claimedClubs, career, myProCard: owned.find((card) => card.myPro) ?? null, seasonZero: true, streak, achievements, marketListings: savedMarketListings, savedAt: Date.now() };
+    const saveData: SaveData = { profile, coins, owned, squad, albumLocks, albumBonusClubs, coachCard, ownedCoaches, coachStars, coachWins, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, lastActiveAt, quests, dailyQuiz: quiz, claimedClubs, career, myProCard: owned.find((card) => card.myPro) ?? null, seasonZero: true, seasonEpoch, streak, achievements, marketListings: savedMarketListings, savedAt: Date.now() };
     const snapshot = {
       clubName: clubLabel(profile.teamName),
       managerName: profile.nickname || 'NEW MANAGER',
@@ -3134,17 +3265,18 @@ function App() {
     const starters = createStarterCards();
     const nextSquad = { ...emptySquad };
     starters.forEach((card) => { nextSquad[card.role] = card.instanceId; });
-    const freshLeague = createSeason(0, 0, []);
+    const freshLeague = seasonOneIsLive() ? createSeasonOneLeague() : createSeason(0, 0, []);
     leagueRef.current = freshLeague;
-    setLeague(freshLeague); setCoins(2500); setProfile(nextProfile); setOwned(starters); setAlbumLocks({}); setAlbumBonusClubs([]); setSquad(nextSquad);     setCoachCard(STARTER_COACH_ID); setOwnedCoaches([STARTER_COACH_ID]); setCoachStars({}); setCoachWins({}); setTactic('Balanced'); setShowCreation(false); setCareer(createCareer()); setToast(t('Club created. Starter Coach equipped · Division 1 · Zone A with 2,500 coins.'));
+    const startCoins = startingCoins();
+    setLeague(freshLeague); setCoins(startCoins); setProfile(nextProfile); setOwned(starters); setAlbumLocks({}); setAlbumBonusClubs([]); setSquad(nextSquad);     setCoachCard(STARTER_COACH_ID); setOwnedCoaches([STARTER_COACH_ID]); setCoachStars({}); setCoachWins({}); setTactic('Balanced');     setShowCreation(false); setCareer(createCareer()); setAchievements(createAchievements()); setStreak(createStreak()); setSeasonEpoch(seasonOneIsLive() ? SEASON_1 : 0); setToast(`${t('Club created. Starter Coach equipped · Division 1 · Zone A with')} ${startCoins.toLocaleString()} ${t('coins')}.`);
   };
   /** Clears the loaded club between accounts; world state (ecosystem, pity) stays global. */
   function resetClub(): void {
-    const freshLeague = createSeason(0, 0, []);
+    const freshLeague = seasonOneIsLive() ? createSeasonOneLeague() : createSeason(0, 0, []);
     const freshQuests = createQuestState();
     leagueRef.current = freshLeague;
     questsRef.current = freshQuests;
-    setProfile(createProfile()); setClaimedClubs([]); setCoins(2500); setStreak(createStreak()); setAchievements(createAchievements()); setSavedMarketListings([]); setOwned([]); setAlbumLocks({}); setAlbumBonusClubs([]); setSquad(emptySquad); setCoachCard(STARTER_COACH_ID); setOwnedCoaches([STARTER_COACH_ID]); setCoachStars({}); setCoachWins({}); setTactic('Balanced'); setPage('squad'); setShowCreation(false); setNewCardIds([]); setManagerXp(0); setRewardedLevel(managerLevel(0)); setDailyClaimAt(0); setLevelUp(null); setLeague(freshLeague); setQuests(freshQuests); setQuiz(createQuizState(dayKeyOf(Date.now()))); setQuizOpen(false); setPack(null); setPackCoaches([]); setRecap(null); setSeasonNotice(null); setCareer(createCareer()); setLastActiveAt(Date.now());
+    setProfile(createProfile()); setClaimedClubs([]); setSeasonEpoch(0); setCoins(startingCoins()); setStreak(createStreak()); setAchievements(createAchievements()); setSavedMarketListings([]); setOwned([]); setAlbumLocks({}); setAlbumBonusClubs([]); setSquad(emptySquad); setCoachCard(STARTER_COACH_ID); setOwnedCoaches([STARTER_COACH_ID]); setCoachStars({}); setCoachWins({}); setTactic('Balanced'); setPage('squad'); setShowCreation(false); setNewCardIds([]); setManagerXp(0); setRewardedLevel(managerLevel(0)); setDailyClaimAt(0); setLevelUp(null); setLeague(freshLeague); setQuests(freshQuests); setQuiz(createQuizState(dayKeyOf(Date.now()))); setQuizOpen(false); setPack(null); setPackCoaches([]); setRecap(null); setSeasonNotice(null); setCareer(createCareer()); setLastActiveAt(Date.now());
   }
   const handleLogout = (): void => {
     setSession(null);
@@ -3608,23 +3740,46 @@ function App() {
         pity = cards.some((card) => card.tier === 'Major MVP' || card.oneOfOne) ? 0 : pity + 1;
       }
     }
-    // 1 OF 1 is a real human pull and a single global claim. Supabase rejects a
-    // duplicate base-card claim; the losing pull becomes a Mythic instead.
+    // Server-wide supply caps: 1 OF 1 is a single global claim per player and a
+    // Mythic /50 copy is locked once taken. Losing pulls fall back safely — a
+    // second 1 OF 1 becomes a Major MVP, a fully claimed /50 drops unnumbered.
     let oneOfOneReplaced = false;
+    let serialReplaced = false;
+    const claimSeason = seasonOneIsLive() ? SEASON_1 : 0;
+    const claimCard = { puller: profile.nickname || t('Manager'), clubName: clubLabel(profile.teamName) };
     for (let index = 0; index < generated.length; index += 1) {
       const card = generated[index];
-      if (!card.oneOfOne) continue;
-      const claim = await claimOneOfOne({
+      if (card.oneOfOne) {
+        const claim = await claimCardSerial({
+          season: claimSeason,
+          cardKey: card.id,
+          cardName: card.name,
+          serial: ONE_OF_ONE_SERIAL,
+          ...claimCard,
+          card: { ...card, level: 1 },
+        });
+        if (claim === 'taken') {
+          // The replacement is never numbered: it did not go through a claim.
+          generated[index] = { ...specialCard('Major MVP'), serial: undefined };
+          oneOfOneReplaced = true;
+        }
+        continue;
+      }
+      if (!isMythicSerial(card.serial)) continue;
+      const serial = await claimMythicSerial({
+        season: claimSeason,
         cardKey: card.id,
         cardName: card.name,
-        serial: card.serial ?? '1 OF 1',
-        puller: profile.nickname || t('Manager'),
-        clubName: clubLabel(profile.teamName),
+        preferred: card.serial,
+        ...claimCard,
         card: { ...card, level: 1 },
       });
-      if (claim === 'taken') {
-        generated[index] = specialCard('Major MVP');
-        oneOfOneReplaced = true;
+      if (serial === undefined) {
+        // All fifty numbered copies are taken: the Mythic drops unnumbered.
+        generated[index] = { ...card, serial: undefined };
+        serialReplaced = true;
+      } else if (serial) {
+        generated[index] = { ...card, serial };
       }
     }
     // Every pulled card carries its certificate: first puller, pack and date.
@@ -3639,7 +3794,7 @@ function App() {
     else {
       setCoins((current) => current - totalPrice);
       setIconPity(pity);
-      setToast(`${quantity > 1 ? `${quantity}× ` : ''}${t(definition.name)} ${t('secured.')} ${generated.length} ${t('cards added to Collection.')}${coachDrops.length ? ` ${t('Coach pull:')} ${coachDrops.map((coach) => coach.name).join(', ')}!` : ''}${pityHit ? ` ${t('MYTHIC PITY TRIGGERED!')}` : ''}${oneOfOneReplaced ? ` ${t('That 1 OF 1 was already claimed — replaced with a Mythic card.')}` : ''} · +${packXp} ${t('Manager XP')}`);
+      setToast(`${quantity > 1 ? `${quantity}× ` : ''}${t(definition.name)} ${t('secured.')} ${generated.length} ${t('cards added to Collection.')}${coachDrops.length ? ` ${t('Coach pull:')} ${coachDrops.map((coach) => coach.name).join(', ')}!` : ''}${pityHit ? ` ${t('MYTHIC PITY TRIGGERED!')}` : ''}${oneOfOneReplaced ? ` ${t('That 1 OF 1 was already claimed — replaced with a Mythic card.')}` : ''}${serialReplaced ? ` ${t('That Mythic print run is fully claimed — it dropped unnumbered.')}` : ''} · +${packXp} ${t('Manager XP')}`);
     }
     setOwned((current) => [...current, ...cardsForClub]);
     setNewCardIds((current) => [...current, ...cardsForClub.map((card) => card.instanceId)]);
@@ -3702,6 +3857,7 @@ function App() {
     <PullToRefresh onRefresh={refreshApp} />
     <Sidebar page={page} setPage={setPage} profile={profile} league={league} />
     <main className="ultimate-main">
+      <SeasonLaunchBanner />
       <Header profile={profile} coins={coins} cloud={cloudSync} quests={quests} tradeCount={incomingTradeCount} onOpenTrades={() => { if (!cloudUserId) setToast(t('Sign in with Supabase to trade with real managers.')); else setTradeInboxOpen(true); }} onOpenQuests={() => setQuestsOpen(true)} quizDone={quizDone} onOpenQuiz={() => setQuizOpen(true)} onLogout={handleLogout} />
       <LiveDropsTicker ownDrops={liveDropFeed} onInspect={(snapshot) => { setLiveInspectOnly(true); setLiveInspect(toInspectCard(snapshot)); }} onServerAlert={setServerAlert} />
       <div className="ultimate-content">
@@ -4514,7 +4670,7 @@ function FutCard({ card, compact = false, onClick, locked = false, isNew = false
   const [portraitFailed, setPortraitFailed] = useState(false);
   useEffect(() => { setPortraitFailed(false); }, [card.portrait, card.myProPhoto]);
   const edition = isSpecialTier(card.tier) ? card.tier === 'Major MVP' ? 'MVP' : card.tier === 'TOTW' ? 'TOTW' : 'WK' : card.era ? 'ERA' : '';
-  const serialFrame = card.oneOfOne || card.rarity === '1 of 1' || card.serial === '1 OF 1' ? 'is-one-of-one' : card.serial?.endsWith('/50') ? 'is-mythic' : card.serial?.endsWith('/100') ? 'is-legendary' : '';
+  const serialFrame = card.oneOfOne || card.rarity === '1 of 1' || card.serial === '1 OF 1' ? 'is-one-of-one' : card.serial?.endsWith('/50') ? 'is-mythic' : '';
 
   const hltvChampion = Boolean(card.oneOfOne) && (card.champion === 'HLTV #1' || Boolean(hltvChampionFor(card.name)));
   // Major MVP cards come from the Major & 1-of-1 Legend Pack, so they carry the live Major season stamp.
@@ -4619,8 +4775,8 @@ const cardScoutingNote = (card: InspectCard): string => {
   const rarity = card.rarity ?? rarityForOvr(card.ovr);
   if (card.oneOfOne || rarity === '1 of 1' || card.ovr >= 95) return 'Server-unique 1 OF 1 — a franchise-defining pull no rival club can own.';
   if (card.tier === 'Major MVP' || rarity === 'Major MVP' || rarity === 'Mythic') return 'Tier-1 superstar with Mythic /50 pedigree and a tournament-winning ceiling.';
-  if (card.tier === 'Icon' || rarity === 'Legendary') return 'Verified Tier-1 talent: Legendary /100 pedigree and elite fragging output.';
-  if (card.tier === 'TOTW' || rarity === 'TOTW') return 'Team of the Week form — Tier-1 only, stamped Legendary /100.';
+  if (card.tier === 'Icon' || rarity === 'Legendary') return 'Verified Tier-1 talent: Legendary pedigree and elite fragging output.';
+  if (card.tier === 'TOTW' || rarity === 'TOTW') return 'Team of the Week form — Tier-1 only, stamped Legendary.';
   if (rarity === 'Wonderkid') return 'Rising regional prodigy: Epic ceiling today, long-term starter potential.';
   if (rarity === 'Era') return 'Era veteran: proven in big matches, capped at the Epic band in packs.';
   if (card.ovr >= 80) return 'Tier-2 starter who peaks at Epic. A dependable role player, not a franchise carry.';
@@ -5210,23 +5366,61 @@ function TeamsPanel({ owned, badge, claimedClubs, onClaim, onEquip }: { owned: O
 }
 
 const BOT_MARKET_CLUBS = CLUB_GROUPS.slice(0, 48).map((club) => club.name);
-/** AI listings may only contain standard, non-serialized 40–86 OVR player cards. */
+/**
+ * AI БОТ price bands. A bot listing must sit inside its OVR band — never above
+ * the ceiling and never below the floor. Mythic, numbered /50, Major MVP,
+ * Wonderkid, Era Icon and 1 OF 1 cards are exclusive to real managers: bots may
+ * never list them.
+ */
+const AI_BOT_PRICE_BANDS = [
+  { min: 42, max: 59, floor: 800, ceiling: 1_400 },
+  { min: 60, max: 69, floor: 2_200, ceiling: 4_500 },
+  { min: 70, max: 79, floor: 6_500, ceiling: 12_000 },
+  { min: 80, max: 84, floor: 18_000, ceiling: 32_000 },
+  { min: 85, max: 89, floor: 45_000, ceiling: 85_000 },
+] as const;
+const aiBotPriceBand = (ovr: number): { floor: number; ceiling: number } => {
+  const band = AI_BOT_PRICE_BANDS.find((item) => ovr >= item.min && ovr <= item.max);
+  return band ?? { floor: 800, ceiling: 1_400 };
+};
+/** Random price inside the band; stronger cards trend toward the ceiling. */
+const aiBotPrice = (ovr: number): number => {
+  const { floor, ceiling } = aiBotPriceBand(ovr);
+  const band = AI_BOT_PRICE_BANDS.find((item) => ovr >= item.min && ovr <= item.max);
+  const ratio = band ? (ovr - band.min) / Math.max(1, band.max - band.min) : 0;
+  const price = floor + (ceiling - floor) * (0.35 + ratio * 0.45 + Math.random() * 0.2);
+  return Math.round(Math.min(ceiling, Math.max(floor, price)) / 50) * 50;
+};
+const AI_BOT_EXCLUSIVE_RARITIES = new Set(['Mythic', '1 of 1', 'Major MVP', 'Wonderkid', 'Era']);
+const AI_BOT_ALLOWED_TIERS = new Set(['Bronze', 'Silver', 'Gold', 'Star', 'Icon']);
+/**
+ * A bot may only list a plain card: Bronze/Silver/Gold/Epic/Legendary OVR, no
+ * serial, no era/special edition and nothing in the 90+ Mythic band.
+ */
 const isStandardBotCard = (snapshot: unknown): boolean => {
   if (!snapshot || typeof snapshot !== 'object') return false;
   const card = snapshot as Record<string, unknown>;
   const tier = String(card.tier ?? '');
   const ovr = Math.round(Number(card.ovr) || 0);
-  return ['Bronze', 'Silver', 'Gold', 'Star'].includes(tier)
-    && ovr >= 40 && ovr <= 86
-    && !card.oneOfOne && !card.serial;
+  return AI_BOT_ALLOWED_TIERS.has(tier)
+    && ovr >= 42 && ovr <= 89
+    && !card.oneOfOne
+    && !card.serial
+    && !card.era
+    && !AI_BOT_EXCLUSIVE_RARITIES.has(String(card.rarity ?? ''));
 };
 const standardBotPlayers = (): PlayerCard[] => database.filter((card) => isStandardBotCard(card));
 const isStandardBotListing = (listing: MarketListing): boolean => {
   const coach = coachFromSnapshot(listing.card);
-  return coach ? coach.ovr >= 40 && coach.ovr <= 86 : isStandardBotCard(listing.card);
+  if (coach) {
+    if (coach.ovr < 42 || coach.ovr > 89) return false;
+  } else if (!isStandardBotCard(listing.card)) return false;
+  const ovr = coach ? coach.ovr : Math.round(Number((listing.card as { ovr?: number }).ovr) || 0);
+  const { floor, ceiling } = aiBotPriceBand(ovr);
+  return listing.price >= floor && listing.price <= ceiling;
 };
 const createBotCoachListing = (): MarketListing => {
-  const coachPool = ELITE_COACHES.filter((coach) => coach.ovr <= 86);
+  const coachPool = ELITE_COACHES.filter((coach) => coach.ovr >= 42 && coach.ovr <= 89);
   const coach = coachPool[Math.floor(Math.random() * coachPool.length)] ?? ELITE_COACHES[0];
   return {
     id: `bot-coach-${randomId()}-${randomId()}`,
@@ -5234,7 +5428,7 @@ const createBotCoachListing = (): MarketListing => {
     sellerClub: BOT_MARKET_CLUBS[Math.floor(Math.random() * BOT_MARKET_CLUBS.length)] ?? 'AI Manager FC',
     cardId: coach.id,
     card: coachSnapshot(coach),
-    price: marketPriceFor(coach),
+    price: aiBotPrice(coach.ovr),
     status: 'open',
     buyerId: null,
     claimed: false,
@@ -5252,7 +5446,7 @@ const createBotListing = (): MarketListing => {
     sellerClub: BOT_MARKET_CLUBS[Math.floor(Math.random() * BOT_MARKET_CLUBS.length)] ?? 'AI Manager FC',
     cardId: card.id,
     card: { ...card, level: 1, xp: 0 },
-    price: marketPriceFor(card),
+    price: aiBotPrice(card.ovr),
     status: 'open',
     buyerId: null,
     claimed: false,
@@ -5260,7 +5454,7 @@ const createBotListing = (): MarketListing => {
   };
 };
 
-const BOT_MARKET_KEY = 'cs2-market-bot-rotation-v4';
+const BOT_MARKET_KEY = 'cs2-market-bot-rotation-v5';
 const BOT_MARKET_MS = 5 * 60 * 1000;
 const BOT_MARKET_SIZE = 10;
 type BotMarketRotation = { at: number; listings: MarketListing[] };
