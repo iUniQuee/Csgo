@@ -35,11 +35,14 @@ const stanceBeats = (mine: RadarTactic, theirs: RadarTactic): boolean => (mine =
  * Stance applies +4% to its own lane (Aggressive aim, Defensive clutch/support)
  * and a further +3% when it counters the opposing stance.
  */
-const adjustStance = (roster: RadarDuelist[], stance: RadarTactic, counters: boolean): RadarDuelist[] => roster.map((player) => {
+const adjustStance = (roster: RadarDuelist[], stance: RadarTactic, counters: boolean, coachTactical = 0): RadarDuelist[] => roster.map((player) => {
   const edge = counters ? 0.03 : 0;
-  const aimPct = (stance === 'Aggressive' ? 0.04 : 0) + edge;
-  const cltPct = (stance === 'Defensive' ? 0.04 : 0) + edge;
-  const snsPct = (stance === 'Defensive' ? 0.04 : 0) + edge;
+  // +1.5% tactical effectiveness per equipped head-coach TACT point.
+  const coachPct = clamp(Number(coachTactical) || 0, 0, 20) * 0.015;
+  const aimPct = (stance === 'Aggressive' ? 0.04 : 0) + edge + coachPct;
+  // Aggressive gives up 2% of the last-man clutch; Defensive buys 4% back.
+  const cltPct = (stance === 'Defensive' ? 0.04 : stance === 'Aggressive' ? -0.02 : 0) + edge + coachPct;
+  const snsPct = (stance === 'Defensive' ? 0.04 : 0) + edge + coachPct;
   const bump = (value: number, pct: number): number => Math.min(99, Math.round(value * (1 + pct)));
   return { ...player, aim: bump(player.aim, aimPct), clt: bump(player.clt, cltPct), sns: bump(player.sns, snsPct) };
 });
@@ -842,7 +845,7 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
   return { tick, roundElapsed, agents, markers, rings, tracers, smokes, fires, flashes, c4, postPlant, defuse, kills, fakeUsed, clutch, event, respawnAt };
 };
 
-export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused, speed, broadcast, economy, tactic, opponentTactic = 'Balanced', swapSides = false, seed, onRoundEnd }: {
+export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused, speed, broadcast, economy, tactic, opponentTactic = 'Balanced', coachTactical = 0, swapSides = false, seed, onRoundEnd }: {
   mapId: RadarMapId;
   ours: RadarDuelist[];
   theirs: RadarDuelist[];
@@ -854,6 +857,8 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
   economy: RadarEconomy;
   tactic: RadarTactic;
   opponentTactic?: RadarTactic;
+  /** Equipped head coach TACT: +1.5% tactical effectiveness per point. */
+  coachTactical?: number;
   swapSides?: boolean;
   /** Shared deterministic match seed: both clients replay the same radar beats. */
   seed?: number;
@@ -864,9 +869,9 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
   const foeStance = opponentTactic;
   const ourCounter = stanceBeats(tactic, foeStance);
   const theirCounter = stanceBeats(foeStance, tactic);
-  const ourRoster = useMemo(() => adjustStance(ours, tactic, ourCounter), [ours, tactic, ourCounter]);
+  const ourRoster = useMemo(() => adjustStance(ours, tactic, ourCounter, coachTactical), [ours, tactic, ourCounter, coachTactical]);
   const theirRoster = useMemo(() => adjustStance(theirs, foeStance, theirCounter), [theirs, foeStance, theirCounter]);
-  const rosterKey = `${ourRoster.map((player) => player.name).join('|')}::${theirRoster.map((player) => player.name).join('|')}::${swapSides ? 'swap' : 'normal'}::${tactic}::${foeStance}`;
+  const rosterKey = `${ourRoster.map((player) => player.name).join('|')}::${theirRoster.map((player) => player.name).join('|')}::${swapSides ? 'swap' : 'normal'}::${tactic}::${foeStance}::${coachTactical}`;
   const rosterRef = useRef({ ours: ourRoster, theirs: theirRoster });
   rosterRef.current = { ours: ourRoster, theirs: theirRoster };
   const economyRef = useRef(economy);

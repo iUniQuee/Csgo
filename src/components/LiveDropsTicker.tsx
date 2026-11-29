@@ -7,12 +7,12 @@ import {
   type LiveDrop,
 } from '../services/liveSocialService';
 
-/** The ticker keeps the last 20 rare pulls, exactly as many as the cache stores. */
-const FEED_LIMIT = 20;
+/** The ticker keeps strictly the ten most recent rare pulls. */
+const FEED_LIMIT = 10;
 /** Polling keeps the feed alive when Realtime is not enabled on the table. */
 const POLL_MS = 20000;
 const CACHE_KEY = 'cs2-live-drops-cache-v2';
-const CACHE_LIMIT = 20;
+const CACHE_LIMIT = 10;
 const CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 const timeAgo = (timestamp: number, now: number): string => {
@@ -134,7 +134,7 @@ export function LiveDropsTicker({ ownDrops = [], onInspect, onServerAlert }: {
     return () => window.clearInterval(timer);
   }, []);
 
-  const feed = useMemo(() => mergeDrops(ownDrops, remoteDrops), [ownDrops, remoteDrops]);
+  const feed = useMemo(() => mergeDrops(ownDrops, remoteDrops).slice(0, FEED_LIMIT), [ownDrops, remoteDrops]);
 
   useEffect(() => { writeCachedDrops(feed); }, [feed]);
 
@@ -148,7 +148,7 @@ export function LiveDropsTicker({ ownDrops = [], onInspect, onServerAlert }: {
     <div className="live-drops-track">
       {feed.length === 0 && <span className="live-drops-empty">Scanning the server feed…</span>}
       {feed.length > 0 && <div className="live-drops-row">
-        {feed.map((drop) => {
+        {feed.slice(0, 10).map((drop) => {
           return <button
             type="button"
             className={`live-drop-pill ${rarityClass(drop)}`}

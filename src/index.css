@@ -5041,3 +5041,86 @@ html[lang="mn"] .coach-slot-label { font-size: 10px; letter-spacing: .06em; }
   background: var(--frame-metal);
   border-color: var(--frame-edge);
 }
+
+/* ==== Coach footer + MY PRO XP outside the frame ==== */
+/* The rarity stamp is gone from coach cards, so the portrait starts at the same
+   height as a player card and the coach footer has room for long MN labels. */
+.coach-fut-card .card-body { gap: .08rem; padding-bottom: .32rem; }
+.coach-fut-card .card-stats.coach-fut-stats {
+  flex: 0 0 auto;
+  min-height: 28px;
+  align-items: center;
+  margin-top: .02rem;
+  padding-top: .18rem;
+  padding-bottom: .02rem;
+  font-size: 6.4px;
+  letter-spacing: .035em;
+  line-height: 1.15;
+}
+.coach-fut-card .card-stats.coach-fut-stats > span {
+  justify-content: center;
+  gap: .04rem;
+  min-width: 0;
+  white-space: nowrap;
+}
+.coach-fut-card .card-stats.coach-fut-stats b { font-size: 10px; line-height: 1; }
+.coach-fut-card .card-level.coach-card-level {
+  flex: 0 0 auto;
+  margin-top: .03rem;
+  margin-bottom: .01rem;
+  padding: .02rem .3rem;
+  line-height: 1.1;
+}
+html[lang="mn"] .coach-fut-card .card-stats.coach-fut-stats { font-size: 6px; letter-spacing: .01em; }
+
+/* MY PRO keeps the card body identical to a player card: the XP readout and
+   progress bar sit below the .68 frame instead of consuming a footer row. */
+.mypro-card-wrap {
+  display: flex;
+  width: 100%;
+  max-width: 186px;
+  margin: 0 auto;
+  flex-direction: column;
+  align-items: stretch;
+  gap: .32rem;
+}
+.mypro-card-wrap > .fut-card { width: 100%; max-width: 100%; margin: 0; }
+.mypro-xp-outside {
+  display: block;
+  border-radius: .5rem;
+  border: 1px solid rgba(251, 191, 36, .3);
+  background: linear-gradient(180deg, rgba(69, 46, 8, .92), rgba(15, 23, 42, .94));
+  padding: .26rem .42rem .3rem;
+  box-shadow: 0 4px 12px rgba(2, 6, 23, .35);
+}
+.mypro-xp-head { display: flex; align-items: center; justify-content: space-between; gap: .35rem; }
+.mypro-xp-head b { font-size: 7px; font-weight: 900; letter-spacing: .07em; color: #fde68a; white-space: nowrap; }
+.mypro-xp-head i { font-style: normal; font-size: 7px; font-weight: 900; letter-spacing: .02em; color: #fbbf24; white-space: nowrap; }
+.mypro-xp-track { display: block; height: 4px; margin-top: .22rem; overflow: hidden; border-radius: 999px; background: rgba(148, 163, 184, .22); }
+.mypro-xp-track > i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #f59e0b, #fbbf24); }
+.card-inspect-card .mypro-card-wrap { max-width: 210px; }
+.revealed-card .mypro-card-wrap { max-width: 190px; margin: 0 auto; }
+.squad-slot .mypro-card-wrap { max-width: 180px; }
+.mypro-panel-art .mypro-card-wrap { width: 150px; max-width: 150px; }
+
+/* ==== Live Drops: strictly ten compact pills, no visible scrollbar ==== */
+.live-drops-row {
+  overflow-x: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  padding-right: .45rem;
+}
+.live-drops-row::-webkit-scrollbar { display: none; height: 0; }
+.live-drop-pill {
+  width: max-content;
+  max-width: 210px;
+  gap: .4rem;
+  padding: .18rem .42rem .18rem .2rem;
+}
+.live-drop-copy { flex: 0 1 auto; }
+@media (min-width: 1100px) {
+  /* Ten pills share the strip: every drop stays visible with no scrollbar and
+     no fixed-width dead space inside a short pill. */
+  .live-drops-row { overflow-x: hidden; }
+  .live-drop-pill { flex: 1 1 0; width: auto; min-width: 0; max-width: none; }
+}

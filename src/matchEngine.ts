@@ -14,6 +14,8 @@ export type FeedTag = 'AWP' | 'CLUTCH' | 'ACE' | 'ROUND';
 
 export type FeedLine = { text: string; tag?: FeedTag };
 
+export type RoundTactic = 'Aggressive' | 'Balanced' | 'Defensive';
+
 export type RoundInput = {
   squad: Duelist[];
   teamRating: number;
@@ -22,6 +24,10 @@ export type RoundInput = {
   opponentName: string;
   opponentOvr: number;
   round: number;
+  /** The player-selected pre-match stance, wired into every duel. */
+  tactic?: RoundTactic;
+  /** Equipped head coach's TACT value: +1.5% effectiveness per point. */
+  coachTactical?: number;
 };
 
 export type RoundSim = {
@@ -75,9 +81,9 @@ export const matchSeed = (matchId: string, season: number, round: number, lineup
  * Deterministic MR12 series from the home side's perspective.
  * `true` means the home team won that round; the list ends at 13 rounds won.
  */
-export function seededSeries(homeOvr: number, awayOvr: number, seed: number): boolean[] {
+export function seededSeries(homeOvr: number, awayOvr: number, seed: number, homeBonus = 0): boolean[] {
   const rng = mulberry32(seed);
-  const homeChance = clamp(1 / (1 + Math.pow(10, ((awayOvr || 60) - (homeOvr || 60)) / 6)), 0.08, 0.92);
+  const homeChance = clamp(1 / (1 + Math.pow(10, ((awayOvr || 60) - (homeOvr || 60)) / 6)) + homeBonus, 0.08, 0.92);
   const plan: boolean[] = [];
   let home = 0;
   let away = 0;
@@ -102,6 +108,20 @@ export const duelWinChance = (attacker: Duelist, defender: Duelist, attackerBonu
 const clutchBonus = (player: Duelist): number => clamp(3 + (player.clt - 80) * 0.4, 2, 9);
 
 const TEAM_CHEM_SCALE = 25;
+const SUPPORT_ROLES: SimRole[] = ['IGL', 'Lurker'];
+
+/**
+ * Absolute duel-win percentage added by the selected stance. Aggressive pushes
+ * entry/aim duels but gives up 2% when last alive; Defensive buys back 1vX
+ * clutches and support duels. The head coach adds 1.5% per TACT point to all of
+ * it, so a +2 TACT coach is +3% tactical effectiveness in every round.
+ */
+const tacticWinEdge = (input: RoundInput, role: SimRole, clutch: boolean): number => {
+  const coachEdge = clamp(Number(input.coachTactical) || 0, 0, 20) * 0.015;
+  if (input.tactic === 'Aggressive') return coachEdge + (clutch ? -0.02 : 0.04);
+  if (input.tactic === 'Defensive') return coachEdge + (clutch ? 0.04 : 0) + (SUPPORT_ROLES.includes(role) ? 0.04 : 0);
+  return coachEdge;
+};
 
 type Alive = { unit: Duelist; bonus: number };
 
@@ -153,7 +173,7 @@ export function simulateRound(input: RoundInput, rng: Rng = Math.random): RoundS
   const ourAwp = us.find((entry) => entry.unit.role === 'AWPer');
   const ourEntry = us.find((entry) => entry.unit.role === 'Entry');
   const theirEntry = them.find((entry) => entry.unit.role === 'Entry') ?? them[0];
-  const awpChance = clamp(0.22 + ((ourAwp?.unit.sns ?? 70) - 70) / 110 + teamBonus / 45, 0.12, 0.62);
+  const awpChance = clamp(0.22 + ((ourAwp?.unit.sns ?? 70) - 70) / 110 + teamBonus / 45 + (ourAwp ? tacticWinEdge(input, 'AWPer', false) : 0), 0.12, 0.62);
 
   if (ourAwp && rng() < awpChance) {
     const victim = pick(them, rng);
@@ -161,7 +181,8 @@ export function simulateRound(input: RoundInput, rng: Rng = Math.random): RoundS
     them.splice(them.indexOf(victim), 1);
     lines.push({ tag: 'AWP', text: `R${round} [${ourAwp.unit.name}] AWP opening pick on ${victim.unit.name} — long angle held, ${them.length} left.` });
   } else if (ourEntry) {
-    const won = rng() < duelWinChance(ourEntry.unit, theirEntry.unit, ourEntry.bonus + 2, theirEntry.bonus);
+    const entryChance = clamp(duelWinChance(ourEntry.unit, theirEntry.unit, ourEntry.bonus + 2, theirEntry.bonus) + tacticWinEdge(input, ourEntry.unit.role, false), 0.05, 0.95);
+    const won = rng() < entryChance;
     if (won) {
       bump(ourEntry);
       them.splice(them.indexOf(theirEntry), 1);
@@ -186,7 +207,8 @@ export function simulateRound(input: RoundInput, rng: Rng = Math.random): RoundS
     const defender = pick(them, rng);
     const clutchEdge = us.length === 1 ? clutchBonus(attacker.unit) : 0;
     const enemyEdge = them.length === 1 ? clutchBonus(defender.unit) : 0;
-    const usWins = rng() < duelWinChance(attacker.unit, defender.unit, attacker.bonus + clutchEdge, defender.bonus + enemyEdge);
+    const tacticEdge = tacticWinEdge(input, attacker.unit.role, us.length === 1);
+    const usWins = rng() < clamp(duelWinChance(attacker.unit, defender.unit, attacker.bonus + clutchEdge, defender.bonus + enemyEdge) + tacticEdge, 0.05, 0.95);
     if (usWins) {
       bump(attacker);
       them.splice(them.indexOf(defender), 1);
