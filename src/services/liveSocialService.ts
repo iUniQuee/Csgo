@@ -36,6 +36,9 @@ export type ChatMessage = {
 
 type DropRow = {
   id?: string | number | null;
+  user_id?: string | null;
+  username?: string | null;
+  manager_name?: string | null;
   player_name?: string | null;
   card_name?: string | null;
   puller?: string | null;
@@ -44,6 +47,7 @@ type DropRow = {
   tier?: string | null;
   rarity?: string | null;
   ovr?: number | null;
+  portrait_url?: string | null;
   card_snapshot?: unknown;
   created_at?: string | null;
 };
@@ -51,14 +55,15 @@ type DropRow = {
 type ChatRow = {
   id?: string | number | null;
   user_id?: string | null;
+  /** Current shared-chat column. */
+  username?: string | null;
+  /** Legacy installs created by an older supabase/global-chat.sql. */
   manager_name?: string | null;
   club_name?: string | null;
   message?: string | null;
   created_at?: string | null;
 };
 
-const DROP_COLUMNS = 'id, player_name, card_name, puller, club_name, serial, tier, rarity, ovr, card_snapshot, created_at';
-const CHAT_COLUMNS = 'id, user_id, manager_name, club_name, message, created_at';
 let reportedDrops = false;
 let reportedChat = false;
 
@@ -106,20 +111,54 @@ const isMissingTable = (error: unknown): boolean => {
     || /could not find the table|relation .* does not exist|schema cache/i.test(message);
 };
 
+/**
+ * PostgREST reports an insert/select column that the deployed table does not
+ * have as PGRST204 (schema cache) or 42703 (undefined column). The schema
+ * deliberately supports both the current and legacy layouts, so writes retry
+ * without the offending key instead of silently dropping the pull or message.
+ */
+const missingColumnOf = (error: unknown): string | null => {
+  const candidate = error as { code?: string; message?: string; details?: string; hint?: string } | null;
+  if (candidate?.code !== '42703' && candidate?.code !== 'PGRST204') return null;
+  const message = `${candidate.message ?? ''} ${candidate.details ?? ''} ${candidate.hint ?? ''}`;
+  const match = message.match(/'([a-z0-9_]+)'\s+column/i) ?? message.match(/column\s+"?([a-z0-9_]+)"?/i);
+  return match?.[1] ?? null;
+};
+
+const isMissingRequired = (error: unknown): boolean => (error as { code?: string } | null)?.code === '23502';
+
+const portraitOf = (card: Record<string, unknown>): string => (typeof card.portrait === 'string' ? card.portrait : '');
+
 const toDrop = (row: DropRow): LiveDrop => {
-  const card = row.card_snapshot && typeof row.card_snapshot === 'object' ? row.card_snapshot as Record<string, unknown> : {};
-  const cardName = String(row.card_name ?? card.name ?? 'Unknown card');
-  const serial = String(row.serial ?? card.serial ?? '');
+  const snapshot = row.card_snapshot && typeof row.card_snapshot === 'object' ? row.card_snapshot as Record<string, unknown> : {};
+  const portraitUrl = typeof row.portrait_url === 'string' ? row.portrait_url : '';
+  const playerName = String(row.player_name ?? row.card_name ?? snapshot.name ?? 'Unknown player');
+  const cardName = String(row.card_name ?? row.player_name ?? snapshot.name ?? 'Unknown card');
+  const serial = String(row.serial ?? snapshot.serial ?? '');
+  const rarity = String(row.rarity ?? snapshot.rarity ?? '');
+  const tier = String(row.tier ?? snapshot.tier ?? '');
+  const ovr = Math.max(0, Math.round(Number(row.ovr ?? snapshot.ovr) || 0));
+  // The server feed can carry only the card identity columns, so rebuild a
+  // minimal inspectable card from the row when there is no full snapshot.
+  const card: Record<string, unknown> = {
+    ...snapshot,
+    name: snapshot.name ?? playerName,
+    ovr: snapshot.ovr ?? ovr,
+    rarity: snapshot.rarity ?? rarity,
+    serial: snapshot.serial ?? serial,
+    tier: snapshot.tier ?? tier,
+    ...(portraitUrl ? { portrait: snapshot.portrait ?? portraitUrl } : {}),
+  };
   return {
-    id: String(row.id ?? `remote-${cardName}-${row.created_at ?? ''}`),
-    playerName: String(row.player_name ?? cardName),
+    id: String(row.id ?? `remote-${playerName}-${row.created_at ?? ''}`),
+    playerName,
     cardName,
-    puller: String(row.puller ?? 'A manager'),
+    puller: String(row.puller ?? row.username ?? row.manager_name ?? 'A manager'),
     clubName: String(row.club_name ?? 'Club'),
     serial,
-    tier: String(row.tier ?? card.tier ?? ''),
-    rarity: String(row.rarity ?? card.rarity ?? ''),
-    ovr: Math.max(0, Math.round(Number(row.ovr ?? card.ovr) || 0)),
+    tier,
+    rarity,
+    ovr,
     card,
     createdAt: asTime(row.created_at),
   };
@@ -128,17 +167,26 @@ const toDrop = (row: DropRow): LiveDrop => {
 const toChat = (row: ChatRow): ChatMessage => ({
   id: String(row.id ?? `chat-${row.created_at ?? ''}`),
   userId: String(row.user_id ?? ''),
-  managerName: String(row.manager_name ?? 'Manager'),
+  // `username` is the shared-chat column; manager_name keeps old rows readable.
+  managerName: String(row.username ?? row.manager_name ?? 'Manager'),
   clubName: String(row.club_name ?? 'Club'),
   message: String(row.message ?? '').slice(0, 280),
   createdAt: asTime(row.created_at),
 });
 
+/**
+ * Both tables are read with `*`: the deployed schema is the source of truth
+ * (global_chat uses `username`, live_drops uses `portrait_url`), and older
+ * installs still carry the legacy columns. Reading everything keeps both
+ * working instead of failing on a column that one of them does not have.
+ */
 export async function fetchLiveDrops(limit = 16): Promise<LiveDrop[]> {
   const client = getSupabase();
   if (!client) return [];
   try {
-    const { data, error } = await client.from('live_drops').select(DROP_COLUMNS).order('created_at', { ascending: false }).limit(limit);
+    // `*` keeps this working whether the deployed table has the new
+    // portrait_url shape or the legacy card_name/puller/card_snapshot one.
+    const { data, error } = await client.from('live_drops').select('*').order('created_at', { ascending: false }).limit(limit);
     if (error) throw error;
     return (Array.isArray(data) ? data : []).map((row) => toDrop(row as DropRow));
   } catch (error) {
@@ -147,90 +195,124 @@ export async function fetchLiveDrops(limit = 16): Promise<LiveDrop[]> {
   }
 }
 
+type ProfileRow = {
+  club_name?: string | null;
+  manager_name?: string | null;
+  owned_cards?: unknown;
+  save_data?: unknown;
+  updated_at?: string | null;
+};
+
+type ProfileCard = { rarity: string; serial: string; tier: string; ovr: number; oneOfOne: boolean };
+
+const PROFILE_SCAN_LIMIT = 40;
+/** Manager saves are reopened at most this often, never on every 20 s poll. */
+const PROFILE_SCAN_INTERVAL_MS = 2 * 60 * 1000;
+let lastProfileScanAt = 0;
+
+const fetchProfileRows = async (): Promise<ProfileRow[]> => {
+  const client = getSupabase();
+  if (!client) return [];
+  // `*` reads save_data when the column exists and simply omits it otherwise.
+  const { data, error } = await client
+    .from('profiles')
+    .select('*')
+    .order('updated_at', { ascending: false })
+    .limit(PROFILE_SCAN_LIMIT);
+  if (error) throw error;
+  return (Array.isArray(data) ? data : []) as ProfileRow[];
+};
+
+/** Turns the newest manager rows into a newest-first list of card pulls. */
+const collectProfileDrops = (rows: ProfileRow[], limit: number, accept: (card: ProfileCard) => boolean): LiveDrop[] => {
+  const drops: LiveDrop[] = [];
+  const seen = new Set<string>();
+  rows.forEach((row) => {
+    const saving = row.save_data && typeof row.save_data === 'object' && !Array.isArray(row.save_data)
+      ? row.save_data as Record<string, unknown>
+      : null;
+    const cards = [
+      Array.isArray(row.owned_cards) ? row.owned_cards : [],
+      Array.isArray(saving?.owned) ? saving.owned : [],
+      Array.isArray(saving?.ownedCards) ? saving.ownedCards : [],
+    ].flat() as Record<string, unknown>[];
+    if (!cards.length) return;
+    const profile = saving?.profile && typeof saving.profile === 'object' ? saving.profile as Record<string, unknown> : null;
+    const clubName = String(row.club_name ?? profile?.teamName ?? 'Club');
+    const managerName = String(row.manager_name ?? profile?.nickname ?? 'A manager');
+    cards.forEach((card) => {
+      if (!card || typeof card !== 'object') return;
+      const rarity = String(card.rarity ?? '');
+      const serial = String(card.serial ?? '');
+      const tier = String(card.tier ?? '');
+      const ovr = Math.max(0, Math.round(Number(card.ovr) || 0));
+      const name = String(card.name ?? '');
+      if (!name) return;
+      if (!accept({ rarity, serial, tier, ovr, oneOfOne: Boolean(card.oneOfOne) })) return;
+      const puller = String(card.pulledBy ?? managerName);
+      const key = `${clubName}|${name}|${String(card.instanceId ?? card.id ?? serial)}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      const pulledAt = Number(card.pulledAt);
+      drops.push({
+        id: `profile-${String(card.instanceId ?? card.id ?? name)}`,
+        playerName: name,
+        cardName: name,
+        puller,
+        clubName,
+        serial,
+        tier,
+        rarity,
+        ovr,
+        card,
+        createdAt: Number.isFinite(pulledAt) && pulledAt > 0 ? pulledAt : asTime(row.updated_at) || Date.now(),
+      });
+    });
+  });
+  return drops.sort((left, right) => right.createdAt - left.createdAt).slice(0, limit);
+};
+
+/**
+ * Reads every recent manager's saved cards. `save_data` is the requested
+ * source; when an older profile table lacks it, the lighter `owned_cards`
+ * column is used instead so the feed still hydrates.
+ */
+const scanProfileDrops = async (limit: number, accept: (card: ProfileCard) => boolean): Promise<LiveDrop[]> => {
+  const client = getSupabase();
+  if (!client) return [];
+  try {
+    return collectProfileDrops(await fetchProfileRows(), limit, accept);
+  } catch (error) {
+    if (!isMissingTable(error)) report('drops', '[profiles] Could not seed the rare-drop feed from manager saves.', error);
+    return [];
+  }
+};
+
 /**
  * Historic feed fallback: reads the rare cards already sitting in every manager's
  * `profiles` row, so the ticker has real server pulls on a fresh load even when
  * `live_drops` only contains today's inserts (or is still empty).
  */
 export async function fetchProfileRareDrops(limit = 20): Promise<LiveDrop[]> {
-  const client = getSupabase();
-  if (!client) return [];
-  type DropsRow = {
-    club_name?: string | null;
-    manager_name?: string | null;
-    owned_cards?: unknown;
-    save_data?: unknown;
-    updated_at?: string | null;
-  };
-  /** Turns the newest manager rows into a newest-first list of rare pulls. */
-  const collect = (rows: DropsRow[]): LiveDrop[] => {
-    const drops: LiveDrop[] = [];
-    const seen = new Set<string>();
-    rows.forEach((row) => {
-      const saving = row.save_data && typeof row.save_data === 'object' && !Array.isArray(row.save_data)
-        ? row.save_data as Record<string, unknown>
-        : null;
-      const cards = [
-        Array.isArray(row.owned_cards) ? row.owned_cards : [],
-        Array.isArray(saving?.owned) ? saving.owned : [],
-        Array.isArray(saving?.ownedCards) ? saving.ownedCards : [],
-      ].flat() as Record<string, unknown>[];
-      if (!cards.length) return;
-      const clubName = String(row.club_name ?? 'Club');
-      cards.forEach((card) => {
-        if (!card || typeof card !== 'object') return;
-        const rarity = String(card.rarity ?? '');
-        const serial = String(card.serial ?? '');
-        const tier = String(card.tier ?? '');
-        const ovr = Math.max(0, Math.round(Number(card.ovr) || 0));
-        const name = String(card.name ?? '');
-        if (!name) return;
-        if (!isTickerRareDrop({ rarity, serial, tier, oneOfOne: Boolean(card.oneOfOne), ovr })) return;
-        const puller = String(card.pulledBy ?? row.manager_name ?? 'A manager');
-        const key = `${puller}|${name}|${serial}`;
-        if (seen.has(key)) return;
-        seen.add(key);
-        const pulledAt = Number(card.pulledAt);
-        drops.push({
-          id: `profile-${String(card.instanceId ?? card.id ?? name)}`,
-          playerName: name,
-          cardName: name,
-          puller,
-          clubName,
-          serial,
-          tier,
-          rarity,
-          ovr,
-          card,
-          createdAt: Number.isFinite(pulledAt) && pulledAt > 0 ? pulledAt : asTime(row.updated_at) || Date.now(),
-        });
-      });
-    });
-    return drops.sort((left, right) => right.createdAt - left.createdAt).slice(0, limit);
-  };
-  const fetchRows = async (columns: string): Promise<DropsRow[]> => {
-    const { data, error } = await client
-      .from('profiles')
-      .select(columns)
-      .order('updated_at', { ascending: false })
-      .limit(40);
-    if (error) throw error;
-    return (Array.isArray(data) ? data : []) as DropsRow[];
-  };
-  try {
-    // The club card column is the light path; the full snapshot is only read when
-    // those rows hold no rare pull at all.
-    let drops = collect(await fetchRows('id, club_name, manager_name, owned_cards, updated_at'));
-    if (drops.length === 0) {
-      try {
-        drops = collect(await fetchRows('id, club_name, manager_name, owned_cards, save_data, updated_at'));
-      } catch { /* save_data is optional on older installs */ }
-    }
-    return drops;
-  } catch (error) {
-    if (!isMissingTable(error)) report('drops', '[profiles] Could not seed the rare-drop feed from manager saves.', error);
-    return [];
-  }
+  return scanProfileDrops(limit, (card) => isTickerRareDrop(card));
+}
+
+/**
+ * LIVE DROPS SERVER FEED, hydrated when the shared table is thin: fewer than
+ * `minimum` rows means the ticker is filled with every manager's 75+ OVR cards
+ * from `save_data`, then sorted newest-first with the real server rows.
+ */
+export async function fetchLiveDropsFeed(limit = 20, minimum = 10): Promise<LiveDrop[]> {
+  const remote = await fetchLiveDrops(limit);
+  if (remote.length >= minimum) return remote;
+  if (Date.now() - lastProfileScanAt < PROFILE_SCAN_INTERVAL_MS) return remote;
+  lastProfileScanAt = Date.now();
+  const seeded = await scanProfileDrops(limit, (card) => card.ovr >= 75);
+  if (!seeded.length) return remote;
+  const seen = new Set(remote.map((drop) => `${drop.cardName}|${drop.serial}|${drop.ovr}`));
+  return [...remote, ...seeded.filter((drop) => !seen.has(`${drop.cardName}|${drop.serial}|${drop.ovr}`))]
+    .sort((left, right) => right.createdAt - left.createdAt)
+    .slice(0, limit);
 }
 
 export async function publishLiveDrop(input: LiveDropInput): Promise<boolean> {
@@ -240,10 +322,21 @@ export async function publishLiveDrop(input: LiveDropInput): Promise<boolean> {
     const user = await client.auth.getUser();
     const userId = user.data.user?.id;
     if (!userId) return false;
-    const { error } = await client.from('live_drops').insert({
+    // The deployed shared schema: identity plus the card's result columns.
+    const sharedPayload: Record<string, unknown> = {
       user_id: userId,
       player_name: input.playerName,
-      card_name: input.cardName,
+      ovr: input.ovr,
+      rarity: input.rarity,
+      serial: input.serial,
+      portrait_url: portraitOf(input.card),
+    };
+    // Older installs created by a previous live-drops.sql still require
+    // card_name and carry the richer snapshot columns.
+    const legacyPayload: Record<string, unknown> = {
+      user_id: userId,
+      player_name: input.playerName,
+      card_name: input.cardName || input.playerName,
       puller: input.puller,
       club_name: input.clubName,
       serial: input.serial,
@@ -251,9 +344,31 @@ export async function publishLiveDrop(input: LiveDropInput): Promise<boolean> {
       rarity: input.rarity,
       ovr: input.ovr,
       card_snapshot: input.card,
-    });
-    if (error) throw error;
-    return true;
+    };
+    let lastError: unknown = null;
+    /** Retries without any column the deployed table does not have. */
+    const attempt = async (payload: Record<string, unknown>): Promise<boolean> => {
+      const body = { ...payload };
+      for (let step = 0; step < 8; step += 1) {
+        const { error } = await client.from('live_drops').insert(body);
+        if (!error) return true;
+        const column = missingColumnOf(error);
+        if (column && Object.prototype.hasOwnProperty.call(body, column)) {
+          delete body[column];
+          continue;
+        }
+        lastError = error;
+        return false;
+      }
+      return false;
+    };
+    if (await attempt(sharedPayload)) return true;
+    // A NOT NULL card_name (legacy table) or another missing column can still
+    // be satisfied by the full legacy row.
+    if (isMissingRequired(lastError) || missingColumnOf(lastError)) {
+      if (await attempt(legacyPayload)) return true;
+    }
+    throw lastError ?? new Error('Could not publish the pull.');
   } catch (error) {
     // Without the table (or before sign-in) the pull simply stays in the local
     // ticker, so the pack reveal is never blocked by a missing server feed.
@@ -293,7 +408,8 @@ export async function fetchChatMessages(limit = 50): Promise<ChatMessage[]> {
   if (!client) return [];
   try {
     // Newest N, then oldest-first for display: the drawer always shows the live tail.
-    const { data, error } = await client.from('global_chat').select(CHAT_COLUMNS).order('created_at', { ascending: false }).limit(limit);
+    // `*` reads username (current) or manager_name (legacy) without failing.
+    const { data, error } = await client.from('global_chat').select('*').order('created_at', { ascending: false }).limit(limit);
     if (error) throw error;
     return (Array.isArray(data) ? data : []).map((row) => toChat(row as ChatRow)).filter((message) => message.message).reverse();
   } catch (error) {
@@ -354,14 +470,20 @@ export async function sendChatMessage(input: { managerName: string; clubName: st
     const user = await client.auth.getUser();
     const userId = user.data.user?.id;
     if (!userId) return null;
-    const { data, error } = await client.from('global_chat').insert({
-      user_id: userId,
-      manager_name: input.managerName.slice(0, 40),
-      club_name: input.clubName.slice(0, 40),
-      message,
-    }).select(CHAT_COLUMNS).single();
-    if (error) throw error;
-    return data ? toChat(data as ChatRow) : null;
+    // `username` is the shared schema; older tables used manager_name instead.
+    const payloads: Array<Record<string, unknown>> = [
+      { user_id: userId, username: input.managerName.slice(0, 40), club_name: input.clubName.slice(0, 40), message },
+      { user_id: userId, manager_name: input.managerName.slice(0, 40), club_name: input.clubName.slice(0, 40), message },
+    ];
+    let lastError: unknown = null;
+    for (const payload of payloads) {
+      const { data, error } = await client.from('global_chat').insert(payload).select('*').single();
+      if (!error) return data ? toChat(data as ChatRow) : null;
+      lastError = error;
+      // Only a column mismatch is worth retrying; auth/rate-limit errors stop here.
+      if (!missingColumnOf(error)) break;
+    }
+    throw lastError ?? new Error('Could not send the message.');
   } catch (error) {
     if (!isMissingTable(error)) report('chat', '[global_chat] Could not send the message.', error);
     return null;

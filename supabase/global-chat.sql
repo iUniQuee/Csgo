@@ -7,6 +7,9 @@
 create table if not exists public.global_chat (
   id bigint generated always as identity primary key,
   user_id uuid references auth.users(id) on delete set null,
+  -- `username` is the current shared-chat column; manager_name is kept for
+  -- older clients that still write it.
+  username text not null default 'Manager',
   manager_name text not null default 'Manager',
   club_name text not null default 'Club',
   message text not null check (char_length(message) between 1 and 280),
@@ -15,6 +18,7 @@ create table if not exists public.global_chat (
 
 -- Repair an older / partial table without losing messages.
 alter table public.global_chat add column if not exists user_id uuid references auth.users(id) on delete set null;
+alter table public.global_chat add column if not exists username text not null default 'Manager';
 alter table public.global_chat add column if not exists manager_name text not null default 'Manager';
 alter table public.global_chat add column if not exists club_name text not null default 'Club';
 alter table public.global_chat add column if not exists created_at timestamptz not null default now();

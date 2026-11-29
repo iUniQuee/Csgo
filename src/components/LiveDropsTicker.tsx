@@ -1,8 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { Radio, Sparkles } from 'lucide-react';
 import {
-  fetchLiveDrops,
-  fetchProfileRareDrops,
+  fetchLiveDropsFeed,
   isServerRareDrop,
   subscribeLiveDrops,
   type LiveDrop,
@@ -15,8 +14,6 @@ const POLL_MS = 20000;
 const CACHE_KEY = 'cs2-live-drops-cache-v2';
 const CACHE_LIMIT = 20;
 const CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
-/** Historic profile pulls are only scanned occasionally, not on every poll. */
-const SEED_INTERVAL_MS = 2 * 60 * 1000;
 
 const timeAgo = (timestamp: number, now: number): string => {
   const seconds = Math.max(0, Math.floor((now - timestamp) / 1000));
@@ -100,24 +97,13 @@ export function LiveDropsTicker({ ownDrops = [], onInspect, onServerAlert }: {
 }) {
   const [remoteDrops, setRemoteDrops] = useState<LiveDrop[]>(() => readCachedDrops());
   const [now, setNow] = useState(Date.now());
-  const lastSeedRef = useRef(0);
 
   useEffect(() => {
     let alive = true;
-    /** When the table has no rows yet, fill the ticker from managers' rare cards. */
-    const seed = (): void => {
-      const nowAt = Date.now();
-      if (nowAt - lastSeedRef.current < SEED_INTERVAL_MS) return;
-      lastSeedRef.current = nowAt;
-      void fetchProfileRareDrops(FEED_LIMIT).then((drops) => {
-        if (!alive || drops.length === 0) return;
-        setRemoteDrops((current) => mergeDrops(drops, current));
-      });
-    };
+    /** The service hydrates from managers' 75+ OVR saves when the table is thin. */
     const pull = (): void => {
-      void fetchLiveDrops(FEED_LIMIT).then((drops) => {
-        if (!alive) return;
-        if (drops.length === 0) { seed(); return; }
+      void fetchLiveDropsFeed(FEED_LIMIT).then((drops) => {
+        if (!alive || drops.length === 0) return;
         setRemoteDrops((current) => mergeDrops(drops, current));
       });
     };

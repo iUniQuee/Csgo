@@ -12,6 +12,7 @@ create table if not exists public.live_drops (
   tier text not null default '',
   rarity text not null default '',
   ovr integer not null default 0,
+  portrait_url text not null default '',
   card_snapshot jsonb not null default '{}'::jsonb,
   created_at timestamptz not null default now()
 );
@@ -34,6 +35,7 @@ create policy "managers publish their own drops"
 create table if not exists public.global_chat (
   id bigint generated always as identity primary key,
   user_id uuid references auth.users(id) on delete set null,
+  username text not null default 'Manager',
   manager_name text not null default 'Manager',
   club_name text not null default 'Club',
   message text not null check (char_length(message) between 1 and 280),

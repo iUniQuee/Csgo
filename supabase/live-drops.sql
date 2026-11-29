@@ -18,6 +18,7 @@ create table if not exists public.live_drops (
   tier text not null default '',
   rarity text not null default '',
   ovr integer not null default 0,
+  portrait_url text not null default '',
   card_snapshot jsonb not null default '{}'::jsonb,
   created_at timestamptz not null default now()
 );
@@ -32,6 +33,7 @@ alter table public.live_drops add column if not exists serial text not null defa
 alter table public.live_drops add column if not exists tier text not null default '';
 alter table public.live_drops add column if not exists rarity text not null default '';
 alter table public.live_drops add column if not exists ovr integer not null default 0;
+alter table public.live_drops add column if not exists portrait_url text not null default '';
 alter table public.live_drops add column if not exists card_snapshot jsonb not null default '{}'::jsonb;
 alter table public.live_drops add column if not exists created_at timestamptz not null default now();
 
