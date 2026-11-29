@@ -1,18 +1,22 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Radio, Sparkles } from 'lucide-react';
 import {
   fetchLiveDrops,
+  fetchProfileRareDrops,
   isServerRareDrop,
   subscribeLiveDrops,
   type LiveDrop,
 } from '../services/liveSocialService';
 
-const FEED_LIMIT = 16;
+/** The ticker keeps the last 20 rare pulls, exactly as many as the cache stores. */
+const FEED_LIMIT = 20;
 /** Polling keeps the feed alive when Realtime is not enabled on the table. */
 const POLL_MS = 20000;
-const CACHE_KEY = 'cs2-live-drops-cache-v1';
-const CACHE_LIMIT = 12;
-const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const CACHE_KEY = 'cs2-live-drops-cache-v2';
+const CACHE_LIMIT = 20;
+const CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+/** Historic profile pulls are only scanned occasionally, not on every poll. */
+const SEED_INTERVAL_MS = 2 * 60 * 1000;
 
 const timeAgo = (timestamp: number, now: number): string => {
   const seconds = Math.max(0, Math.floor((now - timestamp) / 1000));
@@ -96,12 +100,24 @@ export function LiveDropsTicker({ ownDrops = [], onInspect, onServerAlert }: {
 }) {
   const [remoteDrops, setRemoteDrops] = useState<LiveDrop[]>(() => readCachedDrops());
   const [now, setNow] = useState(Date.now());
+  const lastSeedRef = useRef(0);
 
   useEffect(() => {
     let alive = true;
+    /** When the table has no rows yet, fill the ticker from managers' rare cards. */
+    const seed = (): void => {
+      const nowAt = Date.now();
+      if (nowAt - lastSeedRef.current < SEED_INTERVAL_MS) return;
+      lastSeedRef.current = nowAt;
+      void fetchProfileRareDrops(FEED_LIMIT).then((drops) => {
+        if (!alive || drops.length === 0) return;
+        setRemoteDrops((current) => mergeDrops(drops, current));
+      });
+    };
     const pull = (): void => {
       void fetchLiveDrops(FEED_LIMIT).then((drops) => {
-        if (!alive || drops.length === 0) return;
+        if (!alive) return;
+        if (drops.length === 0) { seed(); return; }
         setRemoteDrops((current) => mergeDrops(drops, current));
       });
     };
@@ -133,6 +149,18 @@ export function LiveDropsTicker({ ownDrops = [], onInspect, onServerAlert }: {
 
   useEffect(() => { writeCachedDrops(feed); }, [feed]);
 
+  // The marquee needs the row repeated so the seam is invisible; short feeds get
+  // an extra copy so the strip still covers wide screens.
+  const loopCount = feed.length >= 8 ? 2 : 3;
+  const loop = useMemo(() => {
+    if (feed.length === 0) return [];
+    return Array.from({ length: loopCount }, () => feed).flat();
+  }, [feed, loopCount]);
+  const marqueeStyle = {
+    '--marquee-shift': `-${100 / loopCount}%`,
+    '--marquee-duration': `${Math.max(30, feed.length * 9)}s`,
+  } as CSSProperties;
+
   return <section className="live-drops-bar" aria-label="Live rare drops">
     <div className="live-drops-title">
       <span className="live-drops-dot" />
@@ -141,18 +169,29 @@ export function LiveDropsTicker({ ownDrops = [], onInspect, onServerAlert }: {
       <small>SERVER FEED</small>
     </div>
     <div className="live-drops-track">
-      {feed.length === 0 && <span className="live-drops-empty">Waiting for verified manager pulls…</span>}
-      {feed.map((drop) => (
-        <button type="button" className={`live-drop-pill ${rarityClass(drop)}`} key={dropKey(drop)} onClick={() => onInspect(drop.card)} title={`${drop.puller} pulled ${drop.playerName} ${drop.serial}`}>
-          <DropThumb drop={drop} />
-          <span className="live-drop-copy">
-            <span className="live-drop-rarity"><Sparkles size={9} /> {dropLabel(drop)}</span>
-            <strong>{drop.playerName}</strong>
-            <span className="live-drop-serial">{drop.serial || dropLabel(drop)}</span>
-            <small>{drop.puller} · {drop.clubName} · {timeAgo(drop.createdAt || now, now)}</small>
-          </span>
-        </button>
-      ))}
+      {feed.length === 0 && <span className="live-drops-empty">Scanning the server feed…</span>}
+      {feed.length > 0 && <div className="live-drops-marquee" style={marqueeStyle}>
+        {loop.map((drop, index) => {
+          const clone = index >= feed.length;
+          return <button
+            type="button"
+            className={`live-drop-pill ${rarityClass(drop)}`}
+            key={`${dropKey(drop)}-${index}`}
+            onClick={() => onInspect(drop.card)}
+            title={`${drop.puller} pulled ${drop.playerName} ${drop.serial}`}
+            aria-hidden={clone || undefined}
+            tabIndex={clone ? -1 : undefined}
+          >
+            <DropThumb drop={drop} />
+            <span className="live-drop-copy">
+              <span className="live-drop-rarity"><Sparkles size={9} /> {dropLabel(drop)}</span>
+              <strong>{drop.playerName}</strong>
+              <span className="live-drop-serial">{drop.serial || dropLabel(drop)}</span>
+              <small>{drop.puller} · {drop.clubName} · {timeAgo(drop.createdAt || now, now)}</small>
+            </span>
+          </button>;
+        })}
+      </div>}
     </div>
   </section>;
 }

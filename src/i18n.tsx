@@ -992,6 +992,22 @@ const MN_EXTRA: Record<string, string> = {
   'Era veteran: proven in big matches, capped at the Epic band in packs.': 'Эра үеийн туршлагатай тоглогч — том тоглолтод батлагдсан, багцад Epic түвшинд хязгаарлагдана.',
   'Tier-2 starter who peaks at Epic. A dependable role player, not a franchise carry.': 'Epic түвшинд хүрдэг Tier-2 үндсэн тоглогч — найдвартай роль тоглогч, багийг ганцаараа чирэхгүй.',
   'Rotation piece: solid utility, best used as evolution fodder.': 'Ээлжийн тоглогч — тогтвортой хэрэгсэл, эволюцийн материал болгон ашиглах нь хамгийн зөв.',
+  // Sticker Album vault
+  'Lock to Album': 'Цомогт Түгжих',
+  'Unlock to Inventory': 'Цүнх рүү буцаах',
+  'IN ALBUM': 'ЦОМОГТ',
+  'Locked in Album': 'Цомогт түгжигдсэн',
+  'tap to unlock': 'дарж буцаах',
+  'Locked cards are protected: they leave your inventory but stay collected in All Players Catalog.': 'Түгжигдсэн карт хамгаалагдана — цүнхнээс гарсан ч Бүх тоглогчийн цомогт цуглуулсан хэвээр үлдэнэ.',
+  'Locked in the Sticker Album. Unlock it here to use it again — it counts toward team completion while locked.': 'Стикер цомогт түгжигдсэн. Дахин ашиглахыг хүсвэл энд дарж буцаана — түгжигдсэн ч багийн гүйцэтгэлд тооцогдоно.',
+  'returned to inventory. Album slot stays collected.': 'цүнх рүү буцлаа. Цомгийн нүд цуглуулсан хэвээр.',
+  'MY PRO cards cannot be locked into the album.': 'MY PRO картыг цомогт түгжих боломжгүй.',
+  'Remove this card from your active lineup before locking it to the album.': 'Цомогт түгжихийн өмнө энэ картыг идэвхтэй бүрэлдэхүүнээс гаргана уу.',
+  'locked to the album. It cannot be sold, traded, traded up or sacrificed.': 'цомогт түгжигдлээ. Зарах, шилжүүлэх, 10→1 хийх, золиослох боломжгүй.',
+  '🔒 Locked to the album — unlock it from All Players Catalog first.': '🔒 Цомогт түгжигдсэн — эхлээд Бүх тоглогчийн цомгоос буцаана уу.',
+  '🔒 Album-locked cards cannot be traded up. Unlock them first.': '🔒 Цомогт түгжигдсэн картыг 10→1-д ашиглахгүй. Эхлээд буцаана уу.',
+  '🔒 Locked to the album — unlock it before listing it on the market.': '🔒 Цомогт түгжигдсэн — зах зээлд тавихын өмнө буцаана уу.',
+  'Scanning the server feed…': 'Серверийн мэдээллийг шалгаж байна…',
 };
 
 type I18nValue = {

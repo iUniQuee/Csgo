@@ -59,8 +59,12 @@ type ManagerRow = {
 
 const MANAGER_COLUMNS = 'id, club_name, manager_name, avatar, division, xp, active_squad, owned_cards';
 const PREVIEW_COLUMNS = 'id, club_name, manager_name, avatar, division, xp, emblem, team_ovr, wins, losses, round_diff, points, active_squad, owned_cards, save_data';
+/** The snapshot column is optional: older installs still preview the lineup without it. */
+const PREVIEW_COLUMNS_NO_LEADERBOARD = 'id, club_name, manager_name, avatar, division, xp, active_squad, owned_cards, save_data';
 const PREVIEW_COLUMNS_LEGACY = MANAGER_COLUMNS;
 const SQUAD_ROLE_ORDER = ['Entry', 'AWPer', 'IGL', 'Rifler', 'Lurker'];
+/** Keys inside a saved layout object that are never a player instance id. */
+const NON_PLAYER_KEYS = new Set(['coach', 'coachCard', 'coachId', 'coach_card', 'players', 'slots', 'roles', 'version', 'updatedAt']);
 
 /** One card of another manager's active five, as stored in their cloud save. */
 export type ClubPreviewPlayer = {
@@ -112,6 +116,36 @@ const report = (message: string, error: unknown): void => {
   reported = true;
   console.warn(message, error);
 };
+
+/**
+ * Flattens every lineup shape a save can hold: a role-keyed object, an index
+ * keyed object, an array of ids, or an array / nested `players` of card objects.
+ * Older clients and hand-edited `save_data` rows use more than one of these.
+ */
+const lineupEntries = (value: unknown, depth = 0): unknown[] => {
+  if (!value || depth > 3) return [];
+  if (Array.isArray(value)) return value.flatMap((entry) => lineupEntries(entry, depth + 1));
+  if (typeof value !== 'object') return [];
+  const record = value as Record<string, unknown>;
+  // A card object stored inline is a player, not a map of slots.
+  if (typeof record.name === 'string' && (typeof record.instanceId === 'string' || typeof record.id === 'string' || typeof record.role === 'string')) return [value];
+  if (Array.isArray(record.players)) return lineupEntries(record.players, depth + 1);
+  if (Array.isArray(record.slots)) return lineupEntries(record.slots, depth + 1);
+  const ordered: unknown[] = [];
+  SQUAD_ROLE_ORDER.forEach((role) => { if (role in record) ordered.push(record[role]); });
+  Object.entries(record).forEach(([key, entry]) => {
+    if (SQUAD_ROLE_ORDER.includes(key) || NON_PLAYER_KEYS.has(key)) return;
+    ordered.push(entry);
+  });
+  return ordered;
+};
+
+const cardKeys = (card: CardLike): string[] => [card.instanceId, card.id, card.name]
+  .filter((key): key is string => typeof key === 'string' && Boolean(key.trim()));
+
+const asRecord = (value: unknown): Record<string, unknown> | null => (
+  value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
+);
 
 const toManager = (row: ManagerRow): ChallengeManager => {
   const cards = Array.isArray(row.owned_cards) ? (row.owned_cards as CardLike[]) : [];
@@ -187,7 +221,7 @@ export async function fetchClubPreview(userId: string): Promise<ClubPreview | nu
   try {
     // The leaderboard columns are optional: a fresh install still previews the
     // lineup and falls back to the saved club record for the rating.
-    for (const columns of [PREVIEW_COLUMNS, PREVIEW_COLUMNS_LEGACY]) {
+    for (const columns of [PREVIEW_COLUMNS, PREVIEW_COLUMNS_NO_LEADERBOARD, PREVIEW_COLUMNS_LEGACY]) {
       const { data, error } = await client.from('profiles').select(columns).eq('id', userId).maybeSingle();
       if (!error && data) { row = data as PreviewRow; break; }
     }
@@ -197,15 +231,37 @@ export async function fetchClubPreview(userId: string): Promise<ClubPreview | nu
   }
   if (!row) return null;
 
-  const cards = Array.isArray(row.owned_cards) ? row.owned_cards as CardLike[] : [];
-  const cardByInstance = new Map<string, CardLike>();
-  cards.forEach((card) => {
-    const key = typeof card.instanceId === 'string' ? card.instanceId : '';
-    if (key) cardByInstance.set(key, card);
+  const saveData = asRecord(row.save_data);
+  // The card list lives either in the `owned_cards` column or inside the full
+  // client snapshot, depending on how the row was written. Merge both.
+  const columnCards = Array.isArray(row.owned_cards) ? row.owned_cards as CardLike[] : [];
+  const snapshotCards = [
+    Array.isArray(saveData?.owned) ? saveData.owned as CardLike[] : [],
+    Array.isArray(saveData?.ownedCards) ? saveData.ownedCards as CardLike[] : [],
+    Array.isArray(saveData?.cards) ? saveData.cards as CardLike[] : [],
+  ].flat();
+  const allCards: CardLike[] = [];
+  const cardByKey = new Map<string, CardLike>();
+  [...columnCards, ...snapshotCards].forEach((card) => {
+    if (!card || typeof card !== 'object') return;
+    const keys = cardKeys(card);
+    if (keys.some((key) => cardByKey.get(key)?.instanceId === card.instanceId && cardByKey.has(key))) return;
+    allCards.push(card);
+    keys.forEach((key) => { if (!cardByKey.has(key)) cardByKey.set(key, card); });
   });
-  const squad = row.active_squad && typeof row.active_squad === 'object' && !Array.isArray(row.active_squad)
-    ? row.active_squad as Record<string, unknown>
-    : {};
+
+  // Every saved lineup shape: `active_squad`, then `save_data` aliases.
+  const lineupRecord = asRecord(saveData?.lineup);
+  const lineupSources = [
+    row.active_squad,
+    saveData?.activeSquad,
+    saveData?.squad,
+    saveData?.lineup,
+    lineupRecord?.players,
+    lineupRecord?.slots,
+    lineupRecord?.activeSquad,
+  ];
+  const entries = lineupSources.flatMap((source) => lineupEntries(source));
 
   const players: ClubPreviewPlayer[] = [];
   const seen = new Set<string>();
@@ -235,23 +291,33 @@ export async function fetchClubPreview(userId: string): Promise<ClubPreview | nu
       oneOfOne: Boolean(card.oneOfOne),
     });
   };
-  SQUAD_ROLE_ORDER.forEach((role) => {
-    const instanceId = squad[role];
-    if (typeof instanceId === 'string') pushCard(cardByInstance.get(instanceId));
+  entries.forEach((entry) => {
+    if (typeof entry === 'string') { pushCard(cardByKey.get(entry)); return; }
+    const inline = asRecord(entry);
+    if (!inline) return;
+    const key = [inline.instanceId, inline.id].find((value): value is string => typeof value === 'string' && Boolean(value));
+    pushCard((key ? cardByKey.get(key) : undefined) ?? inline as CardLike);
   });
-  // Any extra slot an older save stored under another role key still shows up.
-  if (players.length < 5) {
-    Object.values(squad).forEach((instanceId) => {
-      if (typeof instanceId === 'string') pushCard(cardByInstance.get(instanceId));
-    });
+  // A row with cards but no readable lineup still previews its actual club:
+  // show its strongest five instead of the "no squad" state.
+  if (players.length === 0) {
+    [...allCards]
+      .sort((left, right) => (Number(right.ovr) || 0) - (Number(left.ovr) || 0))
+      .slice(0, 5)
+      .forEach(pushCard);
   }
 
   const average = players.length
     ? Math.round(players.reduce((sum, player) => sum + player.ovr + levelBonus(player.level), 0) / players.length)
     : 0;
-  const saveData = row.save_data && typeof row.save_data === 'object' && !Array.isArray(row.save_data)
-    ? row.save_data as Record<string, unknown>
-    : null;
+  const coachCandidate = [
+    saveData?.coachCard,
+    saveData?.coachId,
+    saveData?.coach,
+    lineupRecord?.coach,
+    lineupRecord?.coachCard,
+    lineupRecord?.coachId,
+  ].find((value): value is string => typeof value === 'string' && Boolean(value.trim()));
 
   return {
     userId: String(row.id ?? userId),
@@ -266,7 +332,7 @@ export async function fetchClubPreview(userId: string): Promise<ClubPreview | nu
     roundDiff: Math.floor(Number(row.round_diff) || 0),
     points: Math.max(0, Math.floor(Number(row.points) || 0)),
     players,
-    coachId: typeof saveData?.coachCard === 'string' ? saveData.coachCard : '',
+    coachId: coachCandidate?.trim() ?? '',
   };
 }
 

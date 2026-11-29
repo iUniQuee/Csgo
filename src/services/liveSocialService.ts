@@ -147,6 +147,92 @@ export async function fetchLiveDrops(limit = 16): Promise<LiveDrop[]> {
   }
 }
 
+/**
+ * Historic feed fallback: reads the rare cards already sitting in every manager's
+ * `profiles` row, so the ticker has real server pulls on a fresh load even when
+ * `live_drops` only contains today's inserts (or is still empty).
+ */
+export async function fetchProfileRareDrops(limit = 20): Promise<LiveDrop[]> {
+  const client = getSupabase();
+  if (!client) return [];
+  type DropsRow = {
+    club_name?: string | null;
+    manager_name?: string | null;
+    owned_cards?: unknown;
+    save_data?: unknown;
+    updated_at?: string | null;
+  };
+  /** Turns the newest manager rows into a newest-first list of rare pulls. */
+  const collect = (rows: DropsRow[]): LiveDrop[] => {
+    const drops: LiveDrop[] = [];
+    const seen = new Set<string>();
+    rows.forEach((row) => {
+      const saving = row.save_data && typeof row.save_data === 'object' && !Array.isArray(row.save_data)
+        ? row.save_data as Record<string, unknown>
+        : null;
+      const cards = [
+        Array.isArray(row.owned_cards) ? row.owned_cards : [],
+        Array.isArray(saving?.owned) ? saving.owned : [],
+        Array.isArray(saving?.ownedCards) ? saving.ownedCards : [],
+      ].flat() as Record<string, unknown>[];
+      if (!cards.length) return;
+      const clubName = String(row.club_name ?? 'Club');
+      cards.forEach((card) => {
+        if (!card || typeof card !== 'object') return;
+        const rarity = String(card.rarity ?? '');
+        const serial = String(card.serial ?? '');
+        const tier = String(card.tier ?? '');
+        const ovr = Math.max(0, Math.round(Number(card.ovr) || 0));
+        const name = String(card.name ?? '');
+        if (!name) return;
+        if (!isTickerRareDrop({ rarity, serial, tier, oneOfOne: Boolean(card.oneOfOne), ovr })) return;
+        const puller = String(card.pulledBy ?? row.manager_name ?? 'A manager');
+        const key = `${puller}|${name}|${serial}`;
+        if (seen.has(key)) return;
+        seen.add(key);
+        const pulledAt = Number(card.pulledAt);
+        drops.push({
+          id: `profile-${String(card.instanceId ?? card.id ?? name)}`,
+          playerName: name,
+          cardName: name,
+          puller,
+          clubName,
+          serial,
+          tier,
+          rarity,
+          ovr,
+          card,
+          createdAt: Number.isFinite(pulledAt) && pulledAt > 0 ? pulledAt : asTime(row.updated_at) || Date.now(),
+        });
+      });
+    });
+    return drops.sort((left, right) => right.createdAt - left.createdAt).slice(0, limit);
+  };
+  const fetchRows = async (columns: string): Promise<DropsRow[]> => {
+    const { data, error } = await client
+      .from('profiles')
+      .select(columns)
+      .order('updated_at', { ascending: false })
+      .limit(40);
+    if (error) throw error;
+    return (Array.isArray(data) ? data : []) as DropsRow[];
+  };
+  try {
+    // The club card column is the light path; the full snapshot is only read when
+    // those rows hold no rare pull at all.
+    let drops = collect(await fetchRows('id, club_name, manager_name, owned_cards, updated_at'));
+    if (drops.length === 0) {
+      try {
+        drops = collect(await fetchRows('id, club_name, manager_name, owned_cards, save_data, updated_at'));
+      } catch { /* save_data is optional on older installs */ }
+    }
+    return drops;
+  } catch (error) {
+    if (!isMissingTable(error)) report('drops', '[profiles] Could not seed the rare-drop feed from manager saves.', error);
+    return [];
+  }
+}
+
 export async function publishLiveDrop(input: LiveDropInput): Promise<boolean> {
   const client = getSupabase();
   if (!client) return false;

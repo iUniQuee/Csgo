@@ -38,6 +38,8 @@ export type LeagueTeam = {
   points: number;
   /** 'player' = local user, 'human' = real online manager, 'bot' = AI pro team. */
   kind?: TeamKind;
+  /** `profiles.id` of the real manager behind this seat, when known. */
+  userId?: string;
   manager?: string;
   avatar?: string;
   perk?: string;
