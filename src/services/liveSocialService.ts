@@ -526,6 +526,8 @@ export const GLOBAL_CHAT_CHANNEL = 'cs2ut-global-chat';
 
 const chatListeners = new Set<(message: ChatMessage) => void>();
 let chatChannel: RealtimeChannel | null = null;
+/** Resolves once the shared broadcast channel is joined (or has failed safely). */
+let chatReady: Promise<void> | null = null;
 
 const broadcastMessage = (payload: unknown): ChatMessage | null => {
   if (!payload || typeof payload !== 'object') return null;
@@ -555,8 +557,23 @@ const chatChannelFor = (client: SupabaseClient): RealtimeChannel => {
   // Broadcast only: a table subscription blocked by RLS cannot stall or close it.
   chatChannel = client
     .channel(GLOBAL_CHAT_CHANNEL, { config: { broadcast: { self: true } } })
-    .on('broadcast', { event: 'message' }, (payload) => emitChat(broadcastMessage(payload.payload)))
-    .subscribe();
+    .on('broadcast', { event: 'message' }, (payload) => emitChat(broadcastMessage(payload.payload)));
+  chatReady = new Promise<void>((resolve) => {
+    let settled = false;
+    let timeout = 0;
+    const finish = (): void => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timeout);
+      resolve();
+    };
+    // A slow/blocked socket must not stall a send forever; the DB row is the
+    // fallback and polling will merge it for everyone.
+    timeout = window.setTimeout(finish, 2500);
+    chatChannel?.subscribe((status) => {
+      if (status === 'SUBSCRIBED' || status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') finish();
+    });
+  });
   return chatChannel;
 };
 
@@ -565,7 +582,10 @@ export async function broadcastChatMessage(message: ChatMessage): Promise<void> 
   const client = getSupabase();
   if (!client) return;
   try {
-    await chatChannelFor(client).send({ type: 'broadcast', event: 'message', payload: message });
+    // Sending before the channel finishes joining silently drops the broadcast.
+    const channel = chatChannelFor(client);
+    if (chatReady) await chatReady;
+    await channel.send({ type: 'broadcast', event: 'message', payload: message });
   } catch (error) {
     report('chat', '[global_chat] Broadcast failed; table sync still delivers the message.', error);
   }
@@ -596,11 +616,17 @@ export async function sendChatLive(input: { managerName: string; clubName: strin
     createdAt,
     clientId,
   };
-  // Deliver to every open panel before waiting on the database.
-  await broadcastChatMessage(message);
-  // Persist in the background: the message is already delivered.
-  void sendChatMessage(input);
-  return message;
+  // Deliver to every open panel while the row is written in parallel; the
+  // optimistic UI is already visible, and the row must survive a reload for
+  // managers who were offline.
+  const broadcast = broadcastChatMessage(message);
+  let saved: ChatMessage | null = null;
+  for (let attempt = 0; attempt < 3 && !saved; attempt += 1) {
+    saved = await sendChatMessage(input);
+    if (!saved) await new Promise((resolve) => window.setTimeout(resolve, 700));
+  }
+  await broadcast;
+  return saved ?? message;
 }
 
 /**
@@ -628,6 +654,7 @@ export function subscribeChat(onMessage: (message: ChatMessage) => void): () => 
     if (chatListeners.size === 0 && chatChannel) {
       const channel = chatChannel;
       chatChannel = null;
+      chatReady = null;
       void client.removeChannel(channel);
     }
   };

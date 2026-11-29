@@ -199,26 +199,31 @@ export function GlobalChat({ managerName, clubName, title, userId, remote, onTra
     setSending(true);
     setDraft('');
 
+    // Show the author's message immediately; the broadcast/DB round-trip only
+    // replaces this optimistic row once it is confirmed.
+    const optimistic: ChatMessage = {
+      id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      userId: userId ?? 'local-manager',
+      managerName,
+      clubName,
+      title,
+      message: text,
+      createdAt: Date.now(),
+      local: !userId,
+    };
+    seenRef.current.add(optimistic.id);
+    recentRef.current.push({ key: messageKey(optimistic), createdAt: optimistic.createdAt });
+    setMessages((current) => mergeMessages(current, [optimistic]));
+
     let delivered: ChatMessage | null = null;
     // Broadcast reaches every open panel instantly; the row is saved behind it.
     if (remote) delivered = await sendChatLive({ managerName, clubName, title, message: text });
 
-    if (!delivered) {
-      delivered = {
-        id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        userId: 'local-manager',
-        managerName,
-        clubName,
-        title,
-        message: text,
-        createdAt: Date.now(),
-        local: true,
-      };
+    if (delivered) {
+      seenRef.current.add(delivered.id);
+      recentRef.current.push({ key: messageKey(delivered), createdAt: delivered.createdAt });
+      setMessages((current) => mergeMessages(current.filter((item) => item.id !== optimistic.id), [delivered]));
     }
-
-    seenRef.current.add((delivered as ChatMessage).id);
-    recentRef.current.push({ key: messageKey(delivered as ChatMessage), createdAt: (delivered as ChatMessage).createdAt });
-    setMessages((current) => mergeMessages(current, [delivered as ChatMessage]));
     setSending(false);
   };
 

@@ -621,7 +621,11 @@ const normalizeEcoTeams = (teams: EcoTeam[], now = Date.now()): EcoTeam[] => {
     // repairs old saves whose clubs were all clamped to the same ceiling.
     const rank = Math.max(0, group.findIndex((entry) => entry.id === team.id));
     const span = Math.max(1, group.length - 1);
-    const ovr = Math.max(min, Math.min(max, max - Math.round((rank / span) * (max - min))));
+    // Division 1 keeps its bronze floor; every other table carries the same
+    // display OVR as its scouting modal (roster average + coach power).
+    const ovr = team.division === 0
+      ? Math.max(min, Math.min(max, max - Math.round((rank / span) * (max - min))))
+      : ecoTeamOvr(team);
     const [seeded] = seedBotStats([{ ...team, kind: 'bot' as const, ovr }], team.division, seededNow, seasonSeed);
     return { ...team, ovr, played: seeded.played, wins: seeded.wins, losses: seeded.losses, points: seeded.points, roundDiff: seeded.roundDiff, form: seeded.form ?? team.form };
   });
@@ -684,10 +688,30 @@ const bronzeDivisionOvr = (name: string): number => {
 const normalizeBronzeEcoTeam = (team: EcoTeam): EcoTeam => team.division === 0
   ? { ...team, ovr: bronzeDivisionOvr(team.name) }
   : team;
+/**
+ * Div 12–15 head coaches add a small tactical edge to the club's table OVR.
+ * 90+ elite coaches (hally, XTQZZZ, B1ad3, zonic) add +6; any other top-division
+ * coach adds +4. Real player card ratings never change — only the club-level
+ * display value used by the standings and the scouting modal.
+ */
+const ecoCoachPower = (team: EcoTeam): number => {
+  if (team.division < 11) return 0;
+  const coach = coachForClub(team.name, teamAvgOvr(team));
+  return coach.ovr >= 90 ? 6 : 4;
+};
+/** The single AI-club OVR shown by both the exterior table and scout modal. */
+const ecoTeamOvr = (team: EcoTeam): number => {
+  if (team.division === 0) return Math.max(BRONZE_DIVISION_MIN, Math.min(BRONZE_DIVISION_MAX, Math.round(team.ovr) || teamAvgOvr(team)));
+  return Math.min(99, Math.round(teamAvgOvr(team) + ecoCoachPower(team)));
+};
+const displayEcoTeam = (team: EcoTeam): EcoTeam => {
+  const normalized = normalizeBronzeEcoTeam(team);
+  return { ...normalized, ovr: ecoTeamOvr(normalized) };
+};
 
 function divisionBots(divisionIndex: number): BotSeed[] {
   const division = divisions[divisionIndex];
-  const pool = ecoTeamsInDivision(ecoSnapshot, divisionIndex).map(normalizeBronzeEcoTeam);
+  const pool = ecoTeamsInDivision(ecoSnapshot, divisionIndex).map(displayEcoTeam);
   if (pool.length) return pool.map((team) => ({ id: team.id, name: team.name, ovr: team.ovr }));
   return Array.from({ length: ZONE_SIZE }, (_, index) => ({ id: `ai-d${divisionIndex + 1}-${index + 1}`, name: `AI Club ${index + 1}`, ovr: division.ovrMax }));
 }
@@ -742,7 +766,7 @@ function createLeagueTeams(divisionIndex: number): LeagueTeam[] {
  */
 function reconcileLeagueTeams(league: LeagueState, ecoTeams: EcoTeam[]): LeagueState {
   const zone = league.zone ?? 0;
-  const pool = ecoTeamsInDivision(ecoTeams, league.division).map(normalizeBronzeEcoTeam);
+  const pool = ecoTeamsInDivision(ecoTeams, league.division).map(displayEcoTeam);
   const poolById = new Map(pool.map((team) => [team.id, team]));
   // Division 1 is the bronze floor: the local club sits with 15 real bronze
   // clubs, so the synthetic fallback rivals do not take seats there.
@@ -4379,7 +4403,7 @@ function RecentForm({ entries }: { entries: MatchForm[] }) {
   const slots = [...recent, ...Array.from({ length: Math.max(0, 5 - recent.length) }, () => null)];
   return <div className="recent-form">
     <div className="recent-form-head">
-      <div><div className="eyebrow orange">{t('RECENT FORM · LAST 5')}</div><strong>{recent.length ? `${wins}W–${recent.length - wins}L` : t('No matches yet')}</strong></div>
+      <div><div className="eyebrow orange">{t('RECENT FORM · LAST 5')}</div><strong>{recent.length ? `${wins}W · ${recent.length - wins}L` : t('No matches yet')}</strong></div>
       <small>{t('League & scrimmage results')}</small>
     </div>
     <div className="recent-form-strip">
@@ -6189,6 +6213,7 @@ function ArenaPage({ managerTitle, userId, teamRating, chemistry, perks, league,
   const [scoutTeam, setScoutTeam] = useState<EcoTeam | null>(null);
   const [managerTeam, setManagerTeam] = useState<LeagueTeam | null>(null);
   const [challengeOpen, setChallengeOpen] = useState(false);
+  const [challengeRulesOpen, setChallengeRulesOpen] = useState(false);
   const [challengeTerm, setChallengeTerm] = useState('');
   const [challengeResults, setChallengeResults] = useState<ChallengeManager[] | null>(null);
   const [challengeBusy, setChallengeBusy] = useState(false);
@@ -6640,7 +6665,7 @@ function ArenaPage({ managerTitle, userId, teamRating, chemistry, perks, league,
     void challengeService.search(term, userId).then((results) => { setChallengeResults(results); setChallengeBusy(false); });
   };
   const openChallenge = (): void => {
-    setChallengeOpen(true); setChallengeSeries(null); setChallengeTerm(''); setChallengeResults(null); findChallengers('');
+    setChallengeOpen(true); setChallengeRulesOpen(false); setChallengeSeries(null); setChallengeTerm(''); setChallengeResults(null); findChallengers('');
   };
   const startChallenge = (opponent: ChallengeManager): void => {
     const rounds: Array<{ round: number; usWon: boolean; usAlive: number; themAlive: number; mvp: string }> = [];
@@ -6660,7 +6685,7 @@ function ArenaPage({ managerTitle, userId, teamRating, chemistry, perks, league,
     }
     if (us > them) playSound('win');
   };
-  const closeChallenge = (): void => { setChallengeOpen(false); setChallengeSeries(null); setChallengeResults(null); setChallengeTerm(''); };
+  const closeChallenge = (): void => { setChallengeOpen(false); setChallengeRulesOpen(false); setChallengeSeries(null); setChallengeResults(null); setChallengeTerm(''); };
   const challengeModal = challengeOpen ? <div className="league-overlay" onClick={closeChallenge}><div className="challenge-modal challenge-friend-modal" onClick={(event) => event.stopPropagation()}>
     {challengeSeries ? <>
       <div className="eyebrow orange">{t('FRIEND CHALLENGE · BEST OF 3')}</div>
@@ -6672,8 +6697,11 @@ function ArenaPage({ managerTitle, userId, teamRating, chemistry, perks, league,
       <div className="confirm-actions"><button className="league-ghost" onClick={() => { setChallengeSeries(null); findChallengers(challengeTerm); }}>{t('Challenge another club')}</button><button className="primary-button" onClick={closeChallenge}>{t('Close')}</button></div>
     </> : <>
       <div className="eyebrow orange">{t('FRIEND CHALLENGE · INSTANT BO3')}</div>
-      <h2>{t('Find a real club to face.')}</h2>
-      <p className="challenge-sub">{t("Search any manager's Club Name. Their active five plays you immediately in a Best-of-3 radar series — friendly rules, daily paid-win cap applies.")}</p>
+      <div className="challenge-title-row">
+        <h2>{t('Find a real club to face.')}</h2>
+        <button type="button" className={`challenge-rules-toggle ${challengeRulesOpen ? 'active' : ''}`} aria-expanded={challengeRulesOpen} aria-controls="challenge-rules-popover" aria-label={t('Challenge rules')} title={t('Challenge rules')} onClick={() => setChallengeRulesOpen((value) => !value)}>?</button>
+      </div>
+      {challengeRulesOpen && <p id="challenge-rules-popover" className="challenge-sub challenge-rules-popover">{t("Search any manager's Club Name. Their active five plays you immediately in a Best-of-3 radar series — friendly rules, daily paid-win cap applies.")}</p>}
       {scrimLimitReached && <div className="challenge-practice-note">🛡 {t('Daily Scrim Limit Reached')} · {t('Practice match — 0 Coins · 0 Manager XP · 0 MY PRO XP')}</div>}
       {!userId ? <div className="challenge-offline"><Globe size={20} /><span>{t('Connect Supabase and sign in to challenge real managers. League, packs and AI scrimmages are unaffected.')}</span></div> : <>
         <form className="challenge-search" onSubmit={(event) => { event.preventDefault(); findChallengers(challengeTerm); }}><Search size={15} /><input autoFocus value={challengeTerm} onChange={(event) => setChallengeTerm(event.target.value)} placeholder={t('Search club name...')} /><button type="submit" className="primary-button">{challengeBusy ? t('Searching...') : t('Search')}</button></form>
@@ -6996,7 +7024,7 @@ function ClubSquadPreviewModal({ club, userId, onTrade, onClose, onChallenge }: 
 function DivisionBrowser({ division, ecosystem, liveTeams, onDivision, onTeam, onClose, teamName }: { division: number; ecosystem: EcoTeam[]; teamName?: string; liveTeams: LeagueTeam[] | null; onDivision: (division: number) => void; onTeam: (team: EcoTeam) => void; onClose: () => void }) {
   const { t } = useI18n();
   const info = divisions[division];
-  const ecoTable = ecoTeamsInDivision(ecosystem, division);
+  const ecoTable = ecoTeamsInDivision(ecosystem, division).map(displayEcoTeam);
   const clubs = liveTeams ?? ecoTable;
   return <div className="league-overlay division-overlay" onClick={onClose}><div className="division-modal" onClick={(event) => event.stopPropagation()}>
     <button className="overlay-close" onClick={onClose}><X size={18} /></button>
@@ -7012,7 +7040,7 @@ function DivisionBrowser({ division, ecosystem, liveTeams, onDivision, onTeam, o
         <span>{team.played}</span><span>{team.wins}</span><span>{team.losses}</span><span>{team.roundDiff > 0 ? `+${team.roundDiff}` : team.roundDiff}</span><strong>{team.points}</strong>
       </div>; }) : ecoTable.map((team, index) => { const rank = index + 1; const zone = rank <= 3 ? 'promotion' : division > 0 && rank >= 14 ? 'relegation' : ''; return <div key={team.id} className={`league-row ${zone}`}>
         <span className="league-rank">{rank}</span>
-        <span className="league-club"><ClubCrest seed={team.id || team.name} size={18} /><button className="team-link" onClick={() => onTeam(team)}>{team.name}</button><small>OVR {team.ovr} · {t('FORM')} {formForTeam(team).length ? formForTeam(team).join('-') : '—'}</small></span>
+        <span className="league-club"><ClubCrest seed={team.id || team.name} size={18} /><button className="team-link" onClick={() => onTeam(team)}>{team.name}</button><small>OVR {team.ovr} · {t('FORM')} {formForTeam(team).length ? formForTeam(team).join(' · ') : '—'}</small></span>
         <span>{team.played}</span><span>{team.wins}</span><span>{team.losses}</span><span>{team.roundDiff > 0 ? `+${team.roundDiff}` : team.roundDiff}</span><strong>{team.points}</strong>
       </div>; })}
       {!clubs.length && <div className="division-empty">{t('No clubs registered in this division yet.')}</div>}
@@ -7053,7 +7081,7 @@ function ManagerRosterModal({ team, division, zone, userId, onTrade, onClose }: 
     <button className="overlay-close" onClick={onClose}><X size={18} /></button>
     <div className="roster-head">
       <div className="manager-portrait" style={{ backgroundColor: avatar.color }}>{avatar.icon}</div>
-      <div className="roster-head-copy"><div className="eyebrow orange">{t('REAL MANAGER · DIV')} {division + 1} • {zone.toUpperCase()}</div><h2>{team.name}</h2><p>{t('Manager')} <strong>{preview?.managerName ?? team.manager ?? t('MANAGER')}</strong> · {t(info.name)} · {t('Team OVR')} {squadOvr} · {team.points} PTS · {team.wins}W–{team.losses}L</p>
+      <div className="roster-head-copy"><div className="eyebrow orange">{t('REAL MANAGER · DIV')} {division + 1} • {zone.toUpperCase()}</div><h2>{team.name}</h2><p>{t('Manager')} <strong>{preview?.managerName ?? team.manager ?? t('MANAGER')}</strong> · {t(info.name)} · {t('Team OVR')} {squadOvr} · {team.points} PTS · {team.wins}W · {team.losses}L</p>
         <div className="manager-perks">{managerPerks.length ? managerPerks.map((perk) => <span key={perk} className="perk-chip"><Target size={12} /> {t(perk)}{perk in perkDetails ? ` · ${t(perkDetails[perk as Perk])}` : ''}</span>) : <span className="perk-chip">{t('No manager perks')}</span>}</div>
       </div>
     </div>
@@ -7143,14 +7171,15 @@ function TeamRosterModal({ team, onClose }: { team: EcoTeam; onClose: () => void
   const bronzeDivision = team.division === 0;
   const roster = bronzeDivision ? bronzeDivisionRoster(team) : teamRoster(team);
   const form = formForTeam(team);
-  const average = bronzeDivision ? Math.max(BRONZE_DIVISION_MIN, Math.min(BRONZE_DIVISION_MAX, Math.round(team.ovr))) : teamAvgOvr(team);
+  const average = ecoTeamOvr(team);
+  const coachPower = ecoCoachPower(team);
   const divisionInfo = divisions[team.division];
-  const coach = coachForClub(team.name, average);
+  const coach = coachForClub(team.name, teamAvgOvr(team));
   return <div className="league-overlay roster-overlay" onClick={onClose}><div className="roster-modal" onClick={(event) => event.stopPropagation()}>
     <button className="overlay-close" onClick={onClose}><X size={18} /></button>
     <div className="roster-head">
       <div className="roster-badge" style={{ '--tier-color': tierConfig[teamTier(average)].color } as React.CSSProperties}><span>{t('DIV')} {team.division + 1}</span><strong>{average}</strong><small>{t('TEAM OVR')}</small></div>
-      <div className="roster-head-copy"><div className="eyebrow orange">{t('TEAM ROSTER & SCOUTING')}</div><h2>{team.name}</h2><p>{t(divisionInfo.name)} · {t('Division')} {team.division + 1} / 15 · {team.wins}W–{team.losses}L · {team.roundDiff >= 0 ? '+' : ''}{team.roundDiff} {t('round diff')}</p>
+      <div className="roster-head-copy"><div className="eyebrow orange">{t('TEAM ROSTER & SCOUTING')}</div><h2>{team.name}</h2><p>{t(divisionInfo.name)} · {t('Division')} {team.division + 1} / 15 · {team.wins}W · {team.losses}L · {team.roundDiff >= 0 ? '+' : ''}{team.roundDiff} {t('round diff')}{coachPower > 0 ? ` · +${coachPower} OVR ${t('coach power')}` : ''}</p>
         <div className="roster-form"><span>{t('RECENT FORM')}</span>{form.length ? form.map((entry, index) => <b key={`${entry}-${index}`} className={entry === 'W' ? 'win' : 'loss'}>{entry}</b>) : <em>—</em>}</div>
       </div>
     </div>
@@ -7158,7 +7187,7 @@ function TeamRosterModal({ team, onClose }: { team: EcoTeam; onClose: () => void
       {roster.map((player) => <FutCard key={`${player.name}-${player.role}`} card={rosterVisualCard(player as EcoPlayer, team.name, player.name.length * 7 + player.ovr)} compact />)}
       <CoachCollectibleCard coach={coach} compact />
     </div>
-    <div className="roster-foot"><span><Shield size={13} /> {team.played} {t('matches played this season')}</span><span>{t('5 PLAYERS + 1 HEAD COACH')} · {t('Ranks 1–3 promote · 14–16 relegate after')} {SLOTS_PER_DAY} {t('matches')}</span></div>
+    <div className="roster-foot"><span><Shield size={13} /> {team.played} {t('matches played this season')}</span><span>{t('5 PLAYERS + 1 HEAD COACH')} · {t('Ranks 1–3 promote · 14–16 relegate after')} {SLOTS_PER_DAY} {t('matches')} · {t('Team OVR = 5-player average + coach power')}</span></div>
   </div></div>;
 }
 

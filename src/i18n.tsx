@@ -95,7 +95,7 @@ const MN: Record<string, string> = {
   'A coach adds +5 Chemistry and +2 Tactical OVR. Only one coach can be equipped at a time.': 'Дасгалжуулагч +5 багийн зохицол, +2 тактикийн OVR нэмнэ. Нэг удаад зөвхөн нэг дасгалжуулагч сонгож болно.',
   'Icon coach · boosts apply to your active five': 'Icon дасгалжуулагч · урамшуулал идэвхтэй таван тоглогчид үйлчилнэ',
   'Unequip': 'Хасах',
-  'DAILY CS2 MINI-GAME': 'ӨДРИЙН CS2 МИНИ-ТОГЛООМ',
+  'DAILY CS2 MINI-GAME': 'ӨДРИЙН CS2 МИНИ ТОГЛООМ',
   'Guess the Pro': 'Мэргэжлийн тоглогчийг таа',
   'Four clues. One guess. Resets every day at 00:00.': 'Дөрвөн сэжүүр, нэг таамаг. Өдөр бүр 00:00 цагт шинэчлэгдэнэ.',
   'COUNTRY': 'УЛС',
@@ -702,6 +702,10 @@ const MN_EXTRA: Record<string, string> = {
   'DAILY LOGIN REWARDS': 'ӨДӨР ТУТМЫН ШАГНАЛ',
   'Check in': 'ЧЕК-ИН',
   'Checked in': 'ЧЕК-ИН ХИЙСЭН',
+  'Next reward:': 'Дараагийн шагнал:',
+  'Challenge rules': 'Сорилтын дүрэм',
+  'coach power': 'ДАСГАЛЖУУЛАГЧИЙН ХҮЧ',
+  'Team OVR = 5-player average + coach power': 'БАГИЙН OVR = 5 тоглогчийн дундаж + дасгалжуулагчийн хүч',
   'Prime Pack': 'PRIME БАГЦ',
   'DAY': 'ӨДӨР',
   'Day': 'Өдөр',
@@ -1280,6 +1284,11 @@ const MN_EXTRA: Record<string, string> = {
   'Official Crest unlocked': 'Албан ёсны сүлд нээгдлээ',
 };
 
+/** UI copy uses middle dots rather than hyphen separators. */
+const normalizeUiLabel = (value: string): string => value
+  .replace(/\s+-\s+/g, ' · ')
+  .replace(/\b(\d+)W-(\d+)L\b/g, '$1W · $2L');
+
 type I18nValue = {
   language: Language;
   setLanguage: (language: Language) => void;
@@ -1301,7 +1310,7 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
     language,
     setLanguage,
     toggleLanguage: () => setLanguage((current) => current === 'en' ? 'mn' : 'en'),
-    t: (english: string) => CS2_ENGLISH_TERMS.has(english) ? english : language === 'mn' ? MN[english] ?? MN_EXTRA[english] ?? english : english,
+    t: (english: string) => normalizeUiLabel(CS2_ENGLISH_TERMS.has(english) ? english : language === 'mn' ? MN[english] ?? MN_EXTRA[english] ?? english : english),
   };
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
 }

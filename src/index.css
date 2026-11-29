@@ -1154,7 +1154,12 @@
   border:1px solid #334155; background:#172231; box-shadow:0 25px 60px rgba(0,0,0,.6);
 }
 .challenge-modal h2{ margin:.35rem 0 0; font-size:1.4rem; font-weight:900; color:#fff; }
+.challenge-title-row{ display:flex; align-items:center; gap:.55rem; }
+.challenge-title-row h2{ flex:1; min-width:0; }
+.challenge-rules-toggle{ display:inline-flex; align-items:center; justify-content:center; flex:none; width:24px; height:24px; border-radius:9999px; border:1px solid #334155; background:rgba(15,23,42,.65); color:#94a3b8; font-size:.72rem; font-weight:900; line-height:1; }
+.challenge-rules-toggle:hover,.challenge-rules-toggle.active{ border-color:rgba(251,146,60,.6); background:rgba(251,146,60,.12); color:#fdba74; }
 .challenge-sub{ margin:.45rem 0 0; font-size:.76rem; line-height:1.5; color:#94a3b8; }
+.challenge-rules-popover{ margin-top:.55rem; padding:.55rem .65rem; border:1px solid rgba(148,163,184,.22); border-radius:.55rem; background:rgba(15,23,42,.55); }
 .challenge-offline{
   display:flex; align-items:center; gap:.6rem; margin-top:1rem; padding:.75rem .85rem;
   border-radius:.7rem; border:1px dashed #334155; color:#94a3b8; font-size:.72rem; line-height:1.5;
@@ -4203,6 +4208,16 @@ html[lang="mn"] .coach-slot-label { font-size: 10px; letter-spacing: .06em; }
   background: linear-gradient(135deg, rgba(251, 146, 60, .10), rgba(30, 41, 59, .85));
   padding: 1.1rem 1.25rem;
 }
+.streak-bar.is-compact { padding: .5rem .7rem; border-radius: .75rem; }
+.streak-compact { display: flex; align-items: center; gap: .45rem; width: 100%; min-height: 30px; border: 0; background: transparent; color: #cbd5e1; text-align: left; font-size: .66rem; font-weight: 800; }
+.streak-compact:hover { color: #fff; }
+.streak-compact-check { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 9999px; background: rgba(52,211,153,.16); color: #6ee7b7; flex: none; }
+.streak-compact strong { color: #6ee7b7; font-size: .66rem; font-weight: 900; letter-spacing: .04em; white-space: nowrap; }
+.streak-compact > span:not(.streak-compact-check) { color: #94a3b8; white-space: nowrap; }
+.streak-compact-sep { color: #475569; font-style: normal; font-size: .7rem; }
+.streak-compact-arrow { margin-left: auto; flex: none; color: #64748b; transition: transform .18s ease; }
+.streak-compact-arrow.open { transform: rotate(180deg); }
+.streak-bar.is-compact .streak-track { margin-top: .55rem; }
 .streak-head { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
 .streak-icon {
   display: flex; height: 2.6rem; width: 2.6rem; flex-shrink: 0; align-items: center; justify-content: center;
@@ -4231,6 +4246,7 @@ html[lang="mn"] .coach-slot-label { font-size: 10px; letter-spacing: .06em; }
 .streak-foot { margin-top: .65rem; display: flex; justify-content: space-between; gap: 1rem; font-size: 9px; color: #64748b; }
 .streak-foot b { color: #fdba74; }
 @media (max-width: 760px) { .streak-track { grid-template-columns: repeat(4, minmax(0, 1fr)); } .streak-claim { width: 100%; } }
+@media (max-width: 560px) { .streak-compact { flex-wrap: wrap; row-gap: .15rem; } .streak-compact-arrow { margin-left: auto; } }
 
 /* ----------------------------------------------------------- achievements */
 .achievements-panel {
