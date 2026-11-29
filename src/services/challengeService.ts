@@ -187,7 +187,10 @@ export async function searchManagers(term: string, excludeUserId: string | null)
   const query = term.trim();
   try {
     let request = client.from('profiles').select(MANAGER_COLUMNS).order('xp', { ascending: false }).limit(8);
-    if (query) request = request.ilike('club_name', `%${query}%`);
+    if (query) {
+      const safe = query.replace(/[,()]/g, ' ').trim();
+      request = request.or(`club_name.ilike.%${safe}%,manager_name.ilike.%${safe}%`);
+    }
     if (excludeUserId) request = request.neq('id', excludeUserId);
     const { data, error } = await request;
     if (error) throw error;

@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { ArrowLeftRight, Check, Coins, Handshake, Inbox, Loader2, Lock, Send, X } from 'lucide-react';
+import { ArrowLeftRight, Check, Coins, Handshake, Inbox, Loader2, Lock, Plus, Search, Send, X } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { fetchRivalInventory, type P2PTrade, type RivalInventory, type TradeBundle } from '../services/tradeService';
+import { searchManagers, type ChallengeManager } from '../services/challengeService';
 
 export type TradeTarget = { userId: string; managerName: string; clubName: string };
 
@@ -179,16 +180,16 @@ export function TradeComposer({ target, me, coins, owned, albumLocks, squad, own
   </div>;
 }
 
-const bundleLine = (bundle: TradeBundle, coachName: (id: string) => string): string => {
+const bundleLine = (bundle: TradeBundle, coachName: (id: string) => string, t: (english: string) => string): string => {
   const parts: string[] = [];
-  if (bundle.cards.length) parts.push(`${bundle.cards.length} ${bundle.cards.length === 1 ? 'card' : 'cards'}`);
+  if (bundle.cards.length) parts.push(`${bundle.cards.length} ${t(bundle.cards.length === 1 ? 'card' : 'cards')}`);
   if (bundle.coaches.length) parts.push(bundle.coaches.map(coachName).join(', '));
-  if (bundle.coins) parts.push(`${bundle.coins.toLocaleString()} coins`);
+  if (bundle.coins) parts.push(`${bundle.coins.toLocaleString()} ${t('coins')}`);
   return parts.length ? parts.join(' · ') : '—';
 };
 
-/** Inbox with incoming offers, sent offers and recent trade history. */
-export function TradeInbox({ trades, userId, busyId, coachNameFor, onClose, onAccept, onDecline, onCancel }: {
+/** Inbox with incoming offers, sent offers, recent history and a manager picker. */
+export function TradeInbox({ trades, userId, busyId, coachNameFor, onClose, onAccept, onDecline, onCancel, onNewTrade }: {
   trades: P2PTrade[];
   userId: string;
   busyId: string | null;
@@ -197,11 +198,32 @@ export function TradeInbox({ trades, userId, busyId, coachNameFor, onClose, onAc
   onAccept: (trade: P2PTrade) => void;
   onDecline: (trade: P2PTrade) => void;
   onCancel: (trade: P2PTrade) => void;
+  onNewTrade: (target: TradeTarget) => void;
 }) {
   const { t } = useI18n();
+  const [starting, setStarting] = useState(false);
+  const [managerTerm, setManagerTerm] = useState('');
+  const [managers, setManagers] = useState<ChallengeManager[]>([]);
+  const [managerLoading, setManagerLoading] = useState(false);
   const incoming = trades.filter((trade) => trade.status === 'pending' && trade.recipientId === userId);
   const outgoing = trades.filter((trade) => trade.status === 'pending' && trade.senderId === userId);
   const history = trades.filter((trade) => trade.status !== 'pending').slice(0, 10);
+  const loadManagers = (term: string): void => {
+    setManagerLoading(true);
+    void searchManagers(term, userId).then((rows) => {
+      setManagers(rows);
+      setManagerLoading(false);
+    });
+  };
+  const beginNewTrade = (): void => {
+    setStarting(true);
+    loadManagers(managerTerm);
+  };
+  const chooseManager = (manager: ChallengeManager): void => {
+    onNewTrade({ userId: manager.userId, managerName: manager.managerName, clubName: manager.clubName });
+    setStarting(false);
+    onClose();
+  };
   const row = (trade: P2PTrade, direction: 'in' | 'out' | 'history') => {
     const other = trade.senderId === userId ? trade.recipientName : trade.senderName;
     const busy = busyId === trade.id;
@@ -211,8 +233,8 @@ export function TradeInbox({ trades, userId, busyId, coachNameFor, onClose, onAc
         <span className={`trade-status ${trade.status}`}>{t(trade.status === 'pending' ? 'Pending' : trade.status === 'accepted' ? 'Accepted' : trade.status === 'declined' ? 'Declined' : 'Cancelled')}</span>
       </div>
       <div className="trade-inbox-copy">
-        <span>{t('They give')}: {bundleLine(direction === 'out' ? trade.request : trade.offer, coachNameFor)}</span>
-        <span>{t('You give')}: {bundleLine(direction === 'out' ? trade.offer : trade.request, coachNameFor)}</span>
+        <span>{t('They give')}: {bundleLine(direction === 'out' ? trade.request : trade.offer, coachNameFor, t)}</span>
+        <span>{t('You give')}: {bundleLine(direction === 'out' ? trade.offer : trade.request, coachNameFor, t)}</span>
       </div>
       {direction !== 'history' && <div className="trade-inbox-actions">
         {direction === 'in'
@@ -231,6 +253,19 @@ export function TradeInbox({ trades, userId, busyId, coachNameFor, onClose, onAc
         <h2>{t('Trade offers')}</h2>
         <p>{incoming.length ? `${incoming.length} ${t('offer(s) waiting for your answer.')}` : t('No new offers. Sent offers and history appear below.')}</p>
       </header>
+      <button type="button" className="primary-button trade-new-button" onClick={beginNewTrade}><Plus size={15} /> {t('Start new trade')}</button>
+      {starting && <section className="trade-manager-picker">
+        <div className="trade-manager-picker-head"><strong>{t('Choose a manager')}</strong><button type="button" className="league-ghost" onClick={() => setStarting(false)}>{t('Close')}</button></div>
+        <form className="trade-manager-search" onSubmit={(event) => { event.preventDefault(); loadManagers(managerTerm); }}>
+          <Search size={14} />
+          <input value={managerTerm} onChange={(event) => setManagerTerm(event.target.value)} placeholder={t('Search manager or club...')} />
+          <button type="submit" className="league-ghost">{t('Search')}</button>
+        </form>
+        {managerLoading ? <div className="trade-loading"><Loader2 size={16} className="spin" /> {t('Loading managers...')}</div> : managers.length ? <div className="trade-manager-list">{managers.map((manager) => <button type="button" key={manager.userId} className="trade-manager-option" onClick={() => chooseManager(manager)}>
+          <span><strong>{manager.managerName}</strong><small>{manager.clubName} · {t('DIVISION')} {manager.division + 1} · OVR {manager.ovr}</small></span>
+          <b><Handshake size={13} /> {t('Offer Trade')}</b>
+        </button>)}</div> : <div className="trade-empty"><Lock size={14} /> {t('No registered managers found.')}</div>}
+      </section>}
       {incoming.length > 0 && <section className="trade-inbox-group"><h3>{t('Incoming')}</h3>{incoming.map((trade) => row(trade, 'in'))}</section>}
       {outgoing.length > 0 && <section className="trade-inbox-group"><h3>{t('Sent')}</h3>{outgoing.map((trade) => row(trade, 'out'))}</section>}
       {history.length > 0 && <section className="trade-inbox-group"><h3>{t('History')}</h3>{history.map((trade) => row(trade, 'history'))}</section>}

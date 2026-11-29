@@ -9,6 +9,9 @@ export type AchievementContext = {
   matches: number;
   bestOvr: number;
   ownedCount: number;
+  /** Current collection cards rated 85+ and 90–96, used by the elite milestones. */
+  eliteOwned: number;
+  mythicOwned: number;
   albumCards: number;
   albumTeams: number;
   coaches: number;
@@ -32,21 +35,21 @@ export type AchievementDef = {
 
 /** The 15 milestones of the trophy room, in display order. */
 export const ACHIEVEMENTS: AchievementDef[] = [
-  { id: 'first-win', icon: '🎯', name: 'First Blood', description: 'Win your first match.', target: 1, reward: 500, title: 'First Blood', value: (c) => c.wins },
-  { id: 'ten-wins', icon: '🔥', name: 'Win 10 Matches', description: 'Win ten matches across any mode.', target: 10, reward: 1_500, title: 'Win Machine', value: (c) => c.wins },
-  { id: 'fifty-wins', icon: '🏅', name: 'Win 50 Matches', description: 'Win fifty matches across any mode.', target: 50, reward: 4_000, title: 'Veteran', value: (c) => c.wins },
-  { id: 'elite-pull', icon: '💎', name: 'First 85+ Pull', description: 'Pull or own a card rated 85 or higher.', target: 1, reward: 1_000, title: 'Elite Scout', value: (c) => (c.bestOvr >= 85 ? 1 : 0) },
-  { id: 'mythic-pull', icon: '🌟', name: 'Mythic 90+', description: 'Pull or own a card rated 90 or higher.', target: 1, reward: 2_500, title: 'Mythic Hunter', value: (c) => (c.bestOvr >= 90 ? 1 : 0) },
+  { id: 'wins-25', icon: '🎯', name: 'Win 25 Matches', description: 'Win twenty-five matches across league, arena and friendlies.', target: 25, reward: 1_000, value: (c) => c.wins },
+  { id: 'wins-100', icon: '🏆', name: 'Win 100 Matches', description: 'Win one hundred matches across every game mode.', target: 100, reward: 3_000, title: 'Win Machine', value: (c) => c.wins },
+  { id: 'matches-100', icon: '📈', name: 'Play 100 Matches', description: 'Complete one hundred matches with your club.', target: 100, reward: 1_500, value: (c) => c.matches },
+  { id: 'market-sale-15', icon: '🏷️', name: 'Market Seller', description: 'Sell fifteen cards on the Transfer Market and claim the payouts.', target: 15, reward: 800, value: (c) => c.marketSales },
+  { id: 'trade-5', icon: '🤝', name: 'P2P Trade Master', description: 'Complete five direct card trades with real managers.', target: 5, reward: 1_000, value: (c) => c.trades },
+  { id: 'pack-100', icon: '🎁', name: 'Pack Opener', description: 'Open one hundred packs.', target: 100, reward: 1_500, value: (c) => c.packsOpened },
+  { id: 'coaches-8', icon: '🧠', name: 'Coach Collector', description: 'Own eight different head coaches.', target: 8, reward: 1_000, value: (c) => c.coaches },
+  { id: 'mythic-3', icon: '🌟', name: 'Mythic Hunter', description: 'Own three Mythic cards rated 90–96.', target: 3, reward: 2_500, title: 'Mythic Hunter', value: (c) => c.mythicOwned },
+  { id: 'elite-10', icon: '💎', name: '85+ Star Puller', description: 'Pull or own ten cards rated 85 or higher.', target: 10, reward: 1_500, title: 'Elite Scout', value: (c) => c.eliteOwned },
   { id: 'album-team', icon: '📚', name: 'Complete a 5/5 Team Set', description: 'Lock all five players of one pro team in the album.', target: 1, reward: 2_000, title: 'Set Architect', value: (c) => c.albumTeams },
-  { id: 'album-25', icon: '🗂️', name: 'Album Curator', description: 'Lock 25 cards into the sticker album.', target: 25, reward: 1_500, title: 'Curator', value: (c) => c.albumCards },
-  { id: 'level-10', icon: '📈', name: 'Reach Manager LV 10', description: 'Reach manager level 10.', target: 10, reward: 1_000, title: 'Rising Star', value: (c) => c.level },
-  { id: 'level-25', icon: '👑', name: 'Reach Manager LV 25', description: 'Reach manager level 25.', target: 25, reward: 3_000, title: 'Club Icon', value: (c) => c.level },
-  { id: 'first-trade', icon: '🤝', name: 'Complete a P2P Trade', description: 'Finish a direct trade with another manager.', target: 1, reward: 1_200, title: 'Deal Maker', value: (c) => c.trades },
-  { id: 'market-sale', icon: '🏷️', name: 'Market Seller', description: 'Sell a card on the Transfer Market and claim the payout.', target: 1, reward: 1_500, title: 'Market Mogul', value: (c) => c.marketSales },
-  { id: 'pack-50', icon: '🎁', name: 'Pack Opener', description: 'Open 50 packs.', target: 50, reward: 2_000, title: 'Pack Addict', value: (c) => c.packsOpened },
-  { id: 'coaches-3', icon: '🧠', name: 'Headhunter', description: 'Own three head coaches.', target: 3, reward: 1_500, title: 'Headhunter', value: (c) => c.coaches },
+  { id: 'album-25', icon: '🗂️', name: 'Album Curator', description: 'Lock twenty-five cards into the sticker album.', target: 25, reward: 1_500, title: 'Curator', value: (c) => c.albumCards },
+  { id: 'level-10', icon: '📊', name: 'Reach Manager LV 10', description: 'Reach manager level ten.', target: 10, reward: 1_000, title: 'Rising Star', value: (c) => c.level },
+  { id: 'level-25', icon: '👑', name: 'Reach Manager LV 25', description: 'Reach manager level twenty-five.', target: 25, reward: 3_000, title: 'Club Icon', value: (c) => c.level },
   { id: 'top-three', icon: '🥉', name: 'Reach Top 3 in Division', description: 'Sit in the promotion zone (Top 3) of your division.', target: 1, reward: 2_500, title: 'Podium Finisher', value: (c) => (c.divisionRank > 0 && c.divisionRank <= 3 ? 1 : 0) },
-  { id: 'streak-seven', icon: '📅', name: 'Seven-Day Streak', description: 'Check in seven days in a row.', target: 7, reward: 2_000, title: 'Loyal Manager', value: (c) => c.bestStreak },
+  { id: 'streak-seven', icon: '📅', name: 'Seven-Day Streak', description: 'Check in seven days in a row.', target: 7, reward: 1_200, title: 'Loyal Manager', value: (c) => c.bestStreak },
 ];
 
 export type AchievementStats = {

@@ -167,6 +167,8 @@ export async function respondTrade(tradeId: string, actorId: string, status: 'ac
       .update({ status, updated_at: new Date().toISOString() })
       .eq('id', tradeId)
       .eq('status', 'pending')
+      // Only the recipient can accept/decline; only the sender can cancel.
+      .eq(status === 'cancelled' ? 'sender_id' : 'recipient_id', actorId)
       .select(TRADE_COLUMNS)
       .maybeSingle();
     if (error) throw error;

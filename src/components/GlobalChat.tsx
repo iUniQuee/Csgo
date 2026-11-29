@@ -254,7 +254,7 @@ export function GlobalChat({ managerName, clubName, title, userId, remote, onTra
               <b>{mine ? 'You' : message.managerName}</b>
               {messageTitle && <em className="manager-title-badge chat-title-badge">🏅 {t(messageTitle)}</em>}
               <span className="chat-club-tag">· {message.clubName || 'Club'}</span>
-              {onTrade && !mine && message.userId && message.userId !== 'local-manager' && <button type="button" className="chat-trade-button" onClick={() => onTrade({ userId: message.userId, managerName: message.managerName, clubName: message.clubName || 'Club' })}>🤝 Trade</button>}
+              {onTrade && !mine && message.userId && message.userId !== 'local-manager' && <button type="button" className="chat-trade-button" onClick={() => onTrade({ userId: message.userId, managerName: message.managerName, clubName: message.clubName || 'Club' })}>🤝 {t('Offer Trade')}</button>}
               <time>{clock(message.createdAt)}</time>
             </div>
             <p>{message.message}</p>

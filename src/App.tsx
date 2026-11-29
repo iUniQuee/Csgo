@@ -172,6 +172,18 @@ type PlayerCard = {
 };
 type MyProDrillState = { day: string; scrimWins: number; kills: number; rewarded: boolean; resetAt?: number };
 type MyProTrait = 'Clutch Master' | 'Entry Demon' | 'Tactical Genius' | 'Deadeye';
+/** Permanent MY PRO mastery bonuses, awarded once each counter reaches its cap. */
+const MY_PRO_TRAIT_BONUS: Record<MyProTrait, { aim: number; rfl: number; sns: number; clt: number; chem: number }> = {
+  'Tactical Genius': { aim: 0, rfl: 0, sns: 0, clt: 0, chem: 5 },
+  'Clutch Master': { aim: 0, rfl: 0, sns: 0, clt: 3, chem: 0 },
+  'Entry Demon': { aim: 0, rfl: 3, sns: 0, clt: 0, chem: 0 },
+  Deadeye: { aim: 3, rfl: 0, sns: 0, clt: 0, chem: 0 },
+};
+const myProTraitBonuses = (traits?: MyProTrait[]): { aim: number; rfl: number; sns: number; clt: number; chem: number } => (traits ?? []).reduce((sum, trait) => {
+  const bonus = MY_PRO_TRAIT_BONUS[trait];
+  if (!bonus) return sum;
+  return { aim: sum.aim + bonus.aim, rfl: sum.rfl + bonus.rfl, sns: sum.sns + bonus.sns, clt: sum.clt + bonus.clt, chem: sum.chem + bonus.chem };
+}, { aim: 0, rfl: 0, sns: 0, clt: 0, chem: 0 });
 type OwnedCard = PlayerCard & {
   instanceId: string;
   level: number;
@@ -212,10 +224,20 @@ const grantCardXp = (card: OwnedCard, amount: number): OwnedCard => {
 };
 /** Each star adds +1 OVR; cardPower clamps the final score at 99. */
 const cardBonus = (level?: number): number => cardLevel(level);
-const cardPower = (card: { ovr: number; aim: number; rfl: number; sns: number; clt: number; level?: number; myPro?: boolean }): CardPower => {
+const cardPower = (card: { ovr: number; aim: number; rfl: number; sns: number; clt: number; level?: number; myPro?: boolean; myProTraits?: MyProTrait[]; wins?: number; kills?: number; myProClutches?: number; myProPicks?: number }): CardPower => {
   // MY PRO has 50 ranks of its own; the five regular-card stars must not add OVR.
   const bonus = card.myPro ? 0 : cardBonus(card.level);
-  return { ovr: Math.min(99, card.ovr + bonus), aim: Math.min(99, card.aim + bonus), rfl: Math.min(99, card.rfl + bonus), sns: Math.min(99, card.sns + bonus), clt: Math.min(99, card.clt + bonus) };
+  // Mastery perks are permanent and stack on the stored MY PRO stats. Old
+  // saves whose counters already hit the cap unlock the bonus on first render.
+  const traits = card.myPro ? [...new Set([...(card.myProTraits ?? []), ...myProTraitsFor(card)])] : [];
+  const mastery = card.myPro ? myProTraitBonuses(traits) : { aim: 0, rfl: 0, sns: 0, clt: 0 };
+  return {
+    ovr: Math.min(99, card.ovr + bonus),
+    aim: Math.min(99, card.aim + bonus + mastery.aim),
+    rfl: Math.min(99, card.rfl + bonus + mastery.rfl),
+    sns: Math.min(99, card.sns + bonus + mastery.sns),
+    clt: Math.min(99, card.clt + bonus + mastery.clt),
+  };
 };
 const MY_PRO_MIN_LEVEL = 5;
 const MY_PRO_MAX_RANK = 49;
@@ -331,6 +353,11 @@ const myProTraitRules: Array<{ id: MyProTrait; field: 'wins' | 'myProClutches' |
   { id: 'Entry Demon', field: 'myProPicks', target: 250 },
   { id: 'Deadeye', field: 'kills', target: 500 },
 ];
+/** Mastery counters freeze at their cap; the perk bonus is already permanent. */
+const myProTraitCap = (field: 'wins' | 'myProClutches' | 'kills' | 'myProPicks', value: number): number => {
+  const rule = myProTraitRules.find((entry) => entry.field === field);
+  return Math.max(0, Math.min(rule?.target ?? Number.MAX_SAFE_INTEGER, Math.floor(Number(value) || 0)));
+};
 const myProTraitsFor = (card: Pick<OwnedCard, 'wins' | 'kills' | 'myProClutches' | 'myProPicks'>): MyProTrait[] => myProTraitRules
   .filter((rule) => Math.max(0, Math.floor(Number(card[rule.field]) || 0)) >= rule.target)
   .map((rule) => rule.id);
@@ -2888,10 +2915,10 @@ function App() {
       const drillXp = drillReady ? MY_PRO_DRILL_XP : 0;
       const oldRank = myProRankForXp(pro.myProXp);
       const updated = withMyProXp(pro, gained + drillXp, {
-        wins: cardWins(pro.wins) + wins,
-        kills: cardKills(pro.kills) + autoKills,
-        myProClutches: Math.max(0, Number(pro.myProClutches) || 0) + autoClutches,
-        myProPicks: Math.max(0, Number(pro.myProPicks) || 0) + autoPicks,
+        wins: myProTraitCap('wins', cardWins(pro.wins) + wins),
+        kills: myProTraitCap('kills', cardKills(pro.kills) + autoKills),
+        myProClutches: myProTraitCap('myProClutches', Math.max(0, Number(pro.myProClutches) || 0) + autoClutches),
+        myProPicks: myProTraitCap('myProPicks', Math.max(0, Number(pro.myProPicks) || 0) + autoPicks),
         myProDrill: drillReady ? { ...drillProgress, rewarded: true, resetAt: Date.now() + MY_PRO_DRILL_COOLDOWN } : drillProgress,
       });
       myProRef.current = updated.card;
@@ -2960,6 +2987,8 @@ function App() {
   const albumTeamCount = useMemo(() => CLUB_GROUPS.filter((club) => club.players.every((player) => Boolean(albumLocks[player.id]))).length, [albumLocks]);
   const divisionRank = useMemo(() => Math.max(1, sortLeague(league.teams).findIndex((team) => team.id === 'user') + 1), [league.teams]);
   const bestOwnedOvr = useMemo(() => owned.reduce((best, card) => Math.max(best, cardPower(card).ovr), 0), [owned]);
+  const eliteOwned = useMemo(() => owned.filter((card) => card.ovr >= 85).length, [owned]);
+  const mythicOwned = useMemo(() => owned.filter((card) => card.ovr >= 90 && card.ovr <= 96).length, [owned]);
   useEffect(() => {
     if (!hydrated || bestOwnedOvr <= 0) return;
     setAchievements((current) => current.stats.bestOvr >= bestOwnedOvr ? current : { ...current, stats: { ...current.stats, bestOvr: bestOwnedOvr } });
@@ -2970,9 +2999,11 @@ function App() {
     matches: career.matches,
     bestOvr: Math.max(achievements.stats.bestOvr, bestOwnedOvr),
     ownedCount: owned.length,
+    eliteOwned,
+    mythicOwned,
     albumCards: Object.keys(albumLocks).length,
     albumTeams: albumTeamCount,
-    coaches: ownedCoaches.length,
+    coaches: ownedCoaches.filter((id) => id !== STARTER_COACH_ID).length,
     packsOpened: achievements.stats.packsOpened,
     marketSales: achievements.stats.marketSales,
     trades: achievements.stats.trades,
@@ -3202,7 +3233,10 @@ function App() {
   );
   const coachChemistryBonus = equippedCoach.chemBonus;
   const coachTacticalBonus = equippedCoach.tacticalBonus;
-  const chemistry = Math.min(100, calculateChemistry(squadCards, perks, perkValues.chemistry) + coachChemistryBonus);
+  const myProChemistryBonus = myProCard
+    && squadCards.some((card) => card.instanceId === myProCard.instanceId)
+    && myProTraitsFor(myProCard).includes('Tactical Genius') ? MY_PRO_TRAIT_BONUS['Tactical Genius'].chem : 0;
+  const chemistry = calculateChemistry(squadCards, perks, perkValues.chemistry, coachChemistryBonus, myProChemistryBonus);
   // Team OVR = exact average of the 5 active cards + chemistry and coach tactical bonuses.
   const chemBonus = squadCards.length ? Math.round(chemistry / 25) : 0;
   const teamRating = squadCards.length
@@ -3315,15 +3349,9 @@ function App() {
 
   const squadDuelists: Duelist[] = squadCards.map((card) => {
     const power = cardPower(card);
-    // Career role traits only boost the MY PRO card's simulated 2D Radar stats;
-    // the stored card values stay untouched so progression remains transparent.
-    const traits = card.myPro && Array.isArray(card.myProTraits) ? card.myProTraits : [];
-    const traitAim = traits.includes('Deadeye') ? 8 : 0;
-    const traitRfl = traits.includes('Entry Demon') ? 8 : 0;
-    const traitSns = traits.includes('Tactical Genius') ? 6 : 0;
-    const traitClt = traits.includes('Clutch Master') ? 8 : 0;
-    // matchEngine already adds a flat +2 for Aim Coach, so only the extra tiers are applied here.
-    return { name: card.name, role: card.role, ovr: power.ovr, aim: Math.min(99, power.aim + traitAim + Math.max(0, perkValues.aim - 2) + (chemistry > 0 ? Math.ceil(chemistry / 20) : 0)), rfl: Math.min(99, power.rfl + traitRfl), sns: Math.min(99, power.sns + traitSns), clt: Math.min(99, power.clt + traitClt + perkValues.clutch) };
+    // MY PRO mastery is already included in cardPower; matchEngine adds the
+    // manager-perk extras on top. Stored card values stay untouched.
+    return { name: card.name, role: card.role, ovr: power.ovr, aim: Math.min(99, power.aim + Math.max(0, perkValues.aim - 2) + (chemistry > 0 ? Math.ceil(chemistry / 20) : 0)), rfl: Math.min(99, power.rfl), sns: Math.min(99, power.sns), clt: Math.min(99, power.clt + perkValues.clutch) };
   });
   const openCreation = (nextProfile: Profile): void => {
     const starters = createStarterCards();
@@ -3403,6 +3431,10 @@ function App() {
         matches: Math.max(cardWins(card.wins), Math.floor(Number(card.matches) || 0)) + 1,
         mvps: Math.max(0, Math.floor(Number(card.mvps) || 0)) + (cardMvp ? 1 : 0),
       };
+      if (advanced.myPro) {
+        advanced.wins = myProTraitCap('wins', advanced.wins);
+        advanced.kills = myProTraitCap('kills', advanced.kills);
+      }
       // MY PRO levels through its own 50→99 curve, not the five-star ladder.
       return card.myPro ? advanced : grantCardXp(advanced, SCRIM_CARD_XP);
     }));
@@ -3417,14 +3449,14 @@ function App() {
     const drillXp = drillReady ? MY_PRO_DRILL_XP : 0;
     const oldRank = myProRankForXp(pro.myProXp);
     const result = withMyProXp(pro, gained + drillXp, {
-      wins: cardWins(pro.wins) + (won ? 1 : 0),
-      kills: cardKills(pro.kills) + matchKills,
+      wins: myProTraitCap('wins', cardWins(pro.wins) + (won ? 1 : 0)),
+      kills: myProTraitCap('kills', cardKills(pro.kills) + matchKills),
       // Career tracking is written here too: this card replaces the one the
       // starter loop above updated, so its MVP/match counters would be lost.
       matches: Math.max(cardWins(pro.wins), Math.floor(Number(pro.matches) || 0)) + 1,
       mvps: Math.max(0, Math.floor(Number(pro.mvps) || 0)) + (row.mvp ? 1 : 0),
-      myProClutches: Math.max(0, Number(pro.myProClutches) || 0) + row.clutches,
-      myProPicks: Math.max(0, Number(pro.myProPicks) || 0) + row.openingKills,
+      myProClutches: myProTraitCap('myProClutches', Math.max(0, Number(pro.myProClutches) || 0) + row.clutches),
+      myProPicks: myProTraitCap('myProPicks', Math.max(0, Number(pro.myProPicks) || 0) + row.openingKills),
       myProDrill: drillReady ? { ...drillProgress, rewarded: true, resetAt: Date.now() + MY_PRO_DRILL_COOLDOWN } : drillProgress,
     });
     myProRef.current = result.card;
@@ -3929,7 +3961,7 @@ function App() {
         {page === 'store' && <StorePage coins={coins} level={level} dailyReadyAt={dailyReadyAt} onBuyPack={purchasePack} rosterSync={rosterSync} streak={streak} onClaimStreak={claimDailyStreak} />}
         {page === 'club' && <ClubPage coins={coins} owned={owned} albumLocks={albumLocks} albumBonusClubs={albumBonusClubs} onToggleAlbumLock={toggleAlbumLock} squad={squad} coachCard={coachCard} ownedCoaches={ownedCoachCards} coachStars={coachStars} coachWins={coachWins} onEvolveCoach={evolveCoachCard} onEquipCoach={setCoachCard} setSquad={updateSquad} newCardIds={newCardIds} badge={profile.badge} claimedClubs={claimedClubs} onClaimClub={claimClubMilestone} onEquipBadge={equipClubBadge} onSell={quickSell} onSellCoach={quickSellCoach} onUpgrade={upgradeCard} onTradeUp={tradeUpCards} />}
         {page === 'market' && <MarketPage userId={cloudUserId} coins={coins} owned={inventory} ownedCoaches={ownedCoaches} coachCard={coachCard} squad={squad} saved={savedMarketListings} quickSellPct={perkValues.quickSellPct} onList={listOnMarket} onListCoach={listCoachOnMarket} onBuy={buyMarketCard} onCancel={cancelMarketListing} onClaim={claimMarketSale} />}
-        {page === 'arena' && <ArenaPage managerTitle={profile.title} userId={cloudUserId} teamRating={teamRating} chemistry={chemistry} perks={perks} teamName={profile.teamName} emblem={profile.emblem} accent={profile.accent} league={league} setLeague={applyLeague} onWin={awardArenaWin} onMvpBonus={awardMvpBonus} squad={squadDuelists} ecosystem={ecosystem.teams} scrimWins={quests.day === dayKeyOf(Date.now()) ? quests.scrimWins : 0} scrimsPlayed={quests.day === dayKeyOf(Date.now()) ? quests.scrims : 0} onScrimmage={resolveScrimmage} onCareerMatch={recordCareerMatch} recentForm={career.recent} liveSlotRef={liveSlotRef} onOpenQuiz={() => setQuizOpen(true)} quizDone={quizDone} tactic={tactic} setTactic={setTactic} coachTactical={coachTacticalBonus} onTrade={openTradeWith} lastMatchReport={lastMatchReport} onSaveMatchReport={setLastMatchReport} />}
+        {page === 'arena' && <ArenaPage managerTitle={profile.title} userId={cloudUserId} teamRating={teamRating} chemistry={chemistry} perks={perks} teamName={profile.teamName} emblem={profile.emblem} accent={profile.accent} league={league} setLeague={applyLeague} onWin={awardArenaWin} onMvpBonus={awardMvpBonus} squad={squadDuelists} ecosystem={ecosystem.teams} scrimWins={quests.day === dayKeyOf(Date.now()) ? quests.scrimWins : 0} scrimsPlayed={quests.day === dayKeyOf(Date.now()) ? quests.scrims : 0} onScrimmage={resolveScrimmage} onCareerMatch={recordCareerMatch} recentForm={career.recent} liveSlotRef={liveSlotRef} tactic={tactic} setTactic={setTactic} coachTactical={coachTacticalBonus} onTrade={openTradeWith} lastMatchReport={lastMatchReport} onSaveMatchReport={setLastMatchReport} />}
         {page === 'profile' && <ProfilePage profile={profile} setProfile={setProfile} managerXp={managerXp} trophies={league.trophies} career={career} myPro={myProCard} onCreateMyPro={() => setMyProOpen(true)} onInspectMyPro={() => { if (myProCard) { setLiveInspectOnly(false); setLiveInspect(myProCard); } }} onAbsorbMyPro={() => setMyProAbsorbOpen(true)} onMyProPhotoChange={updateMyProPhoto} achievements={achievements} achievementCtx={achievementCtx} onClaimAchievement={claimAchievement} onEquipTitle={equipTitle} />}
       </div>
     </main>
@@ -3958,7 +3990,7 @@ function App() {
         ? <FutCard card={normalized} compact={options.compact} onClick={options.onClick} />
         : <div className="trade-card-placeholder">{String(card.name ?? t('Card'))}</div>;
     }} renderCoach={(coach, options) => <CoachCollectibleCard coach={coachFor(coach.id) ?? STARTER_COACH} compact onClick={options?.onClick} />} onClose={() => setTradeTarget(null)} onSend={sendTradeOffer} />}
-    {tradeInboxOpen && cloudUserId && <TradeInbox trades={trades} userId={cloudUserId} busyId={tradeBusy} coachNameFor={(id) => coachFor(id)?.name ?? t('Coach')} onClose={() => setTradeInboxOpen(false)} onAccept={(trade) => void respondToTradeOffer(trade, 'accepted')} onDecline={(trade) => void respondToTradeOffer(trade, 'declined')} onCancel={(trade) => void respondToTradeOffer(trade, 'cancelled')} />}
+    {tradeInboxOpen && cloudUserId && <TradeInbox trades={trades} userId={cloudUserId} busyId={tradeBusy} coachNameFor={(id) => coachFor(id)?.name ?? t('Coach')} onClose={() => setTradeInboxOpen(false)} onNewTrade={(target) => { setTradeInboxOpen(false); openTradeWith(target); }} onAccept={(trade) => void respondToTradeOffer(trade, 'accepted')} onDecline={(trade) => void respondToTradeOffer(trade, 'declined')} onCancel={(trade) => void respondToTradeOffer(trade, 'cancelled')} />}
   </div>;
 }
 
@@ -4169,15 +4201,15 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: (session: AuthSessio
 function ChemistryLinks({ owned, squad, coach }: { owned: OwnedCard[]; squad: Record<Role, string>; coach?: CoachCard }) {
   const { t } = useI18n();
   const cardFor = (role: Role): OwnedCard | undefined => owned.find((card) => card.instanceId === squad[role]);
-  const tone = (a?: OwnedCard, b?: OwnedCard): 'green' | 'yellow' | 'red' | 'empty' => {
+  const tone = (a?: OwnedCard, b?: OwnedCard): 'green' | 'orange' | 'yellow' | 'red' | 'empty' => {
     if (!a || !b) return 'empty';
-    if (isUniversalIcon(a) || isUniversalIcon(b) || a.tier === 'Major MVP' || b.tier === 'Major MVP' || a.team === b.team) return 'green';
-    if (a.country && a.country === b.country) return 'yellow';
+    if (a.tier === 'Major MVP' || b.tier === 'Major MVP' || isUniversalIcon(a) || isUniversalIcon(b) || a.myPro || b.myPro || a.team === b.team) return 'green';
+    if (a.country && a.country === b.country) return 'orange';
     const region = chemistryRegion(a.country);
     if (region && region === chemistryRegion(b.country)) return 'yellow';
     return 'red';
   };
-  const coachTone = coach ? (coach.chemBonus >= 3 ? 'green' : coach.chemBonus > 0 ? 'yellow' : 'empty') : 'empty';
+  const coachTone = coach ? (coach.chemBonus >= 3 ? 'green' : coach.chemBonus > 0 ? 'orange' : 'empty') : 'empty';
   return <div className="chem-links" aria-label="Chemistry links between the five roles and the head coach">
     {roles.map((role, index) => {
       const card = cardFor(role);
@@ -4204,17 +4236,23 @@ function ChemistryLinks({ owned, squad, coach }: { owned: OwnedCard[]; squad: Re
   </div>;
 }
 
-function chemistrySources(cards: OwnedCard[], perks: Perk[], tactChemBonus = 0): { key: string; label: string; points: number }[] {
-  const icons = cards.map(isUniversalIcon);
+const chemistryLink = (a: OwnedCard, b: OwnedCard): { key: 'team' | 'country' | 'region' | 'icon' | 'mvp' | 'none'; points: number } => {
+  const mvp = a.tier === 'Major MVP' || b.tier === 'Major MVP';
+  const universal = isUniversalIcon(a) || isUniversalIcon(b);
+  const team = a.myPro || b.myPro || a.team === b.team;
+  const country = Boolean(a.country && a.country === b.country);
+  const region = Boolean(chemistryRegion(a.country) && chemistryRegion(a.country) === chemistryRegion(b.country));
+  const base = universal || team ? 8 : country ? 6 : region ? 3 : 0;
+  if (!base) return { key: 'none', points: 0 };
+  return { key: mvp ? 'mvp' : universal ? 'icon' : team ? 'team' : country ? 'country' : 'region', points: mvp ? base * 2 : base };
+};
+
+function chemistrySources(cards: OwnedCard[], perks: Perk[], tactChemBonus = 0, coachChemBonus = 0, myProChemBonus = 0): { key: string; label: string; points: number }[] {
   const counts = { team: 0, country: 0, region: 0, icon: 0, mvp: 0 };
   cards.forEach((card, index) => {
-    cards.slice(index + 1).forEach((other, offset) => {
-      if (card.tier === 'Major MVP' || other.tier === 'Major MVP') { counts.mvp += 16; return; }
-      if (icons[index] || icons[index + 1 + offset]) { counts.icon += 5; return; }
-      if (card.team === other.team) { counts.team += 8; return; }
-      if (card.country === other.country) { counts.country += 6; return; }
-      const region = chemistryRegion(card.country);
-      if (region && region === chemistryRegion(other.country)) counts.region += 3;
+    cards.slice(index + 1).forEach((other) => {
+      const link = chemistryLink(card, other);
+      if (link.key !== 'none') counts[link.key] += link.points;
     });
   });
   const tactical = perks.includes('Tactical Genius') ? Math.max(3, tactChemBonus) : tactChemBonus;
@@ -4223,16 +4261,18 @@ function chemistrySources(cards: OwnedCard[], perks: Perk[], tactChemBonus = 0):
     { key: 'team', label: 'Same Pro Team', points: counts.team },
     { key: 'country', label: 'Same Nationality', points: counts.country },
     { key: 'region', label: 'Shared Region', points: counts.region },
-    { key: 'icon', label: 'Icon Links', points: counts.icon },
+    { key: 'icon', label: 'Mythic / 1 OF 1 Links', points: counts.icon },
     { key: 'mvp', label: 'Major MVP ×2 Links', points: counts.mvp },
     { key: 'tactics', label: 'Tactical Genius', points: tactical },
+    { key: 'coach', label: 'Head Coach', points: coachChemBonus },
+    { key: 'mypro', label: 'MY PRO Tactical Genius', points: myProChemBonus },
   ].filter((row) => row.points > 0);
 }
 
-function TeamChemistryBar({ cards, perks, chemistry, tactChemBonus = 0, coach }: { cards: OwnedCard[]; perks: Perk[]; chemistry: number; tactChemBonus?: number; coach?: CoachCard }) {
+function TeamChemistryBar({ cards, perks, chemistry, tactChemBonus = 0, coach, myProChemBonus = 0 }: { cards: OwnedCard[]; perks: Perk[]; chemistry: number; tactChemBonus?: number; coach?: CoachCard; myProChemBonus?: number }) {
   const { t } = useI18n();
   const [guideOpen, setGuideOpen] = useState(false);
-  const sources = chemistrySources(cards, perks, tactChemBonus);
+  const sources = chemistrySources(cards, perks, tactChemBonus, coach?.chemBonus ?? 0, myProChemBonus);
   const rawTotal = sources.reduce((sum, row) => sum + row.points, 0);
   const rows = sources.map((row) => ({ ...row, pct: rawTotal > 0 ? Math.round((row.points / rawTotal) * chemistry) : 0 }));
   const drift = chemistry - rows.reduce((sum, row) => sum + row.pct, 0);
@@ -4244,16 +4284,25 @@ function TeamChemistryBar({ cards, perks, chemistry, tactChemBonus = 0, coach }:
   const aimPct = chemistry > 0 ? Math.ceil(chemistry / 20) : 0;
   return <div className="chem-breakdown">
     <div className="chem-breakdown-head">
-      <div><div className="eyebrow orange">{t('TEAM CHEMISTRY')}</div><h3>{chemistry}<small>/100</small></h3></div>
+      <div><div className="eyebrow orange">{t('TEAM CHEMISTRY')}</div><h3>{chemistry}<small>/100</small>{chemistry >= 100 && <b className="chem-max-badge">{t('MAX')}</b>}</h3></div>
       <div className="chem-breakdown-side">
         <div className="chem-breakdown-bonus"><span className={ovrBonus ? 'on' : ''}>+{ovrBonus} OVR</span><span className={aimPct ? 'on' : ''}>+{aimPct}% AIM</span></div>
         <button type="button" className={`chem-guide-toggle ${guideOpen ? 'open' : ''}`} aria-expanded={guideOpen} aria-label={t('Chemistry Guide')} title={t('Chemistry Guide')} onClick={() => setGuideOpen((open) => !open)}>?</button>
       </div>
     </div>
     {guideOpen && <div className="chem-guide-popover" role="note">
-      <strong>{t('Chemistry Guide')}</strong>
-      <span>{t('Stack same pro team links for the strongest boost, then same country, then shared region')} ({t('Europe/CIS')} · {t('Asia-Pacific')} · {t('Americas')}).</span>
-      {coach && <span>{t('Every 90+ Icon links green with anyone. Your equipped head coach adds')} <b>+{coach.chemBonus} {t('Chemistry')}</b> · <b>+{coach.tacticalBonus} {t('Tactical OVR')}</b>.</span>}
+      <strong>{t('CHEMISTRY GUIDE')}</strong>
+      <div className="chem-guide-list">
+        <span><i className="chem-dot green" />{t('🟢 Same pro team')}</span>
+        <span><i className="chem-dot orange" />{t('🟠 Same country')}</span>
+        <span><i className="chem-dot yellow" />{t('🟡 Same region')}</span>
+        <span><i className="chem-dot red" />{t('🔴 No link')}</span>
+        <span><i className="chem-dot mythic" />{t('👑 90+ Mythic / 1 OF 1 links green with everyone')}</span>
+        <span><i className="chem-dot mvp" />{t('🏆 Major MVP doubles the link score')}</span>
+        <span><i className="chem-dot mypro" />{t('⭐ MY PRO links directly with your club')}</span>
+        <span><i className="chem-dot coach" />{t('🎧 Head coach adds chemistry and tactical OVR')}{coach ? ` · +${coach.chemBonus} ${t('CHEM')} / +${coach.tacticalBonus} ${t('TACTICAL')}` : ''}</span>
+      </div>
+      <span>{t('Chemistry fills to 100/100 and locks at MAX with a gold badge.')}</span>
     </div>}
     <div className="chem-breakdown-bar" role="img" aria-label={`Team chemistry ${chemistry} of 100`}>
       {rows.map((row) => <i key={row.key} className={`chem-seg ${row.key}`} style={{ width: `${row.pct}%` }} />)}
@@ -4562,6 +4611,7 @@ function SquadPickerModal({ role, cards, activeId, mode = 'add', onSelect, onClo
 function SquadPage({ owned, squad, setSquad, coachCard, setCoachCard, ownedCoaches, coins, coachStars, coachWins, onEvolveCoach, tactic, setTactic, teamRating, chemistry, perks, tactChemBonus, profile, onGoClub, rosterSync, myPro, managerLevel, onCreateMyPro, onInspectMyPro, onAbsorbMyPro, onMyProPhotoChange }: { owned: OwnedCard[]; squad: Record<Role, string>; setSquad: (squad: Record<Role, string>) => void; coachCard: string; setCoachCard: (id: string) => void; ownedCoaches: CoachCard[]; coins: number; coachStars: Record<string, number>; coachWins: Record<string, number>; onEvolveCoach: (coach: CoachCard, fodder: CoachCard[]) => void; tactic: Tactic; setTactic: (tactic: Tactic) => void; teamRating: number; chemistry: number; perks: Perk[]; tactChemBonus: number; profile: Profile; onGoClub: () => void; rosterSync: RosterSyncState; myPro: OwnedCard | null; managerLevel: number; onCreateMyPro: () => void; onInspectMyPro: () => void; onAbsorbMyPro: () => void; onMyProPhotoChange: MyProPhotoChange }) {
   const { t } = useI18n();
   const chemAimPct = chemistry > 0 ? Math.ceil(chemistry / 20) : 0;
+  const myProChemBonus = myPro && Object.values(squad).includes(myPro.instanceId) && myProTraitsFor(myPro).includes('Tactical Genius') ? MY_PRO_TRAIT_BONUS['Tactical Genius'].chem : 0;
   const equippedCoach = ownedCoaches.find((coach) => coach.id === coachCard) ?? coachWithStars(coachFor(coachCard) ?? STARTER_COACH, coachStars[coachCard]);
   const [inspect, setInspect] = useState<OwnedCard | null>(null);
   const [coachOpen, setCoachOpen] = useState(false);
@@ -4609,8 +4659,17 @@ function SquadPage({ owned, squad, setSquad, coachCard, setCoachCard, ownedCoach
     <div className="section-row">
       <div><div className="eyebrow">{t('STARTING FIVE + COACH')}</div><h3>{t('Active Lineup • 5 Roles + Coach')}</h3></div>
     </div>
-    <TeamChemistryBar cards={roles.map((role) => owned.find((card) => card.instanceId === squad[role])).filter((card): card is OwnedCard => Boolean(card))} perks={perks} chemistry={chemistry} tactChemBonus={tactChemBonus} coach={equippedCoach} />
-    <div className="chem-legend"><span className="chem-key team"><i />{t('SAME PRO TEAM')}</span><span className="chem-key country"><i />{t('SAME COUNTRY')}</span><span className="chem-key region"><i />{t('SAME REGION')}</span><span className="chem-key icon"><i />{t('ICON 90+ UNIVERSAL')}</span></div>
+    <TeamChemistryBar cards={roles.map((role) => owned.find((card) => card.instanceId === squad[role])).filter((card): card is OwnedCard => Boolean(card))} perks={perks} chemistry={chemistry} tactChemBonus={tactChemBonus} coach={equippedCoach} myProChemBonus={myProChemBonus} />
+    <div className="chem-legend">
+      <span className="chem-key team"><i />🟢 {t('SAME PRO TEAM')}</span>
+      <span className="chem-key country"><i />🟠 {t('SAME COUNTRY')}</span>
+      <span className="chem-key region"><i />🟡 {t('SAME REGION')}</span>
+      <span className="chem-key red"><i />🔴 {t('No link')}</span>
+      <span className="chem-key mythic"><i />👑 {t('90+ Mythic / 1 OF 1')}</span>
+      <span className="chem-key mvp"><i />🏆 {t('Major MVP ×2')}</span>
+      <span className="chem-key mypro"><i />⭐ {t('MY PRO')}</span>
+      <span className="chem-key coach"><i />🎧 {t('Head Coach')}</span>
+    </div>
     <ChemistryLinks owned={owned} squad={squad} coach={equippedCoach} />
     <div className="squad-grid coach-grid">{roles.map((role) => <SquadSlot key={role} role={role} card={owned.find((item) => item.instanceId === squad[role])} onOpenPicker={() => { setPickerMode('add'); setPickerRole(role); }} onInspect={() => { const equipped = owned.find((item) => item.instanceId === squad[role]); if (equipped) setInspect(equipped); }} />)}<CoachSquadSlot coach={equippedCoach} onOpen={() => setCoachOpen(true)} onInspect={setCoachInspect} /></div>
     <PreMatchTactics tactic={tactic} onChange={setTactic} />
@@ -4689,7 +4748,8 @@ function MyProPanel({ card, managerLevel, onCreate, onInspect, onAbsorb, onPhoto
   const progress = card ? (rank >= MY_PRO_MAX_RANK ? 100 : Math.min(100, Math.round((inRank / need) * 100))) : 0;
   const drill = card ? myProDrillFor(card) : null;
   const drillDone = Boolean(drill?.rewarded);
-  const traits = card?.myProTraits ?? [];
+  const traits = card ? myProTraitsFor(card) : [];
+  const power = card ? cardPower(card) : null;
   return <section className={`mypro-panel ${card ? 'is-created' : unlocked ? 'is-unlocked' : 'is-locked'}`}>
     <div className="mypro-panel-art">{card ? <FutCard card={card} /> : <span className="mypro-lock-icon" aria-hidden="true">{unlocked ? '✨' : '🔒'}</span>}</div>
     <div className="mypro-panel-copy">
@@ -4697,7 +4757,7 @@ function MyProPanel({ card, managerLevel, onCreate, onInspect, onAbsorb, onPhoto
       {card ? <>
         <h3>{card.name} <span>OVR {card.ovr}</span></h3>
         <p>{t('Permanent · Non-tradable')} · {t('RANK')} {rank + 1}/50 · {t('MY PRO progression')}</p>
-        <div className="mypro-stat-strip"><span>AIM <b>{card.aim}</b></span><span>RFL <b>{card.rfl}</b></span><span>SNS <b>{card.sns}</b></span><span>CLT <b>{card.clt}</b></span></div>
+        <div className="mypro-stat-strip"><span>AIM <b>{power?.aim}</b></span><span>RFL <b>{power?.rfl}</b></span><span>SNS <b>{power?.sns}</b></span><span>CLT <b>{power?.clt}</b></span></div>
         <div className="mypro-progress"><div><i style={{ width: `${progress}%` }} /></div><small>{rank >= MY_PRO_MAX_RANK ? t('MAX OVR') : `${t('Next rank')} +${(need - inRank).toLocaleString()} XP`} · {Math.max(0, Math.floor(Number(card.myProXp) || 0)).toLocaleString()} XP</small></div>
         <div className={`mypro-drill ${drillDone ? 'done' : ''}`}>
           <div className="mypro-drill-head"><span>🎯 {t('Daily Pro Drill')}</span><b>{drillDone ? `✓ +${MY_PRO_DRILL_XP} XP` : `+${MY_PRO_DRILL_XP} XP`}</b></div>
@@ -4707,9 +4767,10 @@ function MyProPanel({ card, managerLevel, onCreate, onInspect, onAbsorb, onPhoto
           </div>}
         </div>
         <div className="mypro-traits">{myProTraitRules.map((rule) => {
-          const value = Math.max(0, Math.floor(Number(card[rule.field]) || 0));
+          const value = Math.max(0, Math.min(rule.target, Math.floor(Number(card[rule.field]) || 0)));
           const active = traits.includes(rule.id);
-          return <span key={rule.id} className={active ? 'active' : ''} title={`${t(rule.id)} · ${Math.min(rule.target, value)}/${rule.target}`}><i>{active ? '★' : '○'}</i>{t(rule.id)}<b>{Math.min(rule.target, value)}/{rule.target}</b></span>;
+          const maxed = value >= rule.target;
+          return <span key={rule.id} className={`${active ? 'active' : ''} ${maxed ? 'maxed' : ''}`} title={`${t(rule.id)} · ${value}/${rule.target}`}><i>{maxed ? '✅' : active ? '★' : '○'}</i>{t(rule.id)}<b>{maxed ? t('MAX') : `${value}/${rule.target}`}</b></span>;
         })}</div>
         {onPhotoChange && <MyProPhotoButton photo={card.myProPhoto} onChange={onPhotoChange} />}
         <div className="mypro-actions"><button type="button" className="primary-button mypro-action" onClick={onInspect}>{t('View My Pro')}</button>{onAbsorb && <button type="button" className="outline-button mypro-absorb" onClick={onAbsorb}>{t('Absorb Fodder')}</button>}</div>
@@ -6001,7 +6062,7 @@ function LeagueStandings({ teams, division, divisionName, zone, teamName, emblem
     </div>
   </div>;
 }
-function ArenaPage({ managerTitle, userId, teamRating, chemistry, perks, league, setLeague, onWin, onMvpBonus, squad, scrimWins, scrimsPlayed, onScrimmage, onCareerMatch, recentForm, ecosystem, teamName, emblem, accent, liveSlotRef, onOpenQuiz, quizDone, tactic, setTactic, coachTactical, onTrade, lastMatchReport, onSaveMatchReport }: { managerTitle?: string; teamRating: number; chemistry: number; perks: Perk[]; teamName: string; emblem?: EmblemId; accent?: string; league: LeagueState; setLeague: (next: LeagueState) => void; onWin: (reward: number, xp: number, message?: string) => void; onMvpBonus: (amount: number) => void; squad: Duelist[]; scrimWins: number; onScrimmage: (won: boolean, asScrim?: boolean) => void;   onCareerMatch: (won: boolean, map: RadarMapId, score: { us: number; them: number }, opponent: string, board?: MatchScoreboard, asScrim?: boolean) => void; recentForm: MatchForm[]; scrimsPlayed: number; ecosystem: EcoTeam[]; userId: string | null; liveSlotRef: { current: number | null }; onOpenQuiz: () => void; quizDone: boolean; tactic: Tactic; setTactic: (tactic: Tactic) => void; coachTactical: number; onTrade: (target: TradeTarget) => void; lastMatchReport: SavedMatchReport | null; onSaveMatchReport: (report: SavedMatchReport) => void }) {
+function ArenaPage({ managerTitle, userId, teamRating, chemistry, perks, league, setLeague, onWin, onMvpBonus, squad, scrimWins, scrimsPlayed, onScrimmage, onCareerMatch, recentForm, ecosystem, teamName, emblem, accent, liveSlotRef, tactic, setTactic, coachTactical, onTrade, lastMatchReport, onSaveMatchReport }: { managerTitle?: string; teamRating: number; chemistry: number; perks: Perk[]; teamName: string; emblem?: EmblemId; accent?: string; league: LeagueState; setLeague: (next: LeagueState) => void; onWin: (reward: number, xp: number, message?: string) => void; onMvpBonus: (amount: number) => void; squad: Duelist[]; scrimWins: number; onScrimmage: (won: boolean, asScrim?: boolean) => void;   onCareerMatch: (won: boolean, map: RadarMapId, score: { us: number; them: number }, opponent: string, board?: MatchScoreboard, asScrim?: boolean) => void; recentForm: MatchForm[]; scrimsPlayed: number; ecosystem: EcoTeam[]; userId: string | null; liveSlotRef: { current: number | null }; tactic: Tactic; setTactic: (tactic: Tactic) => void; coachTactical: number; onTrade: (target: TradeTarget) => void; lastMatchReport: SavedMatchReport | null; onSaveMatchReport: (report: SavedMatchReport) => void }) {
   const { t } = useI18n();
   const [opponentId, setOpponentId] = useState('tier2');
   const [opponentStance, setOpponentStance] = useState<Tactic>('Balanced');
@@ -6557,7 +6618,7 @@ function ArenaPage({ managerTitle, userId, teamRating, chemistry, perks, league,
         <span className="last-report-open">{t('View report')} <ChevronRight size={13} /></span>
       </button>}
       <PreMatchTactics tactic={tactic} onChange={setTactic} />
-      <div className="league-actions"><button className="primary-button" onClick={() => setScrimOpen(true)}><Swords size={16} /> {scrimLimitReached ? <span className="scrim-limit-label">{t(scrimLimitLabel)}</span> : <>{t('Play Scrimmage (Friendly)')} <span className="scrim-count">{scrimsToday}/{SCRIM_DAILY_LIMIT} {t('Daily Scrims')}</span></>}</button><button className={`league-ghost quiz-arena-button ${quizDone ? 'done' : ''}`} onClick={onOpenQuiz}><span aria-hidden="true">🎮</span> {t('Daily Quiz')} {quizDone ? `· ${t('Claimed')}` : `· ${t('Available')}`}</button><button className="league-ghost" onClick={openChallenge}><Users size={15} /> {t('Challenge Friend')}</button><button className="league-ghost" onClick={() => setShowTopClubs(true)}><Globe size={15} /> {t('Global Top Clubs')}</button><span className="league-prize"><Trophy size={13} /> {t('TODAY')} {scrimsToday}/{SCRIM_DAILY_LIMIT} {t('PLAYED TODAY')} · {t('EACH WIN PAYS')} +{SCRIM_WIN_COINS} {t('coins')}</span></div>
+      <div className="league-actions"><button className="primary-button" onClick={() => setScrimOpen(true)}><Swords size={16} /> {scrimLimitReached ? <span className="scrim-limit-label">{t(scrimLimitLabel)}</span> : <>{t('Play Scrimmage (Friendly)')} <span className="scrim-count">{scrimsToday}/{SCRIM_DAILY_LIMIT} {t('Daily Scrims')}</span></>}</button><button className="league-ghost" onClick={openChallenge}><Users size={15} /> {t('Challenge Friend')}</button><button className="league-ghost" onClick={() => setShowTopClubs(true)}><Globe size={15} /> {t('Global Top Clubs')}</button><span className="league-prize"><Trophy size={13} /> {t('TODAY')} {scrimsToday}/{SCRIM_DAILY_LIMIT} {t('PLAYED TODAY')} · {t('EACH WIN PAYS')} +{SCRIM_WIN_COINS} {t('coins')}</span></div>
       <LeagueStandings teams={standingsTeams} division={standingsDivision} divisionName={t(divisions[standingsDivision].name)} zone={t(zoneLabel(standingsDivision === league.division ? zoneIndex : 0))} teamName={teamName} emblem={emblem} accent={accent} managerTitle={managerTitle} onTeam={openStandingsTeam} onDivision={setStandingsDivision} />
     </div>
     {scrimModal}
@@ -6824,7 +6885,7 @@ function ClubSquadPreviewModal({ club, userId, onTrade, onClose, onChallenge }: 
       </div>}
     <div className="confirm-actions club-preview-actions">
       <button type="button" className="league-ghost" onClick={onClose}>{t('Close')}</button>
-      {onTrade && !isSelf && <button type="button" className="league-ghost trade-open-button" onClick={() => { onTrade({ userId: club.userId, managerName: preview?.managerName ?? club.managerName, clubName: preview?.clubName ?? club.clubName }); onClose(); }}>🤝 {t('Trade')}</button>}
+      {onTrade && !isSelf && <button type="button" className="league-ghost trade-open-button" onClick={() => { onTrade({ userId: club.userId, managerName: preview?.managerName ?? club.managerName, clubName: preview?.clubName ?? club.clubName }); onClose(); }}>🤝 {t('Offer Trade')}</button>}
       <button type="button" className="primary-button" disabled={isSelf || !owned.length || !onChallenge} onClick={() => onChallenge?.(manager)}><Swords size={14} /> {t('Challenge')}</button>
     </div>
     {isSelf && <div className="division-note"><span>{t('This is your own club.')}</span></div>}
@@ -6907,7 +6968,7 @@ function ManagerRosterModal({ team, division, zone, userId, onTrade, onClose }: 
       <span>{t('HEAD COACH · 6TH CARD')}</span>
       <small>+{coach.chemBonus} {t('CHEM')} · +{coach.tacticalBonus} {t('TAC')}</small>
     </div>
-    <div className="division-note"><span className="promotion">{t('Promote')} 1–{promotionSlots(division, 1)} {t('after')} {SLOTS_PER_DAY} {t('matches')}</span>{division > 0 && <span className="relegation">{t('Relegate')} 14–16 {t('when the table closes')}</span>}{division === 0 && <span>{t('Division 1 is the floor — no relegation')}</span>}<span>{t('Team OVR = average of the 5 active cards')}</span>{onTrade && remoteUserId && remoteUserId !== userId && <button type="button" className="league-ghost trade-open-button" onClick={() => { onTrade({ userId: remoteUserId, managerName: preview?.managerName ?? team.manager ?? t('Manager'), clubName: preview?.clubName ?? team.name }); onClose(); }}>🤝 {t('Trade')}</button>}</div>
+    <div className="division-note"><span className="promotion">{t('Promote')} 1–{promotionSlots(division, 1)} {t('after')} {SLOTS_PER_DAY} {t('matches')}</span>{division > 0 && <span className="relegation">{t('Relegate')} 14–16 {t('when the table closes')}</span>}{division === 0 && <span>{t('Division 1 is the floor — no relegation')}</span>}<span>{t('Team OVR = average of the 5 active cards')}</span>{onTrade && remoteUserId && remoteUserId !== userId && <button type="button" className="league-ghost trade-open-button" onClick={() => { onTrade({ userId: remoteUserId, managerName: preview?.managerName ?? team.manager ?? t('Manager'), clubName: preview?.clubName ?? team.name }); onClose(); }}>🤝 {t('Offer Trade')}</button>}</div>
   </div></div>;
 }
 
@@ -7226,24 +7287,27 @@ const CHEM_REGION: Record<string, string> = {
   BR: 'Americas', CA: 'Americas', US: 'Americas', AR: 'Americas', GT: 'Americas',
 };
 const chemistryRegion = (country: string): string => CHEM_REGION[country.trim().toUpperCase()] ?? '';
-const isUniversalIcon = (card: OwnedCard): boolean => card.tier === 'Icon' && cardPower(card).ovr >= 90;
-function calculateChemistry(cards: OwnedCard[], perks: Perk[], tactChemBonus = 0): number {
+const isUniversalIcon = (card: OwnedCard): boolean => {
+  const ovr = cardPower(card).ovr;
+  if (ovr < 90) return false;
+  const serial = String(card.serial ?? '').toUpperCase();
+  return card.oneOfOne === true
+    || card.tier === 'Major MVP'
+    || card.tier === 'Icon'
+    || card.rarity === 'Mythic'
+    || serial.endsWith('/50');
+};
+function calculateChemistry(cards: OwnedCard[], perks: Perk[], tactChemBonus = 0, coachChemBonus = 0, myProChemBonus = 0): number {
   if (!cards.length) return 0;
-  const icons = cards.map(isUniversalIcon);
   let pairPoints = 0;
   cards.forEach((card, index) => {
-    cards.slice(index + 1).forEach((other, offset) => {
-      // Major MVP editions double the strongest link regardless of team or region.
-      if (card.tier === 'Major MVP' || other.tier === 'Major MVP') { pairPoints += 16; return; }
-      if (icons[index] || icons[index + 1 + offset]) { pairPoints += 5; return; }
-      if (card.team === other.team) { pairPoints += 8; return; }
-      if (card.country === other.country) { pairPoints += 6; return; }
-      const region = chemistryRegion(card.country);
-      if (region && region === chemistryRegion(other.country)) pairPoints += 3;
+    cards.slice(index + 1).forEach((other) => {
+      pairPoints += chemistryLink(card, other).points;
     });
   });
   const tactical = perks.includes('Tactical Genius') ? Math.max(3, tactChemBonus) : tactChemBonus;
-  return Math.min(100, Math.round((cards.length / 5) * 48 + Math.min(45, pairPoints) + Math.max(0, tactical)));
+  const raw = (cards.length / 5) * 48 + pairPoints + Math.max(0, tactical) + Math.max(0, coachChemBonus) + Math.max(0, myProChemBonus);
+  return Math.min(100, Math.round(raw));
 }
 
 export default App;
