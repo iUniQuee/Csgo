@@ -56,11 +56,12 @@ const mergeMessages = (current: ChatMessage[], incoming: ChatMessage[]): ChatMes
   return kept.slice(-MAX_MESSAGES);
 };
 
-export function GlobalChat({ managerName, clubName, userId, remote }: {
+export function GlobalChat({ managerName, clubName, userId, remote, onTrade }: {
   managerName: string;
   clubName: string;
   userId: string | null;
   remote: boolean;
+  onTrade?: (target: { userId: string; managerName: string; clubName: string }) => void;
 }) {
   const [open, setOpen] = useState(false);
   const seenRef = useRef<Set<string>>(new Set());
@@ -244,6 +245,7 @@ export function GlobalChat({ managerName, clubName, userId, remote }: {
             <div className="chat-message-meta">
               <b>{mine ? 'You' : message.managerName}</b>
               <span className="chat-club-tag">· {message.clubName || 'Club'}</span>
+              {onTrade && !mine && message.userId && message.userId !== 'local-manager' && <button type="button" className="chat-trade-button" onClick={() => onTrade({ userId: message.userId, managerName: message.managerName, clubName: message.clubName || 'Club' })}>🤝 Trade</button>}
               <time>{clock(message.createdAt)}</time>
             </div>
             <p>{message.message}</p>

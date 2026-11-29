@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Volume2, VolumeX } from 'lucide-react';
 import { isSoundMuted, setSoundMuted, subscribeSoundMuted } from '../utils/sound';
 import {
@@ -24,7 +24,24 @@ export type RadarDuelist = {
 };
 
 export type RadarEconomy = { ours: string; theirs: string };
-export type RadarTactic = 'Aggressive Rush' | 'Slow Default' | 'Defensive / Anti-Eco';
+export type RadarTactic = 'Aggressive' | 'Balanced' | 'Defensive';
+
+const stanceBeats = (mine: RadarTactic, theirs: RadarTactic): boolean => (mine === 'Aggressive' && theirs === 'Balanced')
+  || (mine === 'Balanced' && theirs === 'Defensive')
+  || (mine === 'Defensive' && theirs === 'Aggressive');
+
+/**
+ * Stance applies +4% to its own lane (Aggressive aim, Defensive clutch/support)
+ * and a further +3% when it counters the opposing stance.
+ */
+const adjustStance = (roster: RadarDuelist[], stance: RadarTactic, counters: boolean): RadarDuelist[] => roster.map((player) => {
+  const edge = counters ? 0.03 : 0;
+  const aimPct = (stance === 'Aggressive' ? 0.04 : 0) + edge;
+  const cltPct = (stance === 'Defensive' ? 0.04 : 0) + edge;
+  const snsPct = (stance === 'Defensive' ? 0.04 : 0) + edge;
+  const bump = (value: number, pct: number): number => Math.min(99, Math.round(value * (1 + pct)));
+  return { ...player, aim: bump(player.aim, aimPct), clt: bump(player.clt, cltPct), sns: bump(player.sns, snsPct) };
+});
 
 export type RadarMapId = 'Mirage' | 'Inferno' | 'Ancient' | 'Dust2' | 'Nuke';
 
@@ -535,8 +552,8 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
         return;
       }
       const executing = agent.role === 'Entry' && agent.waypoint >= agent.path.length - 2;
-      const tacticSpeed = agent.side === 't' && tactic === 'Aggressive Rush' ? 1.12 : agent.side === 'ct' && tactic === 'Defensive / Anti-Eco' ? 0.94 : 1;
-      const step = Math.min(gap, agent.speed * (executing ? (tactic === 'Aggressive Rush' ? 1.48 : 1.28) : 1) * tacticSpeed);
+      const tacticSpeed = agent.side === 't' && tactic === 'Aggressive' ? 1.12 : agent.side === 'ct' && tactic === 'Defensive' ? 0.94 : 1;
+      const step = Math.min(gap, agent.speed * (executing ? (tactic === 'Aggressive' ? 1.48 : 1.28) : 1) * tacticSpeed);
       agent.x += (dx / gap) * step;
       agent.y += (dy / gap) * step;
       agent.angle = angleTo(agent, target);
@@ -729,7 +746,7 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
       let weapon: Weapon;
 
       if (ctSees && tSees) {
-        const antiEco = tactic === 'Defensive / Anti-Eco' && economy.theirs === 'Eco' ? 7 : 0;
+        const antiEco = tactic === 'Defensive' && economy.theirs === 'Eco' ? 7 : 0;
         const ctRating = (ready(pair.ct) ? powerOf(pair.ct) : 0) + (pair.ct.holding ? 9 : 2) + antiEco;
         const tRating = ready(pair.t) ? powerOf(pair.t) : 0;
         const ctChance = clamp(1 / (1 + Math.pow(10, -(ctRating - tRating) / 22)), 0.12, 0.88);
@@ -824,7 +841,7 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
   return { tick, roundElapsed, agents, markers, rings, tracers, smokes, fires, flashes, c4, postPlant, defuse, kills, fakeUsed, clutch, event, respawnAt };
 };
 
-export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused, speed, broadcast, economy, tactic, swapSides = false, onRoundEnd }: {
+export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused, speed, broadcast, economy, tactic, opponentTactic = 'Balanced', swapSides = false, onRoundEnd }: {
   mapId: RadarMapId;
   ours: RadarDuelist[];
   theirs: RadarDuelist[];
@@ -835,20 +852,26 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
   broadcast?: boolean;
   economy: RadarEconomy;
   tactic: RadarTactic;
+  opponentTactic?: RadarTactic;
   swapSides?: boolean;
   /** Fires exactly once when this radar round resolves (elimination, defuse or C4). */
   onRoundEnd?: () => void;
 }) {
   const map = MAPS[mapId];
-  const rosterKey = `${ours.map((player) => player.name).join('|')}::${theirs.map((player) => player.name).join('|')}::${swapSides ? 'swap' : 'normal'}`;
-  const rosterRef = useRef({ ours, theirs });
-  rosterRef.current = { ours, theirs };
+  const foeStance = opponentTactic;
+  const ourCounter = stanceBeats(tactic, foeStance);
+  const theirCounter = stanceBeats(foeStance, tactic);
+  const ourRoster = useMemo(() => adjustStance(ours, tactic, ourCounter), [ours, tactic, ourCounter]);
+  const theirRoster = useMemo(() => adjustStance(theirs, foeStance, theirCounter), [theirs, foeStance, theirCounter]);
+  const rosterKey = `${ourRoster.map((player) => player.name).join('|')}::${theirRoster.map((player) => player.name).join('|')}::${swapSides ? 'swap' : 'normal'}::${tactic}::${foeStance}`;
+  const rosterRef = useRef({ ours: ourRoster, theirs: theirRoster });
+  rosterRef.current = { ours: ourRoster, theirs: theirRoster };
   const economyRef = useRef(economy);
   economyRef.current = economy;
   const tacticRef = useRef(tactic);
   tacticRef.current = tactic;
   const initial = useRef<RadarState | null>(null);
-  if (!initial.current) initial.current = createRadarRound(map, ours, theirs, swapSides);
+  if (!initial.current) initial.current = createRadarRound(map, ourRoster, theirRoster, swapSides);
   const [state, setState] = useState<RadarState>(() => initial.current as RadarState);
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -963,7 +986,7 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
         <span className="radar-live-tag"><i /> {broadcast ? 'LIVE BROADCAST RADAR' : 'LIVE TACTICAL RADAR'}</span>
         <strong>{map.name.toUpperCase()}</strong>
         <span className={`radar-economy ${economy.ours.toLowerCase().replace(/\s+/g, '-')}`}>{economy.ours} · {economy.theirs}</span>
-        <span className="radar-tactic">{tactic}</span>
+        <span className="radar-tactic radar-stance"><span className="stance-tag">{tactic}</span><span className="stance-tag foe">{foeStance}</span>{ourCounter ? <span className="stance-counter">+3% COUNTER</span> : theirCounter ? <span className="stance-counter foe">−3%</span> : null}</span>
         <span className="radar-round">ROUND {Math.min(round, 24)}</span>
         <button className="sound-toggle radar-sound-toggle" onClick={toggleRadarMute} title={muted ? 'Radar sound off – click to unmute' : 'Radar sound on – click to mute'} aria-label={muted ? 'Unmute radar sound' : 'Mute radar sound'} aria-pressed={muted}>{muted ? <VolumeX size={13} /> : <Volume2 size={13} />}</button>
       </div>
