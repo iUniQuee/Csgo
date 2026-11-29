@@ -22,8 +22,8 @@ import { playRadarDefeatChime, playRadarFanfare, playRadarRoundWin, stopRadarAud
 import { broadcastMarketEvent, buyListing, cancelListing, claimSale, createListing, fetchMyListings, fetchOpenListings, fetchSavedListings, makeLocalListing, marketPayout, normalizeSavedListings, subscribeMarket, MARKET_TAX, type MarketEvent, type MarketListing } from './services/marketService';
 import { broadcastMatchEvent, subscribeMatchSync, type MatchSyncEvent } from './services/matchSyncService';
 import { challengeService, fetchClubPreview, type ChallengeManager, type ClubPreview, type ClubPreviewPlayer } from './services/challengeService';
-import { buildScoreboard, type MatchScoreboard } from './services/matchStats';
-import { TacticalRadar, type RadarDuelist, type RadarMapId } from './components/TacticalRadar';
+import { buildScoreboard, buildScoreboardFromRounds, type MatchScoreboard, type MatchRoundEvent } from './services/matchStats';
+import { TacticalRadar, type RadarDuelist, type RadarMapId, type RadarRoundResult } from './components/TacticalRadar';
 import { AchievementsPanel } from './components/AchievementsPanel';
 import { DailyStreakBar } from './components/DailyStreakBar';
 import { TradeComposer, TradeInbox, type TradeTarget } from './components/TradeCenter';
@@ -466,8 +466,32 @@ const normalizeCareer = (value?: Partial<CareerStats>): CareerStats => ({
     : {},
   recent: normalizeForm(value?.recent),
 });
-type SaveData = { profile: Profile; coins: number; owned: OwnedCard[]; squad: Record<Role, string>; albumLocks?: AlbumLocks; albumBonusClubs?: string[]; coachCard?: string; ownedCoaches?: string[]; coachStars?: Record<string, number>; coachWins?: Record<string, number>; tactic?: Tactic; page: Page; newCardIds: string[]; managerXp: number; league?: LeagueState; dailyClaimAt?: number; rewardedLevel?: number; lastActiveAt?: number; quests?: QuestState; dailyQuiz?: QuizState; claimedClubs?: string[]; career?: CareerStats; myProCard?: OwnedCard | null; seasonZero?: boolean; /** 1 once the save belongs to Season 1 (the launch wipe already ran). */ seasonEpoch?: number; streak?: StreakState; achievements?: AchievementState; marketListings?: MarketListing[]; savedAt?: number };
+const normalizeMatchReport = (value?: Partial<SavedMatchReport> | null): SavedMatchReport | null => {
+  if (!value || !value.board || !Array.isArray(value.board.rows) || !value.score) return null;
+  return {
+    id: typeof value.id === 'string' ? value.id : `report-${Number(value.at) || Date.now()}`,
+    at: Number(value.at) || Date.now(),
+    kind: value.kind === 'league' || value.kind === 'challenge' ? value.kind : 'scrim',
+    opponent: String(value.opponent ?? value.board.opponentName ?? 'Opponent'),
+    map: value.map ?? 'mirage',
+    score: { us: Math.max(0, Number(value.score.us) || 0), them: Math.max(0, Number(value.score.them) || 0) },
+    won: Boolean(value.won),
+    board: value.board,
+  };
+};
+
+type SaveData = { profile: Profile; coins: number; owned: OwnedCard[]; squad: Record<Role, string>; albumLocks?: AlbumLocks; albumBonusClubs?: string[]; coachCard?: string; ownedCoaches?: string[]; coachStars?: Record<string, number>; coachWins?: Record<string, number>; tactic?: Tactic; page: Page; newCardIds: string[]; managerXp: number; league?: LeagueState; dailyClaimAt?: number; rewardedLevel?: number; lastActiveAt?: number; quests?: QuestState; dailyQuiz?: QuizState; claimedClubs?: string[]; career?: CareerStats; myProCard?: OwnedCard | null; seasonZero?: boolean; /** 1 once the save belongs to Season 1 (the launch wipe already ran). */ seasonEpoch?: number; streak?: StreakState; achievements?: AchievementState; marketListings?: MarketListing[]; /** Last completed league/challenge report, replayed verbatim on other devices. */ lastMatchReport?: SavedMatchReport | null; savedAt?: number };
 type PackCard = OwnedCard & { revealed?: boolean };
+type SavedMatchReport = {
+  id: string;
+  at: number;
+  kind: 'league' | 'scrim' | 'challenge';
+  opponent: string;
+  map: RadarMapId;
+  score: { us: number; them: number };
+  won: boolean;
+  board: MatchScoreboard;
+};
 type Division = { name: string; ovr: number; ovrMin: number; ovrMax: number; reward: number };
 type LeagueTrophy = { season: number; division: string; place: number };
 type SeasonSummary = { season: number; divisionIndex: number; place: number; payout: number; promoted: boolean; relegated: boolean; trophy: boolean; teams: LeagueTeam[] };
@@ -2399,6 +2423,7 @@ function App() {
   // Market listings mirrored into save_data: they survive a missing
   // `market_listings` table and are restored with the rest of the club.
   const [savedMarketListings, setSavedMarketListings] = useState<MarketListing[]>([]);
+  const [lastMatchReport, setLastMatchReport] = useState<SavedMatchReport | null>(null);
   const marketSaleClaimRef = useRef<Set<string>>(new Set());
   const [trades, setTrades] = useState<P2PTrade[]>([]);
   const [tradeTarget, setTradeTarget] = useState<TradeTarget | null>(null);
@@ -2599,15 +2624,15 @@ function App() {
       ...data.profile,
       perk: SLOT1_PERKS.includes(data.profile.perk) ? data.profile.perk : 'Tactical Genius',
       perk2: data.profile.perk2 && SLOT2_PERKS.includes(data.profile.perk2) ? data.profile.perk2 : undefined,
-    }); setCoins(nextCoins); setOwned(nextOwned); setAlbumLocks(nextLocks); setAlbumBonusClubs(Array.isArray(data.albumBonusClubs) ? data.albumBonusClubs.filter((club): club is string => typeof club === 'string') : []); setSquad(sanitizeSquad(data.squad, nextLocks)); setPage(data.page); setNewCardIds(freshIds); setManagerXp(nextXp); setRewardedLevel(data.rewardedLevel ?? managerLevel(savedXp)); setDailyClaimAt(data.dailyClaimAt ?? 0); setLeague(nextLeague); setClaimedClubs(Array.isArray(data.claimedClubs) ? data.claimedClubs : []);     setCareer(nextCareer); setStreak(normalizeStreak(data.streak)); setAchievements(normalizeAchievements(data.achievements)); setSavedMarketListings(normalizeSavedListings(data.marketListings)); setLastActiveAt(now);
+    }); setCoins(nextCoins); setOwned(nextOwned); setAlbumLocks(nextLocks); setAlbumBonusClubs(Array.isArray(data.albumBonusClubs) ? data.albumBonusClubs.filter((club): club is string => typeof club === 'string') : []); setSquad(sanitizeSquad(data.squad, nextLocks)); setPage(data.page); setNewCardIds(freshIds); setManagerXp(nextXp); setRewardedLevel(data.rewardedLevel ?? managerLevel(savedXp)); setDailyClaimAt(data.dailyClaimAt ?? 0); setLeague(nextLeague); setClaimedClubs(Array.isArray(data.claimedClubs) ? data.claimedClubs : []);     setCareer(nextCareer); setStreak(normalizeStreak(data.streak)); setAchievements(normalizeAchievements(data.achievements)); setSavedMarketListings(normalizeSavedListings(data.marketListings)); setLastMatchReport(normalizeMatchReport(data.lastMatchReport)); setLastActiveAt(now);
     setHydrated(true);
   }, [session?.userId]);
 
   useEffect(() => {
     if (!hydrated || showCreation || !session) return;
-    const data: SaveData = { profile, coins, owned, squad, albumLocks, albumBonusClubs, coachCard, ownedCoaches, coachStars, coachWins, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, lastActiveAt, quests, dailyQuiz: quiz, claimedClubs, career, myProCard: owned.find((card) => card.myPro) ?? null, seasonZero: true, seasonEpoch, streak, achievements, marketListings: savedMarketListings, savedAt: Date.now() };
+    const data: SaveData = { profile, coins, owned, squad, albumLocks, albumBonusClubs, coachCard, ownedCoaches, coachStars, coachWins, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, lastActiveAt, quests, dailyQuiz: quiz, claimedClubs, career, myProCard: owned.find((card) => card.myPro) ?? null, seasonZero: true, seasonEpoch, streak, achievements, marketListings: savedMarketListings, lastMatchReport, savedAt: Date.now() };
     localStorage.setItem(`${SAVE_KEY}:${session.userId}`, JSON.stringify(data));
-  }, [hydrated, showCreation, session?.userId, profile, coins, owned, squad, albumLocks, albumBonusClubs, coachCard, ownedCoaches, coachStars, coachWins, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, quests, quiz, claimedClubs, career, streak, achievements, savedMarketListings, seasonEpoch]);
+  }, [hydrated, showCreation, session?.userId, profile, coins, owned, squad, albumLocks, albumBonusClubs, coachCard, ownedCoaches, coachStars, coachWins, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, quests, quiz, claimedClubs, career, streak, achievements, savedMarketListings, lastMatchReport, seasonEpoch]);
 
   // The orange NEW ribbon is a short-lived cue: it disappears after 60 seconds
   // instead of covering card badges and MY PRO stamps indefinitely.
@@ -2714,6 +2739,7 @@ function App() {
         setStreak(normalizeStreak(snapshot.streak));
         setAchievements(normalizeAchievements(snapshot.achievements));
         setSavedMarketListings(normalizeSavedListings(snapshot.marketListings));
+        setLastMatchReport(normalizeMatchReport(snapshot.lastMatchReport));
         setSeasonEpoch(Number(snapshot.seasonEpoch) === SEASON_1 ? SEASON_1 : 0);
         setLeague(restoredLeague);
         setLastActiveAt(now);
@@ -3177,7 +3203,7 @@ function App() {
     if (!hydrated || showCreation || !cloudUserId || cloudReadyFor !== cloudUserId) return;
     const userId = cloudUserId;
     const userRow = league.teams.find((team) => team.id === 'user');
-    const saveData: SaveData = { profile, coins, owned, squad, albumLocks, albumBonusClubs, coachCard, ownedCoaches, coachStars, coachWins, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, lastActiveAt, quests, dailyQuiz: quiz, claimedClubs, career, myProCard: owned.find((card) => card.myPro) ?? null, seasonZero: true, seasonEpoch, streak, achievements, marketListings: savedMarketListings, savedAt: Date.now() };
+    const saveData: SaveData = { profile, coins, owned, squad, albumLocks, albumBonusClubs, coachCard, ownedCoaches, coachStars, coachWins, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, lastActiveAt, quests, dailyQuiz: quiz, claimedClubs, career, myProCard: owned.find((card) => card.myPro) ?? null, seasonZero: true, seasonEpoch, streak, achievements, marketListings: savedMarketListings, lastMatchReport, savedAt: Date.now() };
     const snapshot = {
       clubName: clubLabel(profile.teamName),
       managerName: profile.nickname || 'NEW MANAGER',
@@ -3224,7 +3250,7 @@ function App() {
       })();
     }, 1000);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [hydrated, showCreation, cloudUserId, cloudReadyFor, profile, managerXp, perks, coins, level, teamRating, league, page, newCardIds, dailyClaimAt, rewardedLevel, owned, squad, albumLocks, albumBonusClubs, coachCard, ownedCoaches, coachStars, coachWins, tactic, quests, quiz, claimedClubs, career, streak, achievements, savedMarketListings]);
+  }, [hydrated, showCreation, cloudUserId, cloudReadyFor, profile, managerXp, perks, coins, level, teamRating, league, page, newCardIds, dailyClaimAt, rewardedLevel, owned, squad, albumLocks, albumBonusClubs, coachCard, ownedCoaches, coachStars, coachWins, tactic, quests, quiz, claimedClubs, career, streak, achievements, savedMarketListings, lastMatchReport]);
 
   // Live division: every real manager registered in this division shares one
   // 16-seat table (PLAYER rows) and only the remaining seats are AI clubs.
@@ -3890,7 +3916,7 @@ function App() {
         {page === 'store' && <StorePage coins={coins} level={level} dailyReadyAt={dailyReadyAt} onBuyPack={purchasePack} rosterSync={rosterSync} streak={streak} onClaimStreak={claimDailyStreak} />}
         {page === 'club' && <ClubPage coins={coins} owned={owned} albumLocks={albumLocks} albumBonusClubs={albumBonusClubs} onToggleAlbumLock={toggleAlbumLock} squad={squad} coachCard={coachCard} ownedCoaches={ownedCoachCards} coachStars={coachStars} coachWins={coachWins} onEvolveCoach={evolveCoachCard} onEquipCoach={setCoachCard} setSquad={updateSquad} newCardIds={newCardIds} badge={profile.badge} claimedClubs={claimedClubs} onClaimClub={claimClubMilestone} onEquipBadge={equipClubBadge} onSell={quickSell} onSellCoach={quickSellCoach} onUpgrade={upgradeCard} onTradeUp={tradeUpCards} />}
         {page === 'market' && <MarketPage userId={cloudUserId} coins={coins} owned={inventory} ownedCoaches={ownedCoaches} coachCard={coachCard} squad={squad} saved={savedMarketListings} quickSellPct={perkValues.quickSellPct} onList={listOnMarket} onListCoach={listCoachOnMarket} onBuy={buyMarketCard} onCancel={cancelMarketListing} onClaim={claimMarketSale} />}
-        {page === 'arena' && <ArenaPage managerTitle={profile.title} userId={cloudUserId} teamRating={teamRating} chemistry={chemistry} perks={perks} teamName={profile.teamName} emblem={profile.emblem} accent={profile.accent} league={league} setLeague={applyLeague} onWin={awardArenaWin} onMvpBonus={awardMvpBonus} squad={squadDuelists} ecosystem={ecosystem.teams} scrimWins={quests.day === dayKeyOf(Date.now()) ? quests.scrimWins : 0} scrimsPlayed={quests.day === dayKeyOf(Date.now()) ? quests.scrims : 0} onScrimmage={resolveScrimmage} onCareerMatch={recordCareerMatch} recentForm={career.recent} liveSlotRef={liveSlotRef} onOpenQuiz={() => setQuizOpen(true)} quizDone={quizDone} tactic={tactic} setTactic={setTactic} coachTactical={coachTacticalBonus} onTrade={openTradeWith} />}
+        {page === 'arena' && <ArenaPage managerTitle={profile.title} userId={cloudUserId} teamRating={teamRating} chemistry={chemistry} perks={perks} teamName={profile.teamName} emblem={profile.emblem} accent={profile.accent} league={league} setLeague={applyLeague} onWin={awardArenaWin} onMvpBonus={awardMvpBonus} squad={squadDuelists} ecosystem={ecosystem.teams} scrimWins={quests.day === dayKeyOf(Date.now()) ? quests.scrimWins : 0} scrimsPlayed={quests.day === dayKeyOf(Date.now()) ? quests.scrims : 0} onScrimmage={resolveScrimmage} onCareerMatch={recordCareerMatch} recentForm={career.recent} liveSlotRef={liveSlotRef} onOpenQuiz={() => setQuizOpen(true)} quizDone={quizDone} tactic={tactic} setTactic={setTactic} coachTactical={coachTacticalBonus} onTrade={openTradeWith} lastMatchReport={lastMatchReport} onSaveMatchReport={setLastMatchReport} />}
         {page === 'profile' && <ProfilePage profile={profile} setProfile={setProfile} managerXp={managerXp} trophies={league.trophies} career={career} myPro={myProCard} onCreateMyPro={() => setMyProOpen(true)} onInspectMyPro={() => { if (myProCard) { setLiveInspectOnly(false); setLiveInspect(myProCard); } }} onAbsorbMyPro={() => setMyProAbsorbOpen(true)} onMyProPhotoChange={updateMyProPhoto} achievements={achievements} achievementCtx={achievementCtx} onClaimAchievement={claimAchievement} onEquipTitle={equipTitle} />}
       </div>
     </main>
@@ -4773,7 +4799,7 @@ function FutCard({ card, compact = false, onClick, locked = false, isNew = false
       {collector && hltvChampion && <span className="card-corner-stamp left">1 OF 1</span>}
       {collector && hltvChampion && <span className="card-corner-stamp right">/1</span>}
       {collector && numberedMythic && <span className="card-serial-shimmer" aria-hidden="true" />}
-      {!locked && !isMyPro && <span className={`card-level ${maxed ? 'max' : ''}`} title={`${level} / ${CARD_MAX_LEVEL} ${t('stars')} · ${xp.toLocaleString()} ${t('match XP')}`}><span className="card-stars" aria-label={`${level} / ${CARD_MAX_LEVEL} ${t('stars')}`}><b>{'★'.repeat(level)}</b><em>{'★'.repeat(CARD_MAX_LEVEL - level)}</em></span>{maxed && <i>{t('MAX')}</i>}</span>}
+      {!locked && !isMyPro && shown.ovr < 99 && <span className={`card-level ${maxed ? 'max' : ''}`} title={`${level} / ${CARD_MAX_LEVEL} ${t('stars')} · ${xp.toLocaleString()} ${t('match XP')}`}><span className="card-stars" aria-label={`${level} / ${CARD_MAX_LEVEL} ${t('stars')}`}><b>{'★'.repeat(level)}</b><em>{'★'.repeat(CARD_MAX_LEVEL - level)}</em></span>{maxed && <i>{t('MAX')}</i>}</span>}
     </span>
     {passport && <span className={`card-back ${flipped ? 'visible' : ''}`} aria-hidden={!flipped}>
       <span className="passport-top">
@@ -4784,13 +4810,18 @@ function FutCard({ card, compact = false, onClick, locked = false, isNew = false
       <span className="passport-grid">
         <span><small>Хохирол (ADR)</small><b>{passport.adr != null ? passport.adr.toFixed(1) : '—'}</b></span>
         <span><small>Ашигтай байдал (KAST)</small><b>{passport.kast != null ? `${passport.kast.toFixed(1)}%` : '—'}</b></span>
-        <span><small>MAJORS</small><b>{passport.majors != null ? `${passport.majors}${passport.majorsNote ? ` (${passport.majorsNote})` : ''}` : '—'}</b></span>
         <span><small>HLTV TOP 20</small><b>{passport.top20 != null ? `×${passport.top20}` : '—'}</b></span>
-        <span><small>HLTV MVPS</small><b>{passport.mvps != null ? passport.mvps : '—'}</b></span>
         <span><small>OVR</small><b>{shown.ovr}</b></span>
       </span>
-      <span className="passport-summary">{passport.summary ?? `${card.team} · ${card.country} · Mythic Top 20`}</span>
-      {passport.years && <span className="passport-years">HLTV #1 · {passport.years}</span>}
+      <span className="passport-milestones">
+        <span className="passport-milestone"><small>MAJORS</small><b>{passport.majors != null ? passport.majors : '—'}</b>{passport.majorsNote && <em>{passport.majorsNote}</em>}</span>
+        <span className="passport-milestone"><small>HLTV MVPS</small><b>{passport.mvps != null ? passport.mvps : '—'}</b><em>MVP AWARDS</em></span>
+        <span className="passport-milestone"><small>#1 YEARS</small><b>{passport.years ? passport.years.split(/[·,/]+/).filter(Boolean).length : '—'}</b><em>{passport.years ?? 'HLTV #1'}</em></span>
+      </span>
+      <span className="passport-summary-block">
+        <span className="passport-summary-head">ТОВЧ ТАНИЛЦУУЛГА · CAREER SUMMARY</span>
+        <span className="passport-summary">{passport.summary ?? `${card.team} · ${card.country} · Mythic Top 20`}</span>
+      </span>
       <span className="passport-foot"><span>{card.serial ?? '1 OF 1'}</span><span>SEASON 1 · 2026</span></span>
       <span className="card-flip-trigger back" role="button" tabIndex={0} onClick={flipCard} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') flipCard(event); }}>{t('See front')}</span>
     </span>}
@@ -4967,11 +4998,11 @@ function CardInspectModal({ card, onClose, action, album, inspectOnly = false, o
             </ul>
             <small>{t('Permanent · Non-tradable')} · {t('49 ranks to 99 OVR')}</small>
           </aside>}
-        </div> : <div className="card-inspect-level">
+        </div> : power.ovr < 99 ? <div className="card-inspect-level">
           <div><span>{t('STAR EVOLUTION')} · {level} / {CARD_MAX_LEVEL}</span><b>{maxed ? t('MAX STARS') : `${t('NEXT')} ★${level + 1}`}</b></div>
           <div className="card-inspect-stars" aria-label={`${level} / ${CARD_MAX_LEVEL} ${t('stars')}`}><span>{'★'.repeat(level)}</span><em>{'★'.repeat(CARD_MAX_LEVEL - level)}</em></div>
-        </div>)}
-        {!inspectOnly && !isMyPro && nextRequirement && <div className="card-inspect-milestones">
+        </div> : null)}
+        {!inspectOnly && !isMyPro && power.ovr < 99 && nextRequirement && <div className="card-inspect-milestones">
           <div className="inspect-milestone"><span>{t('CAREER KILLS')}</span><b>{kills.toLocaleString()} / {nextRequirement.kills.toLocaleString()}</b><i><em style={{ width: `${Math.min(100, Math.round((kills / nextRequirement.kills) * 100))}%` }} /></i></div>
           <div className="inspect-milestone"><span>{t('CAREER WINS')}</span><b>{wins.toLocaleString()} / {nextRequirement.wins.toLocaleString()}</b><i><em style={{ width: `${Math.min(100, Math.round((wins / nextRequirement.wins) * 100))}%` }} /></i></div>
           <div className="inspect-evolution-cost"><Coins size={12} /> {nextRequirement.coins.toLocaleString()} {t('coins')} <b>+</b> {nextRequirement.fodder} {t('same-tier fodder')} <span>+1 OVR · {t('cap')} 99</span></div>
@@ -5204,7 +5235,7 @@ function ClubPage({ coins, owned, albumLocks, albumBonusClubs, onToggleAlbumLock
   const activeCardIds = new Set(Object.values(squad).filter(Boolean));
   const isProtectedCard = (card: OwnedCard): boolean => card.myPro || activeCardIds.has(card.instanceId) || card.id === coachCard || albumLockedIds.has(card.instanceId);
   const completedClubs = CLUB_GROUPS.filter((club) => club.players.every((player) => ownedIds.has(player.id))).length;
-  return <><PageTitle eyebrow="YOUR COLLECTION" title="Collection" subtitle={view === 'owned' ? undefined : view === 'teams' ? t("Complete a real club's five-man roster to claim its badge and 5,000 coins.") : view === 'trade' ? undefined : `${t('Explore every player available in the')} ${database.length}-${t('card database.')}`} action={<div className="club-tabs"><button className={view === 'owned' ? 'active' : ''} onClick={() => setView('owned')}>{t('My Owned Cards')} <span>{inventory.length}</span></button><button className={view === 'trade' ? 'active' : ''} onClick={() => setView('trade')}>{t('Trade-Up')} <span>10 → 1</span></button><button className={view === 'catalog' ? 'active' : ''} onClick={() => setView('catalog')}>{t('All Players Catalog')} <span>{database.length}</span></button><button className={view === 'teams' ? 'active' : ''} onClick={() => setView('teams')}>{t('Teams')} <span>{completedClubs}/{CLUB_GROUPS.length}</span></button></div>} />{view === 'owned' ? <><div className="club-toolbar"><div className="search-box"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('Search player...')} /></div><Filter size={14} className="text-slate-500" /><div className="pill-row">{(['All', 'Major MVP', 'TOTW', 'Wonderkid', 'Icon', 'Star', 'Gold', 'Silver', 'Bronze'] as (Tier | 'All')[]).map((tier) => <button key={tier} className={`filter-pill ${tierFilter === tier ? 'active' : ''}`} onClick={() => setTierFilter(tier)}>{tier === 'All' ? t('All') : t(tier)}<span>{tier === 'All' ? inventory.length : inventory.filter((card) => card.tier === tier).length}</span></button>)}</div><div className="pill-row">{(['All', ...roles] as (Role | 'All')[]).map((role) => <button key={role} className={`filter-pill ${roleFilter === role ? 'active' : ''}`} onClick={() => setRoleFilter(role)}>{role === 'All' ? t('All') : t(roleLabel(role))}</button>)}</div></div>{orderedCards.length ? <div className="club-grid">{orderedCards.map((card) => <div className="club-item" key={card.instanceId}>{Boolean(albumLocks[card.id]) && albumLocks[card.id] !== card.instanceId && <span className="album-duplicate-badge">✅ {t('Already in Album')}</span>}<FutCard card={card} isNew={newCardIds.includes(card.instanceId)} onClick={() => setInspect(card)} /><div className="club-actions"><button onClick={() => addToSquad(card)} className={Object.values(squad).includes(card.instanceId) ? 'active' : ''}>{Object.values(squad).includes(card.instanceId) ? <BadgeCheck size={14} /> : <Shield size={14} />} {Object.values(squad).includes(card.instanceId) ? t('In Squad') : t('Add to Squad')}</button>{!card.myPro && cardLevel(card.level) < CARD_MAX_LEVEL && <button onClick={() => setEvolveTarget(card)} className="upgrade-button"><Star size={13} /> {t('Evolve')} <b>★{cardLevel(card.level) + 1}</b></button>}{!isProtectedCard(card) && <button onClick={() => setSellTarget(card)} className="sell-button"><Coins size={13} /> {t('Quick Sell')} +{quickSellValue(card).toLocaleString()}</button>}</div></div>)}</div> : <div className="empty-club"><Box size={32} /><h3>{t('No cards found')}</h3><p>{t('Try another filter or open a pack to grow your club.')}</p></div>}{ownedCoaches.length > 0 && <><div className="section-row coach-club-heading"><div><div className="eyebrow">{t('COACHES')}</div><h3>{t('Head coaches')} • {ownedCoaches.length}</h3></div></div><div className="club-grid coach-club-grid">{orderedCoaches.map((coach) => {
+  return <><PageTitle eyebrow="YOUR COLLECTION" title="Collection" subtitle={view === 'owned' ? undefined : view === 'teams' ? t("Complete a real club's five-man roster to claim its badge and 5,000 coins.") : view === 'trade' ? undefined : `${t('Explore every player available in the')} ${database.length}-${t('card database.')}`} action={<div className="club-tabs"><button className={view === 'owned' ? 'active' : ''} onClick={() => setView('owned')}>{t('My Owned Cards')} <span>{inventory.length}</span></button><button className={view === 'trade' ? 'active' : ''} onClick={() => setView('trade')}>{t('Trade-Up')} <span>10 → 1</span></button><button className={view === 'catalog' ? 'active' : ''} onClick={() => setView('catalog')}>{t('All Players Catalog')} <span>{database.length}</span></button><button className={view === 'teams' ? 'active' : ''} onClick={() => setView('teams')}>{t('Teams')} <span>{completedClubs}/{CLUB_GROUPS.length}</span></button></div>} />{view === 'owned' ? <><div className="club-toolbar"><div className="search-box"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('Search player...')} /></div><Filter size={14} className="text-slate-500" /><div className="pill-row">{(['All', 'Major MVP', 'TOTW', 'Wonderkid', 'Icon', 'Star', 'Gold', 'Silver', 'Bronze'] as (Tier | 'All')[]).map((tier) => <button key={tier} className={`filter-pill ${tierFilter === tier ? 'active' : ''}`} onClick={() => setTierFilter(tier)}>{tier === 'All' ? t('All') : t(tier)}<span>{tier === 'All' ? inventory.length : inventory.filter((card) => card.tier === tier).length}</span></button>)}</div><div className="pill-row">{(['All', ...roles] as (Role | 'All')[]).map((role) => <button key={role} className={`filter-pill ${roleFilter === role ? 'active' : ''}`} onClick={() => setRoleFilter(role)}>{role === 'All' ? t('All') : t(roleLabel(role))}</button>)}</div></div>{orderedCards.length ? <div className="club-grid">{orderedCards.map((card) => <div className="club-item" key={card.instanceId}>{Boolean(albumLocks[card.id]) && albumLocks[card.id] !== card.instanceId && <span className="album-duplicate-badge">✅ {t('Already in Album')}</span>}<FutCard card={card} isNew={newCardIds.includes(card.instanceId)} onClick={() => setInspect(card)} /><div className="club-actions"><button onClick={() => addToSquad(card)} className={Object.values(squad).includes(card.instanceId) ? 'active' : ''}>{Object.values(squad).includes(card.instanceId) ? <BadgeCheck size={14} /> : <Shield size={14} />} {Object.values(squad).includes(card.instanceId) ? t('In Squad') : t('Add to Squad')}</button>{!card.myPro && cardPower(card).ovr < 99 && cardLevel(card.level) < CARD_MAX_LEVEL && <button onClick={() => setEvolveTarget(card)} className="upgrade-button"><Star size={13} /> {t('Evolve')} <b>★{cardLevel(card.level) + 1}</b></button>}{!isProtectedCard(card) && <button onClick={() => setSellTarget(card)} className="sell-button"><Coins size={13} /> {t('Quick Sell')} +{quickSellValue(card).toLocaleString()}</button>}</div></div>)}</div> : <div className="empty-club"><Box size={32} /><h3>{t('No cards found')}</h3><p>{t('Try another filter or open a pack to grow your club.')}</p></div>}{ownedCoaches.length > 0 && <><div className="section-row coach-club-heading"><div><div className="eyebrow">{t('COACHES')}</div><h3>{t('Head coaches')} • {ownedCoaches.length}</h3></div></div><div className="club-grid coach-club-grid">{orderedCoaches.map((coach) => {
           const equipped = coach.id === coachCard;
           const starter = coach.starter || coach.id === STARTER_COACH_ID;
           const nextStar = coachNextStar(coachStarCount(coachStars[coach.id]));
@@ -5923,7 +5954,7 @@ function LeagueStandings({ teams, division, divisionName, zone, teamName, emblem
     </div>
   </div>;
 }
-function ArenaPage({ managerTitle, userId, teamRating, chemistry, perks, league, setLeague, onWin, onMvpBonus, squad, scrimWins, scrimsPlayed, onScrimmage, onCareerMatch, recentForm, ecosystem, teamName, emblem, accent, liveSlotRef, onOpenQuiz, quizDone, tactic, setTactic, coachTactical, onTrade }: { managerTitle?: string; teamRating: number; chemistry: number; perks: Perk[]; teamName: string; emblem?: EmblemId; accent?: string; league: LeagueState; setLeague: (next: LeagueState) => void; onWin: (reward: number, xp: number, message?: string) => void; onMvpBonus: (amount: number) => void; squad: Duelist[]; scrimWins: number; onScrimmage: (won: boolean, asScrim?: boolean) => void;   onCareerMatch: (won: boolean, map: RadarMapId, score: { us: number; them: number }, opponent: string, board?: MatchScoreboard, asScrim?: boolean) => void; recentForm: MatchForm[]; scrimsPlayed: number; ecosystem: EcoTeam[]; userId: string | null; liveSlotRef: { current: number | null }; onOpenQuiz: () => void; quizDone: boolean; tactic: Tactic; setTactic: (tactic: Tactic) => void; coachTactical: number; onTrade: (target: TradeTarget) => void }) {
+function ArenaPage({ managerTitle, userId, teamRating, chemistry, perks, league, setLeague, onWin, onMvpBonus, squad, scrimWins, scrimsPlayed, onScrimmage, onCareerMatch, recentForm, ecosystem, teamName, emblem, accent, liveSlotRef, onOpenQuiz, quizDone, tactic, setTactic, coachTactical, onTrade, lastMatchReport, onSaveMatchReport }: { managerTitle?: string; teamRating: number; chemistry: number; perks: Perk[]; teamName: string; emblem?: EmblemId; accent?: string; league: LeagueState; setLeague: (next: LeagueState) => void; onWin: (reward: number, xp: number, message?: string) => void; onMvpBonus: (amount: number) => void; squad: Duelist[]; scrimWins: number; onScrimmage: (won: boolean, asScrim?: boolean) => void;   onCareerMatch: (won: boolean, map: RadarMapId, score: { us: number; them: number }, opponent: string, board?: MatchScoreboard, asScrim?: boolean) => void; recentForm: MatchForm[]; scrimsPlayed: number; ecosystem: EcoTeam[]; userId: string | null; liveSlotRef: { current: number | null }; onOpenQuiz: () => void; quizDone: boolean; tactic: Tactic; setTactic: (tactic: Tactic) => void; coachTactical: number; onTrade: (target: TradeTarget) => void; lastMatchReport: SavedMatchReport | null; onSaveMatchReport: (report: SavedMatchReport) => void }) {
   const { t } = useI18n();
   const [opponentId, setOpponentId] = useState('tier2');
   const [opponentStance, setOpponentStance] = useState<Tactic>('Balanced');
@@ -6164,6 +6195,8 @@ function ArenaPage({ managerTitle, userId, teamRating, chemistry, perks, league,
     setSpeed(1); setLive(true); setPaused(false); setResult(null); setResultNote(''); setScoreboard(null); setRound(1);
     matchRef.current = { score: { us: 0, them: 0 }, round: 1 };
     setRoundLog([]);
+    radarRoundsRef.current = [];
+    skippedRef.current = false;
     setScore({ us: 0, them: 0 }); setAlive({ us: 5, them: 5 });
     const opening = economyForRound(1);
     const openingText = kind === 'league'
@@ -6206,11 +6239,33 @@ function ArenaPage({ managerTitle, userId, teamRating, chemistry, perks, league,
     if (matchPlan && userId && (leagueLive || challengeLive)) {
       void broadcastMatchEvent({ type: 'finish', matchId: matchPlan.matchId, season: matchPlan.season, round: matchRef.current.round - 1, seed: matchPlan.seed, score: finalScore, usWon: won, homeId: matchPlan.homeId, senderId: userId });
     }
-    const board = buildScoreboard(squad, {
+    const scoreboardOpponent = {
       name: opponent.name,
       ovr: opponent.ovr,
       roster: opponentRoster.map((player) => ({ name: player.name, role: player.role, ovr: player.ovr })),
-    }, finalScore);
+    };
+    const radarEvents: MatchRoundEvent[] = radarRoundsRef.current.map((result) => ({
+      usWon: result.usWon,
+      kills: result.kills.map((kill) => ({
+        killer: kill.killer,
+        victim: kill.victim,
+        killerSide: kill.killerSide === result.ourSide ? 'us' : 'them',
+        victimSide: kill.victimSide === result.ourSide ? 'us' : 'them',
+      })),
+    }));
+    const board = !skippedRef.current && radarRoundsRef.current.length > 0
+      ? buildScoreboardFromRounds(squad, scoreboardOpponent, finalScore, radarEvents)
+      : buildScoreboard(squad, scoreboardOpponent, finalScore);
+    onSaveMatchReport({
+      id: `${matchPlan?.matchId ?? `quick-${Date.now()}`}:${finalScore.us}-${finalScore.them}`,
+      at: Date.now(),
+      kind: leagueLive ? 'league' : challengeLive ? 'challenge' : 'scrim',
+      opponent: opponent.name,
+      map: radarMap,
+      score: finalScore,
+      won,
+      board,
+    });
     onCareerMatch(won, radarMap, finalScore, opponent.name, board, scrimLive);
     setScoreboard(board);
     if (board.mvp.team === 'us') onMvpBonus(board.bonus);
@@ -6252,6 +6307,8 @@ function ArenaPage({ managerTitle, userId, teamRating, chemistry, perks, league,
   // MR12: the live match runs to 13 rounds. The refs keep the score/round
   // authoritative across renders so the 1.5s tick can never replay a round.
   const matchRef = useRef<{ score: { us: number; them: number }; round: number }>({ score: { us: 0, them: 0 }, round: 1 });
+  const radarRoundsRef = useRef<RadarRoundResult[]>([]);
+  const skippedRef = useRef(false);
   // finish() depends on the whole league state, so hold it in a ref: the round
   // timer must not be rebuilt by the 1s arena clock re-render.
   const finishRef = useRef(finish);
@@ -6273,10 +6330,23 @@ function ArenaPage({ managerTitle, userId, teamRating, chemistry, perks, league,
     return { sim, roundEconomy, nextScore: { us: current.us + (sim.usWon ? 1 : 0), them: current.them + (sim.usWon ? 0 : 1) } };
   }, [squad, teamRating, chemistry, perks, opponent.name, opponent.ovr, tactic, coachTactical, matchPlan, leagueLive, challengeLive]);
 
-  const playRound = useCallback((): void => {
+  const playRound = useCallback((radarResult?: RadarRoundResult): void => {
     if (!live || paused || result) return;
     const roundNumber = matchRef.current.round;
-    const { sim, roundEconomy, nextScore } = simForRound(roundNumber, matchRef.current.score);
+    const currentScore = matchRef.current.score;
+    const simulated = simForRound(roundNumber, currentScore);
+    const { sim, roundEconomy } = simulated;
+    let nextScore = simulated.nextScore;
+    // The radar owns the live round: its kill events decide the winner, the
+    // survivor counts, the MVP and every K/D on the final report.
+    if (radarResult) {
+      radarRoundsRef.current.push(radarResult);
+      sim.usWon = radarResult.usWon;
+      sim.usAlive = radarResult.usAlive;
+      sim.themAlive = radarResult.themAlive;
+      sim.mvp = radarResult.mvp;
+      nextScore = { us: currentScore.us + (radarResult.usWon ? 1 : 0), them: currentScore.them + (radarResult.usWon ? 0 : 1) };
+    }
     // The match-clinching 13th round gets the fanfare in finish(), not both cues.
     if (sim.usWon && nextScore.us < 13) playRadarRoundWin();
     matchRef.current = { score: nextScore, round: roundNumber + 1 };
@@ -6292,17 +6362,17 @@ function ArenaPage({ managerTitle, userId, teamRating, chemistry, perks, league,
         note: roundEconomy.ours === 'Eco' ? `${t('Eco buy upsets')} ${opponent.name} ${t("full buy.")}` : `${opponent.name} ${t('steals the round on an eco.')}`,
       });
     }
-    const clutchLine = sim.lines.find((line) => line.tag === 'CLUTCH');
-    const clutchMatch = clutchLine ? /1v(\d+)/.exec(clutchLine.text) : null;
-    if (clutchMatch && Number(clutchMatch[1]) >= 2) {
-      showHighlight({ kind: 'clutch', title: `1v${clutchMatch[1]} ${t('CLUTCH!')}`, note: `${sim.mvp} ${t('takes the impossible round.')}` });
+    const radarClutch = radarResult?.event.includes('CLUTCH') ? /1v(\d+)/.exec(radarResult.event) : null;
+    if (radarClutch && Number(radarClutch[1]) >= 2) {
+      showHighlight({ kind: 'clutch', title: `1v${radarClutch[1]} ${t('CLUTCH!')}`, note: `${sim.mvp} ${t('takes the impossible round.')}` });
     }
     const summary: FeedLine = { tag: 'ROUND', text: `${t('R')}${roundNumber} [${t(roundEconomy.ours)}] ${sim.usWon ? t('ROUND WON') : t('ROUND LOST')} · ${t('survivors')} ${sim.usAlive}—${sim.themAlive} · ${nextScore.us}:${nextScore.them} · MVP ${sim.mvp}` };
+    const radarLine: FeedLine | null = radarResult ? { tag: 'ROUND', text: radarResult.event } : null;
     const halftime: FeedLine | null = roundNumber === 12 && nextScore.us < 13 && nextScore.them < 13
       ? { tag: 'ROUND', text: `${t('R12 HALF-TIME')} · ${nextScore.us}:${nextScore.them} · ${t('sides swap — you take the T side.')}` }
       : null;
     setAlive({ us: sim.usAlive, them: sim.themAlive });
-    setFeed((current) => [summary, ...(halftime ? [halftime] : []), ...[...sim.lines].reverse(), ...current].slice(0, 14));
+    setFeed((current) => [summary, ...(radarLine ? [radarLine] : []), ...(halftime ? [halftime] : []), ...current].slice(0, 14));
     setScore(nextScore); setRound(roundNumber + 1);
     setRoundLog((current) => [...current, { round: roundNumber, usWon: sim.usWon, us: nextScore.us, them: nextScore.them }]);
     if (nextScore.us >= 13 || nextScore.them >= 13) finishRef.current(nextScore.us >= 13, nextScore);
@@ -6311,6 +6381,7 @@ function ArenaPage({ managerTitle, userId, teamRating, chemistry, perks, league,
   /** Fast-forward the rest of the MR12 map without skipping the result calculation. */
   const skipToResult = useCallback((): void => {
     if (!live || result) return;
+    skippedRef.current = true;
     let state = { score: { ...matchRef.current.score }, round: matchRef.current.round };
     const summaries: FeedLine[] = [];
     const log: Array<{ round: number; usWon: boolean; us: number; them: number }> = [];
@@ -6430,6 +6501,12 @@ function ArenaPage({ managerTitle, userId, teamRating, chemistry, perks, league,
   return <><PageTitle eyebrow="COMPETITIVE PLAY" title="Play Arena"  action={<span className={`arena-countdown-pill ${liveReady ? 'is-live' : ''}`}><Timer size={13} /> {liveReady ? t('League match LIVE now') : <>{t('Next League Match:')} <b>{countdown}</b></>}</span>} />
     <div className="league-shell"><div className="league-hero"><div className="league-rank-badge"><Crown size={20} /><strong>{league.division + 1}</strong><span>{t('DIVISION')}</span></div><div className="league-hero-copy"><div className="eyebrow orange">{t('DIVISION')} {league.division + 1} / 15 · {t(zoneLabel(zoneIndex)).toUpperCase()} · {t('Season')} {seasonCode}{league.season === 0 ? ` · ${t('Pre-Season')}` : ''} · {t('ENDS IN')} {seasonCountdown(Date.now()).toUpperCase()}</div><h2>{t(division.name)}</h2><p>{humanCount} {t('REAL MANAGERS')} · {ZONE_SIZE - humanCount} {t('BOTS')} · OVR {division.ovrMin}–{division.ovrMax} · +{LEAGUE_WIN_COINS} / +{LEAGUE_LOSS_COINS} {t('Coins')}{league.division === divisions.length - 1 ? ` · ${t('Top 16 World Elite')}` : ''}</p></div><div className="league-progress"><span>{t('TODAY')}</span><strong>{Math.min(slot, SLOTS_PER_DAY)} / {SLOTS_PER_DAY}</strong><div className="league-progress-bar"><i style={{ width: `${Math.round((Math.min(slot, SLOTS_PER_DAY) / SLOTS_PER_DAY) * 100)}%` }} /></div><small>{leagueOpponentTeam ? `${t('Next:')} ${leagueOpponentTeam.name} · ${leagueOpponentTeam.ovr} OVR` : t('Next opponent loading')}</small></div></div>
       <RecentForm entries={recentForm} />
+      {lastMatchReport && <button type="button" className="last-report-card" onClick={() => setScoreboard(lastMatchReport.board)} aria-label={`${t('Last match report')} · ${lastMatchReport.opponent}`}>
+        <span className="last-report-copy"><small>СҮҮЛИЙН ТАЙЛАН · VERIFIED</small><strong>{lastMatchReport.opponent}</strong><em>{lastMatchReport.board.mvp.name} · {t('MVP')} · {lastMatchReport.map.toUpperCase()}</em></span>
+        <b>{lastMatchReport.score.us}–{lastMatchReport.score.them}</b>
+        <span className={`last-report-state ${lastMatchReport.won ? 'win' : 'loss'}`}>{lastMatchReport.won ? t('VICTORY') : t('DEFEAT')}</span>
+        <span className="last-report-open">{t('View report')} <ChevronRight size={13} /></span>
+      </button>}
       <PreMatchTactics tactic={tactic} onChange={setTactic} />
       <div className="league-actions"><button className="primary-button" onClick={() => setScrimOpen(true)}><Swords size={16} /> {scrimLimitReached ? <span className="scrim-limit-label">{t(scrimLimitLabel)}</span> : <>{t('Play Scrimmage (Friendly)')} <span className="scrim-count">{scrimsToday}/{SCRIM_DAILY_LIMIT} {t('Daily Scrims')}</span></>}</button><button className={`league-ghost quiz-arena-button ${quizDone ? 'done' : ''}`} onClick={onOpenQuiz}><span aria-hidden="true">🎮</span> {t('Daily Quiz')} {quizDone ? `· ${t('Claimed')}` : `· ${t('Available')}`}</button><button className="league-ghost" onClick={openChallenge}><Users size={15} /> {t('Challenge Friend')}</button><button className="league-ghost" onClick={() => setShowRoadmap(true)}><LayoutGrid size={15} /> {t('View League Roadmap')}</button><button className="league-ghost" onClick={() => setShowTopClubs(true)}><Globe size={15} /> {t('Global Top Clubs')}</button><span className="league-prize"><Trophy size={13} /> {t('TODAY')} {scrimsToday}/{SCRIM_DAILY_LIMIT} {t('PLAYED TODAY')} · {t('EACH WIN PAYS')} +{SCRIM_WIN_COINS} {t('coins')}</span></div><div className={`league-season-progress ${ourRank <= promoteCount ? 'in-zone' : ''}`}><div className="season-progress-main"><span className="eyebrow orange">{t('SEASON PROGRESS')}</span><strong>{t('Matches Played')}: {Math.min(slot, SLOTS_PER_DAY)} / {SLOTS_PER_DAY}</strong><small>{atTopDivision ? (ourRank <= promoteCount ? `${t('In the promotion zone · finish Top')} ${promoteCount} ${t('when all')} ${SLOTS_PER_DAY} ${t('matches are played to defend the top division.')}` : `${SLOTS_PER_DAY - slot} ${t('matches left · climb into the Top')} ${promoteCount} ${t('before match')} ${SLOTS_PER_DAY} ${t('to defend your seat.')}`) : ourRank <= promoteCount ? `${t('Top')} ${promoteCount} ${t('places promote after')} ${SLOTS_PER_DAY} ${t('matches to the')} ${t(divisions[league.division + 1].name)} ${t('division.')}` : `${SLOTS_PER_DAY - slot} ${t('matches left · you must climb into the Top')} ${promoteCount} ${t('before match')} ${SLOTS_PER_DAY} ${t('to be promoted.')}`}</small></div><div className="season-progress-metrics"><div><small>{t('PROMOTION ZONE')}</small><strong>{t('TOP')} {promoteCount}</strong></div><div><small>{t('YOUR POSITION')}</small><strong>#{ourRank}</strong></div><div><small>{t('DIVISION PRIZE')}</small><strong><Coins size={12} /> {division.reward.toLocaleString()}</strong></div></div><div className="league-progress-bar season"><i style={{ width: `${Math.round((Math.min(slot, SLOTS_PER_DAY) / SLOTS_PER_DAY) * 100)}%` }} /></div></div>
       <LeagueStandings teams={standingsTeams} division={standingsDivision} divisionName={t(divisions[standingsDivision].name)} zone={t(zoneLabel(standingsDivision === league.division ? zoneIndex : 0))} teamName={teamName} emblem={emblem} accent={accent} managerTitle={managerTitle} onTeam={openStandingsTeam} onDivision={setStandingsDivision} />
@@ -6442,6 +6519,7 @@ function ArenaPage({ managerTitle, userId, teamRating, chemistry, perks, league,
     {scoutTeam && <TeamRosterModal team={scoutTeam} onClose={() => setScoutTeam(null)} />}
     {managerTeam && <ManagerRosterModal team={managerTeam} division={managerTeamDivision} zone={zoneLabel(managerTeamDivision === league.division ? zoneIndex : 0)} userId={userId} onTrade={onTrade} onClose={() => setManagerTeam(null)} />}
     {recapModal}
+    {scoreboardModal}
   </>;
 }
 
@@ -6879,7 +6957,7 @@ function MatchRecapModal({ info, onClose }: { info: { matches: LeagueMatchLog[];
   </div></div>;
 }
 
-function ArenaLive({ opponent, score, round, roundLog, ourSide, alive, paused, speed, setSpeed, onPause, onRound, onSkip, result, onExit, broadcast, resultNote, teamName, emblem, accent, lineup, opponentRoster, economy, tactic, coachTactical, opponentStance, radarMap, highlight, seed }: { opponent: { name: string; ovr: number; reward: number }; teamName: string; emblem?: EmblemId; accent?: string; lineup: Duelist[]; opponentRoster: RadarDuelist[]; economy: RoundEconomy; tactic: Tactic; coachTactical: number; opponentStance: Tactic; radarMap: RadarMapId; highlight: MatchHighlight; seed?: number; score: { us: number; them: number }; round: number; roundLog: Array<{ round: number; usWon: boolean; us: number; them: number }>; ourSide: 'ct' | 't'; alive: { us: number; them: number }; paused: boolean; speed: number; setSpeed: (speed: number) => void; onPause: () => void; onRound: () => void; onSkip: () => void; result: 'win' | 'loss' | null; onExit: () => void; broadcast?: boolean; resultNote?: string }) {
+function ArenaLive({ opponent, score, round, roundLog, ourSide, alive, paused, speed, setSpeed, onPause, onRound, onSkip, result, onExit, broadcast, resultNote, teamName, emblem, accent, lineup, opponentRoster, economy, tactic, coachTactical, opponentStance, radarMap, highlight, seed }: { opponent: { name: string; ovr: number; reward: number }; teamName: string; emblem?: EmblemId; accent?: string; lineup: Duelist[]; opponentRoster: RadarDuelist[]; economy: RoundEconomy; tactic: Tactic; coachTactical: number; opponentStance: Tactic; radarMap: RadarMapId; highlight: MatchHighlight; seed?: number; score: { us: number; them: number }; round: number; roundLog: Array<{ round: number; usWon: boolean; us: number; them: number }>; ourSide: 'ct' | 't'; alive: { us: number; them: number }; paused: boolean; speed: number; setSpeed: (speed: number) => void; onPause: () => void; onRound: (result: RadarRoundResult) => void; onSkip: () => void; result: 'win' | 'loss' | null; onExit: () => void; broadcast?: boolean; resultNote?: string }) {
   const { t } = useI18n();
   const matchPoint = score.us >= 12 || score.them >= 12;
   return <div className="arena-live-page">{highlight && <div className={`match-highlight ${highlight.kind}`}><span className="match-highlight-icon">{highlight.kind === 'thrifty' ? <Coins size={20} /> : <Flame size={20} />}</span><div><strong>{highlight.title}</strong><small>{highlight.note}</small></div></div>}

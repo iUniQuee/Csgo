@@ -152,3 +152,75 @@ export function buildScoreboard(
 
   return { opponentName: opponent.name, rows, mvp, rounds, score, bonus: mvp.team === 'us' ? 50 : 0 };
 }
+
+export type RoundKillEvent = {
+  killer: string;
+  victim: string;
+  killerSide: ScoreboardSide;
+  victimSide: ScoreboardSide;
+};
+
+export type MatchRoundEvent = { usWon: boolean; kills: RoundKillEvent[] };
+
+/**
+ * The single source of truth for the post-match report: every K/D comes from
+ * the same radar kill events the player just watched, so the live feed, round
+ * score and scoreboard can never disagree.
+ */
+export function buildScoreboardFromRounds(
+  squad: Duelist[],
+  opponent: { name: string; ovr: number; roster?: ScoreboardPlayer[] },
+  score: { us: number; them: number },
+  events: MatchRoundEvent[],
+): MatchScoreboard {
+  const ours = buildOurs(squad).map((player) => ({ ...player }));
+  const theirs = buildTheirs(opponent).map((player) => ({ ...player }));
+  const rounds = Math.max(1, score.us + score.them);
+  const ourRows = new Map(ours.map((player) => [player.name, player]));
+  const theirRows = new Map(theirs.map((player) => [player.name, player]));
+  const opening = new Map<string, number>();
+  const clutches = new Map<string, number>();
+
+  events.forEach((event) => {
+    event.kills.forEach((kill, killIndex) => {
+      const killer = kill.killerSide === 'us' ? ourRows.get(kill.killer) : theirRows.get(kill.killer);
+      const victim = kill.victimSide === 'us' ? ourRows.get(kill.victim) : theirRows.get(kill.victim);
+      if (killer) killer.kills += 1;
+      if (victim) victim.deaths += 1;
+      if (killIndex === 0 && killer) {
+        opening.set(killer.name, (opening.get(killer.name) ?? 0) + 1);
+      }
+    });
+    // A round won while one player collected at least two of the team's kills
+    // is recorded as a clutch contribution on the board.
+    const perSide = new Map<string, number>();
+    event.kills.forEach((kill) => perSide.set(kill.killer, (perSide.get(kill.killer) ?? 0) + 1));
+    const best = [...perSide.entries()].sort((a, b) => b[1] - a[1])[0];
+    if (best && best[1] >= 2) clutches.set(best[0], (clutches.get(best[0]) ?? 0) + 1);
+  });
+
+  const toRow = (player: Acc, team: ScoreboardSide): ScoreboardRow => {
+    const killsPerRound = player.kills / rounds;
+    const adr = Math.max(25, Math.min(165, Math.round(42 + killsPerRound * 72 + (player.role === 'AWPer' ? 5 : 0) + (player.skill - 70) * 0.18)));
+    const kd = player.deaths === 0 ? player.kills : player.kills / player.deaths;
+    return {
+      name: player.name,
+      role: player.role,
+      team,
+      kills: player.kills,
+      deaths: Math.min(player.deaths, rounds),
+      assists: Math.max(0, Math.round(player.kills * 0.24)),
+      openingKills: opening.get(player.name) ?? 0,
+      clutches: clutches.get(player.name) ?? 0,
+      adr,
+      rating: Math.max(0.35, Math.min(1.95, Number((0.58 + kd * 0.28 + (adr - 70) / 330).toFixed(2)))),
+      mvp: false,
+    };
+  };
+
+  const rows = [...ours.map((player) => toRow(player, 'us')), ...theirs.map((player) => toRow(player, 'them'))];
+  const mvp = [...rows].sort((a, b) => b.rating - a.rating || b.kills - a.kills || a.deaths - b.deaths)[0];
+  mvp.mvp = true;
+  rows.sort((a, b) => (a.team === b.team ? b.rating - a.rating : a.team === 'us' ? -1 : 1));
+  return { opponentName: opponent.name, rows, mvp, rounds, score, bonus: mvp.team === 'us' ? 50 : 0 };
+}

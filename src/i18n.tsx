@@ -2,7 +2,9 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 
 export type Language = 'en' | 'mn';
 
-const STORAGE_KEY = 'cs2-ultimate-team-language';
+// v2 makes Mongolian the launch default. The old key was written automatically
+// by the previous English default, so it cannot distinguish a real EN choice.
+const STORAGE_KEY = 'cs2-ultimate-team-language-v2';
 
 /** Core CS2 terminology stays in English in both languages. */
 const CS2_ENGLISH_TERMS = new Set([
@@ -1147,6 +1149,8 @@ const MN_EXTRA: Record<string, string> = {
   'SEASON 1 STARTS IN': 'SEASON 1 ЭХЛЭХЭД',
   'See back': 'Ар тал харах',
   'See front': 'Урд тал харах',
+  'Last match report': 'Сүүлийн тоглолтын тайлан',
+  'View report': 'Тайлан харах',
   'Open beta · launch wipe': 'Туршилтын хувилбар',
   'That Mythic print run is fully claimed — it dropped unnumbered.': 'Тухайн Mythic-ийн 50 хувь бүгд зарагдсан — дугааргүйгаар унасан.',
   'XP breakdown': 'XP-ийн задаргаа',
@@ -1210,7 +1214,7 @@ const I18nContext = createContext<I18nValue | null>(null);
 
 export function LanguageProvider({ children }: { children: ReactNode }) {
   const [language, setLanguage] = useState<Language>(() => {
-    try { return localStorage.getItem(STORAGE_KEY) === 'mn' ? 'mn' : 'en'; } catch { return 'en'; }
+    try { return localStorage.getItem(STORAGE_KEY) === 'en' ? 'en' : 'mn'; } catch { return 'mn'; }
   });
   useEffect(() => {
     try { localStorage.setItem(STORAGE_KEY, language); } catch { /* storage unavailable */ }

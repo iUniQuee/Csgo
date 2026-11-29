@@ -330,6 +330,16 @@ type Ring = { id: string; x: number; y: number; at: number; side: Side };
 type Weapon = 'AWP' | 'AK-47' | 'M4A1-S' | 'Desert Eagle' | 'USP-S' | 'Glock-18' | 'Knife';
 type Tracer = { id: string; from: Point; to: Point; side: Side; type: 'front' | 'flank' | 'angle'; miss?: boolean; at: number; weapon?: Weapon };
 type Kill = { id: string; killer: string; victim: string; killerSide: Side; victimSide: Side; weapon: Weapon; at: number };
+export type RadarRoundResult = {
+  round: number;
+  ourSide: Side;
+  usWon: boolean;
+  usAlive: number;
+  themAlive: number;
+  mvp: string;
+  event: string;
+  kills: Kill[];
+};
 type Smoke = { id: string; x: number; y: number; radius: number; at: number; until: number };
 type Fire = { id: string; x: number; y: number; radius: number; at: number; until: number };
 type Flash = { id: string; x: number; y: number; at: number; until: number };
@@ -791,7 +801,7 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
         victimSide: loser.side,
         weapon,
         at: now,
-      }, ...kills].slice(0, MAX_KILLS);
+      }, ...kills];
 
       if (type === 'front') {
         event = pair.ct.holding || pair.t.holding
@@ -863,7 +873,7 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
   /** Shared deterministic match seed: both clients replay the same radar beats. */
   seed?: number;
   /** Fires exactly once when this radar round resolves (elimination, defuse or C4). */
-  onRoundEnd?: () => void;
+  onRoundEnd?: (result: RadarRoundResult) => void;
 }) {
   const map = MAPS[mapId];
   const foeStance = opponentTactic;
@@ -911,8 +921,30 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
   useEffect(() => {
     if (state.respawnAt === null || settledRound.current === round) return;
     settledRound.current = round;
-    onRoundEnd?.();
-  }, [state.respawnAt, round, onRoundEnd]);
+    const ourSide: Side = swapSides ? 't' : 'ct';
+    const ourAlive = state.agents.filter((agent) => agent.side === ourSide && agent.alive).length;
+    const theirAlive = state.agents.filter((agent) => agent.side !== ourSide && agent.alive).length;
+    const winnerSide: Side = state.event.includes('DETONATED') ? 't'
+      : state.event.includes('DEFUSED') || state.event.includes('TIME EXPIRED') ? 'ct'
+        : state.agents.some((agent) => agent.side === 'ct' && agent.alive) ? 'ct' : 't';
+    const ourKills = new Map<string, number>();
+    state.kills.forEach((kill) => {
+      if (kill.killerSide !== ourSide) return;
+      ourKills.set(kill.killer, (ourKills.get(kill.killer) ?? 0) + 1);
+    });
+    const mvp = [...ourKills.entries()].sort((a, b) => b[1] - a[1])[0]?.[0]
+      ?? padRoster(rosterRef.current.ours)[0]?.name ?? '910';
+    onRoundEnd?.({
+      round,
+      ourSide,
+      usWon: winnerSide === ourSide,
+      usAlive: ourAlive,
+      themAlive: theirAlive,
+      mvp,
+      event: state.event,
+      kills: state.kills,
+    });
+  }, [state.respawnAt, round, onRoundEnd, swapSides, state.agents, state.event, state.kills]);
 
   // Keep the radar header toggle in sync with the app-wide mute flag.
   const [muted, setMuted] = useState(isSoundMuted);
@@ -1009,7 +1041,7 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
             : <><span>ROUND</span><b>{formatClock(roundRemaining)}</b></>}
         </div>
         <div className="radar-kill-feed" aria-live="polite">
-          {state.kills.map((kill) => (
+          {state.kills.slice(0, MAX_KILLS).map((kill) => (
             <div className={`radar-feed-kill from-${kill.killerSide}`} key={kill.id}>
               <b>{kill.killer}</b>
               <span className={`radar-feed-weapon ${kill.weapon === 'AWP' ? 'is-awp' : ''}`} title={kill.weapon}><WeaponGlyph weapon={kill.weapon} /></span>
