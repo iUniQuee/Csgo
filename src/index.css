@@ -3288,10 +3288,22 @@ body { -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
 .fut-card.is-mypro .card-portrait > .player-silhouette { color: rgba(2, 6, 23, .4); }
 .fut-card.is-mypro .mypro-card-glow { inset: 20%; opacity: .8; }
 
-/* Keep the MY PRO stamp inside the portrait corner, clear of the nickname row. */
-.fut-card.is-mypro > .card-serial {
-  top: 2.55rem;
-  right: .45rem;
+/* MY PRO header: the role pill sits top-centre exactly like a standard pro card.
+   The header only has two flow children on a MY PRO card (the rarity icon is
+   hidden in panels), so space-between shoved the pill to the right edge. */
+.fut-card.is-mypro .card-body .card-top { position: relative; }
+.fut-card.is-mypro .card-body .card-role {
+  position: absolute;
+  top: .375rem;
+  left: 50%;
+  margin: 0;
+  transform: translateX(-50%);
+}
+
+/* The MY PRO stamp is anchored inside the portrait frame's top-right corner. */
+.fut-card.is-mypro .card-portrait .card-mypro-stamp {
+  top: .24rem;
+  right: .3rem;
   left: auto;
   transform: none;
   border-color: rgba(251, 191, 36, .8);

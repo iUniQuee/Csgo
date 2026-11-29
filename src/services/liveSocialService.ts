@@ -6,6 +6,7 @@
  * callers receive empty arrays and keep their local fallback state instead of
  * showing an error wall.
  */
+import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js';
 import { getSupabase } from './supabase';
 
 export type LiveDrop = {
@@ -32,6 +33,8 @@ export type ChatMessage = {
   message: string;
   createdAt: number;
   local?: boolean;
+  /** Client-generated id shared between the broadcast and its persisted row. */
+  clientId?: string;
 };
 
 type DropRow = {
@@ -57,10 +60,14 @@ type ChatRow = {
   user_id?: string | null;
   /** Current shared-chat column. */
   username?: string | null;
+  /** Some installs name the author column `sender`. */
+  sender?: string | null;
   /** Legacy installs created by an older supabase/global-chat.sql. */
   manager_name?: string | null;
   club_name?: string | null;
   message?: string | null;
+  /** Some installs name the body column `text`. */
+  text?: string | null;
   created_at?: string | null;
 };
 
@@ -167,10 +174,12 @@ const toDrop = (row: DropRow): LiveDrop => {
 const toChat = (row: ChatRow): ChatMessage => ({
   id: String(row.id ?? `chat-${row.created_at ?? ''}`),
   userId: String(row.user_id ?? ''),
-  // `username` is the shared-chat column; manager_name keeps old rows readable.
-  managerName: String(row.username ?? row.manager_name ?? 'Manager'),
+  // `username` is the shared-chat column; sender/manager_name keep other
+  // installs and older rows readable without a schema migration.
+  managerName: String(row.username ?? row.sender ?? row.manager_name ?? 'Manager'),
   clubName: String(row.club_name ?? 'Club'),
-  message: String(row.message ?? '').slice(0, 280),
+  // `message` is the shared column; `text` is the other known layout.
+  message: String(row.message ?? row.text ?? '').slice(0, 280),
   createdAt: asTime(row.created_at),
 });
 
@@ -470,18 +479,26 @@ export async function sendChatMessage(input: { managerName: string; clubName: st
     const user = await client.auth.getUser();
     const userId = user.data.user?.id;
     if (!userId) return null;
-    // `username` is the shared schema; older tables used manager_name instead.
+    const managerName = input.managerName.slice(0, 40);
+    const clubName = input.clubName.slice(0, 40);
+    // Every known column layout: username/message (shared), sender/text and the
+    // older manager_name variant. Missing columns retry with the next layout.
     const payloads: Array<Record<string, unknown>> = [
-      { user_id: userId, username: input.managerName.slice(0, 40), club_name: input.clubName.slice(0, 40), message },
-      { user_id: userId, manager_name: input.managerName.slice(0, 40), club_name: input.clubName.slice(0, 40), message },
+      { user_id: userId, username: managerName, club_name: clubName, message },
+      { user_id: userId, manager_name: managerName, club_name: clubName, message },
+      { user_id: userId, sender: managerName, club_name: clubName, text: message },
+      { user_id: userId, sender: managerName, text: message },
+      { user_id: userId, username: managerName, text: message },
     ];
     let lastError: unknown = null;
     for (const payload of payloads) {
-      const { data, error } = await client.from('global_chat').insert(payload).select('*').single();
-      if (!error) return data ? toChat(data as ChatRow) : null;
+      // No `.select()`: a restrictive SELECT policy must not hide a message that
+      // the INSERT policy allowed. The row is read back through the feed instead.
+      const { error } = await client.from('global_chat').insert(payload);
+      if (!error) return { id: `sent-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, userId, managerName, clubName, message, createdAt: Date.now() };
       lastError = error;
-      // Only a column mismatch is worth retrying; auth/rate-limit errors stop here.
-      if (!missingColumnOf(error)) break;
+      // Only a column/NOT NULL mismatch is worth another layout.
+      if (!missingColumnOf(error) && !isMissingRequired(error)) break;
     }
     throw lastError ?? new Error('Could not send the message.');
   } catch (error) {
@@ -490,21 +507,117 @@ export async function sendChatMessage(input: { managerName: string; clubName: st
   }
 }
 
-/** Subscribes to live chat inserts. Returns a cleanup function. */
+/**
+ * One shared public channel per browser: `broadcast` delivers a message to
+ * every connected manager immediately, without depending on the table's RLS
+ * SELECT policy or on `global_chat` being in the realtime publication. The
+ * `postgres_changes` hook stays attached for installs where it already works.
+ */
+export const GLOBAL_CHAT_CHANNEL = 'cs2ut-global-chat';
+
+const chatListeners = new Set<(message: ChatMessage) => void>();
+let chatChannel: RealtimeChannel | null = null;
+
+const broadcastMessage = (payload: unknown): ChatMessage | null => {
+  if (!payload || typeof payload !== 'object') return null;
+  const raw = payload as Record<string, unknown>;
+  const text = String(raw.message ?? raw.text ?? '').trim().slice(0, 280);
+  if (!text) return null;
+  const createdAt = Number(raw.createdAt);
+  return {
+    id: String(raw.id ?? raw.clientId ?? `live-${createdAt || Date.now()}`),
+    userId: String(raw.userId ?? raw.user_id ?? ''),
+    managerName: String(raw.managerName ?? raw.sender ?? raw.username ?? 'Manager').slice(0, 40),
+    clubName: String(raw.clubName ?? raw.club_name ?? 'Club').slice(0, 40),
+    message: text,
+    createdAt: Number.isFinite(createdAt) && createdAt > 0 ? createdAt : Date.now(),
+    clientId: typeof raw.clientId === 'string' ? raw.clientId : undefined,
+  };
+};
+
+const emitChat = (message: ChatMessage | null): void => {
+  if (!message?.message) return;
+  chatListeners.forEach((listener) => listener(message));
+};
+
+const chatChannelFor = (client: SupabaseClient): RealtimeChannel => {
+  if (chatChannel) return chatChannel;
+  // Broadcast only: a table subscription blocked by RLS cannot stall or close it.
+  chatChannel = client
+    .channel(GLOBAL_CHAT_CHANNEL, { config: { broadcast: { self: true } } })
+    .on('broadcast', { event: 'message' }, (payload) => emitChat(broadcastMessage(payload.payload)))
+    .subscribe();
+  return chatChannel;
+};
+
+/** Sends on the shared broadcast channel. Safe to call before any subscriber. */
+export async function broadcastChatMessage(message: ChatMessage): Promise<void> {
+  const client = getSupabase();
+  if (!client) return;
+  try {
+    await chatChannelFor(client).send({ type: 'broadcast', event: 'message', payload: message });
+  } catch (error) {
+    report('chat', '[global_chat] Broadcast failed; table sync still delivers the message.', error);
+  }
+}
+
+/**
+ * Two-way live chat: broadcast first (instant, schema/RLS independent), then
+ * persist to `public.global_chat` for reloads and managers who were offline.
+ */
+export async function sendChatLive(input: { managerName: string; clubName: string; message: string }): Promise<ChatMessage | null> {
+  const client = getSupabase();
+  if (!client) return null;
+  const text = input.message.trim().slice(0, 280);
+  if (!text) return null;
+  // Local session read: no auth round-trip before the broadcast.
+  const session = await client.auth.getSession();
+  const userId = session.data.session?.user.id;
+  if (!userId) return null;
+  const createdAt = Date.now();
+  const clientId = `live-${userId.slice(0, 8)}-${createdAt}-${Math.random().toString(36).slice(2, 7)}`;
+  const message: ChatMessage = {
+    id: clientId,
+    userId,
+    managerName: input.managerName.slice(0, 40),
+    clubName: input.clubName.slice(0, 40),
+    message: text,
+    createdAt,
+    clientId,
+  };
+  // Deliver to every open panel before waiting on the database.
+  await broadcastChatMessage(message);
+  // Persist in the background: the message is already delivered.
+  void sendChatMessage(input);
+  return message;
+}
+
+/**
+ * Subscribes to live chat. Returns a cleanup function. The broadcast channel is
+ * the guaranteed path; a separate table channel adds `postgres_changes` inserts
+ * for installs whose RLS and publication allow it.
+ */
 export function subscribeChat(onMessage: (message: ChatMessage) => void): () => void {
   const client = getSupabase();
   if (!client) return () => undefined;
+  let tableChannel: RealtimeChannel | null = null;
   try {
-    const channel = client
-      .channel(`global-chat-${Math.random().toString(36).slice(2, 9)}`)
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'global_chat' }, (payload) => {
-        const message = toChat(payload.new as ChatRow);
-        if (message.message) onMessage(message);
-      })
+    chatListeners.add(onMessage);
+    chatChannelFor(client);
+    tableChannel = client
+      .channel(`global-chat-table-${Math.random().toString(36).slice(2, 9)}`)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'global_chat' }, (payload) => emitChat(toChat(payload.new as ChatRow)))
       .subscribe();
-    return () => { void client.removeChannel(channel); };
   } catch (error) {
-    report('chat', '[global_chat] Realtime subscription failed; the chat keeps polling.', error);
-    return () => undefined;
+    report('chat', '[global_chat] Table subscription failed; broadcast and polling keep the chat live.', error);
   }
+  return () => {
+    chatListeners.delete(onMessage);
+    if (tableChannel) void client.removeChannel(tableChannel);
+    if (chatListeners.size === 0 && chatChannel) {
+      const channel = chatChannel;
+      chatChannel = null;
+      void client.removeChannel(channel);
+    }
+  };
 }

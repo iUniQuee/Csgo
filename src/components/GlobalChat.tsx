@@ -3,7 +3,7 @@ import { MessageCircle, Send, Users, X } from 'lucide-react';
 import {
   fetchActiveManagerCount,
   fetchChatMessages,
-  sendChatMessage,
+  sendChatLive,
   subscribeChat,
   touchPresence,
   type ChatMessage,
@@ -41,22 +41,37 @@ const writeLocal = (messages: ChatMessage[]): void => {
 
 const clock = (timestamp: number): string => new Date(timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
+const messageKey = (message: ChatMessage): string => `${message.userId}|${message.clubName}|${message.message}`;
+/** A broadcast and its persisted row are the same message; they arrive seconds apart. */
+const ECHO_WINDOW_MS = 20_000;
+
 const mergeMessages = (current: ChatMessage[], incoming: ChatMessage[]): ChatMessage[] => {
   const byId = new Map(current.map((message) => [message.id, message]));
   incoming.forEach((message) => byId.set(message.id, message));
-  return [...byId.values()].sort((a, b) => a.createdAt - b.createdAt).slice(-MAX_MESSAGES);
+  const kept: ChatMessage[] = [];
+  [...byId.values()].sort((a, b) => a.createdAt - b.createdAt).forEach((message) => {
+    const echo = kept.some((existing) => messageKey(existing) === messageKey(message) && Math.abs(existing.createdAt - message.createdAt) < ECHO_WINDOW_MS);
+    if (!echo) kept.push(message);
+  });
+  return kept.slice(-MAX_MESSAGES);
 };
 
-export function GlobalChat({ managerName, clubName, remote }: {
+export function GlobalChat({ managerName, clubName, userId, remote }: {
   managerName: string;
   clubName: string;
+  userId: string | null;
   remote: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const seenRef = useRef<Set<string>>(new Set());
+  // Recent (author, club, text) pairs: suppresses the broadcast/row double echo.
+  const recentRef = useRef<Array<{ key: string; createdAt: number }>>([]);
   const [messages, setMessages] = useState<ChatMessage[]>(() => {
     const initial = readLocal();
     seenRef.current = new Set(initial.map((message) => message.id));
+    // Warm the echo guard so a cached broadcast and its saved row never both
+    // survive a reload.
+    recentRef.current = initial.map((message) => ({ key: messageKey(message), createdAt: message.createdAt }));
     return initial;
   });
   const [draft, setDraft] = useState('');
@@ -65,6 +80,8 @@ export function GlobalChat({ managerName, clubName, remote }: {
   const [newBelow, setNewBelow] = useState(0);
   const [online, setOnline] = useState(0);
   const openRef = useRef(open);
+  const selfIdRef = useRef(userId);
+  selfIdRef.current = userId;
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const atBottomRef = useRef(true);
@@ -72,13 +89,20 @@ export function GlobalChat({ managerName, clubName, remote }: {
   /** Merge incoming server messages and flag the ones the reader has not seen. */
   const absorb = (incoming: ChatMessage[]): void => {
     if (!incoming.length) return;
-    const fresh = incoming.filter((message) => !seenRef.current.has(message.id));
-    fresh.forEach((message) => seenRef.current.add(message.id));
-    if (fresh.length) {
-      if (!openRef.current) setUnread((count) => count + fresh.length);
+    const cutoff = Date.now() - 5 * 60 * 1000;
+    recentRef.current = recentRef.current.filter((entry) => entry.createdAt > cutoff);
+    const isEcho = (message: ChatMessage): boolean => recentRef.current
+      .some((entry) => entry.key === messageKey(message) && Math.abs(entry.createdAt - message.createdAt) < ECHO_WINDOW_MS);
+    const fresh = incoming.filter((message) => !seenRef.current.has(message.id) && !isEcho(message));
+    incoming.forEach((message) => seenRef.current.add(message.id));
+    fresh.forEach((message) => recentRef.current.push({ key: messageKey(message), createdAt: message.createdAt }));
+    // Your own message is never "unread", even when its own broadcast echoes.
+    const countables = fresh.filter((message) => !(selfIdRef.current && message.userId === selfIdRef.current));
+    if (countables.length) {
+      if (!openRef.current) setUnread((count) => count + countables.length);
       // Reading history while the drawer is open: keep a dot instead of yanking
       // the scroll position down to the newest message.
-      else if (!atBottomRef.current) setNewBelow((count) => count + fresh.length);
+      else if (!atBottomRef.current) setNewBelow((count) => count + countables.length);
     }
     setMessages((current) => mergeMessages(current, incoming));
   };
@@ -171,7 +195,8 @@ export function GlobalChat({ managerName, clubName, remote }: {
     setDraft('');
 
     let delivered: ChatMessage | null = null;
-    if (remote) delivered = await sendChatMessage({ managerName, clubName, message: text });
+    // Broadcast reaches every open panel instantly; the row is saved behind it.
+    if (remote) delivered = await sendChatLive({ managerName, clubName, message: text });
 
     if (!delivered) {
       delivered = {
@@ -186,6 +211,7 @@ export function GlobalChat({ managerName, clubName, remote }: {
     }
 
     seenRef.current.add((delivered as ChatMessage).id);
+    recentRef.current.push({ key: messageKey(delivered as ChatMessage), createdAt: (delivered as ChatMessage).createdAt });
     setMessages((current) => mergeMessages(current, [delivered as ChatMessage]));
     setSending(false);
   };
@@ -212,7 +238,8 @@ export function GlobalChat({ managerName, clubName, remote }: {
       <div className="global-chat-messages" aria-live="polite" ref={listRef} onScroll={trackScroll}>
         {messages.length === 0 && <p className="chat-empty">{remote ? 'No messages yet — say hi to the server.' : 'Sign in to chat with every manager on the server.'}</p>}
         {messages.map((message) => {
-          const mine = message.userId === 'local-manager' || (message.managerName === managerName && message.clubName === clubName);
+          // Identity, not the display name: two managers may share a nickname.
+          const mine = Boolean(message.local) || message.userId === 'local-manager' || (Boolean(userId) && message.userId === userId);
           return <div className={`chat-message ${mine ? 'is-mine' : ''}`} key={message.id}>
             <div className="chat-message-meta">
               <b>{mine ? 'You' : message.managerName}</b>

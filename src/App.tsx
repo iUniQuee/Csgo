@@ -3070,7 +3070,7 @@ function App() {
       <X size={16} />
     </div>}
     {liveInspect && <CardInspectModal card={liveInspect} onClose={() => setLiveInspect(null)} inspectOnly={liveInspectOnly} onPhotoChange={liveInspect.myPro ? updateMyProPhoto : undefined} />}
-    <GlobalChat managerName={profile.nickname || t('Manager')} clubName={clubLabel(profile.teamName)} remote={Boolean(cloudUserId)} />
+    <GlobalChat managerName={profile.nickname || t('Manager')} clubName={clubLabel(profile.teamName)} userId={cloudUserId} remote={Boolean(cloudUserId)} />
   </div>;
 }
 
@@ -3773,7 +3773,8 @@ function FutCard({ card, compact = false, onClick, locked = false, isNew = false
     <span className="card-shield" aria-hidden="true" />
     <span className="card-shine" aria-hidden="true" />
     {isNew && <span className="new-card-badge">{t('NEW')}</span>}
-    {!locked && card.serial && <span className={`card-serial ${card.oneOfOne ? 'one-of-one' : ''}`}>{card.serial}</span>}
+    {/* MY PRO's stamp lives inside the portrait; every other card keeps it under the header. */}
+    {!locked && card.serial && !isMyPro && <span className={`card-serial ${card.oneOfOne ? 'one-of-one' : ''}`}>{card.serial}</span>}
     {!locked && hltvChampion && <span className="card-champion-badge"><Crown size={8} /> HLTV #1</span>}
     {!locked && liveMajorMvp && <span className="card-event-badge">{'SINGAPORE \'26'}</span>}
     <span className="card-body">
@@ -3798,6 +3799,7 @@ function FutCard({ card, compact = false, onClick, locked = false, isNew = false
             {(card.oneOfOne || card.rarity === '1 of 1' || card.serial === '1 OF 1') && <span className="card-variant-crown" aria-hidden="true"><Crown size={compact ? 11 : 14} /></span>}
           </>}
           <span className="country-flag" title={card.country}><CountryFlag code={card.country} /></span>
+          {isMyPro && <span className="card-serial card-mypro-stamp">{card.serial || 'MY PRO'}</span>}
           {!isMyPro && <span className="card-portrait-mark">{!card.portrait || portraitFailed ? <b>{clubMonogram(card.team)}</b> : card.tier === 'Major MVP' ? <Trophy size={compact ? 15 : 19} /> : card.tier === 'TOTW' ? <Star size={compact ? 15 : 19} /> : card.tier === 'Wonderkid' ? <Sparkles size={compact ? 15 : 19} /> : card.tier === 'Icon' ? <Crown size={compact ? 15 : 19} /> : <Shield size={compact ? 15 : 19} />}</span>}
         </>}
       </span>
@@ -4313,11 +4315,8 @@ function Catalog({ owned, ownedIds, albumLocks, newCardIds, onInspect }: { owned
       <button type="button" className={`filter-pill ${filter === 'missing' ? 'active' : ''}`} onClick={() => setFilter('missing')}>{t('Missing')} <span>{missingCount.toLocaleString()}</span></button>
     </div>
     <div className="catalog-progress"><span>{t('SHOWING')} {Math.min(shownCount, visibleTotal).toLocaleString()} / {visibleTotal.toLocaleString()} {t('PLAYERS')}</span><div><i style={{ width: `${visibleTotal ? (Math.min(shownCount, visibleTotal) / visibleTotal) * 100 : 0}%` }} /></div></div>
-    {visibleLockedCards.length > 0 && filter !== 'missing' && <section className="catalog-section catalog-locked-section">
-      <div className="catalog-heading">
-        <div><div className="eyebrow album-vault-eyebrow">🔒 {t('LOCKED IN ALBUM')}</div><h3>{t('Your album vault')}</h3></div>
-        <span>{visibleLockedCards.length} {t('cards')}</span>
-      </div>
+    {/* The Locked pill is the only place the vault is listed: no duplicate shelf on All. */}
+    {filter === 'locked' && visibleLockedCards.length > 0 && <section className="catalog-section catalog-locked-grid">
       <div className="catalog-grid">{visibleLockedCards.map((card) => <div className="catalog-item" key={`album-${card.instanceId}`}>
         <span className="catalog-album-badge">🔒 {t('IN ALBUM')}</span>
         <FutCard card={card} isNew={newCardIds.includes(card.instanceId)} onClick={() => onInspect(card)} />
