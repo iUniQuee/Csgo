@@ -2002,8 +2002,9 @@
 .market-own-badge { position: absolute; top: .2rem; left: 0; display: inline-flex; align-items: center; padding: .22rem .45rem; border-radius: 999px; border: 1px solid rgba(251, 146, 60, .6); background: rgba(31, 18, 8, .9); color: #fdba74; font-size: 7.5px; font-weight: 900; letter-spacing: .1em; box-shadow: 0 4px 12px rgba(0, 0, 0, .45); z-index: 3; }
 .market-card.is-owned { border-color: rgba(52, 211, 153, .32); }
 .market-card.is-owned .fut-card { filter: saturate(.85); }
-.market-listing-line { display: flex; align-items: center; justify-content: space-between; gap: .5rem; border-top: 1px solid #1e293b; padding-top: .4rem; font-size: 8px; font-weight: 900; letter-spacing: .08em; text-transform: uppercase; color: #64748b; }
-.market-listing-line b { color: #cbd5e1; font-size: 9px; }
+.market-listing-line { display: flex; align-items: center; justify-content: space-between; gap: .5rem; border-top: 1px solid #1e293b; padding-top: .4rem; font-size: 9px; font-weight: 900; letter-spacing: .06em; text-transform: uppercase; color: #94a3b8; }
+.market-listing-line span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.market-listing-line b { flex: none; color: #e2e8f0; font-size: 10px; }
 .market-ai-badge.floating { position: absolute; top: -.55rem; left: 50%; transform: translateX(-50%); padding: .18rem .42rem; border-radius: 999px; border: 1px solid rgba(251, 146, 60, .45); background: rgba(31, 18, 8, .96); color: #fdba74; font-size: 7px; font-style: normal; font-weight: 900; letter-spacing: .1em; line-height: 1.2; white-space: nowrap; box-shadow: 0 4px 12px rgba(0, 0, 0, .45); z-index: 4; }
 
 /* ==== Standings: crests, form, clickable rows ==== */
@@ -2445,13 +2446,6 @@
 
 /* ==== Squad upgrades, header quests, arena countdown, market rotation ==== */
 .club-item { position: relative; }
-.upgrade-badge {
-  position:absolute; z-index:25; left:50%; top:-.45rem; transform:translateX(-50%);
-  border-radius:999px; border:1px solid rgba(110,231,183,.85);
-  background:linear-gradient(135deg,#065f46,#10b981); padding:.16rem .5rem;
-  font-size:7.5px; font-weight:900; letter-spacing:.1em; color:#ecfdf5;
-  box-shadow:0 0 14px rgba(16,185,129,.55); white-space:nowrap; pointer-events:none;
-}
 .auto-optimize-button { border-color:rgba(52,211,153,.55) !important; color:#a7f3d0 !important; background:rgba(6,78,59,.35) !important; }
 .auto-optimize-button:hover:not(:disabled) { border-color:#34d399 !important; background:rgba(6,78,59,.58) !important; }
 .auto-optimize-button:disabled { opacity:.45; cursor:not-allowed; }
@@ -2511,7 +2505,6 @@ body { -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
   }
   .card-shield::after, .fut-card>.card-shine { mix-blend-mode: normal; }
   .squad-grid, .club-grid, .market-grid, .pack-grid { contain: layout style; }
-  .upgrade-badge { top: -.35rem; }
 }
 .bench-heading { margin-top: 1.1rem; }
 .squad-bench { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:.75rem; }
@@ -3851,12 +3844,12 @@ body { -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
 }
 
 /* ==== Coach cards on the shared player-card template ==== */
-.coach-fut-card { cursor: pointer; aspect-ratio: .6; }
-.fut-card.compact.coach-fut-card { aspect-ratio: .55; }
-.coach-fut-card .card-body { gap: .16rem; }
-.coach-fut-card .card-body .card-name { flex: 0 0 auto; min-height: 15px; line-height: 15px; }
-.coach-fut-card .card-body .card-team { flex: 0 0 auto; min-height: 12px; }
-.fut-card.compact.coach-fut-card .card-body .card-name { min-height: 13px; line-height: 13px; font-size: .7rem; }
+.coach-fut-card { cursor: pointer; aspect-ratio: .68; }
+.fut-card.compact.coach-fut-card { aspect-ratio: .66; }
+.coach-fut-card .card-body { gap: .1rem; padding: .42rem .5rem .38rem; }
+.coach-fut-card .card-body .card-name { flex: 0 0 auto; min-height: 14px; line-height: 14px; margin-top: .3rem; }
+.coach-fut-card .card-body .card-team { flex: 0 0 auto; min-height: 11px; }
+.fut-card.compact.coach-fut-card .card-body .card-name { min-height: 12px; line-height: 12px; font-size: .7rem; margin-top: .24rem; }
 /* HEAD COACH sits in the same top row as a player role pill, exactly centred.
    The portrait can then start at the player-card height instead of one line
    lower, which is what was cropping coaches' eyes and foreheads. */
@@ -3878,10 +3871,10 @@ body { -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
 .coach-fut-portrait {
   position: relative;
   flex: 1 1 auto;
-  /* Same portrait height as a player card so faces are framed, not cropped. */
-  min-height: 104px;
+  /* Same flexing portrait box as a player card, so the card keeps the player .68 frame. */
+  min-height: 0;
   width: 100%;
-  margin: .75rem auto 0;
+  margin: .3rem auto 0;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -3893,9 +3886,10 @@ body { -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
 }
 .coach-fut-portrait .player-silhouette { color: rgba(2, 6, 23, .34); }
 .coach-fut-portrait .coach-portrait-img { width: 100%; height: 100%; object-fit: cover; object-position: top center; }
-.coach-fut-card .card-stats.coach-fut-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.coach-fut-card .card-level.coach-card-level { margin-top: .1rem; padding: .04rem .3rem; justify-content: center; font-size: 6px; }
-.coach-fut-card .card-level.coach-card-level .card-stars { font-size: 7.5px; }
+.coach-fut-card .card-stats.coach-fut-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: .05rem; padding-top: .2rem; }
+.coach-fut-card .card-stats.coach-fut-stats b { font-size: 10.5px; }
+.coach-fut-card .card-level.coach-card-level { margin-top: .08rem; padding: .03rem .3rem; justify-content: center; font-size: 6px; }
+.coach-fut-card .card-level.coach-card-level .card-stars { font-size: 7px; }
 .coach-star-progress { margin-top: .9rem; display: flex; align-items: center; justify-content: space-between; gap: .6rem; border: 1px solid rgba(251, 191, 36, .28); border-radius: .6rem; background: rgba(251, 191, 36, .07); padding: .5rem .7rem; }
 .coach-star-track { color: #fde68a; font-size: 1rem; line-height: 1; letter-spacing: .06em; text-shadow: 0 0 8px rgba(251, 191, 36, .4); }
 .coach-star-track b { font-weight: 900; }
@@ -3914,7 +3908,6 @@ body { -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
 .card-inspect-stats.coach-inspect-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .coach-club-heading { margin-top: 2rem; }
 .coach-club-grid { margin-top: 1rem; }
-.coach-club-tag { display: inline-flex; align-items: center; border: 1px solid rgba(148, 163, 184, .28); border-radius: .4rem; padding: .15rem .4rem; font-size: 7px; font-weight: 900; letter-spacing: .08em; color: #94a3b8; }
 .slot-label-button { background: none; border: 0; padding: 0; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; }
 .slot-label-button:hover { color: #fdba74; }
 .empty-slot.coach-empty-slot { aspect-ratio: .72; width: 100%; }
