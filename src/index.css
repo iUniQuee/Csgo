@@ -5403,7 +5403,9 @@ html[lang="mn"] .coach-fut-card .card-stats.coach-fut-stats { font-size: 6px; le
   overflow: hidden;
   border: 1px solid rgba(255, 255, 255, .38);
   border-radius: .55rem;
-  background: linear-gradient(180deg, rgba(255, 255, 255, .22), rgba(2, 6, 23, .18));
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, .24), rgba(2, 6, 23, .1)),
+    #b9c4d1;
   box-shadow: inset 0 0 12px rgba(2, 6, 23, .14);
 }
 .fut-card.master-card .card-portrait::before,
@@ -5610,4 +5612,191 @@ html[lang="mn"] .coach-fut-card .card-stats.coach-fut-stats { font-size: 6px; le
   text-align: left;
   transition: none;
   scrollbar-width: thin;
+}
+
+/* ── Mobile Arena compaction: one league summary, pill tactics, compact actions ── */
+.league-summary-card {
+  display: flex;
+  flex-direction: column;
+  gap: .55rem;
+  border-radius: .95rem;
+  border: 1px solid rgba(249, 115, 22, .24);
+  background: linear-gradient(110deg, rgba(2, 6, 23, .42), rgba(15, 23, 42, .28));
+  padding: .75rem .85rem;
+}
+.league-summary-card .league-hero { gap: .75rem; }
+.league-summary-card .league-season-progress {
+  border: 0;
+  border-top: 1px solid rgba(249, 115, 22, .2);
+  border-radius: 0;
+  background: transparent;
+  padding: .55rem 0 0;
+}
+.league-summary-card .league-season-progress.in-zone {
+  border-top-color: rgba(52, 211, 153, .28);
+  background: transparent;
+}
+
+@media (max-width: 899px) {
+  .league-summary-card { gap: .4rem; padding: .6rem .65rem; }
+  .league-summary-card .league-hero {
+    grid-template-columns: 48px minmax(0, 1fr) 84px;
+    gap: .35rem .5rem;
+    align-items: center;
+  }
+  .league-summary-card .league-rank-badge {
+    width: 52px;
+    height: 52px;
+    gap: .05rem;
+    border-radius: .7rem;
+  }
+  .league-summary-card .league-rank-badge svg { width: 15px; height: 15px; }
+  .league-summary-card .league-rank-badge strong { font-size: 1rem; }
+  .league-summary-card .league-rank-badge span { font-size: .37rem; letter-spacing: .08em; }
+  .league-summary-card .league-hero-copy .eyebrow,
+  .league-summary-card .league-hero-copy p { display: none; }
+  .league-summary-card .league-hero-copy h2 { margin: 0; font-size: 1.02rem; line-height: 1.1; }
+  .league-summary-card .league-progress {
+    min-width: 0;
+    gap: .18rem;
+    padding: .35rem .45rem;
+  }
+  .league-summary-card .league-progress > span { font-size: .4rem; letter-spacing: .08em; }
+  .league-summary-card .league-progress strong { font-size: .78rem; }
+  .league-summary-card .league-progress small { display: none; }
+  .league-summary-card .league-progress strong { font-size: .84rem; }
+  .league-summary-card .league-season-progress {
+    grid-template-columns: minmax(0, 1fr);
+    gap: .28rem;
+    padding-top: .4rem;
+  }
+  .league-summary-card .season-progress-main { display: none; }
+  .league-summary-card .season-progress-metrics {
+    width: 100%;
+    justify-content: space-between;
+    gap: .3rem .55rem;
+  }
+  .league-summary-card .season-progress-metrics small { font-size: .4rem; letter-spacing: .06em; }
+  .league-summary-card .season-progress-metrics strong { font-size: .62rem; }
+  .league-summary-card .league-progress-bar { grid-column: 1 / -1; }
+  .league-summary-card .league-progress-bar.season { height: 4px; }
+
+  .prematch-tactics {
+    gap: .4rem;
+    margin-bottom: .7rem;
+    padding: .55rem .65rem;
+    border-radius: .8rem;
+  }
+  .prematch-tactics-head {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: .4rem;
+  }
+  .prematch-tactics-head .eyebrow { font-size: .46rem; }
+  .prematch-tactics-head strong { font-size: .7rem; }
+  .prematch-tactics-head small { display: none; }
+  .tactic-options { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .28rem; }
+  .tactic-option {
+    border-radius: 999px;
+    padding: .4rem .25rem;
+    text-align: center;
+  }
+  .tactic-radio { display: none; }
+  .tactic-option b { font-size: .58rem; letter-spacing: 0; }
+  .tactic-option small { display: none; }
+  .tactic-counter { display: none; }
+}
+
+@media (max-width: 700px) {
+  .league-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: .4rem;
+  }
+  .league-actions .primary-button {
+    grid-column: 1 / -1;
+    justify-content: center;
+    padding: .58rem .5rem;
+    font-size: .58rem;
+  }
+  .league-actions .league-ghost {
+    justify-content: center;
+    padding: .5rem .35rem;
+    font-size: .54rem;
+    letter-spacing: .02em;
+    text-align: center;
+  }
+  .league-actions .primary-button .scrim-count { display: none; }
+  .league-actions .league-prize {
+    grid-column: 1 / -1;
+    margin: 0;
+    justify-content: center;
+    font-size: .48rem;
+  }
+}
+
+/* ── Market: the full filter panel stays behind a mobile toggle ── */
+.market-filter-toggle { display: none; }
+@media (max-width: 900px) {
+  .market-filter-toggle {
+    display: inline-flex;
+    width: 100%;
+    align-items: center;
+    justify-content: space-between;
+    gap: .5rem;
+    margin-top: .55rem;
+    border: 1px solid rgba(148, 163, 184, .25);
+    border-radius: .6rem;
+    background: rgba(15, 23, 42, .6);
+    padding: .48rem .65rem;
+    font-size: .62rem;
+    font-weight: 900;
+    letter-spacing: .04em;
+    color: #e2e8f0;
+  }
+  .market-filter-toggle[aria-expanded="true"] {
+    border-color: rgba(249, 115, 22, .5);
+    color: #fdba74;
+  }
+  .market-filter-row { display: none; }
+  .market-filter-row.is-open {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: .6rem;
+    margin-top: .6rem;
+    padding-top: .6rem;
+  }
+  .market-filter-row.is-open .market-filter-group { width: 100%; }
+  .market-filter-row.is-open .pill-row { flex-wrap: wrap; }
+}
+
+/* Coach portraits use the very top of the frame; no forehead crop. */
+.fut-card.master-card .card-portrait .coach-portrait-img {
+  object-fit: cover;
+  object-position: 50% 0% !important;
+}
+.coach-fut-portrait { align-items: flex-start; }
+.coach-picker-avatar .coach-portrait-img { object-position: 50% 0%; }
+
+/* Numbered Mythic and 1 OF 1 keep the same three crisp frame lines. */
+.fut-card.master-card.is-one-of-one > .card-border,
+.fut-card.master-card.is-mythic > .card-border,
+.fut-card.master-card.is-numbered-mythic > .card-border {
+  display: block !important;
+  border-style: solid;
+  border-width: 1px;
+}
+.fut-card.master-card.is-one-of-one > .card-border.outer,
+.fut-card.master-card.is-numbered-mythic > .card-border.outer {
+  border-color: rgba(255, 232, 170, .96);
+}
+.fut-card.master-card.is-one-of-one > .card-border.middle,
+.fut-card.master-card.is-numbered-mythic > .card-border.middle {
+  border-color: rgba(255, 246, 201, .72);
+}
+.fut-card.master-card.is-one-of-one > .card-border.inner,
+.fut-card.master-card.is-numbered-mythic > .card-border.inner {
+  border-color: rgba(2, 6, 23, .46);
 }

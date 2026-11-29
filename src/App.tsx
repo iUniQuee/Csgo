@@ -532,9 +532,9 @@ const divisionMeta: { name: string; reward: number }[] = [
 // OVR bands mirror the real 1,195-player database, so every division's clubs
 // (real or filler) sit in one coherent, monotonic strength ladder.
 const divisions: Division[] = divisionMeta.map((meta, index) => {
-  // Smooth 42–46 (Division 1) to 92–96 (Division 15) ladder.
-  const ovrMin = Math.round(42 + (index * 50) / 14);
-  const ovrMax = Math.min(96, ovrMin + 4);
+  // Smooth 40–46 (Division 1) to 92–96 (Division 15) ladder.
+  const ovrMin = index === 0 ? 40 : Math.round(42 + (index * 50) / 14);
+  const ovrMax = index === 0 ? 46 : Math.min(96, ovrMin + 4);
   return { ...meta, ovrMin, ovrMax, ovr: Math.round((ovrMin + ovrMax) / 2) };
 });
 
@@ -644,9 +644,22 @@ function buildRivals(divisionIndex: number): LeagueTeam[] {
   });
 }
 
+const BRONZE_DIVISION_MIN = 41;
+const BRONZE_DIVISION_MAX = 46;
+/** One stable 41–46 target per Division 1 club, shared by the table and its roster. */
+const bronzeDivisionOvr = (name: string): number => {
+  let hash = 0;
+  for (let index = 0; index < name.length; index += 1) hash = (hash * 31 + name.charCodeAt(index)) >>> 0;
+  return BRONZE_DIVISION_MIN + (hash % (BRONZE_DIVISION_MAX - BRONZE_DIVISION_MIN + 1));
+};
+/** Division 1 is the bronze floor: its AI clubs never inherit academy OVR bands. */
+const normalizeBronzeEcoTeam = (team: EcoTeam): EcoTeam => team.division === 0
+  ? { ...team, ovr: bronzeDivisionOvr(team.name) }
+  : team;
+
 function divisionBots(divisionIndex: number): BotSeed[] {
   const division = divisions[divisionIndex];
-  const pool = ecoTeamsInDivision(ecoSnapshot, divisionIndex);
+  const pool = ecoTeamsInDivision(ecoSnapshot, divisionIndex).map(normalizeBronzeEcoTeam);
   if (pool.length) return pool.map((team) => ({ id: team.id, name: team.name, ovr: team.ovr }));
   return Array.from({ length: ZONE_SIZE }, (_, index) => ({ id: `ai-d${divisionIndex + 1}-${index + 1}`, name: `AI Club ${index + 1}`, ovr: division.ovrMax }));
 }
@@ -701,7 +714,7 @@ function createLeagueTeams(divisionIndex: number): LeagueTeam[] {
  */
 function reconcileLeagueTeams(league: LeagueState, ecoTeams: EcoTeam[]): LeagueState {
   const zone = league.zone ?? 0;
-  const pool = ecoTeamsInDivision(ecoTeams, league.division);
+  const pool = ecoTeamsInDivision(ecoTeams, league.division).map(normalizeBronzeEcoTeam);
   const poolById = new Map(pool.map((team) => [team.id, team]));
   // Division 1 is the bronze floor: the local club sits with 15 real bronze
   // clubs, so the synthetic fallback rivals do not take seats there.
@@ -1760,7 +1773,7 @@ function CoachPhoto({ coach }: { coach: CoachCard }) {
   const [failed, setFailed] = useState(false);
   useEffect(() => setFailed(false), [src]);
   if (!src || failed) return <PlayerSilhouette />;
-  return <img className="coach-portrait-img" src={src} alt="" loading="lazy" onError={() => setFailed(true)} />;
+  return <img className="coach-portrait-img object-top" src={src} alt="" loading="lazy" onError={() => setFailed(true)} />;
 }
 
 type QuizRewardKind = 'coins' | 'pack';
@@ -2118,8 +2131,8 @@ const packDefinitions: PackDefinition[] = [
   { id: 'daily', name: 'Daily Free Pack', price: 0, tier: 'Gold', art: 'FREE', tagline: 'Every 24 hours', description: 'Three free academy cards daily: two Bronze plus one Silver with a 10% Gold step-up.', odds: '2× Bronze (42–59) · 1× Silver (60–69) · 10% Gold (70–79) · 0% 80+', count: 3, badge: 'FREE DAILY', color: '#34d399', soft: 'rgba(52,211,153,.14)' },
   { id: 'starter', name: 'Starter Pack', price: 1000, tier: 'Bronze', art: 'STARTER', tagline: 'Build the base', description: 'One guaranteed Silver plus two Bronze/Silver cards with a rare Epic chase.', odds: '1× Silver (60–69) · 2× Bronze/Silver · 12% Gold (70–79) · 0.5% Epic (80–82) · 0% 83+', count: 3, badge: 'BEST VALUE', color: '#cbd5e1', soft: 'rgba(203,213,225,.14)' },
   { id: 'prime', name: 'Gold Prime Pack', price: 4500, tier: 'Gold', art: 'PRIME', tagline: 'Prime talent', description: 'One guaranteed Gold plus two Silver/Gold cards, with Epic and Legendary step-ups. No Bronze and no 90+.', odds: '1× Gold (70–79) · 2× Silver/Gold (60–79) · 15% Epic (80–84) · 2.5% Legendary (85–89)', count: 3, badge: 'MOST POPULAR', color: '#facc15', soft: 'rgba(250,204,21,.14)' },
-  { id: 'wonderkid', name: 'Wonderkid & Era Pack', price: 12000, tier: 'Wonderkid', art: 'WONDER', tagline: 'Special editions', description: 'One guaranteed Epic (or Wonderkid/Era edition) plus two Gold cards. Never Bronze, Silver, Major MVP or 1 OF 1.', odds: '1× Epic 80–84 or Wonderkid/Era · 2× Gold (70–79) · 12% Legendary (85–89) · 2% Mythic (90–93)', count: 3, badge: 'SPECIAL EDITION', color: '#34f5c5', soft: 'rgba(52,245,197,.16)' },
-  { id: 'legend', name: 'Major & 1-of-1 Legend Pack', price: 35000, tier: 'Major MVP', art: 'LEGEND', tagline: 'The summit', description: 'Three cards, all 80+: one guaranteed Legendary plus two Epics with Mythic, Major MVP and 1 OF 1 step-ups.', odds: '1× Legendary (85–89) · 2× Epic (80–84) · 22% Mythic (90–94) · 6% Major MVP · 0.5% 1 OF 1', count: 3, badge: 'CHASE PACK', color: '#f43f5e', soft: 'rgba(244,63,94,.16)' },
+  { id: 'wonderkid', name: 'Wonderkid & Era Pack', price: 12000, tier: 'Wonderkid', art: 'WONDER', tagline: 'Special editions', description: 'One guaranteed Epic (or Wonderkid/Era edition) plus two Gold cards. Never Bronze, Silver, Major MVP or 1 OF 1 — Mythic pulls can print a numbered #01/50–#50/50.', odds: '1× Epic 80–84 or Wonderkid/Era · 2× Gold (70–79) · 12% Legendary (85–89) · 2% Mythic (90–96) · 20% of Mythic Top-20 print #01/50–#50/50', count: 3, badge: 'SPECIAL EDITION', color: '#34f5c5', soft: 'rgba(52,245,197,.16)' },
+  { id: 'legend', name: 'Major & 1-of-1 Legend Pack', price: 35000, tier: 'Major MVP', art: 'LEGEND', tagline: 'The summit', description: 'Three cards, all 80+: one guaranteed Legendary plus two Epic slots that can step up to Mythic, Major MVP or a 1 OF 1 HLTV #1.', odds: '1× Legendary (85–89) · 2× Epic (80–84) · 22% Mythic (90–96) · 6% Major MVP · 0.5% 1 OF 1 (7 HLTV #1 · 99 OVR) · 20% of Mythic Top-20 print #01/50–#50/50', count: 3, badge: 'CHASE PACK', color: '#f43f5e', soft: 'rgba(244,63,94,.16)' },
 ];
 // Packs are shown cheapest first, so the free daily pack always leads the row.
 const packCatalog: PackDefinition[] = [...packDefinitions].sort((left, right) => left.price - right.price);
@@ -2136,7 +2149,7 @@ const MYTHIC_SERIAL_CHANCE = 0.2;
  * only a 20% bonus roll prints one. 1 OF 1 never comes from this path.
  */
 const rollPackSerial = (ovr: number, name: string): string | undefined =>
-  ovr >= 85 && ovr <= 96 && isMythicTop20(name) && Math.random() < MYTHIC_SERIAL_CHANCE ? randomMythicSerial() : undefined;
+  ovr >= 90 && ovr <= 96 && isMythicTop20(name) && Math.random() < MYTHIC_SERIAL_CHANCE ? randomMythicSerial() : undefined;
 const toPackCard = (card: PlayerCard): PackCard => ({
   ...card,
   instanceId: `${randomId()}-${card.id}`,
@@ -2267,7 +2280,7 @@ const pullLegendary = (): PackCard => {
   const pool = tierOnePool(85).filter((card) => card.ovr >= 85 && card.ovr <= 89);
   return toPackCard(pickCard(pool.length ? pool : tierOnePool(85)));
 };
-const pullMythic = (max = 94): PackCard => {
+const pullMythic = (max = 96): PackCard => {
   const pool = tierOnePool(90).filter((card) => card.ovr >= 90 && card.ovr <= max);
   const base = pickCard(pool.length ? pool : tierOnePool(90));
   return toPackCard({ ...base, rarity: 'Mythic', oneOfOne: false, serial: undefined });
@@ -2310,7 +2323,7 @@ const generatePack = (id: PackId, forceIcon = false, luckPct = 0): PackCard[] =>
       const legendary = boostedChance(0.12, luckPct);
       const mythic = boostedChance(0.02, luckPct);
       cards.push(roll < legendary ? pullLegendary()
-        : roll < legendary + mythic ? pullMythic(93)
+        : roll < legendary + mythic ? pullMythic()
           : pullBand(70, 79));
     }
   } else {
@@ -2322,14 +2335,14 @@ const generatePack = (id: PackId, forceIcon = false, luckPct = 0): PackCard[] =>
       const mythic = boostedChance(0.22, luckPct);
       cards.push(roll < oneOfOne ? specialCard('One of One')
         : roll < oneOfOne + major ? specialCard('Major MVP')
-          : roll < oneOfOne + major + mythic ? pullMythic(94)
+          : roll < oneOfOne + major + mythic ? pullMythic()
             : pullBand(80, 84));
     }
   }
   // The 30-pack pity always pays the best card the pack may legally drop.
   if (forceIcon) {
     if (id === 'legend') cards[0] = specialCard('Major MVP');
-    else if (id === 'wonderkid') cards[0] = pullMythic(93);
+    else if (id === 'wonderkid') cards[0] = pullMythic();
     else if (id === 'prime') cards[0] = pullLegendary();
   }
   return cards;
@@ -5149,7 +5162,7 @@ function PackProduct({ pack, price, discountPct, disabled, bulkDisabled, cooldow
     <div className="pack-copy">
       <div className="pack-title-row"><h3>{t(pack.name)}</h3><span>{t(pack.tagline)}</span></div>
       <p>{t(pack.description)}</p>
-      <div className="pack-odds"><span>{t('DROP RATES')}</span><strong>{oddsText.includes('1 OF 1') ? <>{oddsText.replace('1 OF 1', '')}<span className="odds-nowrap">1 OF 1</span></> : oddsText}</strong></div>
+      <div className="pack-odds"><span>{t('DROP RATES')}</span><strong>{oddsText}</strong></div>
       <small className="pack-coach-note">+ {t('Coach Drop Chance')}</small>
       <div className={`pack-buy-row ${onBuyBulk ? 'has-bulk flex flex-col gap-2 w-full' : ''}`}>
         <button className={`buy-button ${onBuyBulk ? 'w-full py-3' : ''}`} disabled={disabled} onClick={onBuy}>{isDaily ? <Gift size={15} /> : <Coins size={15} />}{isDaily ? t('FREE') : price.toLocaleString()}<span>{cooldownLabel ? `${t('READY IN')} ${cooldownLabel}` : isDaily ? t('CLAIM PACK') : t('BUY PACK')}</span></button>
@@ -5642,6 +5655,7 @@ function MarketPage({ userId, coins, owned, ownedCoaches, coachCard, squad, save
   const [roleFilter, setRoleFilter] = useState<'All' | 'AWPer' | 'IGL' | 'Entry' | 'Rifler' | 'Support'>('All');
   const [rarityFilter, setRarityFilter] = useState<Tier | 'All'>('All');
   const [priceSort, setPriceSort] = useState<'newest' | 'price-low' | 'price-high'>('newest');
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [sellTarget, setSellTarget] = useState<OwnedCard | null>(null);
   const [coachSellTarget, setCoachSellTarget] = useState<CoachCard | null>(null);
   const [inspect, setInspect] = useState<InspectCard | null>(null);
@@ -5840,7 +5854,10 @@ function MarketPage({ userId, coins, owned, ownedCoaches, coachCard, squad, save
           <div className="search-box"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('Search player, club or seller...')} /></div>
           <button className="league-ghost" onClick={() => void reload()} disabled={busy}>{busy ? t('Refreshing...') : t('Refresh')}</button>
         </div>
-        <div className="market-filter-row">
+        <button type="button" className="market-filter-toggle" aria-expanded={filtersOpen} onClick={() => setFiltersOpen((open) => !open)}>
+          🔍 {t('Filters')} <span>{filtersOpen ? '▲' : '▼'}</span>
+        </button>
+        <div className={`market-filter-row ${filtersOpen ? 'is-open' : ''}`}>
           <div className="market-filter-group"><span>{t('ROLE')}</span><div className="pill-row">{(['All', 'AWPer', 'IGL', 'Entry', 'Rifler', 'Support'] as const).map((role) => <button key={role} className={`filter-pill ${roleFilter === role ? 'active' : ''}`} onClick={() => setRoleFilter(role)}>{role === 'All' ? t('All') : t(roleLabel(role))}</button>)}</div></div>
           <div className="market-filter-group"><span>{t('RARITY')}</span><div className="pill-row">{(['All', 'Bronze', 'Silver', 'Gold', 'Star', 'Icon', 'Wonderkid', 'TOTW', 'Major MVP'] as const).map((tier) => <button key={tier} className={`filter-pill ${rarityFilter === tier ? 'active' : ''}`} onClick={() => setRarityFilter(tier)}>{t(tier)}</button>)}</div></div>
           <div className="market-filter-group"><span>{t('PRICE')}</span><div className="pill-row"><button className={`filter-pill ${priceSort === 'newest' ? 'active' : ''}`} onClick={() => setPriceSort('newest')}>{t('Newest')}</button><button className={`filter-pill ${priceSort === 'price-low' ? 'active' : ''}`} onClick={() => setPriceSort('price-low')}>{t('Price ↑')}</button><button className={`filter-pill ${priceSort === 'price-high' ? 'active' : ''}`} onClick={() => setPriceSort('price-high')}>{t('Price ↓')}</button></div></div>
@@ -6011,8 +6028,7 @@ function ArenaPage({ managerTitle, userId, teamRating, chemistry, perks, league,
   const [challengeOpponent, setChallengeOpponent] = useState<ChallengeManager | null>(null);
   const [dayResult, setDayResult] = useState<LeagueDayResult | null>(null);
   const [now, setNow] = useState(() => Date.now());
-    const [showRoadmap, setShowRoadmap] = useState(false);
-  const [showTopClubs, setShowTopClubs] = useState(false);
+    const [showTopClubs, setShowTopClubs] = useState(false);
   const [browseDivision, setBrowseDivision] = useState<number | null>(null);
   // The main standings table can browse every division; the local club stays
   // in its own room while rival divisions are read live from Supabase.
@@ -6105,7 +6121,7 @@ function ArenaPage({ managerTitle, userId, teamRating, chemistry, perks, league,
     setManagerTeamDivision(standingsDivision);
     if (team.squad && team.squad.length > 0) { setManagerTeam(team); return; }
     const eco = ecoTeamById(ecosystem, ecoIdOf(team));
-    if (eco) setScoutTeam(eco);
+    if (eco) setScoutTeam(eco.division === 0 ? { ...eco, ovr: team.ovr } : eco);
     else setManagerTeam(team);
   };
   const ourRank = Math.max(1, sortedTeams.findIndex((team) => team.id === 'user') + 1);
@@ -6525,11 +6541,14 @@ function ArenaPage({ managerTitle, userId, teamRating, chemistry, perks, league,
     {scrimLimitReached && <div className="auth-message error" role="status">{scrimLimitLabel}</div>}
     <div className="confirm-actions"><button className="league-ghost" onClick={() => setScrimOpen(false)}>{t('Cancel')}</button><button className="primary-button" disabled={scrimLimitReached} onClick={startScrim}><Play size={15} fill="currentColor" /> {scrimLimitReached ? `${t('LIMIT REACHED')} (${SCRIM_DAILY_LIMIT}/${SCRIM_DAILY_LIMIT})` : `${t('START MATCH ·')} ${scrimsToday}/${SCRIM_DAILY_LIMIT} ${t('SCRIMS USED')}`}</button></div>
   </div></div> : null;
-  const roadmap = showRoadmap ? <LeagueRoadmap current={league.division} onClose={() => setShowRoadmap(false)} onOpen={(division) => { setShowRoadmap(false); setBrowseDivision(division); }} /> : null;
   if (live || result) return <><ArenaLive teamName={teamName} emblem={emblem} accent={accent} lineup={squad} opponentRoster={opponentRoster} economy={economy} tactic={tactic} coachTactical={coachTactical} opponentStance={opponentStance} seed={matchPlan?.seed} radarMap={radarMap} highlight={highlight} broadcast={leagueLive} resultNote={resultNote} opponent={opponent} score={score} round={round} roundLog={roundLog} ourSide={ourSide} alive={alive} paused={paused} speed={speed} setSpeed={setSpeed} onPause={() => setPaused((current) => !current)} onRound={playRound} onSkip={skipToResult} result={result} onExit={() => { setLive(false); setResult(null); setScoreboard(null); setLeagueLive(false); setScrimLive(false); setChallengeLive(false); setChallengeOpponent(null); liveSlotRef.current = null; slotStartRef.current = null; }} />{scoreboardModal}{recapModal}</>;
   const seasonCode = String(Math.max(0, Number(league.season) || 0)).padStart(2, '0');
   return <><PageTitle eyebrow="COMPETITIVE PLAY" title="Play Arena"  action={<span className={`arena-countdown-pill ${liveReady ? 'is-live' : ''}`}><Timer size={13} /> {liveReady ? t('League match LIVE now') : <>{t('Next League Match:')} <b>{countdown}</b></>}</span>} />
-    <div className="league-shell"><div className="league-hero"><div className="league-rank-badge"><Crown size={20} /><strong>{league.division + 1}</strong><span>{t('DIVISION')}</span></div><div className="league-hero-copy"><div className="eyebrow orange">{t('DIVISION')} {league.division + 1} / 15 · {t(zoneLabel(zoneIndex)).toUpperCase()} · {t('Season')} {seasonCode}{league.season === 0 ? ` · ${t('Pre-Season')}` : ''} · {t('ENDS IN')} {seasonCountdown(Date.now()).toUpperCase()}</div><h2>{t(division.name)}</h2><p>{humanCount} {t('REAL MANAGERS')} · {ZONE_SIZE - humanCount} {t('BOTS')} · OVR {division.ovrMin}–{division.ovrMax} · +{LEAGUE_WIN_COINS} / +{LEAGUE_LOSS_COINS} {t('Coins')}{league.division === divisions.length - 1 ? ` · ${t('Top 16 World Elite')}` : ''}</p></div><div className="league-progress"><span>{t('TODAY')}</span><strong>{Math.min(slot, SLOTS_PER_DAY)} / {SLOTS_PER_DAY}</strong><div className="league-progress-bar"><i style={{ width: `${Math.round((Math.min(slot, SLOTS_PER_DAY) / SLOTS_PER_DAY) * 100)}%` }} /></div><small>{leagueOpponentTeam ? `${t('Next:')} ${leagueOpponentTeam.name} · ${leagueOpponentTeam.ovr} OVR` : t('Next opponent loading')}</small></div></div>
+    <div className="league-shell">
+      <div className="league-summary-card">
+        <div className="league-hero"><div className="league-rank-badge"><Crown size={20} /><strong>{league.division + 1}</strong><span>{t('DIVISION')}</span></div><div className="league-hero-copy"><div className="eyebrow orange">{t('DIVISION')} {league.division + 1} / 15 · {t(zoneLabel(zoneIndex)).toUpperCase()} · {t('Season')} {seasonCode}{league.season === 0 ? ` · ${t('Pre-Season')}` : ''} · {t('ENDS IN')} {seasonCountdown(Date.now()).toUpperCase()}</div><h2>{t(division.name)}</h2><p>{humanCount} {t('REAL MANAGERS')} · {ZONE_SIZE - humanCount} {t('BOTS')} · OVR {division.ovrMin}–{division.ovrMax} · +{LEAGUE_WIN_COINS} / +{LEAGUE_LOSS_COINS} {t('Coins')}{league.division === divisions.length - 1 ? ` · ${t('Top 16 World Elite')}` : ''}</p></div><div className="league-progress"><span>{t('TODAY')}</span><strong>{Math.min(slot, SLOTS_PER_DAY)} / {SLOTS_PER_DAY}</strong><div className="league-progress-bar"><i style={{ width: `${Math.round((Math.min(slot, SLOTS_PER_DAY) / SLOTS_PER_DAY) * 100)}%` }} /></div><small>{leagueOpponentTeam ? `${t('Next:')} ${leagueOpponentTeam.name} · ${leagueOpponentTeam.ovr} OVR` : t('Next opponent loading')}</small></div></div>
+        <div className={`league-season-progress ${ourRank <= promoteCount ? 'in-zone' : ''}`}><div className="season-progress-main"><span className="eyebrow orange">{t('SEASON PROGRESS')}</span><strong>{t('Matches Played')}: {Math.min(slot, SLOTS_PER_DAY)} / {SLOTS_PER_DAY}</strong><small>{atTopDivision ? (ourRank <= promoteCount ? `${t('In the promotion zone · finish Top')} ${promoteCount} ${t('when all')} ${SLOTS_PER_DAY} ${t('matches are played to defend the top division.')}` : `${SLOTS_PER_DAY - slot} ${t('matches left · climb into the Top')} ${promoteCount} ${t('before match')} ${SLOTS_PER_DAY} ${t('to defend your seat.')}`) : ourRank <= promoteCount ? `${t('Top')} ${promoteCount} ${t('places promote after')} ${SLOTS_PER_DAY} ${t('matches to the')} ${t(divisions[league.division + 1].name)} ${t('division.')}` : `${SLOTS_PER_DAY - slot} ${t('matches left · you must climb into the Top')} ${promoteCount} ${t('before match')} ${SLOTS_PER_DAY} ${t('to be promoted.')}`}</small></div><div className="season-progress-metrics"><div><small>{t('PROMOTION ZONE')}</small><strong>{t('TOP')} {promoteCount}</strong></div><div><small>{t('YOUR POSITION')}</small><strong>#{ourRank}</strong></div><div><small>{t('DIVISION PRIZE')}</small><strong><Coins size={12} /> {division.reward.toLocaleString()}</strong></div></div><div className="league-progress-bar season"><i style={{ width: `${Math.round((Math.min(slot, SLOTS_PER_DAY) / SLOTS_PER_DAY) * 100)}%` }} /></div></div>
+      </div>
       <RecentForm entries={recentForm} />
       {lastMatchReport && <button type="button" className="last-report-card" onClick={() => setScoreboard(lastMatchReport.board)} aria-label={`${t('Last match report')} · ${lastMatchReport.opponent}`}>
         <span className="last-report-copy"><small>СҮҮЛИЙН ТАЙЛАН · VERIFIED</small><strong>{lastMatchReport.opponent}</strong><em>{lastMatchReport.board.mvp.name} · {t('MVP')} · {lastMatchReport.map.toUpperCase()}</em></span>
@@ -6538,11 +6557,10 @@ function ArenaPage({ managerTitle, userId, teamRating, chemistry, perks, league,
         <span className="last-report-open">{t('View report')} <ChevronRight size={13} /></span>
       </button>}
       <PreMatchTactics tactic={tactic} onChange={setTactic} />
-      <div className="league-actions"><button className="primary-button" onClick={() => setScrimOpen(true)}><Swords size={16} /> {scrimLimitReached ? <span className="scrim-limit-label">{t(scrimLimitLabel)}</span> : <>{t('Play Scrimmage (Friendly)')} <span className="scrim-count">{scrimsToday}/{SCRIM_DAILY_LIMIT} {t('Daily Scrims')}</span></>}</button><button className={`league-ghost quiz-arena-button ${quizDone ? 'done' : ''}`} onClick={onOpenQuiz}><span aria-hidden="true">🎮</span> {t('Daily Quiz')} {quizDone ? `· ${t('Claimed')}` : `· ${t('Available')}`}</button><button className="league-ghost" onClick={openChallenge}><Users size={15} /> {t('Challenge Friend')}</button><button className="league-ghost" onClick={() => setShowRoadmap(true)}><LayoutGrid size={15} /> {t('View League Roadmap')}</button><button className="league-ghost" onClick={() => setShowTopClubs(true)}><Globe size={15} /> {t('Global Top Clubs')}</button><span className="league-prize"><Trophy size={13} /> {t('TODAY')} {scrimsToday}/{SCRIM_DAILY_LIMIT} {t('PLAYED TODAY')} · {t('EACH WIN PAYS')} +{SCRIM_WIN_COINS} {t('coins')}</span></div><div className={`league-season-progress ${ourRank <= promoteCount ? 'in-zone' : ''}`}><div className="season-progress-main"><span className="eyebrow orange">{t('SEASON PROGRESS')}</span><strong>{t('Matches Played')}: {Math.min(slot, SLOTS_PER_DAY)} / {SLOTS_PER_DAY}</strong><small>{atTopDivision ? (ourRank <= promoteCount ? `${t('In the promotion zone · finish Top')} ${promoteCount} ${t('when all')} ${SLOTS_PER_DAY} ${t('matches are played to defend the top division.')}` : `${SLOTS_PER_DAY - slot} ${t('matches left · climb into the Top')} ${promoteCount} ${t('before match')} ${SLOTS_PER_DAY} ${t('to defend your seat.')}`) : ourRank <= promoteCount ? `${t('Top')} ${promoteCount} ${t('places promote after')} ${SLOTS_PER_DAY} ${t('matches to the')} ${t(divisions[league.division + 1].name)} ${t('division.')}` : `${SLOTS_PER_DAY - slot} ${t('matches left · you must climb into the Top')} ${promoteCount} ${t('before match')} ${SLOTS_PER_DAY} ${t('to be promoted.')}`}</small></div><div className="season-progress-metrics"><div><small>{t('PROMOTION ZONE')}</small><strong>{t('TOP')} {promoteCount}</strong></div><div><small>{t('YOUR POSITION')}</small><strong>#{ourRank}</strong></div><div><small>{t('DIVISION PRIZE')}</small><strong><Coins size={12} /> {division.reward.toLocaleString()}</strong></div></div><div className="league-progress-bar season"><i style={{ width: `${Math.round((Math.min(slot, SLOTS_PER_DAY) / SLOTS_PER_DAY) * 100)}%` }} /></div></div>
+      <div className="league-actions"><button className="primary-button" onClick={() => setScrimOpen(true)}><Swords size={16} /> {scrimLimitReached ? <span className="scrim-limit-label">{t(scrimLimitLabel)}</span> : <>{t('Play Scrimmage (Friendly)')} <span className="scrim-count">{scrimsToday}/{SCRIM_DAILY_LIMIT} {t('Daily Scrims')}</span></>}</button><button className={`league-ghost quiz-arena-button ${quizDone ? 'done' : ''}`} onClick={onOpenQuiz}><span aria-hidden="true">🎮</span> {t('Daily Quiz')} {quizDone ? `· ${t('Claimed')}` : `· ${t('Available')}`}</button><button className="league-ghost" onClick={openChallenge}><Users size={15} /> {t('Challenge Friend')}</button><button className="league-ghost" onClick={() => setShowTopClubs(true)}><Globe size={15} /> {t('Global Top Clubs')}</button><span className="league-prize"><Trophy size={13} /> {t('TODAY')} {scrimsToday}/{SCRIM_DAILY_LIMIT} {t('PLAYED TODAY')} · {t('EACH WIN PAYS')} +{SCRIM_WIN_COINS} {t('coins')}</span></div>
       <LeagueStandings teams={standingsTeams} division={standingsDivision} divisionName={t(divisions[standingsDivision].name)} zone={t(zoneLabel(standingsDivision === league.division ? zoneIndex : 0))} teamName={teamName} emblem={emblem} accent={accent} managerTitle={managerTitle} onTeam={openStandingsTeam} onDivision={setStandingsDivision} />
     </div>
     {scrimModal}
-    {roadmap}
     {challengeModal}
     {showTopClubs && <GlobalClubsBoard userId={userId} managerTitle={managerTitle} onTrade={onTrade} onClose={() => setShowTopClubs(false)} onChallenge={(manager) => { setShowTopClubs(false); beginChallenge(manager); }} />}
     {browseDivision !== null && <DivisionBrowser teamName={teamName} division={browseDivision} ecosystem={ecosystem} liveTeams={browseDivision === league.division ? sortedTeams : null} onDivision={setBrowseDivision} onTeam={setScoutTeam} onClose={() => setBrowseDivision(null)} />}
@@ -6946,11 +6964,24 @@ const coachForClub = (club: string, ovr: number): CoachCard => {
   return [...ELITE_COACHES].sort((left, right) => Math.abs(left.ovr - ovr) - Math.abs(right.ovr - ovr))[0] ?? STARTER_COACH;
 };
 
+/** Five bronze cards whose exact average is the club's 40–46 Division 1 rating. */
+const bronzeDivisionRoster = (team: EcoTeam): EcoPlayer[] => {
+  const target = Math.max(BRONZE_DIVISION_MIN, Math.min(BRONZE_DIVISION_MAX, Math.round(team.ovr)));
+  // Every card gains +1 at level 1, so store one point below the displayed target.
+  const baseOvr = target - 1;
+  return teamRoster(team).map((player) => {
+    const role = roleFromEco(player.role);
+    const stats = roleSubStats(baseOvr, role, player.name.length * 17 + target);
+    return { ...player, ovr: baseOvr, ...stats };
+  });
+};
+
 function TeamRosterModal({ team, onClose }: { team: EcoTeam; onClose: () => void }) {
   const { t } = useI18n();
-  const roster = teamRoster(team);
+  const bronzeDivision = team.division === 0;
+  const roster = bronzeDivision ? bronzeDivisionRoster(team) : teamRoster(team);
   const form = formForTeam(team);
-  const average = teamAvgOvr(team);
+  const average = bronzeDivision ? Math.max(BRONZE_DIVISION_MIN, Math.min(BRONZE_DIVISION_MAX, Math.round(team.ovr))) : teamAvgOvr(team);
   const divisionInfo = divisions[team.division];
   const coach = coachForClub(team.name, average);
   return <div className="league-overlay roster-overlay" onClick={onClose}><div className="roster-modal" onClick={(event) => event.stopPropagation()}>
