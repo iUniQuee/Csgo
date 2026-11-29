@@ -8,9 +8,12 @@
  * tax) on their next visit. That keeps every coins write inside the owner's RLS
  * policy instead of crediting another account from the buyer's browser.
  */
+import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js';
 import { getSupabase } from './supabase';
 
 export const MARKET_TAX = 0.05;
+/** Public channel every open market tab joins for instant listing updates. */
+export const MARKET_CHANNEL = 'cs2ut-market-listings';
 
 export type MarketListing = {
   id: string;
@@ -23,6 +26,11 @@ export type MarketListing = {
   buyerId: string | null;
   claimed: boolean;
   createdAt: number;
+};
+
+export type MarketEvent = {
+  type: 'created' | 'cancelled' | 'sold';
+  listing: MarketListing;
 };
 
 type ListingRow = {
@@ -101,29 +109,55 @@ export async function fetchMyListings(userId: string): Promise<MarketListing[]> 
   }
 }
 
+/** Listing ids are generated here so a row can be shared before it is read back. */
+const newListingId = (): string => {
+  const cryptoApi = typeof crypto !== 'undefined' ? crypto : null;
+  if (cryptoApi && typeof cryptoApi.randomUUID === 'function') return cryptoApi.randomUUID();
+  return `listing-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+};
+
+/**
+ * Creates an open listing. The id is client-generated and inserted explicitly,
+ * so the seller gets a usable listing (with a cancel button) without needing a
+ * SELECT policy on `market_listings`.
+ */
 export async function createListing(input: {
   sellerId: string;
   sellerClub: string;
   price: number;
   card: Record<string, unknown>;
   cardId: string;
-}): Promise<boolean> {
+}): Promise<MarketListing | null> {
   const client = getSupabase();
-  if (!client) return false;
+  if (!client) return null;
+  const price = Math.max(1, Math.floor(input.price));
+  const listing: MarketListing = {
+    id: newListingId(),
+    sellerId: input.sellerId,
+    sellerClub: input.sellerClub,
+    cardId: input.cardId,
+    card: input.card,
+    price,
+    status: 'open',
+    buyerId: null,
+    claimed: false,
+    createdAt: Date.now(),
+  };
   try {
     const { error } = await client.from('market_listings').insert({
-      seller_id: input.sellerId,
-      seller_club: input.sellerClub,
-      card_id: input.cardId,
-      card_snapshot: input.card,
-      price: Math.max(1, Math.floor(input.price)),
+      id: listing.id,
+      seller_id: listing.sellerId,
+      seller_club: listing.sellerClub,
+      card_id: listing.cardId,
+      card_snapshot: listing.card,
+      price: listing.price,
       status: 'open',
     });
     if (error) throw error;
-    return true;
+    return listing;
   } catch (error) {
     report('[market] Could not create the listing. Did you run the market_listings SQL?', error);
-    return false;
+    return null;
   }
 }
 
@@ -187,6 +221,58 @@ export async function claimSale(listingId: string, sellerId: string): Promise<bo
     report('[market] Could not claim the sale proceeds.', error);
     return false;
   }
+}
+
+const marketListeners = new Set<(event: MarketEvent) => void>();
+let marketChannel: RealtimeChannel | null = null;
+
+const emitMarket = (payload: unknown): void => {
+  if (!payload || typeof payload !== 'object') return;
+  const raw = payload as { type?: unknown; listing?: unknown };
+  const type = raw.type === 'cancelled' || raw.type === 'sold' ? raw.type : raw.type === 'created' ? 'created' : null;
+  const listing = raw.listing && typeof raw.listing === 'object' ? raw.listing as MarketListing : null;
+  if (!type || !listing?.id) return;
+  marketListeners.forEach((listener) => listener({ type, listing }));
+};
+
+const marketChannelFor = (client: SupabaseClient): RealtimeChannel => {
+  if (marketChannel) return marketChannel;
+  marketChannel = client
+    .channel(MARKET_CHANNEL, { config: { broadcast: { self: true } } })
+    .on('broadcast', { event: 'listing' }, (payload) => emitMarket(payload.payload))
+    .subscribe();
+  return marketChannel;
+};
+
+/** Shares a listing change with every open market tab. */
+export async function broadcastMarketEvent(event: MarketEvent): Promise<void> {
+  const client = getSupabase();
+  if (!client) return;
+  try {
+    await marketChannelFor(client).send({ type: 'broadcast', event: 'listing', payload: event });
+  } catch (error) {
+    report('[market] Could not broadcast the listing update.', error);
+  }
+}
+
+/** Subscribes to listing create/cancel/sell events. Returns a cleanup function. */
+export function subscribeMarket(onEvent: (event: MarketEvent) => void): () => void {
+  const client = getSupabase();
+  if (!client) return () => undefined;
+  try {
+    marketListeners.add(onEvent);
+    marketChannelFor(client);
+  } catch (error) {
+    report('[market] Realtime subscription failed; the market keeps refreshing.', error);
+  }
+  return () => {
+    marketListeners.delete(onEvent);
+    if (marketListeners.size === 0 && marketChannel) {
+      const channel = marketChannel;
+      marketChannel = null;
+      void client.removeChannel(channel);
+    }
+  };
 }
 
 export const marketService = {

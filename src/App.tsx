@@ -19,7 +19,7 @@ import {
 import { leagueService, type OnlineTeamRow, type TopClubRow } from './services/leagueService';
 import { isSoundMuted, playSound, setSoundMuted, subscribeSoundMuted } from './utils/sound';
 import { playRadarDefeatChime, playRadarFanfare, playRadarRoundWin, stopRadarAudio } from './utils/radarSound';
-import { buyListing, cancelListing, claimSale, createListing, fetchMyListings, fetchOpenListings, marketPayout, MARKET_TAX, type MarketListing } from './services/marketService';
+import { broadcastMarketEvent, buyListing, cancelListing, claimSale, createListing, fetchMyListings, fetchOpenListings, marketPayout, subscribeMarket, MARKET_TAX, type MarketEvent, type MarketListing } from './services/marketService';
 import { challengeService, fetchClubPreview, type ChallengeManager, type ClubPreview, type ClubPreviewPlayer } from './services/challengeService';
 import { buildScoreboard, type MatchScoreboard } from './services/matchStats';
 import { TacticalRadar, type RadarDuelist, type RadarMapId } from './components/TacticalRadar';
@@ -1449,6 +1449,8 @@ const coachFromSnapshot = (snapshot: unknown): CoachCard | null => {
 };
 const isTactic = (value: unknown): value is Tactic => TACTICS.some((item) => item === value);
 const coachMarketPrice = (coach: CoachCard): number => Math.max(5_000, Math.round(((coach.ovr - 45) * 1_800) / 50) * 50);
+/** Instant sale pays half the suggested market price, like a player quick sell. */
+const coachQuickSellValue = (coach: CoachCard): number => Math.max(500, Math.round((coachMarketPrice(coach) * 0.5) / 50) * 50);
 const COACH_PACK_DROP_RATE: Record<PackId, number> = { daily: 0.10, starter: 0.10, prime: 0.11, wonderkid: 0.11, legend: 0.12 };
 const COACH_PACK_RANGE: Record<PackId, [number, number]> = { daily: [45, 64], starter: [45, 70], prime: [55, 82], wonderkid: [65, 88], legend: [80, 92] };
 const rollCoachDrop = (packId: PackId, owned: string[]): CoachCard | null => {
@@ -1767,23 +1769,43 @@ const countdownLabel = (ms: number): string => {
 const packDefinitions: PackDefinition[] = [
   { id: 'daily', name: 'Daily Free Pack', price: 0, tier: 'Gold', art: 'FREE', tagline: 'Every 24 hours', description: 'Two free cards daily, with a rare Epic walkout always possible.', odds: '75% Common · 22% Uncommon · 2.9% Rare · 0.1% Epic', count: 2, badge: 'FREE DAILY', color: '#34d399', soft: 'rgba(52,211,153,.14)' },
   { id: 'starter', name: 'Starter Pack', price: 1000, tier: 'Bronze', art: 'STARTER', tagline: 'Build the base', description: 'Three cards to start a club: a deep Common base with a real Epic chase.', odds: '60% Common · 32% Uncommon · 7.5% Rare · 0.5% Epic', count: 3, badge: 'BEST VALUE', color: '#cbd5e1', soft: 'rgba(203,213,225,.14)' },
-  { id: 'prime', name: 'Gold Prime Pack', price: 4500, tier: 'Gold', art: 'PRIME', tagline: 'Prime talent', description: 'Three cards weighted to Uncommon and Rare starters, with a Legendary /100 chase.', odds: '45% Uncommon · 44% Rare · 8.5% Epic · 2% TOTW · 0.5% Legendary /100', count: 3, badge: 'MOST POPULAR', color: '#facc15', soft: 'rgba(250,204,21,.14)' },
-  { id: 'wonderkid', name: 'Wonderkid & Era Pack', price: 12000, tier: 'Wonderkid', art: 'WONDER', tagline: 'Special editions', description: 'Three cards built around Wonderkids (2× match XP) and Era icons, with a Mythic /50 ceiling.', odds: '40% Rare · 32% Wonderkid · 22% Era · 5% Legendary /100 · 1% Mythic /50', count: 3, badge: 'SPECIAL EDITION', color: '#34f5c5', soft: 'rgba(52,245,197,.16)' },
-  { id: 'legend', name: 'Major & 1-of-1 Legend Pack', price: 35000, tier: 'Major MVP', art: 'LEGEND', tagline: 'The summit', description: 'Five cards. The only pack with a shot at a 1 OF 1 HLTV #1 or Hall of Fame card.', odds: '65% Rare/Epic · 25% Legendary /100 · 8.5% Mythic /50 · 1.45% Major MVP · 0.05% 1 OF 1', count: 5, badge: 'CHASE PACK', color: '#f43f5e', soft: 'rgba(244,63,94,.16)' },
+  { id: 'prime', name: 'Gold Prime Pack', price: 4500, tier: 'Gold', art: 'PRIME', tagline: 'Prime talent', description: 'Three cards weighted to Uncommon and Rare starters, with a Legendary /100 chase.', odds: '45% Uncommon · 44% Rare · 8.5% Epic · 2% TOTW · 0.5% Legendary (20% numbered /100)', count: 3, badge: 'MOST POPULAR', color: '#facc15', soft: 'rgba(250,204,21,.14)' },
+  { id: 'wonderkid', name: 'Wonderkid & Era Pack', price: 12000, tier: 'Wonderkid', art: 'WONDER', tagline: 'Special editions', description: 'Three cards built around Wonderkids (2× match XP) and Era icons, with a Mythic /50 ceiling.', odds: '40% Rare · 32% Wonderkid · 22% Era · 5% Legendary (20% /100) · 1% Mythic (15% /50)', count: 3, badge: 'SPECIAL EDITION', color: '#34f5c5', soft: 'rgba(52,245,197,.16)' },
+  { id: 'legend', name: 'Major & 1-of-1 Legend Pack', price: 35000, tier: 'Major MVP', art: 'LEGEND', tagline: 'The summit', description: 'Five cards. The only pack with a shot at a 1 OF 1 HLTV #1 or Hall of Fame card.', odds: '65% Rare/Epic · 25% Legendary (20% /100) · 8.5% Mythic (15% /50) · 1.45% Major MVP · 0.05% 1 OF 1', count: 5, badge: 'CHASE PACK', color: '#f43f5e', soft: 'rgba(244,63,94,.16)' },
 ];
 // Packs are shown cheapest first, so the free daily pack always leads the row.
 const packCatalog: PackDefinition[] = [...packDefinitions].sort((left, right) => left.price - right.price);
 
 const pickCard = (pool: PlayerCard[]): PlayerCard => pool[Math.floor(Math.random() * pool.length)];
-const toPackCard = (card: PlayerCard): PackCard => ({ ...card, instanceId: `${randomId()}-${card.id}`, level: 1, revealed: false });
-const serverDropLabel = (drop: LiveDrop): string => drop.rarity === '1 of 1' || drop.serial === '1 OF 1' || Boolean(drop.card.oneOfOne) ? '1 OF 1' : 'MYTHIC /50';
+/** Numbered editions are a rare bonus roll, never the default pack result. */
+const LEGENDARY_SERIAL_CHANCE = 0.2;
+const MYTHIC_SERIAL_CHANCE = 0.15;
+const rollPackSerial = (ovr: number): string | undefined => {
+  if (ovr >= 95) return undefined; // 1 OF 1 comes only from its dedicated slot.
+  if (ovr >= 90) return Math.random() < MYTHIC_SERIAL_CHANCE ? `#${String(Math.floor(Math.random() * 50) + 1).padStart(2, '0')}/50` : undefined;
+  if (ovr >= 87) return Math.random() < LEGENDARY_SERIAL_CHANCE ? `#${String(Math.floor(Math.random() * 100) + 1).padStart(3, '0')}/100` : undefined;
+  return undefined;
+};
+const toPackCard = (card: PlayerCard): PackCard => ({
+  ...card,
+  instanceId: `${randomId()}-${card.id}`,
+  level: 1,
+  revealed: false,
+  // A base card's catalog serial must not leak into a clean Standard Edition.
+  serial: card.oneOfOne ? '1 OF 1' : rollPackSerial(card.ovr),
+});
+const serverDropLabel = (drop: LiveDrop): string => drop.rarity === '1 of 1' || drop.serial === '1 OF 1' || Boolean(drop.card.oneOfOne)
+  ? '1 OF 1'
+  : drop.serial.includes('/50') ? 'MYTHIC /50'
+    : drop.serial.includes('/100') ? 'LEGENDARY /100'
+      : (drop.rarity || 'RARE').toUpperCase();
 const createLiveDrop = (card: PlayerCard, puller: string, clubName: string): LiveDrop => ({
   id: `drop-${randomId()}-${card.id}`,
   playerName: card.name,
   cardName: card.name,
   puller,
   clubName,
-  serial: card.serial ?? serialFor(card.ovr, card.name.length * 31 + 7) ?? '',
+  serial: card.serial ?? '',
   tier: card.tier,
   rarity: card.rarity ?? rarityForOvr(card.ovr),
   ovr: card.ovr,
@@ -2858,12 +2880,24 @@ function App() {
     if (albumLockedIds.has(card.instanceId)) { setToast(t('🔒 Locked to the album — unlock it before listing it on the market.')); return false; }
     if (card.myPro) { setToast(t('MY PRO cards are permanent and cannot be traded.')); return false; }
     if (!cloudUserId) { setToast(t('Sign in with Supabase to trade on the transfer market.')); return false; }
-    const ok = await createListing({ sellerId: cloudUserId, sellerClub: clubLabel(profile.teamName), price, cardId: card.id, card: { ...card } });
-    if (!ok) { setToast(t('Could not list the card. Is the market_listings table created?')); return false; }
+    const listing = await createListing({ sellerId: cloudUserId, sellerClub: clubLabel(profile.teamName), price, cardId: card.id, card: { ...card } });
+    if (!listing) { setToast(t('Could not list the card. Is the market_listings table created?')); return false; }
     setOwned((current) => current.filter((item) => item.instanceId !== card.instanceId));
     setNewCardIds((current) => current.filter((id) => id !== card.instanceId));
     setSquad((current) => Object.fromEntries(Object.entries(current).map(([role, id]) => [role, id === card.instanceId ? '' : id])) as Record<Role, string>);
+    void broadcastMarketEvent({ type: 'created', listing });
     setToast(`${card.name} ${t('listed for')} ${price.toLocaleString()} ${t('coins')} · ${t('payout')} ${marketPayout(price).toLocaleString()} ${t('after')} ${Math.round(MARKET_TAX * 100)}% ${t('tax')}`);
+    return true;
+  };
+  const listCoachOnMarket = async (coach: CoachCard, price: number): Promise<boolean> => {
+    if (coach.starter || coach.id === STARTER_COACH_ID) { setToast(t('The starter coach cannot be sold.')); return false; }
+    if (coach.id === coachCard) { setToast(t('Unequip the coach before listing it on the market.')); return false; }
+    if (!cloudUserId) { setToast(t('Sign in with Supabase to trade on the transfer market.')); return false; }
+    const listing = await createListing({ sellerId: cloudUserId, sellerClub: clubLabel(profile.teamName), price, cardId: coach.id, card: coachSnapshot(coach) });
+    if (!listing) { setToast(t('Could not list the coach. Is the market_listings table created?')); return false; }
+    setOwnedCoaches((current) => current.filter((id) => id !== coach.id));
+    void broadcastMarketEvent({ type: 'created', listing });
+    setToast(`${coach.name} ${t('listed for')} ${price.toLocaleString()} ${t('coins')} · ${t('payout')} ${marketPayout(price).toLocaleString()} ${t('after')} ${Math.round(MARKET_TAX * 100)}% ${t('tax')}`);
     return true;
   };
   const buyMarketCard = async (listing: MarketListing): Promise<boolean> => {
@@ -2882,6 +2916,7 @@ function App() {
       if (!cloudUserId) { setToast(t('Sign in with Supabase to buy real player listings.')); return false; }
       const coachOk = await buyListing(listing.id);
       if (!coachOk) { setToast(t('That listing is no longer available.')); return false; }
+      void broadcastMarketEvent({ type: 'sold', listing: { ...listing, status: 'sold', buyerId: cloudUserId } });
       setOwnedCoaches((current) => normalizeOwnedCoaches([...current, coach.id]));
       setCoins((current) => current - listing.price);
       setToast(`${coach.name} ${t('joined your club as head coach')} · ${listing.price.toLocaleString()} ${t('coins spent')}`);
@@ -2899,6 +2934,7 @@ function App() {
     if (!cloudUserId) { setToast(t('Sign in with Supabase to buy real player listings.')); return false; }
     const ok = await buyListing(listing.id);
     if (!ok) { setToast(t('That listing is no longer available.')); return false; }
+    void broadcastMarketEvent({ type: 'sold', listing: { ...listing, status: 'sold', buyerId: cloudUserId } });
     setOwned((current) => [...current, imported]);
     setNewCardIds((current) => [...current, imported.instanceId]);
     setCoins((current) => current - listing.price);
@@ -2909,10 +2945,23 @@ function App() {
     if (!cloudUserId) return false;
     const ok = await cancelListing(listing.id, cloudUserId);
     if (!ok) { setToast(t('Could not cancel this listing.')); return false; }
+    void broadcastMarketEvent({ type: 'cancelled', listing });
     const restored = cardFromSnapshot(listing.card, 'cancel');
     if (restored) setOwned((current) => [...current, restored]);
-    setToast(`${restored?.name ?? t('Card')} ${t('returned to your club.')}`);
+    else {
+      const coach = coachFromSnapshot(listing.card);
+      if (coach) setOwnedCoaches((current) => normalizeOwnedCoaches([...current, coach.id]));
+    }
+    setToast(`${restored?.name ?? coachFromSnapshot(listing.card)?.name ?? t('Card')} ${t('returned to your club.')}`);
     return true;
+  };
+  const quickSellCoach = (coach: CoachCard): void => {
+    if (coach.starter || coach.id === STARTER_COACH_ID) { setToast(t('The starter coach cannot be sold.')); return; }
+    if (coach.id === coachCard) { setToast(t('Unequip the coach before selling it.')); return; }
+    const value = coachQuickSellValue(coach);
+    setOwnedCoaches((current) => current.filter((id) => id !== coach.id));
+    setCoins((current) => current + value);
+    setToast(`${coach.name} ${t('sold for')} ${value.toLocaleString()} ${t('coins')}`);
   };
   const claimMarketSale = async (listing: MarketListing): Promise<boolean> => {
     if (!cloudUserId) return false;
@@ -3046,8 +3095,8 @@ function App() {
       <div className="ultimate-content">
         {page === 'squad' && <SquadPage owned={inventory} squad={squad} setSquad={updateSquad} coachCard={coachCard} setCoachCard={setCoachCard} ownedCoaches={COACHES.filter((coach) => ownedCoaches.includes(coach.id))} tactic={tactic} setTactic={setTactic} teamRating={teamRating} chemistry={chemistry} perks={perks} tactChemBonus={perkValues.chemistry} profile={profile} onGoClub={() => setPage('club')} rosterSync={rosterSync} myPro={myProCard} managerLevel={level} onCreateMyPro={() => setMyProOpen(true)} onInspectMyPro={() => { if (myProCard) { setLiveInspectOnly(false); setLiveInspect(myProCard); } }} onAbsorbMyPro={() => setMyProAbsorbOpen(true)} onMyProPhotoChange={updateMyProPhoto} />}
         {page === 'store' && <StorePage coins={coins} level={level} dailyReadyAt={dailyReadyAt} onBuyPack={purchasePack} rosterSync={rosterSync} />}
-        {page === 'club' && <ClubPage coins={coins} owned={owned} albumLocks={albumLocks} onToggleAlbumLock={toggleAlbumLock} squad={squad} coachCard={coachCard} ownedCoaches={COACHES.filter((coach) => ownedCoaches.includes(coach.id))} setSquad={updateSquad} newCardIds={newCardIds} badge={profile.badge} claimedClubs={claimedClubs} onClaimClub={claimClubMilestone} onEquipBadge={equipClubBadge} onSell={quickSell} onUpgrade={upgradeCard} onTradeUp={tradeUpCards} />}
-        {page === 'market' && <MarketPage userId={cloudUserId} coins={coins} owned={inventory} ownedCoaches={ownedCoaches} squad={squad} onList={listOnMarket} onBuy={buyMarketCard} onCancel={cancelMarketListing} onClaim={claimMarketSale} />}
+        {page === 'club' && <ClubPage coins={coins} owned={owned} albumLocks={albumLocks} onToggleAlbumLock={toggleAlbumLock} squad={squad} coachCard={coachCard} ownedCoaches={COACHES.filter((coach) => ownedCoaches.includes(coach.id))} setSquad={updateSquad} newCardIds={newCardIds} badge={profile.badge} claimedClubs={claimedClubs} onClaimClub={claimClubMilestone} onEquipBadge={equipClubBadge} onSell={quickSell} onSellCoach={quickSellCoach} onUpgrade={upgradeCard} onTradeUp={tradeUpCards} />}
+        {page === 'market' && <MarketPage userId={cloudUserId} coins={coins} owned={inventory} ownedCoaches={ownedCoaches} coachCard={coachCard} squad={squad} onList={listOnMarket} onListCoach={listCoachOnMarket} onBuy={buyMarketCard} onCancel={cancelMarketListing} onClaim={claimMarketSale} />}
         {page === 'arena' && <ArenaPage userId={cloudUserId} teamRating={teamRating} chemistry={chemistry} perks={perks} teamName={profile.teamName} emblem={profile.emblem} accent={profile.accent} league={league} setLeague={applyLeague} onWin={awardArenaWin} onMvpBonus={awardMvpBonus} squad={squadDuelists} ecosystem={ecosystem.teams} scrimWins={quests.day === dayKeyOf(Date.now()) ? quests.scrimWins : 0} scrimsPlayed={quests.day === dayKeyOf(Date.now()) ? quests.scrims : 0} onScrimmage={resolveScrimmage} onCareerMatch={recordCareerMatch} recentForm={career.recent} liveSlotRef={liveSlotRef} onOpenQuiz={() => setQuizOpen(true)} quizDone={quizDone} tactic={tactic} setTactic={setTactic} />}
         {page === 'profile' && <ProfilePage profile={profile} setProfile={setProfile} managerXp={managerXp} trophies={league.trophies} career={career} myPro={myProCard} onCreateMyPro={() => setMyProOpen(true)} onInspectMyPro={() => { if (myProCard) { setLiveInspectOnly(false); setLiveInspect(myProCard); } }} onAbsorbMyPro={() => setMyProAbsorbOpen(true)} onMyProPhotoChange={updateMyProPhoto} />}
       </div>
@@ -4074,13 +4123,15 @@ function PackProduct({ pack, price, discountPct, disabled, bulkDisabled, cooldow
   const soft = pack.soft ?? config.soft;
   const isDaily = pack.id === 'daily';
   const symbol = isDaily ? <Gift size={36} /> : pack.id === 'starter' ? <Shield size={36} /> : pack.id === 'prime' ? <Trophy size={36} /> : pack.id === 'wonderkid' ? <Sparkles size={36} /> : <Crown size={36} />;
+  const oddsText = t(pack.odds);
   return <div className={`pack-product ${pack.badge === 'MOST POPULAR' ? 'featured' : ''} ${isDaily ? 'daily-pack' : ''}`} style={{ '--pack-color': accent, '--pack-soft': soft } as React.CSSProperties}>
     {pack.badge && <div className="featured-label">{t(pack.badge)}</div>}
     <div className="pack-art"><div className="pack-glow" /><PackFoil pack={pack} icon={symbol} /><strong>{t(pack.art)}</strong><span>{t('PLAYER PACK')} · {pack.count} {t('CARDS')}</span></div>
     <div className="pack-copy">
       <div className="pack-title-row"><h3>{t(pack.name)}</h3><span>{t(pack.tagline)}</span></div>
       <p>{t(pack.description)}</p>
-      <div className="pack-odds"><span>{t('DROP RATES')}</span><strong>{t(pack.odds)}</strong></div>
+      <div className="pack-odds"><span>{t('DROP RATES')}</span><strong>{oddsText.includes('1 OF 1') ? <>{oddsText.replace('1 OF 1', '')}<span className="odds-nowrap">1 OF 1</span></> : oddsText}</strong></div>
+      <small className="pack-coach-note">+ {t('Coach Drop Chance')}</small>
       <div className={`pack-buy-row ${onBuyBulk ? 'has-bulk flex flex-col gap-2 w-full' : ''}`}>
         <button className={`buy-button ${onBuyBulk ? 'w-full py-3' : ''}`} disabled={disabled} onClick={onBuy}>{isDaily ? <Gift size={15} /> : <Coins size={15} />}{isDaily ? t('FREE') : price.toLocaleString()}<span>{cooldownLabel ? `${t('READY IN')} ${cooldownLabel}` : isDaily ? t('CLAIM PACK') : t('BUY PACK')}</span></button>
         {onBuyBulk && <button className="buy-button buy-bulk w-full py-2.5" disabled={bulkDisabled} onClick={onBuyBulk} title={`${t('Open 5 packs for')} ${(price * 5).toLocaleString()} ${t('coins')}`}><span>{t('BUY 5×')}</span><b>{(price * 5).toLocaleString()}</b></button>}
@@ -4159,13 +4210,14 @@ function CardEvolutionModal({ target, owned, squad, coins, onClose, onConfirm }:
   </div></ModalPortal>;
 }
 
-function ClubPage({ coins, owned, albumLocks, onToggleAlbumLock, squad, coachCard, ownedCoaches, setSquad, newCardIds, badge, claimedClubs, onClaimClub, onEquipBadge, onSell, onUpgrade, onTradeUp }: { coins: number; owned: OwnedCard[]; albumLocks: AlbumLocks; onToggleAlbumLock: (card: OwnedCard) => void; squad: Record<Role, string>; coachCard: string; ownedCoaches: CoachCard[]; setSquad: (squad: Record<Role, string>) => void; newCardIds: string[]; badge?: string; claimedClubs: string[]; onClaimClub: (team: string) => void; onEquipBadge: (team?: string) => void; onSell: (card: OwnedCard) => void; onUpgrade: (card: OwnedCard, fodder: OwnedCard[]) => void; onTradeUp: (cards: OwnedCard[]) => void }) {
+function ClubPage({ coins, owned, albumLocks, onToggleAlbumLock, squad, coachCard, ownedCoaches, setSquad, newCardIds, badge, claimedClubs, onClaimClub, onEquipBadge, onSell, onSellCoach, onUpgrade, onTradeUp }: { coins: number; owned: OwnedCard[]; albumLocks: AlbumLocks; onToggleAlbumLock: (card: OwnedCard) => void; squad: Record<Role, string>; coachCard: string; ownedCoaches: CoachCard[]; setSquad: (squad: Record<Role, string>) => void; newCardIds: string[]; badge?: string; claimedClubs: string[]; onClaimClub: (team: string) => void; onEquipBadge: (team?: string) => void; onSell: (card: OwnedCard) => void; onSellCoach: (coach: CoachCard) => void; onUpgrade: (card: OwnedCard, fodder: OwnedCard[]) => void; onTradeUp: (cards: OwnedCard[]) => void }) {
   const { t } = useI18n();
   const [view, setView] = useState<'owned' | 'catalog' | 'teams' | 'trade'>('owned');
   const [tierFilter, setTierFilter] = useState<Tier | 'All'>('All');
   const [roleFilter, setRoleFilter] = useState<Role | 'All'>('All');
   const [query, setQuery] = useState('');
   const [sellTarget, setSellTarget] = useState<OwnedCard | null>(null);
+  const [coachSellTarget, setCoachSellTarget] = useState<CoachCard | null>(null);
   const [inspect, setInspect] = useState<OwnedCard | null>(null);
   const [coachInspect, setCoachInspect] = useState<CoachCard | null>(null);
   const [evolveTarget, setEvolveTarget] = useState<OwnedCard | null>(null);
@@ -4187,7 +4239,10 @@ function ClubPage({ coins, owned, albumLocks, onToggleAlbumLock, squad, coachCar
   const activeCardIds = new Set(Object.values(squad).filter(Boolean));
   const isProtectedCard = (card: OwnedCard): boolean => card.myPro || activeCardIds.has(card.instanceId) || card.id === coachCard || albumLockedIds.has(card.instanceId);
   const completedClubs = CLUB_GROUPS.filter((club) => club.players.every((player) => ownedIds.has(player.id))).length;
-  return <><PageTitle eyebrow="YOUR COLLECTION" title="Collection" subtitle={view === 'owned' ? undefined : view === 'teams' ? t("Complete a real club's five-man roster to claim its badge and 5,000 coins.") : view === 'trade' ? undefined : `${t('Explore every player available in the')} ${database.length}-${t('card database.')}`} action={<div className="club-tabs"><button className={view === 'owned' ? 'active' : ''} onClick={() => setView('owned')}>{t('My Owned Cards')} <span>{inventory.length}</span></button><button className={view === 'trade' ? 'active' : ''} onClick={() => setView('trade')}>{t('Trade-Up')} <span>10 → 1</span></button><button className={view === 'catalog' ? 'active' : ''} onClick={() => setView('catalog')}>{t('All Players Catalog')} <span>{database.length}</span></button><button className={view === 'teams' ? 'active' : ''} onClick={() => setView('teams')}>{t('Teams')} <span>{completedClubs}/{CLUB_GROUPS.length}</span></button></div>} />{view === 'owned' ? <><div className="club-toolbar"><div className="search-box"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('Search player...')} /></div><Filter size={14} className="text-slate-500" /><div className="pill-row">{(['All', 'Major MVP', 'TOTW', 'Wonderkid', 'Icon', 'Star', 'Gold', 'Silver', 'Bronze'] as (Tier | 'All')[]).map((tier) => <button key={tier} className={`filter-pill ${tierFilter === tier ? 'active' : ''}`} onClick={() => setTierFilter(tier)}>{tier === 'All' ? t('All') : t(tier)}<span>{tier === 'All' ? inventory.length : inventory.filter((card) => card.tier === tier).length}</span></button>)}</div><div className="pill-row">{(['All', ...roles] as (Role | 'All')[]).map((role) => <button key={role} className={`filter-pill ${roleFilter === role ? 'active' : ''}`} onClick={() => setRoleFilter(role)}>{role === 'All' ? t('All') : t(roleLabel(role))}</button>)}</div></div>{filtered.length ? <div className="club-grid">{filtered.map((card) => <div className="club-item" key={card.instanceId}>{isUpgrade(card) && <span className="upgrade-badge">▲ {t('UPGRADE')}</span>}{Boolean(albumLocks[card.id]) && albumLocks[card.id] !== card.instanceId && <span className="album-duplicate-badge">✅ {t('Already in Album')}</span>}<FutCard card={card} isNew={newCardIds.includes(card.instanceId)} onClick={() => setInspect(card)} /><div className="club-actions"><button onClick={() => addToSquad(card)} className={Object.values(squad).includes(card.instanceId) ? 'active' : ''}>{Object.values(squad).includes(card.instanceId) ? <BadgeCheck size={14} /> : <Shield size={14} />} {Object.values(squad).includes(card.instanceId) ? t('In Squad') : t('Add to Squad')}</button>{!card.myPro && cardLevel(card.level) < CARD_MAX_LEVEL && <button onClick={() => setEvolveTarget(card)} className="upgrade-button"><Star size={13} /> {t('Evolve')} <b>★{cardLevel(card.level) + 1}</b></button>}{!isProtectedCard(card) && <button onClick={() => setSellTarget(card)} className="sell-button"><Coins size={13} /> {t('Quick Sell')} +{(card.oneOfOne ? 100000 : tierConfig[card.tier].sell).toLocaleString()}</button>}</div></div>)}</div> : <div className="empty-club"><Box size={32} /><h3>{t('No cards found')}</h3><p>{t('Try another filter or open a pack to grow your club.')}</p></div>}{ownedCoaches.length > 0 && <><div className="section-row coach-club-heading"><div><div className="eyebrow">{t('COACHES')}</div><h3>{t('Head coaches')} • {ownedCoaches.length}</h3></div></div><div className="club-grid coach-club-grid">{ownedCoaches.map((coach) => <div className="club-item" key={coach.id}><CoachCollectibleCard coach={coach} onClick={() => setCoachInspect(coach)} /><div className="club-actions coach-club-actions"><span className="coach-club-tag">{t(coachTierFor(coach.ovr))} · +{coach.chemBonus} {t('CHEM')}</span></div></div>)}</div></>}</> : view === 'teams' ? <TeamsPanel owned={owned} badge={badge} claimedClubs={claimedClubs} onClaim={onClaimClub} onEquip={onEquipBadge} /> : view === 'trade' ? <TradeUpPanel owned={inventory} squad={squad} coachCard={coachCard} onTradeUp={onTradeUp} /> : <Catalog owned={owned} ownedIds={ownedIds} albumLocks={albumLocks} newCardIds={newCardIds} onInspect={setInspect} />}{sellTarget && <div className="league-overlay" onClick={() => setSellTarget(null)}><div className="confirm-modal" onClick={(event) => event.stopPropagation()}><div className="eyebrow orange">{t('QUICK SELL')}</div><h3>{t('Quick Sell')} {sellTarget.name}?</h3><p>{t(sellTarget.tier)} · {t(roleLabel(sellTarget.role))} · OVR {sellTarget.ovr}. {t('This card leaves your club permanently.')}</p><strong className="confirm-value">+{(sellTarget.oneOfOne ? 100000 : tierConfig[sellTarget.tier].sell).toLocaleString()} {t('Coins')}</strong><div className="confirm-actions"><button className="league-ghost" onClick={() => setSellTarget(null)}>{t('Cancel')}</button><button className="primary-button" onClick={() => { onSell(sellTarget); setSellTarget(null); }}><Coins size={14} /> {t('Quick Sell')}</button></div></div></div>}{inspect && <CardInspectModal card={inspect} onClose={() => setInspect(null)} album={{ locked: albumLockedIds.has(inspect.instanceId), alreadyInAlbum: Boolean(albumLocks[inspect.id]) && albumLocks[inspect.id] !== inspect.instanceId, disabled: Boolean(inspect.myPro) || activeCardIds.has(inspect.instanceId) || (Boolean(albumLocks[inspect.id]) && albumLocks[inspect.id] !== inspect.instanceId), onToggle: () => onToggleAlbumLock(inspect) }} action={{ label: albumLockedIds.has(inspect.instanceId) ? t('Locked in Album') : Object.values(squad).includes(inspect.instanceId) ? t('In Squad') : t('Add to Squad'), disabled: albumLockedIds.has(inspect.instanceId) || Object.values(squad).includes(inspect.instanceId), onClick: () => { addToSquad(inspect); setInspect(null); } }} />}{evolveTarget && <CardEvolutionModal target={evolveTarget} owned={inventory} squad={squad} coins={coins} onClose={() => setEvolveTarget(null)} onConfirm={(fodder) => { onUpgrade(evolveTarget, fodder); setEvolveTarget(null); }} />}    {coachInspect && <CoachInspectModal coach={coachInspect} onClose={() => setCoachInspect(null)} />}
+  return <><PageTitle eyebrow="YOUR COLLECTION" title="Collection" subtitle={view === 'owned' ? undefined : view === 'teams' ? t("Complete a real club's five-man roster to claim its badge and 5,000 coins.") : view === 'trade' ? undefined : `${t('Explore every player available in the')} ${database.length}-${t('card database.')}`} action={<div className="club-tabs"><button className={view === 'owned' ? 'active' : ''} onClick={() => setView('owned')}>{t('My Owned Cards')} <span>{inventory.length}</span></button><button className={view === 'trade' ? 'active' : ''} onClick={() => setView('trade')}>{t('Trade-Up')} <span>10 → 1</span></button><button className={view === 'catalog' ? 'active' : ''} onClick={() => setView('catalog')}>{t('All Players Catalog')} <span>{database.length}</span></button><button className={view === 'teams' ? 'active' : ''} onClick={() => setView('teams')}>{t('Teams')} <span>{completedClubs}/{CLUB_GROUPS.length}</span></button></div>} />{view === 'owned' ? <><div className="club-toolbar"><div className="search-box"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('Search player...')} /></div><Filter size={14} className="text-slate-500" /><div className="pill-row">{(['All', 'Major MVP', 'TOTW', 'Wonderkid', 'Icon', 'Star', 'Gold', 'Silver', 'Bronze'] as (Tier | 'All')[]).map((tier) => <button key={tier} className={`filter-pill ${tierFilter === tier ? 'active' : ''}`} onClick={() => setTierFilter(tier)}>{tier === 'All' ? t('All') : t(tier)}<span>{tier === 'All' ? inventory.length : inventory.filter((card) => card.tier === tier).length}</span></button>)}</div><div className="pill-row">{(['All', ...roles] as (Role | 'All')[]).map((role) => <button key={role} className={`filter-pill ${roleFilter === role ? 'active' : ''}`} onClick={() => setRoleFilter(role)}>{role === 'All' ? t('All') : t(roleLabel(role))}</button>)}</div></div>{filtered.length ? <div className="club-grid">{filtered.map((card) => <div className="club-item" key={card.instanceId}>{isUpgrade(card) && <span className="upgrade-badge">▲ {t('UPGRADE')}</span>}{Boolean(albumLocks[card.id]) && albumLocks[card.id] !== card.instanceId && <span className="album-duplicate-badge">✅ {t('Already in Album')}</span>}<FutCard card={card} isNew={newCardIds.includes(card.instanceId)} onClick={() => setInspect(card)} /><div className="club-actions"><button onClick={() => addToSquad(card)} className={Object.values(squad).includes(card.instanceId) ? 'active' : ''}>{Object.values(squad).includes(card.instanceId) ? <BadgeCheck size={14} /> : <Shield size={14} />} {Object.values(squad).includes(card.instanceId) ? t('In Squad') : t('Add to Squad')}</button>{!card.myPro && cardLevel(card.level) < CARD_MAX_LEVEL && <button onClick={() => setEvolveTarget(card)} className="upgrade-button"><Star size={13} /> {t('Evolve')} <b>★{cardLevel(card.level) + 1}</b></button>}{!isProtectedCard(card) && <button onClick={() => setSellTarget(card)} className="sell-button"><Coins size={13} /> {t('Quick Sell')} +{(card.oneOfOne ? 100000 : tierConfig[card.tier].sell).toLocaleString()}</button>}</div></div>)}</div> : <div className="empty-club"><Box size={32} /><h3>{t('No cards found')}</h3><p>{t('Try another filter or open a pack to grow your club.')}</p></div>}{ownedCoaches.length > 0 && <><div className="section-row coach-club-heading"><div><div className="eyebrow">{t('COACHES')}</div><h3>{t('Head coaches')} • {ownedCoaches.length}</h3></div></div><div className="club-grid coach-club-grid">{ownedCoaches.map((coach) => {
+          const locked = coach.starter || coach.id === STARTER_COACH_ID || coach.id === coachCard;
+          return <div className="club-item" key={coach.id}><CoachCollectibleCard coach={coach} onClick={() => setCoachInspect(coach)} /><div className="club-actions coach-club-actions"><span className="coach-club-tag">{t(coachTierFor(coach.ovr))} · +{coach.chemBonus} {t('CHEM')}</span>{!locked && <button onClick={() => setCoachSellTarget(coach)} className="sell-button"><Coins size={13} /> {t('Quick Sell')} +{coachQuickSellValue(coach).toLocaleString()}</button>}</div></div>;
+        })}</div></>}</> : view === 'teams' ? <TeamsPanel owned={owned} badge={badge} claimedClubs={claimedClubs} onClaim={onClaimClub} onEquip={onEquipBadge} /> : view === 'trade' ? <TradeUpPanel owned={inventory} squad={squad} coachCard={coachCard} onTradeUp={onTradeUp} /> : <Catalog owned={owned} ownedIds={ownedIds} albumLocks={albumLocks} newCardIds={newCardIds} onInspect={setInspect} />}{sellTarget && <div className="league-overlay" onClick={() => setSellTarget(null)}><div className="confirm-modal" onClick={(event) => event.stopPropagation()}><div className="eyebrow orange">{t('QUICK SELL')}</div><h3>{t('Quick Sell')} {sellTarget.name}?</h3><p>{t(sellTarget.tier)} · {t(roleLabel(sellTarget.role))} · OVR {sellTarget.ovr}. {t('This card leaves your club permanently.')}</p><strong className="confirm-value">+{(sellTarget.oneOfOne ? 100000 : tierConfig[sellTarget.tier].sell).toLocaleString()} {t('Coins')}</strong><div className="confirm-actions"><button className="league-ghost" onClick={() => setSellTarget(null)}>{t('Cancel')}</button><button className="primary-button" onClick={() => { onSell(sellTarget); setSellTarget(null); }}><Coins size={14} /> {t('Quick Sell')}</button></div></div></div>}{coachSellTarget && <div className="league-overlay" onClick={() => setCoachSellTarget(null)}><div className="confirm-modal" onClick={(event) => event.stopPropagation()}><div className="eyebrow orange">{t('QUICK SELL')}</div><h3>{t('Quick Sell')} {coachSellTarget.name}?</h3><p>{t(coachTierFor(coachSellTarget.ovr))} · {t('HEAD COACH')} · OVR {coachSellTarget.ovr}. {t('This coach leaves your club permanently.')}</p><strong className="confirm-value">+{coachQuickSellValue(coachSellTarget).toLocaleString()} {t('Coins')}</strong><div className="confirm-actions"><button className="league-ghost" onClick={() => setCoachSellTarget(null)}>{t('Cancel')}</button><button className="primary-button" onClick={() => { onSellCoach(coachSellTarget); setCoachSellTarget(null); }}><Coins size={14} /> {t('Quick Sell')}</button></div></div></div>}{inspect && <CardInspectModal card={inspect} onClose={() => setInspect(null)} album={{ locked: albumLockedIds.has(inspect.instanceId), alreadyInAlbum: Boolean(albumLocks[inspect.id]) && albumLocks[inspect.id] !== inspect.instanceId, disabled: Boolean(inspect.myPro) || activeCardIds.has(inspect.instanceId) || (Boolean(albumLocks[inspect.id]) && albumLocks[inspect.id] !== inspect.instanceId), onToggle: () => onToggleAlbumLock(inspect) }} action={{ label: albumLockedIds.has(inspect.instanceId) ? t('Locked in Album') : Object.values(squad).includes(inspect.instanceId) ? t('In Squad') : t('Add to Squad'), disabled: albumLockedIds.has(inspect.instanceId) || Object.values(squad).includes(inspect.instanceId), onClick: () => { addToSquad(inspect); setInspect(null); } }} />}{evolveTarget && <CardEvolutionModal target={evolveTarget} owned={inventory} squad={squad} coins={coins} onClose={() => setEvolveTarget(null)} onConfirm={(fodder) => { onUpgrade(evolveTarget, fodder); setEvolveTarget(null); }} />}    {coachInspect && <CoachInspectModal coach={coachInspect} onClose={() => setCoachInspect(null)} />}
   </>;
 }
 
@@ -4483,7 +4538,7 @@ const readBotMarket = (): BotMarketRotation => {
   return freshBotMarket();
 };
 
-function MarketPage({ userId, coins, owned, ownedCoaches, squad, onList, onBuy, onCancel, onClaim }: { userId: string | null; coins: number; owned: OwnedCard[]; ownedCoaches: string[]; squad: Record<Role, string>; onList: (card: OwnedCard, price: number) => Promise<boolean>; onBuy: (listing: MarketListing) => Promise<boolean>; onCancel: (listing: MarketListing) => Promise<boolean>; onClaim: (listing: MarketListing) => Promise<boolean> }) {
+function MarketPage({ userId, coins, owned, ownedCoaches, coachCard, squad, onList, onListCoach, onBuy, onCancel, onClaim }: { userId: string | null; coins: number; owned: OwnedCard[]; ownedCoaches: string[]; coachCard: string; squad: Record<Role, string>; onList: (card: OwnedCard, price: number) => Promise<boolean>; onListCoach: (coach: CoachCard, price: number) => Promise<boolean>; onBuy: (listing: MarketListing) => Promise<boolean>; onCancel: (listing: MarketListing) => Promise<boolean>; onClaim: (listing: MarketListing) => Promise<boolean> }) {
   const { t } = useI18n();
   const [tab, setTab] = useState<'browse' | 'sell' | 'mine'>('browse');
   const [shop, setShop] = useState<MarketListing[]>([]);
@@ -4497,21 +4552,65 @@ function MarketPage({ userId, coins, owned, ownedCoaches, squad, onList, onBuy, 
   const [rarityFilter, setRarityFilter] = useState<Tier | 'All'>('All');
   const [priceSort, setPriceSort] = useState<'newest' | 'price-low' | 'price-high'>('newest');
   const [sellTarget, setSellTarget] = useState<OwnedCard | null>(null);
+  const [coachSellTarget, setCoachSellTarget] = useState<CoachCard | null>(null);
   const [inspect, setInspect] = useState<InspectCard | null>(null);
   const [coachInspect, setCoachInspect] = useState<CoachCard | null>(null);
   const [price, setPrice] = useState('750');
   const [buying, setBuying] = useState<string | null>(null);
   const [note, setNote] = useState('');
   const inSquad = new Set(Object.values(squad).filter(Boolean));
+  // Listings delivered by broadcast are kept for the session, so a table read
+  // blocked by RLS cannot erase a listing the seller or a rival just saw live.
+  const liveRef = useRef<Map<string, MarketListing>>(new Map());
+  // Latest claim handler, so the live-sale payout never resubscribes the channel.
+  const claimRef = useRef(onClaim);
+  claimRef.current = onClaim;
   const reload = useCallback(async () => {
     if (!userId) { setShop([]); setMine([]); return; }
     setBusy(true);
     const [open, own] = await Promise.all([fetchOpenListings(), fetchMyListings(userId)]);
-    setShop(open.filter((listing) => listing.sellerId !== userId));
-    setMine(own);
+    const remoteIds = new Set([...open, ...own].map((listing) => listing.id));
+    const cutoff = Date.now() - 30 * 60 * 1000;
+    const liveOnly = [...liveRef.current.values()].filter((listing) => !remoteIds.has(listing.id) && listing.status === 'open' && listing.createdAt > cutoff);
+    setShop([...open.filter((listing) => listing.sellerId !== userId), ...liveOnly.filter((listing) => listing.sellerId !== userId)]);
+    setMine([...own, ...liveOnly.filter((listing) => listing.sellerId === userId)].sort((a, b) => b.createdAt - a.createdAt));
     setBusy(false);
   }, [userId]);
   useEffect(() => { void reload(); }, [reload, tab]);
+  useEffect(() => {
+    if (!userId) return;
+    const timer = window.setInterval(() => { void reload(); }, 20_000);
+    return () => window.clearInterval(timer);
+  }, [reload, userId]);
+  // Live listing events: a new listing, a sale or a cancel shows up on every
+  // open market tab without waiting for the next table refresh.
+  useEffect(() => {
+    if (!userId) return;
+    return subscribeMarket((event: MarketEvent) => {
+      const { type, listing } = event;
+      if (type === 'created') {
+        liveRef.current.set(listing.id, listing);
+        if (listing.sellerId === userId) setMine((current) => current.some((item) => item.id === listing.id) ? current : [listing, ...current]);
+        else setShop((current) => current.some((item) => item.id === listing.id) ? current : [listing, ...current]);
+        return;
+      }
+      liveRef.current.delete(listing.id);
+      if (type === 'cancelled') {
+        setShop((current) => current.filter((item) => item.id !== listing.id));
+        setMine((current) => current.filter((item) => item.id !== listing.id));
+        return;
+      }
+      setShop((current) => current.filter((item) => item.id !== listing.id));
+      setMine((current) => listing.sellerId === userId
+        ? (current.some((item) => item.id === listing.id)
+          ? current.map((item) => item.id === listing.id ? { ...item, ...listing } : item)
+          : [listing, ...current])
+        : current.filter((item) => item.id !== listing.id));
+      // Live sale: the seller's net payout lands instantly instead of waiting
+      // for a manual claim. A second tab fails the guarded update safely.
+      if (listing.sellerId === userId && !listing.claimed) void claimRef.current(listing);
+    });
+  }, [userId]);
   useEffect(() => {
     try { localStorage.setItem(BOT_MARKET_KEY, JSON.stringify(botRotation)); } catch { /* storage unavailable */ }
   }, [botRotation]);
@@ -4547,6 +4646,15 @@ function MarketPage({ userId, coins, owned, ownedCoaches, squad, onList, onBuy, 
     const ok = await onList(sellTarget, value);
     if (ok) { setSellTarget(null); setPrice(''); setTab('mine'); void reload(); }
   };
+  const submitCoachListing = async (): Promise<void> => {
+    if (!coachSellTarget) return;
+    const value = Math.max(1, Math.min(999999, Math.floor(Number(price) || 0)));
+    const ok = await onListCoach(coachSellTarget, value);
+    if (ok) { setCoachSellTarget(null); setPrice(''); setTab('mine'); void reload(); }
+  };
+  const spareCoaches = ownedCoaches
+    .map((id) => coachFor(id))
+    .filter((coach): coach is CoachCard => Boolean(coach) && !coach?.starter);
   const runBuy = async (listing: MarketListing): Promise<void> => {
     if (buying) return;
     setBuying(listing.id);
@@ -4605,7 +4713,7 @@ function MarketPage({ userId, coins, owned, ownedCoaches, squad, onList, onBuy, 
       <button className="primary-button" disabled={!affordable || Boolean(ownedLabel) || buying === listing.id} onClick={(event) => { event.stopPropagation(); void runBuy(listing); }}>{ownedLabel ? t('Already in your club') : buying === listing.id ? t('Buying...') : affordable ? t('Buy now') : t('Not enough coins')}</button>
     </div>;
   };
-  return <><PageTitle eyebrow="TRANSFERS" title="Market"  action={<div className="page-title-actions"><span className="market-refresh-badge"><Timer size={12} /> {t('Refreshes in')} <b>{botCountdown}</b></span><div className="club-tabs"><button className={tab === 'browse' ? 'active' : ''} onClick={() => setTab('browse')}>{t('Browse')} <span>{shop.length + bots.length}</span></button><button className={tab === 'sell' ? 'active' : ''} onClick={() => setTab('sell')}>{t('Sell a card')} <span>{owned.length}</span></button><button className={tab === 'mine' ? 'active' : ''} onClick={() => setTab('mine')}>{t('My listings')} <span>{mine.length}</span></button></div></div>} />
+  return <><PageTitle eyebrow="TRANSFERS" title="Market"  action={<div className="page-title-actions"><span className="market-refresh-badge"><Timer size={12} /> {t('Refreshes in')} <b>{botCountdown}</b></span><div className="club-tabs"><button className={tab === 'browse' ? 'active' : ''} onClick={() => setTab('browse')}>{t('Browse')} <span>{shop.length + bots.length}</span></button><button className={tab === 'sell' ? 'active' : ''} onClick={() => setTab('sell')}>{t('Sell a card')} <span>{owned.length + spareCoaches.length}</span></button><button className={tab === 'mine' ? 'active' : ''} onClick={() => setTab('mine')}>{t('My listings')} <span>{mine.length}</span></button></div></div>} />
     {!userId && <div className="market-offline market-offline-banner"><Globe size={21} /><div><h3>{t('AI market preview')}</h3><p>{t('Bot managers are keeping 10 listings live. Connect Supabase to sell your own cards and trade with real managers.')}</p></div></div>}
     {tab === 'browse' ? <>
       <div className="market-toolbar">
@@ -4628,7 +4736,12 @@ function MarketPage({ userId, coins, owned, ownedCoaches, squad, onList, onBuy, 
       <div className="section-row market-ai-heading"><div><div className="eyebrow">{t('AI FALLBACK LISTINGS')}</div><h3>{t('AI fallback inventory')}</h3></div><small>{botListings.length} {t('AI BOT')}</small></div>
       {botListings.length ? <div className="market-grid">{botListings.map(renderListing)}</div> : <div className="empty-club"><Tag size={32} /><h3>{busy ? t('Loading listings...') : t('No cards on the market')}</h3><p>{query || roleFilter !== 'All' || rarityFilter !== 'All' ? t('No listing matches those filters.') : t('Be the first: list a surplus card from the Sell tab.')}</p></div>}
     </> : tab === 'sell' ? <>
-      {sellTarget ? <div className="market-sell-panel">
+      {coachSellTarget ? <div className="market-sell-panel">
+        <div className="market-card-top"><span className="team-emblem"><ClubCrest seed={coachSellTarget.name} size={28} /></span><div><strong>{coachSellTarget.name}</strong><small>{t(coachTierFor(coachSellTarget.ovr))} · {t('HEAD COACH')} · OVR {coachSellTarget.ovr} · +{coachSellTarget.chemBonus} {t('CHEM')}</small></div></div>
+        <label className="market-price-input"><span>{t('Your price (coins) · Suggested')} {coachMarketPrice(coachSellTarget).toLocaleString()}</span><input type="number" min={1} max={999999} value={price} onChange={(event) => setPrice(event.target.value)} /></label>
+        <div className="market-payout"><span>{t('You receive')}</span><strong>{marketPayout(Math.max(0, Math.floor(Number(price) || 0))).toLocaleString()} {t('coins')}</strong><small>{Math.round(MARKET_TAX * 100)}% {t('market tax')} · {t('Coach listings sell exactly like cards.')}</small></div>
+        <div className="confirm-actions"><button className="league-ghost" onClick={() => setCoachSellTarget(null)}>{t('Back')}</button><button className="primary-button" onClick={() => void submitCoachListing()} disabled={!Number(price)}><Tag size={14} /> {t('List on market')}</button></div>
+      </div> : sellTarget ? <div className="market-sell-panel">
         <div className="market-card-top"><span className="team-emblem"><ClubCrest seed={sellTarget.team} size={28} /></span><div><strong>{sellTarget.name}</strong><small>{t(sellTarget.tier)} · {t(roleLabel(sellTarget.role))} · OVR {sellTarget.ovr}{sellTarget.level > 1 ? ` · ${t('Lvl')} ${sellTarget.level}` : ''}</small></div></div>
         <label className="market-price-input"><span>{t('Your price (coins) · Suggested')} {marketPriceRange(sellTarget.tier)[0].toLocaleString()}–{marketPriceRange(sellTarget.tier)[1].toLocaleString()}</span><input type="number" min={1} max={999999} value={price} onChange={(event) => setPrice(event.target.value)} /></label>
         <div className="market-payout"><span>{t('You receive')}</span><strong>{marketPayout(Math.max(0, Math.floor(Number(price) || 0))).toLocaleString()} {t('coins')}</strong><small>{Math.round(MARKET_TAX * 100)}% {t('market tax')} · {Math.max(0, Math.floor(Number(price) || 0)).toLocaleString()} − {Math.max(0, Math.floor(Number(price) || 0) - marketPayout(Math.max(0, Math.floor(Number(price) || 0)))).toLocaleString()}</small></div>
@@ -4641,7 +4754,21 @@ function MarketPage({ userId, coins, owned, ownedCoaches, squad, onList, onBuy, 
           <div className="market-seller"><span>{t('QUICK SELL VALUE')}</span><strong>{tierConfig[card.tier].sell.toLocaleString()}</strong></div>
           <button className="primary-button" disabled={starting} onClick={(event) => { event.stopPropagation(); setSellTarget(card); setPrice(String(marketPriceFor(card.tier, card.ovr, card.oneOfOne))); }}>{starting ? t('In your squad') : t('Choose price')}</button>
         </div>;
-      })}</div> : <div className="empty-club"><Box size={32} /><h3>{t('No cards to sell')}</h3><p>{t('Open a pack or complete a league day to find surplus players.')}</p></div>}
+      })}</div> : spareCoaches.length ? null : <div className="empty-club"><Box size={32} /><h3>{t('No cards to sell')}</h3><p>{t('Open a pack or complete a league day to find surplus players.')}</p></div>}
+      {spareCoaches.length > 0 && <>
+        <div className="section-row coach-club-heading"><div><div className="eyebrow">{t('HEAD COACHES')}</div><h3>{t('Sell a coach')} · {spareCoaches.length}</h3></div></div>
+        <div className="market-grid">{spareCoaches.map((coach) => {
+          const equipped = coach.id === coachCard;
+          return <div className={`market-card market-listing coach-market-listing ${equipped ? 'is-owned' : ''}`} key={coach.id}>
+            <div className="market-card-visual"><CoachCollectibleCard coach={coach} compact onClick={() => setCoachInspect(coach)} />
+              {equipped && <span className="market-owned-badge"><BadgeCheck size={11} /> {t('EQUIPPED')}</span>}
+            </div>
+            <div className="market-listing-line"><span>{t(coachTierFor(coach.ovr))} · {t('HEAD COACH')}</span><b>OVR {coach.ovr}</b></div>
+            <div className="market-seller"><span>{t('QUICK SELL VALUE')}</span><strong>{coachQuickSellValue(coach).toLocaleString()}</strong></div>
+            <button className="primary-button" disabled={equipped} onClick={() => { setCoachSellTarget(coach); setPrice(String(coachMarketPrice(coach))); }}>{equipped ? t('Unequip to sell') : t('Choose price')}</button>
+          </div>;
+        })}</div>
+      </>}
     </> : <>
       {note && <div className="market-note">{note}</div>}
       {claimable.length > 0 && <div className="market-claims">{claimable.map((listing) => { const card = listing.card as { name?: string }; return <div className="market-claim-row" key={listing.id}><div><strong>{t('Sale')} · {typeof card.name === 'string' ? card.name : t('Card')}</strong><small>{t('Sold for')} {listing.price.toLocaleString()} {t('coins')}</small></div><button className="primary-button" onClick={() => void runClaim(listing)}><Coins size={13} /> {t('Claim')} {marketPayout(listing.price).toLocaleString()}</button></div>; })}</div>}
@@ -4651,7 +4778,7 @@ function MarketPage({ userId, coins, owned, ownedCoaches, squad, onList, onBuy, 
           <div className="market-card-top"><span className="team-emblem"><ClubCrest seed={String(card.team ?? '')} size={28} /></span><div><strong>{typeof card.name === 'string' ? card.name : t('Card')}</strong><small>{t(String(card.tier ?? 'Gold'))} · OVR {Number(card.ovr) || 0}</small></div></div>
           <span className={`market-status ${listing.status}`}>{listing.status === 'sold' ? (listing.claimed ? t('Paid out') : t('Sold · payout ready')) : t('Live')}</span>
           <strong className="market-list-price">{listing.price.toLocaleString()}</strong>
-          {listing.status === 'open' ? <button className="league-ghost" onClick={() => void runCancel(listing)}>{t('Cancel & return card')}</button> : listing.claimed ? <span className="market-muted">{t('Settled')}</span> : <button className="primary-button" onClick={() => void runClaim(listing)}>{t('Claim')} {marketPayout(listing.price).toLocaleString()}</button>}
+          {listing.status === 'open' ? <button className="league-ghost" onClick={() => void runCancel(listing)}>{t('Cancel Listing')}</button> : listing.claimed ? <span className="market-muted">{t('Settled')}</span> : <button className="primary-button" onClick={() => void runClaim(listing)}>{t('Claim')} {marketPayout(listing.price).toLocaleString()}</button>}
         </div>;
       })}</div> : <div className="empty-club"><Tag size={32} /><h3>{busy ? t('Loading your listings...') : t('No listings yet')}</h3><p>{t('Cards you put up for sale appear here with their status and payout.')}</p></div>}
     </>}

@@ -1050,6 +1050,18 @@ const MN_EXTRA: Record<string, string> = {
   'Try another player name, club or country.': 'Өөр тоглогч, баг эсвэл улсын нэрээр хайж үзнэ үү.',
   '4th–16th: match coins only': '4–16-р байр: зөвхөн тоглолтын зоос',
   'Club-crafted prodigy: created at Manager LV 5 and grown inside your own academy — every stat earned on your squad.': 'Клубын академийн бүтээл: Менежерийн LV 5-д өөрийн клубт үүсч, бүх үзүүлэлтээ таны багт бүрдүүлсэн.',
+  'HEAD COACHES': 'ДАСГАЛЖУУЛАГЧИД',
+  'Sell a coach': 'Дасгалжуулагч зарах',
+  'EQUIPPED': 'ТОНОГЛОСОН',
+  'Unequip to sell': 'Зарахын тулд тоноглолыг салгана уу',
+  'Cancel Listing': 'Цуцлах',
+  'The starter coach cannot be sold.': 'Эхлэлийн дасгалжуулагчийг зарах боломжгүй.',
+  'Unequip the coach before listing it on the market.': 'Зах зээлд тавихын өмнө дасгалжуулагчийн тоноглолыг салгана уу.',
+  'Unequip the coach before selling it.': 'Зарахын өмнө дасгалжуулагчийн тоноглолыг салгана уу.',
+  'Could not list the coach. Is the market_listings table created?': 'Дасгалжуулагчийг жагсаалтад оруулж чадсангүй. market_listings хүснэгт үүссэн эсэхийг шалгана уу.',
+  'This coach leaves your club permanently.': 'Энэ дасгалжуулагч таны клубыг бүрмөсөн орхино.',
+  'Coach listings sell exactly like cards.': 'Дасгалжуулагчийн зар картын зартай ижил заргдана.',
+  'Coach Drop Chance': 'Дасгалжуулагч унах боломжтой',
 };
 
 type I18nValue = {
