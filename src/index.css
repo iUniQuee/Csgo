@@ -5289,3 +5289,325 @@ html[lang="mn"] .coach-fut-card .card-stats.coach-fut-stats { font-size: 6px; le
   /* At 320px the Daily Quiz stays reachable from the Arena page. */
   .ut-header .daily-quiz-button { display: none; }
 }
+
+/* ==== SINGLE MASTER CARD BLUEPRINT (players, MY PRO, coaches) ====
+   One geometry for every surface: triple frame, centred role, OVR left,
+   crest right, portrait clear, and stats anchored above the bottom border.
+   All portrait glare, grid and diagonal shine layers are disabled. */
+.fut-card.master-card {
+  position: relative;
+  display: block;
+  width: 100%;
+  max-width: 186px;
+  aspect-ratio: .68;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--frame-edge, rgba(255, 255, 255, .7));
+  border-radius: 1rem;
+  background: var(--frame-metal, linear-gradient(140deg, #f8fafc, #94a3b8 42%, #e2e8f0));
+  box-shadow: 0 0 0 1px rgba(2, 6, 23, .56), 0 12px 24px rgba(2, 6, 23, .45);
+  transition: transform .18s ease, box-shadow .18s ease, filter .18s ease;
+}
+.fut-card.master-card:hover {
+  transform: translateY(-4px);
+  box-shadow: 0 0 0 1px rgba(2, 6, 23, .56), 0 18px 30px rgba(2, 6, 23, .5);
+}
+.fut-card.master-card.compact { max-width: 186px; aspect-ratio: .68; }
+.fut-card.master-card > .card-border {
+  position: absolute;
+  z-index: 2;
+  display: block;
+  pointer-events: none;
+  border-radius: inherit;
+}
+.fut-card.master-card > .card-border.outer { inset: 0; border: 1px solid var(--frame-edge, rgba(255, 255, 255, .78)); }
+.fut-card.master-card > .card-border.middle { inset: 4px; border: 1px solid var(--frame-line, rgba(255, 255, 255, .8)); border-radius: calc(1rem - 4px); }
+.fut-card.master-card > .card-border.inner { inset: 8px; border: 1px solid var(--frame-line-2, rgba(2, 6, 23, .34)); border-radius: calc(1rem - 8px); }
+.fut-card.master-card > .card-shield {
+  inset: 4px;
+  z-index: 0;
+  border: 0;
+  border-radius: calc(1rem - 4px);
+  background: var(--card-surface);
+  box-shadow: none;
+}
+.fut-card.master-card > .card-shield::before,
+.fut-card.master-card > .card-shield::after { display: none !important; }
+.fut-card.master-card > .card-shine,
+.fut-card.master-card .card-prism,
+.fut-card.master-card .card-serial-shimmer,
+.fut-card.master-card .card-variant-spot,
+.fut-card.master-card .card-variant-trophy,
+.fut-card.master-card .card-variant-crown,
+.fut-card.master-card .card-watermark { display: none !important; }
+.fut-card.master-card,
+.fut-card.master-card * { animation: none !important; }
+.fut-card.master-card .card-body {
+  position: relative;
+  z-index: 4;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto auto auto;
+  align-content: stretch;
+  gap: .14rem;
+  height: 100%;
+  padding: .7rem .68rem .72rem;
+}
+.fut-card.master-card .card-body .card-top {
+  position: relative;
+  z-index: 10;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: start;
+  gap: .15rem;
+  min-height: 2.2rem;
+}
+.fut-card.master-card .card-ovr-block { align-self: start; justify-self: start; gap: .1rem; }
+.fut-card.master-card .card-ovr-block .card-ovr { font-size: 1.85rem; line-height: .86; }
+.fut-card.master-card .card-ovr-block i { margin-top: .1rem; font-size: 6px; letter-spacing: .18em; }
+.fut-card.master-card .card-body .card-role {
+  justify-self: center;
+  align-self: start;
+  max-width: 5.8rem;
+  margin: .18rem 0 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: .15rem .42rem;
+  font-size: 7.2px;
+  line-height: 1.1;
+}
+.fut-card.master-card .card-crest-badge {
+  justify-self: end;
+  display: flex;
+  width: 1.5rem;
+  height: 1.5rem;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, .52);
+  background: rgba(2, 6, 23, .18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .2);
+}
+.fut-card.master-card .card-crest-badge .club-crest,
+.fut-card.master-card .card-crest-badge .club-crest svg { width: 100%; height: 100%; display: block; }
+.fut-card.master-card .card-body > .card-portrait,
+.fut-card.master-card .card-body > .coach-fut-portrait {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  margin: 0;
+  flex: none;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, .38);
+  border-radius: .55rem;
+  background: linear-gradient(180deg, rgba(255, 255, 255, .22), rgba(2, 6, 23, .18));
+  box-shadow: inset 0 0 12px rgba(2, 6, 23, .14);
+}
+.fut-card.master-card .card-portrait::before,
+.fut-card.master-card .card-portrait::after { content: none !important; display: none !important; background: none !important; }
+.fut-card.master-card .card-portrait .card-pro-photo,
+.fut-card.master-card .card-portrait .mypro-card-photo,
+.fut-card.master-card .card-portrait .coach-portrait-img {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  object-fit: cover;
+  border-radius: inherit;
+  filter: none;
+}
+.fut-card.master-card .card-portrait .card-pro-photo { object-position: center 13%; }
+.fut-card.master-card .card-portrait .mypro-card-photo { object-position: center top; }
+.fut-card.master-card .card-portrait .coach-portrait-img { object-position: top center; }
+.fut-card.master-card .card-portrait > .player-silhouette { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; }
+.fut-card.master-card .card-portrait > .mypro-card-glow { z-index: 0; }
+.fut-card.master-card .card-portrait .card-gold-one { z-index: 0; opacity: .24; }
+.fut-card.master-card .card-body .card-name {
+  position: relative;
+  z-index: 10;
+  min-height: 14px;
+  margin: .08rem 0 0;
+  font-size: .82rem;
+  line-height: 1;
+}
+.fut-card.master-card .card-body .card-team {
+  position: relative;
+  z-index: 10;
+  min-height: 11px;
+  gap: .2rem;
+  font-size: 8.5px;
+  line-height: 1.1;
+}
+.fut-card.master-card .card-team .country-flag { display: inline-flex; flex: none; }
+.fut-card.master-card .card-team .country-flag-svg { width: 14px; height: 10px; border-radius: 2px; border-width: 1px; }
+.fut-card.master-card .card-team > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fut-card.master-card .card-body .card-stats {
+  width: 100%;
+  margin: 0;
+  align-self: end;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0;
+  padding: .32rem .12rem 0;
+  border-top: 1px solid rgba(2, 6, 23, .28);
+  font-size: 6.8px;
+  line-height: 1;
+  letter-spacing: .04em;
+}
+.fut-card.master-card .card-body .card-stats.is-two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.fut-card.master-card .card-body .card-stats > span {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: .08rem;
+  padding: 0 .06rem;
+  white-space: nowrap;
+}
+.fut-card.master-card .card-stats b { font-size: 13.2px; line-height: .95; }
+.fut-card.master-card.compact .card-body { padding: .58rem .56rem .6rem; }
+.fut-card.master-card.compact .card-ovr-block .card-ovr { font-size: 1.55rem; }
+.fut-card.master-card.compact .card-body .card-role { max-width: 5rem; padding: .12rem .34rem; font-size: 6.6px; }
+.fut-card.master-card.compact .card-crest-badge { width: 1.3rem; height: 1.3rem; }
+.fut-card.master-card.compact .card-body .card-name { min-height: 12px; font-size: .72rem; }
+.fut-card.master-card.compact .card-body .card-team { min-height: 10px; font-size: 7.6px; }
+.fut-card.master-card.compact .card-stats b { font-size: 11.5px; }
+.fut-card.master-card.compact .card-body .card-stats { font-size: 6px; padding-top: .26rem; }
+.fut-card.master-card > .card-serial {
+  top: 2.55rem;
+  right: .58rem;
+  z-index: 6;
+  padding: .06rem .3rem;
+  font-size: 6px;
+  line-height: 1.35;
+  letter-spacing: .05em;
+}
+.fut-card.master-card.compact > .card-serial { top: 2.2rem; font-size: 5.5px; }
+.fut-card.master-card.is-hltv-champion > .card-serial { display: inline-flex !important; }
+.fut-card.master-card.is-hltv-champion.is-one-of-one .card-portrait {
+  background: linear-gradient(180deg, rgba(245, 196, 81, .18), rgba(2, 6, 23, .35));
+}
+.fut-card.master-card.is-hltv-champion .card-gold-one { animation: none !important; }
+.fut-card.master-card .card-serial.one-of-one { background: linear-gradient(135deg, #fbbf24, #f43f5e); color: #111827; }
+
+/* Old front-only star/XP bars and the former front flip trigger are gone. */
+.fut-card.master-card .card-level,
+.fut-card.master-card .card-flip-trigger,
+.fut-card.master-card .card-back { display: none !important; }
+
+/* The inspect flip stage uses the same .68 frame so front and back cannot drift. */
+.card-inspect-card .fut-card.master-card { max-width: 210px; }
+.card-flip-stage { aspect-ratio: .68; }
+.card-back-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: .18rem;
+  border-top: 1px solid rgba(148, 163, 184, .22);
+  border-bottom: 1px solid rgba(148, 163, 184, .22);
+  padding: .28rem 0;
+}
+.card-back-stats.is-two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.card-back-stats span { display: flex; min-width: 0; flex-direction: column; gap: .02rem; text-align: center; }
+.card-back-stats small { font-size: 5.5px; font-weight: 900; letter-spacing: .1em; color: #64748b; }
+.card-back-stats b { font-size: .72rem; font-weight: 900; color: #fdba74; font-variant-numeric: tabular-nums; }
+.card-back { gap: .28rem; }
+.card-back-head { padding-bottom: .24rem; }
+.card-back-rows { gap: .14rem; }
+.card-back-note { line-height: 1.35; }
+
+/* Active Squad and MY PRO sit side by side on desktop. */
+.squad-top-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1rem;
+  margin-bottom: 1.25rem;
+  align-items: stretch;
+}
+.squad-top-grid > .squad-hero,
+.squad-top-grid > .mypro-panel { height: 100%; margin-bottom: 0; }
+@media (min-width: 1024px) {
+  .squad-top-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .squad-top-grid .mypro-panel { grid-template-columns: 132px minmax(0, 1fr); padding: 1rem; }
+  .squad-top-grid .mypro-panel-art .fut-card,
+  .squad-top-grid .mypro-panel-art .mypro-card-wrap { width: 124px; max-width: 124px; }
+  .squad-top-grid .mypro-panel-copy h3 { font-size: 1rem; }
+}
+
+/* P2P trade uses the master card, not a separate mini-card skin. */
+.trade-card {
+  position: relative;
+  display: block;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.trade-card .fut-card,
+.trade-coach-card .fut-card { width: 100%; max-width: none; margin: 0; }
+.trade-card.selected .fut-card,
+.trade-coach-card.selected .fut-card {
+  outline: 2px solid #fb923c;
+  outline-offset: 2px;
+  box-shadow: 0 0 18px rgba(251, 146, 60, .4);
+}
+.trade-card .trade-tick,
+.trade-coach-card .trade-tick { pointer-events: none; z-index: 30; }
+.trade-card-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.trade-coach-grid {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: .4rem;
+  margin-top: .55rem;
+}
+.trade-coach-label { grid-column: 1 / -1; }
+.trade-coach-card { position: relative; min-width: 0; }
+.trade-coach-card .fut-card { margin: 0 auto; }
+.trade-card-placeholder {
+  display: flex;
+  min-height: 150px;
+  align-items: center;
+  justify-content: center;
+  border: 1px dashed #334155;
+  border-radius: .75rem;
+  color: #94a3b8;
+  font-size: .7rem;
+  text-align: center;
+}
+@media (max-width: 640px) {
+  .trade-coach-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* The inspect-stage back must ignore the retired in-card passport back rules
+   above (position/visibility/rotate), otherwise the flipped face is blank. */
+.card-flip-face.is-back > .card-back {
+  position: relative;
+  inset: auto;
+  z-index: 1;
+  display: flex;
+  height: 100%;
+  visibility: visible;
+  transform: none;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: .3rem;
+  overflow-x: hidden;
+  overflow-y: auto;
+  border: 1px solid #3f4c62;
+  border-radius: 18px;
+  padding: .6rem;
+  background:
+    radial-gradient(circle at 82% -6%, rgba(251, 146, 60, .2), transparent 55%),
+    linear-gradient(158deg, #16202d, #0a1220 62%, #131d2c);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .05), 0 12px 24px rgba(0, 0, 0, .45);
+  color: #e2e8f0;
+  text-align: left;
+  transition: none;
+  scrollbar-width: thin;
+}

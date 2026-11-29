@@ -3939,7 +3939,12 @@ function App() {
     </div>}
     {liveInspect && <CardInspectModal card={liveInspect} onClose={() => setLiveInspect(null)} inspectOnly={liveInspectOnly} onPhotoChange={liveInspect.myPro ? updateMyProPhoto : undefined} />}
     <GlobalChat managerName={profile.nickname || t('Manager')} clubName={clubLabel(profile.teamName)} title={profile.title} userId={cloudUserId} remote={Boolean(cloudUserId)} onTrade={openTradeWith} />
-    {tradeTarget && cloudUserId && <TradeComposer target={tradeTarget} me={{ userId: cloudUserId, managerName: profile.nickname || t('Manager'), clubName: clubLabel(profile.teamName) }} coins={coins} owned={inventory} albumLocks={albumLocks} squad={squad} ownedCoaches={ownedCoaches} coachCard={coachCard} coaches={COACHES} onClose={() => setTradeTarget(null)} onSend={sendTradeOffer} />}
+    {tradeTarget && cloudUserId && <TradeComposer target={tradeTarget} me={{ userId: cloudUserId, managerName: profile.nickname || t('Manager'), clubName: clubLabel(profile.teamName) }} coins={coins} owned={inventory} albumLocks={albumLocks} squad={squad} ownedCoaches={ownedCoaches} coachCard={coachCard} coaches={COACHES} renderCard={(card, options) => {
+      const normalized = toInspectCard(card);
+      return normalized
+        ? <FutCard card={normalized} compact={options.compact} onClick={options.onClick} />
+        : <div className="trade-card-placeholder">{String(card.name ?? t('Card'))}</div>;
+    }} renderCoach={(coach, options) => <CoachCollectibleCard coach={coachFor(coach.id) ?? STARTER_COACH} compact onClick={options?.onClick} />} onClose={() => setTradeTarget(null)} onSend={sendTradeOffer} />}
     {tradeInboxOpen && cloudUserId && <TradeInbox trades={trades} userId={cloudUserId} busyId={tradeBusy} coachNameFor={(id) => coachFor(id)?.name ?? t('Coach')} onClose={() => setTradeInboxOpen(false)} onAccept={(trade) => void respondToTradeOffer(trade, 'accepted')} onDecline={(trade) => void respondToTradeOffer(trade, 'declined')} onCancel={(trade) => void respondToTradeOffer(trade, 'cancelled')} />}
   </div>;
 }
@@ -4311,32 +4316,84 @@ function CoachSquadSlot({ coach, onOpen, onInspect }: { coach?: CoachCard; onOpe
 }
 
 /**
- * Coach collectible: same frame, header, portrait and stat strip as a player card,
- * with the head coach pill in the header and chemistry / tactical bonuses at the bottom.
+ * The single master card shell. Every player, MY PRO and coach card renders
+ * through this component so the proportions, triple border and footer cannot
+ * drift between My Squad, Collection, Market, packs, trades and inspect views.
  */
+type MasterCardStat = { label: string; value: string | number };
+function MasterCard({ extraClass = '', tierColor, tierSoft, compact = false, locked = false, maxed = false, isNew = false, onClick, ariaLabel, ovr, role, crestSeed, portrait, decor, name, team, stats, serial, serialClass = '' }: {
+  extraClass?: string;
+  tierColor: string;
+  tierSoft: string;
+  compact?: boolean;
+  locked?: boolean;
+  maxed?: boolean;
+  isNew?: boolean;
+  onClick?: () => void;
+  ariaLabel: string;
+  ovr: number | string;
+  role: string;
+  crestSeed: string;
+  portrait: ReactNode;
+  decor?: ReactNode;
+  name: string;
+  team: ReactNode;
+  stats: MasterCardStat[];
+  serial?: string;
+  serialClass?: string;
+}) {
+  const { t } = useI18n();
+  return <button
+    type="button"
+    className={`fut-card master-card ${extraClass} ${compact ? 'compact' : ''} ${locked ? 'locked' : ''} ${maxed ? 'maxed' : ''}`}
+    style={{ '--tier-color': tierColor, '--tier-soft': tierSoft } as React.CSSProperties}
+    onClick={onClick}
+    aria-label={ariaLabel}
+  >
+    <span className="card-border outer" aria-hidden="true" />
+    <span className="card-border middle" aria-hidden="true" />
+    <span className="card-border inner" aria-hidden="true" />
+    <span className="card-shield" aria-hidden="true" />
+    {isNew && <span className="new-card-badge">{t('NEW')}</span>}
+    {serial && <span className={`card-serial ${serialClass}`}>{serial}</span>}
+    <span className="card-body">
+      <span className="card-top">
+        <span className="card-ovr-block"><b className="card-ovr">{ovr}</b><i>OVR</i></span>
+        <span className="card-role">{role}</span>
+        <span className="card-crest-badge"><ClubCrest seed={crestSeed} size={compact ? 16 : 18} /></span>
+      </span>
+      <span className="card-portrait">
+        {decor}
+        {portrait}
+      </span>
+      <span className="card-name">{name}</span>
+      <span className="card-team">{team}</span>
+      <span className={`card-stats ${stats.length === 2 ? 'is-two' : ''}`}>{stats.map((stat) => <span key={stat.label}><b>{stat.value}</b>{stat.label}</span>)}</span>
+    </span>
+  </button>;
+}
+
+/** Coaches use the exact same master shell; only the pill and footer labels differ. */
 function CoachCollectibleCard({ coach, compact = false, onClick }: { coach: CoachCard; compact?: boolean; onClick?: () => void }) {
   const { t } = useI18n();
   const config = tierConfig[coach.tier];
   const stars = coachStarCount(coach.stars);
-  return <button type="button" className={`fut-card coach-fut-card tier-${tierSlug(coach.tier)} ${coachTierClass(coach)} ${compact ? 'compact' : ''}`} style={{ '--tier-color': config.color, '--tier-soft': config.soft } as React.CSSProperties} onClick={onClick} aria-label={`${coach.name} · ${t('HEAD COACH')} · OVR ${coach.ovr} · ${stars} / ${COACH_MAX_STARS} ${t('stars')}`}>
-    <span className="card-shield" aria-hidden="true" />
-    <span className="card-shine" aria-hidden="true" />
-    {coach.starter && <span className="card-serial">STARTER</span>}
-    <span className="card-body">
-      {/* The HEAD COACH pill sits in the same top row as a player role pill, so
-          the portrait box starts at the same height and keeps the full face. */}
-      <span className="card-top">
-        <span className="card-ovr-block"><b className="card-ovr">{coach.ovr}</b><i>OVR</i><span className="coach-card-flag"><CountryFlag code={coach.country} /></span></span>
-        <span className="card-role coach-card-role">COACH</span>
-        <span className="card-rarity-icon"><Crown size={13} /></span>
-      </span>
-      <span className="coach-fut-portrait"><CoachPhoto coach={coach} /></span>
-      <span className="card-name">{coach.name}</span>
-      <span className="card-team"><Shield size={10} />{coach.team}</span>
-      <span className="card-stats coach-fut-stats"><span><b>+{coach.chemBonus}</b>{t('CHEM')}</span><span><b>+{coach.tacticalBonus}</b>{t('TAC')}</span></span>
-      <span className={`card-level coach-card-level ${stars >= COACH_MAX_STARS ? 'max' : ''}`} title={`${stars} / ${COACH_MAX_STARS} ${t('stars')}`}><span className="card-stars" aria-label={`${stars} / ${COACH_MAX_STARS} ${t('stars')}`}><b>{'★'.repeat(stars)}</b><em>{'★'.repeat(COACH_MAX_STARS - stars)}</em></span>{stars >= COACH_MAX_STARS && <i>{t('MAX')}</i>}</span>
-    </span>
-  </button>;
+  return <MasterCard
+    extraClass={`coach-fut-card tier-${tierSlug(coach.tier)} ${coachTierClass(coach)}`}
+    tierColor={config.color}
+    tierSoft={config.soft}
+    compact={compact}
+    onClick={onClick}
+    ariaLabel={`${coach.name} · ${t('HEAD COACH')} · OVR ${coach.ovr} · ${stars} / ${COACH_MAX_STARS} ${t('stars')}`}
+    ovr={coach.ovr}
+    role={t('COACH')}
+    crestSeed={coach.team}
+    portrait={<CoachPhoto coach={coach} />}
+    name={coach.name}
+    team={<><CountryFlag code={coach.country} />{coach.team}</>}
+    stats={[{ label: t('CHEM'), value: `+${coach.chemBonus}` }, { label: t('TACTICAL'), value: `+${coach.tacticalBonus}` }]}
+    serial={coach.starter ? 'STARTER' : undefined}
+  />;
 }
 
 type CoachEvolutionAccess = { stars: number; wins: number; coins: number; coaches: CoachCard[]; onEvolve: (coach: CoachCard, fodder: CoachCard[]) => void };
@@ -4351,7 +4408,32 @@ function CoachInspectModal({ coach, onClose, action, evolution }: { coach: Coach
   return <ModalPortal><div className="league-overlay card-inspect-overlay" onClick={onClose}>
     <div className="card-inspect-modal" role="dialog" aria-modal="true" aria-label={`${coach.name} coach details`} onClick={(event) => event.stopPropagation()}>
       <button className="overlay-close" onClick={onClose} aria-label="Close coach details"><X size={18} /></button>
-      <div className="card-inspect-card"><CoachCollectibleCard coach={coach} /></div>
+      <div className="card-inspect-card">
+        <CardFlipView
+          cardKey={`${coach.id}-${stars}`}
+          front={<CoachCollectibleCard coach={coach} />}
+          back={<CardBackFace
+            serial={coach.starter ? t('STARTER') : 'COACH'}
+            stats={[
+              { label: 'OVR', value: coach.ovr },
+              { label: t('CHEM'), value: `+${coach.chemBonus}` },
+              { label: t('TACTICAL'), value: `+${coach.tacticalBonus}` },
+            ]}
+            career={[
+              { label: 'OVR', value: coach.ovr },
+              { label: 'STARS', value: `★${stars}` },
+              { label: 'WINS', value: wins },
+              { label: 'CHEM', value: `+${coach.chemBonus}` },
+            ]}
+            rows={[
+              { label: 'FIRST PULLED BY', value: coach.starter ? t('STARTER') : t('Unknown manager') },
+              { label: 'PULLED DATE', value: '—' },
+              { label: 'PACK SOURCE', value: t('Coach') },
+            ]}
+            note={`${t('Head Coach')} · ${coach.specialty}`}
+          />}
+        />
+      </div>
       <div className="card-inspect-body">
         <div className="eyebrow orange">{t(coachTierFor(coach.ovr))} · COACH · OVR {coach.ovr}</div>
         <h2>{coach.name}</h2>
@@ -4495,6 +4577,7 @@ function SquadPage({ owned, squad, setSquad, coachCard, setCoachCard, ownedCoach
   };
   return <>
     <PageTitle eyebrow="MY SQUAD / ACTIVE LINEUP" title="My Squad" subtitle={clubLabel(profile.teamName)} action={<div className="page-title-actions"><HltvSyncBadge sync={rosterSync} /><button className="outline-button auto-optimize-button" onClick={autoOptimize} disabled={upgradeCount === 0} title={upgradeCount ? `${upgradeCount} ${t('stronger card available')}` : t('Your strongest lineup is already equipped')}><TrendingUp size={15} /> {t('Auto-Optimize Squad')}{upgradeCount > 0 && <b>{upgradeCount}</b>}</button><button className="outline-button" onClick={onGoClub}><Grid2X2 size={15} /> {t('Browse Collection')}</button></div>} />
+    <div className="squad-top-grid">
     <div className="squad-hero">
       <div className="squad-hero-copy">
         <div className="eyebrow orange">{t('ACTIVE SQUAD')}</div>
@@ -4509,6 +4592,7 @@ function SquadPage({ owned, squad, setSquad, coachCard, setCoachCard, ownedCoach
       <div className="squad-emblem" style={{ '--emblem-color': avatarDetails[profile.avatar].color } as React.CSSProperties}>{avatarDetails[profile.avatar].icon}<span>{clubMonogram(profile.teamName)}</span></div>
     </div>
     <MyProPanel card={myPro} managerLevel={managerLevel} onCreate={onCreateMyPro} onInspect={onInspectMyPro} onAbsorb={onAbsorbMyPro} onPhotoChange={onMyProPhotoChange} />
+    </div>
     <div className="section-row">
       <div><div className="eyebrow">{t('STARTING FIVE + COACH')}</div><h3>{t('Active Lineup • 5 Roles + Coach')}</h3></div>
     </div>
@@ -4710,130 +4794,53 @@ function FutCard({ card, compact = false, onClick, locked = false, isNew = false
   const shown = baseOvr
     ? { ovr: Math.min(99, card.ovr), aim: Math.min(99, card.aim), rfl: Math.min(99, card.rfl), sns: Math.min(99, card.sns), clt: Math.min(99, card.clt) }
     : power;
-  const level = cardLevel(card.level);
-  const xp = cardXp(card.xp);
   const isMyPro = Boolean(card.myPro);
-  const proRank = isMyPro ? myProRankForXp(card.myProXp) : 0;
-  const proInRank = isMyPro ? myProXpInRank(card.myProXp) : 0;
-  const proNeed = myProRankCost(proRank + 1);
-  const maxed = level === CARD_MAX_LEVEL;
   const myProFrame = isMyPro ? power.ovr <= 59 ? 'mypro-frame-bronze' : power.ovr <= 69 ? 'mypro-frame-silver' : power.ovr <= 79 ? 'mypro-frame-sapphire' : power.ovr <= 87 ? 'mypro-frame-amethyst' : power.ovr <= 94 ? 'mypro-frame-gold' : power.ovr <= 98 ? 'mypro-frame-crimson' : 'mypro-frame-prismatic' : '';
   const [portraitFailed, setPortraitFailed] = useState(false);
   useEffect(() => { setPortraitFailed(false); }, [card.portrait, card.myProPhoto]);
-  const edition = isSpecialTier(card.tier) ? card.tier === 'Major MVP' ? 'MVP' : card.tier === 'TOTW' ? 'TOTW' : 'WK' : card.era ? 'ERA' : '';
   const serialFrame = card.oneOfOne || card.rarity === '1 of 1' || card.serial === '1 OF 1' ? 'is-one-of-one' : card.serial?.endsWith('/50') ? 'is-mythic' : '';
-
   const hltvChampion = Boolean(card.oneOfOne) && (card.champion === 'HLTV #1' || Boolean(hltvChampionFor(card.name)));
-  const championInfo = hltvChampionFor(card.name);
   const numberedMythic = !card.oneOfOne && isMythicSerial(card.serial);
-  const collector = !locked && !isMyPro && Boolean(hltvChampion || numberedMythic);
-  const [flipped, setFlipped] = useState(false);
-  useEffect(() => { setFlipped(false); }, [card.serial, card.name]);
-  const hltvYear = championInfo ? hltvChampionYear(championInfo) : '2026';
-  // Championship passport: the seven official HLTV #1 editions carry their full
-  // record; numbered Mythic stars show whatever HLTV data the card knows.
-  const passport = collector ? {
-    adr: card.hltvAdr ?? championInfo?.adr,
-    kast: card.hltvKast ?? championInfo?.kast,
-    majors: card.hltvMajors ?? championInfo?.majors,
-    majorsNote: card.hltvMajorsNote ?? championInfo?.majorsNote,
-    top20: card.hltvTop20 ?? championInfo?.top20,
-    mvps: card.hltvMvps ?? championInfo?.mvps,
-    summary: card.careerSummary ?? championInfo?.summary,
-    realName: card.realName ?? championInfo?.realName,
-    years: card.hltvYears ?? championInfo?.years,
-  } : null;
-  const rivals = MYTHIC_TOP20.filter((name) => name.toLowerCase() !== card.name.toLowerCase());
-  // Major MVP cards come from the Major & 1-of-1 Legend Pack, so they carry the live Major season stamp.
-  const liveMajorMvp = card.tier === 'Major MVP' && card.rarity !== '1 of 1' && card.serial !== '1 OF 1';
-  const flipCard = (event: React.MouseEvent | React.KeyboardEvent): void => {
-    event.stopPropagation();
-    event.preventDefault();
-    setFlipped((value) => !value);
-  };
-  const proXpPct = proRank >= MY_PRO_MAX_RANK ? 100 : Math.min(100, Math.round((proInRank / Math.max(1, proNeed)) * 100));
-  const cardButton = <button className={`fut-card tier-${tierSlug(card.tier)} ${card.era ? 'is-era' : ''} ${serialFrame} ${hltvChampion ? 'is-hltv-champion' : ''} ${numberedMythic ? 'is-numbered-mythic' : ''} ${collector ? 'is-collector is-flippable' : ''} ${flipped ? 'flipped' : ''} ${isMyPro ? `is-mypro ${myProFrame}` : ''} ${compact ? 'compact' : ''} ${locked ? 'locked' : ''} ${!locked && shown.ovr >= 99 ? 'maxed' : ''}`} onClick={onClick} style={{ '--tier-color': config.color, '--tier-soft': config.soft } as React.CSSProperties}>
-    <span className="card-shield" aria-hidden="true" />
-    <span className="card-shine" aria-hidden="true" />
-    {isNew && <span className="new-card-badge">{t('NEW')}</span>}
-    {collector && hltvChampion && <span className="card-top20-band">HLTV TOP 20 · {hltvYear}</span>}
-    {collector && hltvChampion && <span className="card-collector-crest" aria-hidden="true"><ClubCrest seed={card.team} size={compact ? 15 : 19} /></span>}
-    {collector && hltvChampion && <span className="card-rivals left" aria-hidden="true">{rivals.slice(0, 3).map((name) => <i key={name}>{name}</i>)}</span>}
-    {collector && hltvChampion && <span className="card-rivals right" aria-hidden="true">{rivals.slice(3, 6).map((name) => <i key={name}>{name}</i>)}</span>}
-    {collector && <span className="card-flip-trigger front" role="button" tabIndex={0} onClick={flipCard} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') flipCard(event); }}>{t('See back')}</span>}
-    {/* MY PRO's stamp lives inside the portrait; every other card keeps it under the header. */}
-    {!locked && card.serial && !isMyPro && <span className={`card-serial ${card.oneOfOne ? 'one-of-one' : ''}`}>{card.serial}</span>}
-    {!locked && liveMajorMvp && <span className="card-event-badge">{'SINGAPORE \'26'}</span>}
-    <span className="card-body">
-      <span className="card-top">
-        <span className="card-ovr-block"><b className="card-ovr">{locked ? '?' : shown.ovr}</b><i>OVR</i>{edition && <span className={`card-edition-tag edition-${tierSlug(card.tier)}`}>{edition}</span>}</span>
-        <span className="card-role">{t(roleLabel(card.role))}</span>
-        {!collector && <span className="card-rarity-icon">{card.tier === 'Major MVP' ? <Trophy size={13} /> : card.tier === 'TOTW' ? <Star size={13} /> : card.tier === 'Wonderkid' ? <Sparkles size={13} /> : card.tier === 'Icon' ? <Crown size={13} /> : card.tier === 'Star' ? <Star size={13} /> : <Medal size={13} />}</span>}
-      </span>
-      <span className="card-portrait">
-        {locked ? <LockKeyhole size={compact ? 25 : 34} /> : <>
-          {isMyPro ? <>
-            <span className="mypro-card-glow" aria-hidden="true" />
-            {card.myProPhoto && !portraitFailed
-              ? <img className="mypro-card-photo" src={card.myProPhoto} alt="" onError={() => setPortraitFailed(true)} />
-              : <PlayerSilhouette compact={compact} />}
-          </> : <>
-            {numberedMythic && <span className="card-prism" aria-hidden="true" />}
-            {card.portrait && !portraitFailed && <img className="card-pro-photo" src={card.portrait} alt="" loading="lazy" onError={() => setPortraitFailed(true)} />}
-            {collector && hltvChampion && <span className="card-gold-one" aria-hidden="true">1</span>}
-            <span className="card-watermark" aria-hidden="true"><CountryFlag code={card.country} /></span>
-            <PlayerSilhouette compact={compact} />
-            <span className="card-variant-spot" aria-hidden="true" />
-            {card.tier === 'Major MVP' && !card.era && <span className="card-variant-trophy" aria-hidden="true"><Trophy size={compact ? 17 : 21} /></span>}
-            {(card.oneOfOne || card.rarity === '1 of 1' || card.serial === '1 OF 1') && <span className="card-variant-crown" aria-hidden="true"><Crown size={compact ? 11 : 14} /></span>}
-          </>}
-          <span className="country-flag" title={card.country}><CountryFlag code={card.country} /></span>
-          {isMyPro && <span className="card-serial card-mypro-stamp">{card.serial || 'MY PRO'}</span>}
-          {!isMyPro && <span className="card-portrait-mark">{!card.portrait || portraitFailed ? <b>{clubMonogram(card.team)}</b> : card.tier === 'Major MVP' ? <Trophy size={compact ? 15 : 19} /> : card.tier === 'TOTW' ? <Star size={compact ? 15 : 19} /> : card.tier === 'Wonderkid' ? <Sparkles size={compact ? 15 : 19} /> : card.tier === 'Icon' ? <Crown size={compact ? 15 : 19} /> : <Shield size={compact ? 15 : 19} />}</span>}
+  const teamName = isMyPro ? card.myProClub || card.team : locked ? t('FREE AGENT') : card.team;
+  const stats: MasterCardStat[] = [
+    { label: 'AIM', value: locked ? '--' : shown.aim },
+    { label: 'RFL', value: locked ? '--' : shown.rfl },
+    { label: 'SNS', value: locked ? '--' : shown.sns },
+    { label: 'CLT', value: locked ? '--' : shown.clt },
+  ];
+  return <MasterCard
+    extraClass={`tier-${tierSlug(card.tier)} ${card.era ? 'is-era' : ''} ${serialFrame} ${hltvChampion ? 'is-hltv-champion' : ''} ${numberedMythic ? 'is-numbered-mythic' : ''} ${isMyPro ? `is-mypro ${myProFrame}` : ''}`}
+    tierColor={config.color}
+    tierSoft={config.soft}
+    compact={compact}
+    locked={locked}
+    maxed={!locked && shown.ovr >= 99}
+    isNew={isNew}
+    onClick={onClick}
+    ariaLabel={`${locked ? t('UNOWNED') : card.name} · ${t(roleLabel(card.role))} · OVR ${locked ? '?' : shown.ovr}`}
+    ovr={locked ? '?' : shown.ovr}
+    role={t(roleLabel(card.role))}
+    crestSeed={teamName}
+    decor={hltvChampion ? <span className="card-gold-one" aria-hidden="true">1</span> : undefined}
+    portrait={locked
+      ? <LockKeyhole size={compact ? 25 : 34} />
+      : isMyPro
+        ? <>
+          <span className="mypro-card-glow" aria-hidden="true" />
+          {card.myProPhoto && !portraitFailed
+            ? <img className="mypro-card-photo" src={card.myProPhoto} alt="" onError={() => setPortraitFailed(true)} />
+            : <PlayerSilhouette compact={compact} />}
+        </>
+        : <>
+          {card.portrait && !portraitFailed && <img className="card-pro-photo" src={card.portrait} alt="" loading="lazy" onError={() => setPortraitFailed(true)} />}
+          {(!card.portrait || portraitFailed) && <PlayerSilhouette compact={compact} />}
         </>}
-      </span>
-      {collector && hltvChampion && <span className="card-hltv-pill">HLTV #1 · {hltvYear}</span>}
-      <span className="card-name">{locked ? t('UNOWNED') : card.name}</span>
-      <span className="card-team">{isMyPro ? <><Shield size={10} />{card.myProClub || card.team}</> : <><Shield size={10} />{locked ? t('FREE AGENT') : card.team}</>}</span>
-      <span className="card-stats"><span><b>{locked ? '--' : shown.aim}</b>AIM</span><span><b>{locked ? '--' : shown.rfl}</b>RFL</span><span><b>{locked ? '--' : shown.sns}</b>SNS</span><span><b>{locked ? '--' : shown.clt}</b>CLT</span></span>
-      {collector && hltvChampion && <span className="card-corner-stamp left">1 OF 1</span>}
-      {collector && hltvChampion && <span className="card-corner-stamp right">/1</span>}
-      {collector && numberedMythic && <span className="card-serial-shimmer" aria-hidden="true" />}
-      {!locked && !isMyPro && shown.ovr < 99 && <span className={`card-level ${maxed ? 'max' : ''}`} title={`${level} / ${CARD_MAX_LEVEL} ${t('stars')} · ${xp.toLocaleString()} ${t('match XP')}`}><span className="card-stars" aria-label={`${level} / ${CARD_MAX_LEVEL} ${t('stars')}`}><b>{'★'.repeat(level)}</b><em>{'★'.repeat(CARD_MAX_LEVEL - level)}</em></span>{maxed && <i>{t('MAX')}</i>}</span>}
-    </span>
-    {passport && <span className={`card-back ${flipped ? 'visible' : ''}`} aria-hidden={!flipped}>
-      <span className="passport-top">
-        <span className="passport-kicker">CS2 ULTIMATE TEAM · SEASON 1</span>
-        <strong>АВАРГАЧЛАЛЫН ПАСПОРТ</strong>
-        <em>{card.name}{passport.realName ? ` · ${passport.realName}` : ''}</em>
-      </span>
-      <span className="passport-grid">
-        <span><small>Хохирол (ADR)</small><b>{passport.adr != null ? passport.adr.toFixed(1) : '—'}</b></span>
-        <span><small>Ашигтай байдал (KAST)</small><b>{passport.kast != null ? `${passport.kast.toFixed(1)}%` : '—'}</b></span>
-        <span><small>HLTV TOP 20</small><b>{passport.top20 != null ? `×${passport.top20}` : '—'}</b></span>
-        <span><small>OVR</small><b>{shown.ovr}</b></span>
-      </span>
-      <span className="passport-milestones">
-        <span className="passport-milestone"><small>MAJORS</small><b>{passport.majors != null ? passport.majors : '—'}</b>{passport.majorsNote && <em>{passport.majorsNote}</em>}</span>
-        <span className="passport-milestone"><small>HLTV MVPS</small><b>{passport.mvps != null ? passport.mvps : '—'}</b><em>MVP AWARDS</em></span>
-        <span className="passport-milestone"><small>#1 YEARS</small><b>{passport.years ? passport.years.split(/[·,/]+/).filter(Boolean).length : '—'}</b><em>{passport.years ?? 'HLTV #1'}</em></span>
-      </span>
-      <span className="passport-summary-block">
-        <span className="passport-summary-head">ТОВЧ ТАНИЛЦУУЛГА · CAREER SUMMARY</span>
-        <span className="passport-summary">{passport.summary ?? `${card.team} · ${card.country} · Mythic Top 20`}</span>
-      </span>
-      <span className="passport-foot"><span>{card.serial ?? '1 OF 1'}</span><span>SEASON 1 · 2026</span></span>
-      <span className="card-flip-trigger back" role="button" tabIndex={0} onClick={flipCard} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') flipCard(event); }}>{t('See front')}</span>
-    </span>}
-  </button>;
-  if (!isMyPro) return cardButton;
-  return <div className="mypro-card-wrap">
-    {cardButton}
-    <span className="mypro-xp-outside" title={`MY PRO rank ${proRank + 1} / 50 · ${Math.max(0, Math.floor(Number(card.myProXp) || 0)).toLocaleString()} ${t('match XP')}`}>
-      <span className="mypro-xp-head"><b>MY PRO · {50 + proRank} OVR</b><i>{proRank >= MY_PRO_MAX_RANK ? t('MAX') : `${proInRank}/${proNeed} XP`}</i></span>
-      <span className="mypro-xp-track"><i style={{ width: `${proXpPct}%` }} /></span>
-    </span>
-  </div>;
+    name={locked ? t('UNOWNED') : card.name}
+    team={<><CountryFlag code={card.country} /><span>{teamName}</span></>}
+    stats={stats}
+    serial={!locked && !isMyPro && card.serial ? card.serial : undefined}
+    serialClass={card.oneOfOne || card.serial === '1 OF 1' ? 'one-of-one' : ''}
+  />;
 }
 
 type InspectCard = PlayerCard & { level?: number; xp?: number; kills?: number; wins?: number; myPro?: boolean; myProXp?: number; myProStyle?: Avatar; myProClub?: string; myProCrest?: EmblemId; myProPhoto?: string };
@@ -4900,10 +4907,47 @@ const cardScoutingNote = (card: InspectCard): string => {
   return 'Rotation piece: solid utility, best used as evolution fodder.';
 };
 
-function CardInspectModal({ card, onClose, action, album, inspectOnly = false, onPhotoChange }: { card: InspectCard; onClose: () => void; action?: { label: string; onClick: () => void; disabled?: boolean }; album?: { locked: boolean; disabled?: boolean; alreadyInAlbum?: boolean; onToggle: () => void }; inspectOnly?: boolean; onPhotoChange?: MyProPhotoChange }) {
+/** The one classic card back used by every player, MY PRO, 1 OF 1 and coach card. */
+function CardBackFace({ serial, oneOfOne = false, rows, stats, career, note }: {
+  serial: string;
+  oneOfOne?: boolean;
+  rows: Array<{ label: string; value: string | number }>;
+  stats: Array<{ label: string; value: string | number }>;
+  career: Array<{ label: string; value: string | number }>;
+  note: string;
+}) {
+  const { t } = useI18n();
+  return <div className="card-back">
+    <div className="card-back-head"><span>{t('OFFICIAL CARD BACK')}</span><i>CS2 UT</i></div>
+    <div className="card-back-serial"><small>{t('SERIAL')}</small><strong className={oneOfOne ? 'one-of-one' : ''}>{serial}</strong></div>
+    <div className={`card-back-stats ${stats.length === 2 ? 'is-two' : ''}`}>{stats.map((stat) => <span key={stat.label}><small>{t(stat.label)}</small><b>{stat.value}</b></span>)}</div>
+    <div className="card-back-rows">{rows.map((row) => <div key={row.label}><small>{t(row.label)}</small><b>{row.value}</b></div>)}</div>
+    <div className="card-back-career">{career.map((stat) => <span key={`career-${stat.label}`}><small>{t(stat.label)}</small><b>{stat.value}</b></span>)}</div>
+    <p className="card-back-note">{t(note)}</p>
+    <div className="card-back-foot">{t('CERTIFIED · CS2 ULTIMATE TEAM')}</div>
+  </div>;
+}
+
+/** Shared 3D flip stage: the inspect modal is the only place a card flips. */
+function CardFlipView({ cardKey, front, back }: { cardKey: string; front: ReactNode; back: ReactNode }) {
   const { t } = useI18n();
   const [flipped, setFlipped] = useState(false);
-  useEffect(() => { setFlipped(false); }, [card.id, card.name]);
+  useEffect(() => { setFlipped(false); }, [cardKey]);
+  return <div className="card-flip-column">
+    <div className={`card-flip-stage ${flipped ? 'is-flipped' : ''}`} title={t('Flip Card')} onClick={() => setFlipped((value) => !value)}>
+      <div className="card-flip-inner">
+        <div className="card-flip-face is-front" aria-hidden={flipped}>{front}</div>
+        <div className="card-flip-face is-back" aria-hidden={!flipped}>{back}</div>
+      </div>
+    </div>
+    <button type="button" className="card-flip-toggle" aria-pressed={flipped} onClick={() => setFlipped((value) => !value)}>
+      <RotateCcw size={12} /> {flipped ? t('Show card front') : t('Flip Card')}
+    </button>
+  </div>;
+}
+
+function CardInspectModal({ card, onClose, action, album, inspectOnly = false, onPhotoChange }: { card: InspectCard; onClose: () => void; action?: { label: string; onClick: () => void; disabled?: boolean }; album?: { locked: boolean; disabled?: boolean; alreadyInAlbum?: boolean; onToggle: () => void }; inspectOnly?: boolean; onPhotoChange?: MyProPhotoChange }) {
+  const { t } = useI18n();
   const power = cardPower(card);
   const level = cardLevel(card.level);
   const maxed = level >= CARD_MAX_LEVEL;
@@ -4940,41 +4984,27 @@ function CardInspectModal({ card, onClose, action, album, inspectOnly = false, o
     <div className="card-inspect-modal" role="dialog" aria-modal="true" aria-label={`${card.name} card details`} onClick={(event) => event.stopPropagation()}>
       <button className="overlay-close" onClick={onClose} aria-label="Close card details"><X size={18} /></button>
       <div className="card-inspect-card">
-        {card.serial === '1 OF 1' || card.rarity === '1 of 1' || isMythicSerial(card.serial)
-          ? <div className="card-inspect-collector"><FutCard card={{ ...card, myProPhoto: photo }} /></div>
-          : <div className="card-flip-column">
-          <div
-            className={`card-flip-stage ${flipped ? 'is-flipped' : ''}`}
-            title={t('Flip Card')}
-            onClick={() => setFlipped((value) => !value)}
-          >
-            <div className="card-flip-inner">
-              <div className="card-flip-face is-front"><FutCard card={{ ...card, myProPhoto: photo }} /></div>
-              <div className="card-flip-face is-back" aria-hidden={!flipped}>
-                <div className="card-back">
-                  <div className="card-back-head"><span>{t('OFFICIAL CARD BACK')}</span><i>CS2 UT</i></div>
-                  <div className="card-back-serial"><small>{t('SERIAL')}</small><strong className={card.oneOfOne || serialStamp === '1 OF 1' ? 'one-of-one' : ''}>{serialStamp}</strong></div>
-                  <div className="card-back-rows">
-                    <div><small>{t('FIRST PULLED BY')}</small><b>{firstPulledBy}</b></div>
-                    <div><small>{t('PULLED DATE')}</small><b>{pulledOn}</b></div>
-                    <div><small>{t('PACK SOURCE')}</small><b>{t(packSource)}</b></div>
-                  </div>
-                  <div className="card-back-career">
-                    <span><small>{t('MATCHES')}</small><b>{matchesPlayed.toLocaleString()}</b></span>
-                    <span><small>{t('WINS')}</small><b>{wins.toLocaleString()}</b></span>
-                    <span><small>{t('TOTAL KILLS')}</small><b>{kills.toLocaleString()}</b></span>
-                    <span><small>{t('MVPS')}</small><b>{mvpCount.toLocaleString()}</b></span>
-                  </div>
-                  <p className="card-back-note">{t(cardScoutingNote(card))}</p>
-                  <div className="card-back-foot">{t('CERTIFIED · CS2 ULTIMATE TEAM')}</div>
-                </div>
-              </div>
-            </div>
-          </div>
-          <button type="button" className="card-flip-toggle" aria-pressed={flipped} onClick={() => setFlipped((value) => !value)}>
-            <RotateCcw size={12} /> {flipped ? t('Show card front') : t('Flip Card')}
-          </button>
-        </div>}
+        <CardFlipView
+          cardKey={`${card.id}-${card.serial ?? 'base'}`}
+          front={<FutCard card={{ ...card, myProPhoto: photo }} />}
+          back={<CardBackFace
+            serial={serialStamp}
+            oneOfOne={Boolean(card.oneOfOne) || card.rarity === '1 of 1' || serialStamp === '1 OF 1'}
+            stats={stats.map((stat) => ({ label: stat.label, value: stat.value }))}
+            career={[
+              { label: 'MATCHES', value: matchesPlayed.toLocaleString() },
+              { label: 'WINS', value: wins.toLocaleString() },
+              { label: 'TOTAL KILLS', value: kills.toLocaleString() },
+              { label: 'MVPS', value: mvpCount.toLocaleString() },
+            ]}
+            rows={[
+              { label: 'FIRST PULLED BY', value: firstPulledBy },
+              { label: 'PULLED DATE', value: pulledOn },
+              { label: 'PACK SOURCE', value: t(packSource) },
+            ]}
+            note={cardScoutingNote(card)}
+          />}
+        />
       </div>
       <div className="card-inspect-body">
         <div className="eyebrow orange">{t(card.rarity ?? rarityForOvr(power.ovr))} · {t(roleLabel(card.role))} · OVR {power.ovr}</div>

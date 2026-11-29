@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ArrowLeftRight, Check, Coins, Handshake, Inbox, Loader2, Lock, Send, X } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { fetchRivalInventory, type P2PTrade, type RivalInventory, type TradeBundle } from '../services/tradeService';
@@ -20,8 +20,7 @@ type TradeCardItem = {
 type TradeCoachItem = { id: string; name: string; ovr: number; tier: string; starter?: boolean };
 
 const MAX_ITEMS = 3;
-const cardText = (card: Record<string, unknown>, key: string): string => (typeof card[key] === 'string' ? card[key] as string : '');
-const cardNum = (card: Record<string, unknown>, key: string): number => Math.round(Number(card[key]) || 0);
+const cardRecord = (card: TradeCardItem): Record<string, unknown> => card as unknown as Record<string, unknown>;
 
 /** Cards and coaches share the three-slot offer limit. */
 const toggleId = (list: string[], id: string, otherCount = 0): string[] => list.includes(id)
@@ -39,6 +38,8 @@ export function TradeComposer({ target, me, coins, owned, albumLocks, squad, own
   ownedCoaches: string[];
   coachCard: string;
   coaches: TradeCoachItem[];
+  renderCard: (card: Record<string, unknown>, options: { compact?: boolean; onClick?: () => void }) => ReactNode;
+  renderCoach: (coach: TradeCoachItem, options?: { onClick?: () => void }) => ReactNode;
   onClose: () => void;
   onSend: (payload: { offer: TradeBundle; request: TradeBundle }) => Promise<boolean>;
 }) {
@@ -113,18 +114,23 @@ export function TradeComposer({ target, me, coins, owned, albumLocks, squad, own
           <div className="trade-card-grid">
             {spareCards.length ? spareCards.slice(0, 24).map((card) => {
               const selected = mineCards.includes(card.instanceId);
-              return <button type="button" key={card.instanceId} className={`trade-card ${selected ? 'selected' : ''}`} onClick={() => setMineCards((current) => toggleId(current, card.instanceId, mineCoaches.length))} aria-pressed={selected}>
-                <span className="trade-card-ovr">{card.ovr}</span>
-                <strong>{card.name}</strong>
-                <small>{card.role} · {card.team}</small>
-                <em>{card.tier} · LV {card.level}</em>
+              const toggle = (): void => setMineCards((current) => toggleId(current, card.instanceId, mineCoaches.length));
+              return <div key={card.instanceId} className={`trade-card ${selected ? 'selected' : ''}`} aria-pressed={selected}>
+                {renderCard(cardRecord(card), { compact: true, onClick: toggle })}
                 {selected && <i className="trade-tick"><Check size={11} /></i>}
-              </button>;
+              </div>;
             }) : <p className="trade-empty"><Lock size={14} /> {t('No spare cards available to trade.')}</p>}
           </div>
-          {myCoachOptions.length > 0 && <div className="trade-coach-row">
-            <span className="eyebrow">{t('COACHES')}</span>
-            {myCoachOptions.map((coach) => <button type="button" key={coach.id} className={`trade-coach ${mineCoaches.includes(coach.id) ? 'selected' : ''}`} onClick={() => setMineCoaches((current) => toggleId(current, coach.id, mineCards.length))} aria-pressed={mineCoaches.includes(coach.id)}>🧠 {coach.name} <small>OVR {coach.ovr}</small></button>)}
+          {myCoachOptions.length > 0 && <div className="trade-coach-grid">
+            <span className="eyebrow trade-coach-label">{t('COACHES')}</span>
+            {myCoachOptions.map((coach) => {
+              const selected = mineCoaches.includes(coach.id);
+              const toggle = (): void => setMineCoaches((current) => toggleId(current, coach.id, mineCards.length));
+              return <div key={coach.id} className={`trade-coach-card ${selected ? 'selected' : ''}`} aria-pressed={selected}>
+                {renderCoach(coach, { onClick: toggle })}
+                {selected && <i className="trade-tick"><Check size={11} /></i>}
+              </div>;
+            })}
           </div>}
           <label className="trade-coins"><span><Coins size={13} /> {t('Coins to add')}</span><input type="number" min={0} max={coins} value={myCoins} onChange={(event) => setMyCoins(event.target.value)} placeholder="0" /><small>/ {coins.toLocaleString()}</small></label>
         </section>
@@ -137,18 +143,23 @@ export function TradeComposer({ target, me, coins, owned, albumLocks, squad, own
               {theirSpareCards.length ? theirSpareCards.slice(0, 24).map((card) => {
                 const id = String(card.instanceId ?? card.id ?? '');
                 const selected = theirCards.includes(id);
-                return <button type="button" key={id} className={`trade-card ${selected ? 'selected' : ''}`} onClick={() => setTheirCards((current) => toggleId(current, id, theirCoaches.length))} aria-pressed={selected}>
-                  <span className="trade-card-ovr">{cardNum(card, 'ovr')}</span>
-                  <strong>{cardText(card, 'name')}</strong>
-                  <small>{cardText(card, 'role')} · {cardText(card, 'team')}</small>
-                  <em>{cardText(card, 'tier')}</em>
+                const toggle = (): void => setTheirCards((current) => toggleId(current, id, theirCoaches.length));
+                return <div key={id} className={`trade-card ${selected ? 'selected' : ''}`} aria-pressed={selected}>
+                  {renderCard(card, { compact: true, onClick: toggle })}
                   {selected && <i className="trade-tick"><Check size={11} /></i>}
-                </button>;
+                </div>;
               }) : <p className="trade-empty"><Lock size={14} /> {t('This manager has no tradable cards right now.')}</p>}
             </div>
-            {theirCoachOptions.length > 0 && <div className="trade-coach-row">
-              <span className="eyebrow">{t('COACHES')}</span>
-              {theirCoachOptions.map((coach) => <button type="button" key={coach.id} className={`trade-coach ${theirCoaches.includes(coach.id) ? 'selected' : ''}`} onClick={() => setTheirCoaches((current) => toggleId(current, coach.id, theirCards.length))} aria-pressed={theirCoaches.includes(coach.id)}>🧠 {coach.name} <small>OVR {coach.ovr}</small></button>)}
+            {theirCoachOptions.length > 0 && <div className="trade-coach-grid">
+              <span className="eyebrow trade-coach-label">{t('COACHES')}</span>
+              {theirCoachOptions.map((coach) => {
+                const selected = theirCoaches.includes(coach.id);
+                const toggle = (): void => setTheirCoaches((current) => toggleId(current, coach.id, theirCards.length));
+                return <div key={coach.id} className={`trade-coach-card ${selected ? 'selected' : ''}`} aria-pressed={selected}>
+                  {renderCoach(coach, { onClick: toggle })}
+                  {selected && <i className="trade-tick"><Check size={11} /></i>}
+                </div>;
+              })}
             </div>}
           </>}
         </section>
