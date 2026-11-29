@@ -67,7 +67,7 @@ import { isSupabaseConfigured } from './services/supabase';
 import { fetchMonthlyRoster, fallbackRosterSync, monthYearLabel, syncStateFromRoster, type MonthlyRoster, type RosterSyncState } from './services/rosterService';
 import { authErrorMessage, authService, type AuthSession } from './services/authService';
 import { advanceEcoState, BRONZE_DB, ecoTeamById, ecoTeamsInDivision, REAL_DB, readEcoState, saveEcoState, SILVER_DB, teamAvgOvr, teamRoster, teamTier, WORLD_PLAYERS, type EcoState, type EcoPlayer, type EcoTeam, type OvrRange } from './ecosystem';
-import { HLTV_NUMBER_ONE_CHAMPIONS, PRO_PLAYERS_2026, capPullOvr, championPortraitFor, coachPortraitFor, hltvChampionFor, isTier1Star, proOverrideFor, proPortraitFor, rarityForOvr, regionalPullOvr, scaleLegacyOvr, serialFor, type RarityBand } from './data/playerPhotos';
+import { HLTV_NUMBER_ONE_CHAMPIONS, MYTHIC_TOP20, PRO_PLAYERS_2026, capPullOvr, championPortraitFor, coachPortraitFor, hltvChampionFor, hltvChampionYear, isMythicTop20, isTier1Star, proOverrideFor, proPortraitFor, rarityForOvr, regionalPullOvr, scaleLegacyOvr, serialFor, type RarityBand } from './data/playerPhotos';
 import {
   ArrowLeftRight,
   BadgeCheck,
@@ -159,6 +159,16 @@ type PlayerCard = {
   matches?: number;
   /** Card career log: match MVP awards. */
   mvps?: number;
+  /** HLTV #1 championship passport (1 OF 1 champion editions). */
+  realName?: string;
+  hltvYears?: string;
+  hltvAdr?: number;
+  hltvKast?: number;
+  hltvMajors?: number;
+  hltvMajorsNote?: string;
+  hltvTop20?: number;
+  hltvMvps?: number;
+  careerSummary?: string;
 };
 type MyProDrillState = { day: string; scrimWins: number; kills: number; rewarded: boolean; resetAt?: number };
 type MyProTrait = 'Clutch Master' | 'Entry Demon' | 'Tactical Genius' | 'Deadeye';
@@ -2097,15 +2107,19 @@ const pickCard = (pool: PlayerCard[]): PlayerCard => pool[Math.floor(Math.random
  * Legendary cards drop clean, and 1 OF 1 only exists in its dedicated pack slot.
  */
 const MYTHIC_SERIAL_CHANCE = 0.2;
-const rollPackSerial = (ovr: number): string | undefined =>
-  ovr >= 90 && ovr <= 96 && Math.random() < MYTHIC_SERIAL_CHANCE ? randomMythicSerial() : undefined;
+/**
+ * Only the twenty canonical Mythic stars can carry a #01/50–#50/50 edition, and
+ * only a 20% bonus roll prints one. 1 OF 1 never comes from this path.
+ */
+const rollPackSerial = (ovr: number, name: string): string | undefined =>
+  ovr >= 85 && ovr <= 96 && isMythicTop20(name) && Math.random() < MYTHIC_SERIAL_CHANCE ? randomMythicSerial() : undefined;
 const toPackCard = (card: PlayerCard): PackCard => ({
   ...card,
   instanceId: `${randomId()}-${card.id}`,
   level: 1,
   revealed: false,
   // A base card's catalog serial must not leak into a clean Standard Edition.
-  serial: card.oneOfOne ? '1 OF 1' : rollPackSerial(card.ovr),
+  serial: card.oneOfOne ? '1 OF 1' : rollPackSerial(card.ovr, card.name),
 });
 const serverDropLabel = (drop: LiveDrop): string => drop.rarity === '1 of 1' || drop.serial === '1 OF 1' || Boolean(drop.card.oneOfOne)
   ? '1 OF 1'
@@ -2128,8 +2142,8 @@ const createLiveDrop = (card: PlayerCard, puller: string, clubName: string): Liv
 const specialCard = (tier: SpecialTier | 'Era' | 'One of One'): PackCard => {
   const cap = (value: number): number => Math.min(99, Math.max(1, value));
   if (tier === 'One of One') {
-    // The 1 OF 1 slot is reserved for the historic HLTV #1 Player of the Year
-    // champions, so every one-of-one is a distinct 96-98 OVR champion edition.
+    // 1 OF 1 belongs exclusively to the seven official HLTV #1 Players of the
+    // Year (2010–2025): each is a 99 OVR champion edition with its own passport.
     const champion = HLTV_NUMBER_ONE_CHAMPIONS[Math.floor(Math.random() * HLTV_NUMBER_ONE_CHAMPIONS.length)];
     const ovr = champion.ovr;
     return toPackCard({
@@ -2144,11 +2158,22 @@ const specialCard = (tier: SpecialTier | 'Era' | 'One of One'): PackCard => {
       rfl: cap(ovr + 1),
       sns: cap(ovr + 1),
       clt: cap(ovr + 2),
-      portrait: championPortraitFor(champion.name),
+      // Never replace an existing portrait: reuse the champion/pro portrait and
+      // otherwise fall back to the card's silhouette.
+      portrait: championPortraitFor(champion.name) ?? proPortraitFor(champion.name),
       rarity: '1 of 1',
       oneOfOne: true,
       serial: '1 OF 1',
       champion: 'HLTV #1',
+      realName: champion.realName,
+      hltvYears: champion.years,
+      hltvAdr: champion.adr,
+      hltvKast: champion.kast,
+      hltvMajors: champion.majors,
+      hltvMajorsNote: champion.majorsNote,
+      hltvTop20: champion.top20,
+      hltvMvps: champion.mvps,
+      careerSummary: champion.summary,
     });
   }
   if (tier === 'Major MVP') {
@@ -4673,21 +4698,50 @@ function FutCard({ card, compact = false, onClick, locked = false, isNew = false
   const serialFrame = card.oneOfOne || card.rarity === '1 of 1' || card.serial === '1 OF 1' ? 'is-one-of-one' : card.serial?.endsWith('/50') ? 'is-mythic' : '';
 
   const hltvChampion = Boolean(card.oneOfOne) && (card.champion === 'HLTV #1' || Boolean(hltvChampionFor(card.name)));
+  const championInfo = hltvChampionFor(card.name);
+  const numberedMythic = !card.oneOfOne && isMythicSerial(card.serial);
+  const collector = !locked && !isMyPro && Boolean(hltvChampion || numberedMythic);
+  const [flipped, setFlipped] = useState(false);
+  useEffect(() => { setFlipped(false); }, [card.serial, card.name]);
+  const hltvYear = championInfo ? hltvChampionYear(championInfo) : '2026';
+  // Championship passport: the seven official HLTV #1 editions carry their full
+  // record; numbered Mythic stars show whatever HLTV data the card knows.
+  const passport = collector ? {
+    adr: card.hltvAdr ?? championInfo?.adr,
+    kast: card.hltvKast ?? championInfo?.kast,
+    majors: card.hltvMajors ?? championInfo?.majors,
+    majorsNote: card.hltvMajorsNote ?? championInfo?.majorsNote,
+    top20: card.hltvTop20 ?? championInfo?.top20,
+    mvps: card.hltvMvps ?? championInfo?.mvps,
+    summary: card.careerSummary ?? championInfo?.summary,
+    realName: card.realName ?? championInfo?.realName,
+    years: card.hltvYears ?? championInfo?.years,
+  } : null;
+  const rivals = MYTHIC_TOP20.filter((name) => name.toLowerCase() !== card.name.toLowerCase());
   // Major MVP cards come from the Major & 1-of-1 Legend Pack, so they carry the live Major season stamp.
   const liveMajorMvp = card.tier === 'Major MVP' && card.rarity !== '1 of 1' && card.serial !== '1 OF 1';
-  return <button className={`fut-card tier-${tierSlug(card.tier)} ${card.era ? 'is-era' : ''} ${serialFrame} ${hltvChampion ? 'is-hltv-champion' : ''} ${isMyPro ? `is-mypro ${myProFrame}` : ''} ${compact ? 'compact' : ''} ${locked ? 'locked' : ''} ${!locked && shown.ovr >= 99 ? 'maxed' : ''}`} onClick={onClick} style={{ '--tier-color': config.color, '--tier-soft': config.soft } as React.CSSProperties}>
+  const flipCard = (event: React.MouseEvent | React.KeyboardEvent): void => {
+    event.stopPropagation();
+    event.preventDefault();
+    setFlipped((value) => !value);
+  };
+  return <button className={`fut-card tier-${tierSlug(card.tier)} ${card.era ? 'is-era' : ''} ${serialFrame} ${hltvChampion ? 'is-hltv-champion' : ''} ${numberedMythic ? 'is-numbered-mythic' : ''} ${collector ? 'is-collector is-flippable' : ''} ${flipped ? 'flipped' : ''} ${isMyPro ? `is-mypro ${myProFrame}` : ''} ${compact ? 'compact' : ''} ${locked ? 'locked' : ''} ${!locked && shown.ovr >= 99 ? 'maxed' : ''}`} onClick={onClick} style={{ '--tier-color': config.color, '--tier-soft': config.soft } as React.CSSProperties}>
     <span className="card-shield" aria-hidden="true" />
     <span className="card-shine" aria-hidden="true" />
     {isNew && <span className="new-card-badge">{t('NEW')}</span>}
+    {collector && hltvChampion && <span className="card-top20-band">HLTV TOP 20 · {hltvYear}</span>}
+    {collector && hltvChampion && <span className="card-collector-crest" aria-hidden="true"><ClubCrest seed={card.team} size={compact ? 15 : 19} /></span>}
+    {collector && hltvChampion && <span className="card-rivals left" aria-hidden="true">{rivals.slice(0, 3).map((name) => <i key={name}>{name}</i>)}</span>}
+    {collector && hltvChampion && <span className="card-rivals right" aria-hidden="true">{rivals.slice(3, 6).map((name) => <i key={name}>{name}</i>)}</span>}
+    {collector && <span className="card-flip-trigger front" role="button" tabIndex={0} onClick={flipCard} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') flipCard(event); }}>{t('See back')}</span>}
     {/* MY PRO's stamp lives inside the portrait; every other card keeps it under the header. */}
     {!locked && card.serial && !isMyPro && <span className={`card-serial ${card.oneOfOne ? 'one-of-one' : ''}`}>{card.serial}</span>}
-    {!locked && hltvChampion && <span className="card-champion-badge"><Crown size={8} /> HLTV #1</span>}
     {!locked && liveMajorMvp && <span className="card-event-badge">{'SINGAPORE \'26'}</span>}
     <span className="card-body">
       <span className="card-top">
         <span className="card-ovr-block"><b className="card-ovr">{locked ? '?' : shown.ovr}</b><i>OVR</i>{edition && <span className={`card-edition-tag edition-${tierSlug(card.tier)}`}>{edition}</span>}</span>
         <span className="card-role">{t(roleLabel(card.role))}</span>
-        <span className="card-rarity-icon">{card.tier === 'Major MVP' ? <Trophy size={13} /> : card.tier === 'TOTW' ? <Star size={13} /> : card.tier === 'Wonderkid' ? <Sparkles size={13} /> : card.tier === 'Icon' ? <Crown size={13} /> : card.tier === 'Star' ? <Star size={13} /> : <Medal size={13} />}</span>
+        {!collector && <span className="card-rarity-icon">{card.tier === 'Major MVP' ? <Trophy size={13} /> : card.tier === 'TOTW' ? <Star size={13} /> : card.tier === 'Wonderkid' ? <Sparkles size={13} /> : card.tier === 'Icon' ? <Crown size={13} /> : card.tier === 'Star' ? <Star size={13} /> : <Medal size={13} />}</span>}
       </span>
       <span className="card-portrait">
         {locked ? <LockKeyhole size={compact ? 25 : 34} /> : <>
@@ -4697,7 +4751,9 @@ function FutCard({ card, compact = false, onClick, locked = false, isNew = false
               ? <img className="mypro-card-photo" src={card.myProPhoto} alt="" onError={() => setPortraitFailed(true)} />
               : <PlayerSilhouette compact={compact} />}
           </> : <>
+            {numberedMythic && <span className="card-prism" aria-hidden="true" />}
             {card.portrait && !portraitFailed && <img className="card-pro-photo" src={card.portrait} alt="" loading="lazy" onError={() => setPortraitFailed(true)} />}
+            {collector && hltvChampion && <span className="card-gold-one" aria-hidden="true">1</span>}
             <span className="card-watermark" aria-hidden="true"><CountryFlag code={card.country} /></span>
             <PlayerSilhouette compact={compact} />
             <span className="card-variant-spot" aria-hidden="true" />
@@ -4709,13 +4765,36 @@ function FutCard({ card, compact = false, onClick, locked = false, isNew = false
           {!isMyPro && <span className="card-portrait-mark">{!card.portrait || portraitFailed ? <b>{clubMonogram(card.team)}</b> : card.tier === 'Major MVP' ? <Trophy size={compact ? 15 : 19} /> : card.tier === 'TOTW' ? <Star size={compact ? 15 : 19} /> : card.tier === 'Wonderkid' ? <Sparkles size={compact ? 15 : 19} /> : card.tier === 'Icon' ? <Crown size={compact ? 15 : 19} /> : <Shield size={compact ? 15 : 19} />}</span>}
         </>}
       </span>
+      {collector && hltvChampion && <span className="card-hltv-pill">HLTV #1 · {hltvYear}</span>}
       <span className="card-name">{locked ? t('UNOWNED') : card.name}</span>
       <span className="card-team">{isMyPro ? <><Shield size={10} />{card.myProClub || card.team}</> : <><Shield size={10} />{locked ? t('FREE AGENT') : card.team}</>}</span>
       <span className="card-stats"><span><b>{locked ? '--' : shown.aim}</b>AIM</span><span><b>{locked ? '--' : shown.rfl}</b>RFL</span><span><b>{locked ? '--' : shown.sns}</b>SNS</span><span><b>{locked ? '--' : shown.clt}</b>CLT</span></span>
+      {collector && hltvChampion && <span className="card-corner-stamp left">1 OF 1</span>}
+      {collector && hltvChampion && <span className="card-corner-stamp right">/1</span>}
+      {collector && numberedMythic && <span className="card-serial-shimmer" aria-hidden="true" />}
       {!locked && (isMyPro
         ? <span className={`card-level mypro-card-level ${proRank >= MY_PRO_MAX_RANK ? 'max' : ''}`} title={`MY PRO rank ${proRank + 1} / 50 · ${Math.max(0, Math.floor(Number(card.myProXp) || 0)).toLocaleString()} ${t('match XP')}`}><span>MY PRO · {50 + proRank} OVR</span><i>{proRank >= MY_PRO_MAX_RANK ? t('MAX') : `${proInRank}/${proNeed} XP`}</i></span>
         : <span className={`card-level ${maxed ? 'max' : ''}`} title={`${level} / ${CARD_MAX_LEVEL} ${t('stars')} · ${xp.toLocaleString()} ${t('match XP')}`}><span className="card-stars" aria-label={`${level} / ${CARD_MAX_LEVEL} ${t('stars')}`}><b>{'★'.repeat(level)}</b><em>{'★'.repeat(CARD_MAX_LEVEL - level)}</em></span>{maxed && <i>{t('MAX')}</i>}</span>)}
     </span>
+    {passport && <span className={`card-back ${flipped ? 'visible' : ''}`} aria-hidden={!flipped}>
+      <span className="passport-top">
+        <span className="passport-kicker">CS2 ULTIMATE TEAM · SEASON 1</span>
+        <strong>АВАРГАЧЛАЛЫН ПАСПОРТ</strong>
+        <em>{card.name}{passport.realName ? ` · ${passport.realName}` : ''}</em>
+      </span>
+      <span className="passport-grid">
+        <span><small>Хохирол (ADR)</small><b>{passport.adr != null ? passport.adr.toFixed(1) : '—'}</b></span>
+        <span><small>Ашигтай байдал (KAST)</small><b>{passport.kast != null ? `${passport.kast.toFixed(1)}%` : '—'}</b></span>
+        <span><small>MAJORS</small><b>{passport.majors != null ? `${passport.majors}${passport.majorsNote ? ` (${passport.majorsNote})` : ''}` : '—'}</b></span>
+        <span><small>HLTV TOP 20</small><b>{passport.top20 != null ? `×${passport.top20}` : '—'}</b></span>
+        <span><small>HLTV MVPS</small><b>{passport.mvps != null ? passport.mvps : '—'}</b></span>
+        <span><small>OVR</small><b>{shown.ovr}</b></span>
+      </span>
+      <span className="passport-summary">{passport.summary ?? `${card.team} · ${card.country} · Mythic Top 20`}</span>
+      {passport.years && <span className="passport-years">HLTV #1 · {passport.years}</span>}
+      <span className="passport-foot"><span>{card.serial ?? '1 OF 1'}</span><span>SEASON 1 · 2026</span></span>
+      <span className="card-flip-trigger back" role="button" tabIndex={0} onClick={flipCard} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') flipCard(event); }}>{t('See front')}</span>
+    </span>}
   </button>;
 }
 
@@ -4823,7 +4902,9 @@ function CardInspectModal({ card, onClose, action, album, inspectOnly = false, o
     <div className="card-inspect-modal" role="dialog" aria-modal="true" aria-label={`${card.name} card details`} onClick={(event) => event.stopPropagation()}>
       <button className="overlay-close" onClick={onClose} aria-label="Close card details"><X size={18} /></button>
       <div className="card-inspect-card">
-        <div className="card-flip-column">
+        {card.serial === '1 OF 1' || card.rarity === '1 of 1' || isMythicSerial(card.serial)
+          ? <div className="card-inspect-collector"><FutCard card={{ ...card, myProPhoto: photo }} /></div>
+          : <div className="card-flip-column">
           <div
             className={`card-flip-stage ${flipped ? 'is-flipped' : ''}`}
             title={t('Flip Card')}
@@ -4855,7 +4936,7 @@ function CardInspectModal({ card, onClose, action, album, inspectOnly = false, o
           <button type="button" className="card-flip-toggle" aria-pressed={flipped} onClick={() => setFlipped((value) => !value)}>
             <RotateCcw size={12} /> {flipped ? t('Show card front') : t('Flip Card')}
           </button>
-        </div>
+        </div>}
       </div>
       <div className="card-inspect-body">
         <div className="eyebrow orange">{t(card.rarity ?? rarityForOvr(power.ovr))} · {t(roleLabel(card.role))} · OVR {power.ovr}</div>

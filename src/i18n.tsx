@@ -1145,6 +1145,8 @@ const MN_EXTRA: Record<string, string> = {
   'Locked milestone': 'ТҮГЖЭЭТЭЙ',
   // Season 1 launch.
   'SEASON 1 STARTS IN': 'SEASON 1 ЭХЛЭХЭД',
+  'See back': 'Ар тал харах',
+  'See front': 'Урд тал харах',
   'Open beta · launch wipe': 'Туршилтын хувилбар',
   'That Mythic print run is fully claimed — it dropped unnumbered.': 'Тухайн Mythic-ийн 50 хувь бүгд зарагдсан — дугааргүйгаар унасан.',
   'XP breakdown': 'XP-ийн задаргаа',

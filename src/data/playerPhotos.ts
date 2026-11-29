@@ -1107,24 +1107,47 @@ const CHAMPION_PORTRAIT_BY_LOWER = new Map(Object.entries(CHAMPION_PORTRAITS).ma
 export const championPortraitFor = (name: string): string | undefined =>
   CHAMPION_PORTRAITS[name.trim()] ?? CHAMPION_PORTRAIT_BY_LOWER.get(name.trim().toLowerCase());
 
-/** Every historic HLTV #1 Player of the Year, used by the 1 OF 1 champion pool. */
+/**
+ * Every historic HLTV #1 Player of the Year, used by the exclusive 1 OF 1 pool.
+ * All seven are 99 OVR and carry their championship passport data.
+ */
 export type HltvChampion = {
   name: string;
+  realName: string;
   years: string;
   team: string;
   country: string;
   role: 'Entry' | 'AWPer' | 'IGL' | 'Rifler' | 'Support';
   ovr: number;
+  adr: number;
+  kast: number;
+  majors: number;
+  majorsNote?: string;
+  top20: number;
+  mvps: number;
+  /** Short career line shown on the passport back. */
+  summary: string;
 };
 
 export const HLTV_NUMBER_ONE_CHAMPIONS: HltvChampion[] = [
-  { name: 'ZywOo', years: '2019 · 2020 · 2023', team: 'Team Vitality', country: 'FR', role: 'AWPer', ovr: 98 },
-  { name: 'donk', years: '2024', team: 'Team Spirit', country: 'RU', role: 'Entry', ovr: 97 },
-  { name: 's1mple', years: '2018 · 2021 · 2022', team: 'BC.Game', country: 'UA', role: 'AWPer', ovr: 97 },
-  { name: 'coldzera', years: '2016 · 2017', team: 'FURIA', country: 'BR', role: 'Rifler', ovr: 96 },
-  { name: 'olofmeister', years: '2015', team: 'FaZe Clan', country: 'SE', role: 'Rifler', ovr: 96 },
-  { name: 'GeT_RiGhT', years: '2013 · 2014', team: 'NiP', country: 'SE', role: 'Support', ovr: 96 },
+  { name: 'ZywOo', realName: 'Mathieu Herbaut', years: '2019 · 2020 · 2023 · 2025', team: 'Team Vitality', country: 'FR', role: 'AWPer', ovr: 99, adr: 87.2, kast: 75.8, majors: 3, top20: 7, mvps: 34, summary: 'Дөрвөн удаагийн HLTV #1 — 2019, 2020, 2023, 2025. Team Vitality-ийн AWPER, 3 мэйжор аварга.' },
+  { name: 'donk', realName: 'Danil Kryshkovets', years: '2024', team: 'Team Spirit', country: 'RU', role: 'Entry', ovr: 99, adr: 94.1, kast: 76.4, majors: 1, top20: 2, mvps: 11, summary: '2024 оны HLTV #1. Team Spirit-ийн ENTRY, нэг мэйжор аварга, 94.1 ADR-ийн элит дайралт.' },
+  { name: 's1mple', realName: 'Oleksandr Kostyliev', years: '2018 · 2021 · 2022', team: 'NAVI', country: 'UA', role: 'AWPer', ovr: 99, adr: 86.5, kast: 74.9, majors: 1, top20: 8, mvps: 21, summary: 'Гурван удаагийн HLTV #1 — 2018, 2021, 2022. NAVI-ийн AWPER, 8 удаа Top 20-д.' },
+  { name: 'coldzera', realName: 'Marcelo David', years: '2016 · 2017', team: 'SK Gaming', country: 'BR', role: 'Rifler', ovr: 99, adr: 82.8, kast: 74.2, majors: 2, top20: 3, mvps: 8, summary: 'Хоёр удаагийн HLTV #1 — 2016, 2017. SK Gaming-ийн RIFLER, хоёр мэйжор аварга.' },
+  { name: 'olofmeister', realName: 'Olof Kajbjer', years: '2015', team: 'Fnatic', country: 'SE', role: 'Rifler', ovr: 99, adr: 81.9, kast: 73.6, majors: 2, top20: 4, mvps: 6, summary: '2015 оны HLTV #1. Fnatic-ийн RIFLER, хоёр мэйжор аварга, 4 удаа Top 20-д.' },
+  { name: 'GeT_RiGhT', realName: 'Christopher Alesund', years: '2013 · 2014', team: 'Ninjas in Pyjamas', country: 'SE', role: 'Rifler', ovr: 99, adr: 83.4, kast: 75.1, majors: 1, top20: 6, mvps: 10, summary: 'Хоёр удаагийн HLTV #1 — 2013, 2014. NiP-ийн RIFLER, нэг мэйжор аварга, 6 удаа Top 20-д.' },
+  { name: 'markeloff', realName: 'Yegor Markelov', years: '2010', team: 'NAVI', country: 'UA', role: 'AWPer', ovr: 99, adr: 80.5, kast: 72.8, majors: 0, majorsNote: '3× 1.6 Majors', top20: 3, mvps: 5, summary: '2010 оны анхны HLTV #1. NAVI-ийн AWPER, 1.6 үеийн гурван мэйжорын аварга.' },
 ];
+
+/** The canonical twenty Mythic stars whose numbered /50 editions exist. */
+export const MYTHIC_TOP20: string[] = [
+  'ZywOo', 'donk', 'ropz', 'm0NESY', 'sh1ro', 'molodoy', 'flameZ', 'frozen', 'KSCERATO', 'Spinx',
+  'Twistzz', 'mezii', 'Senzu', 'XANTARES', 'YEKINDAR', 'xertioN', 'torzsi', 'NiKo', 'iM', 'b1t',
+];
+const MYTHIC_TOP20_LOWER = new Set(MYTHIC_TOP20.map((name) => name.toLowerCase()));
+export const isMythicTop20 = (name: string): boolean => MYTHIC_TOP20_LOWER.has(name.trim().toLowerCase());
+/** HLTV year shown in the top-center band of a 1 OF 1 card. */
+export const hltvChampionYear = (champion: HltvChampion): string => champion.years.split('·').map((year) => year.trim()).filter(Boolean).pop() ?? '';
 
 const HLTV_CHAMPION_BY_LOWER = new Map(HLTV_NUMBER_ONE_CHAMPIONS.map((champion) => [champion.name.toLowerCase(), champion]));
 export const hltvChampionFor = (name: string): HltvChampion | undefined =>
