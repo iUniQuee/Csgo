@@ -38,7 +38,7 @@ import { isSupabaseConfigured } from './services/supabase';
 import { fetchMonthlyRoster, fallbackRosterSync, monthYearLabel, syncStateFromRoster, type MonthlyRoster, type RosterSyncState } from './services/rosterService';
 import { authErrorMessage, authService, type AuthSession } from './services/authService';
 import { advanceEcoState, ecoTeamById, ecoTeamsInDivision, readEcoState, saveEcoState, teamAvgOvr, teamRoster, teamTier, WORLD_PLAYERS, type EcoState, type EcoTeam, type OvrRange } from './ecosystem';
-import { HLTV_NUMBER_ONE_CHAMPIONS, PRO_PLAYERS_2026, championPortraitFor, coachPortraitFor, hltvChampionFor, proOverrideFor, proPortraitFor, rarityForOvr, scaleLegacyOvr, serialFor, type RarityBand } from './data/playerPhotos';
+import { HLTV_NUMBER_ONE_CHAMPIONS, PRO_PLAYERS_2026, capPullOvr, championPortraitFor, coachPortraitFor, hltvChampionFor, isTier1Star, proOverrideFor, proPortraitFor, rarityForOvr, regionalPullOvr, scaleLegacyOvr, serialFor, type RarityBand } from './data/playerPhotos';
 import {
   ArrowLeftRight,
   BadgeCheck,
@@ -119,6 +119,16 @@ type PlayerCard = {
   era?: boolean;
   /** Marks the exclusive 1 OF 1 HLTV #1 champion edition. */
   champion?: 'HLTV #1';
+  /** Certificate: the manager who originally pulled the card (kept through trades). */
+  pulledBy?: string;
+  /** Certificate: when the card was first pulled. */
+  pulledAt?: number;
+  /** Certificate: the pack (or source) the card came from. */
+  packSource?: string;
+  /** Card career log: matches played while in a starting five. */
+  matches?: number;
+  /** Card career log: match MVP awards. */
+  mvps?: number;
 };
 type MyProDrillState = { day: string; scrimWins: number; kills: number; rewarded: boolean; resetAt?: number };
 type MyProTrait = 'Clutch Master' | 'Entry Demon' | 'Tactical Genius' | 'Deadeye';
@@ -1574,6 +1584,23 @@ const refreshOwnedCard = (card: OwnedCard): OwnedCard => {
   return { ...card, team: base.team, country: base.country, role: base.role, tier: base.tier, ovr: base.ovr, aim: base.aim, rfl: base.rfl, sns: base.sns, clt: base.clt, portrait: base.portrait, rarity: base.rarity, serial: base.serial, oneOfOne: base.oneOfOne };
 };
 
+/**
+ * Card certificate: origin metadata travels with the card, so a card traded on
+ * the market still shows who first pulled it.
+ */
+const LEGACY_PULL_SOURCE = 'Legacy club pull';
+const withCardOrigin = (card: OwnedCard, puller: string, packSource: string, pulledAt = Date.now()): OwnedCard => ({
+  ...card,
+  pulledBy: card.pulledBy || puller || 'Manager',
+  pulledAt: card.pulledAt && card.pulledAt > 0 ? card.pulledAt : pulledAt,
+  packSource: card.packSource || packSource,
+  matches: Math.max(cardWins(card.wins), Math.floor(Number(card.matches) || 0)),
+  mvps: Math.max(0, Math.floor(Number(card.mvps) || 0)),
+});
+/** Older saves have no origin: stamp the current manager and date once so the back is never blank. */
+const backfillCardOrigins = (cards: OwnedCard[], puller: string, fallbackAt: number): OwnedCard[] =>
+  cards.map((card) => withCardOrigin(card, puller, LEGACY_PULL_SOURCE, fallbackAt));
+
 const createStarterCards = (): OwnedCard[] => {
   const bronze = database.filter((card) => card.tier === 'Bronze');
   return roles.map((role) => {
@@ -1596,6 +1623,7 @@ const createStarterCards = (): OwnedCard[] => {
       instanceId: `starter-${randomId()}-${card.id}`,
       level: 1,
       starter: true,
+      packSource: 'Starter pack',
     };
   });
 };
@@ -1620,6 +1648,12 @@ const cardFromSnapshot = (snapshot: Record<string, unknown>, prefix: string): Ow
     era: Boolean(snapshot.era),
     instanceId: `${prefix}-${randomId()}-${id}`, level: cardLevel(Number(snapshot.level)), xp: cardXp(Number(snapshot.xp)),
     kills: cardKills(Number(snapshot.kills)), wins: cardWins(Number(snapshot.wins)),
+    matches: Math.max(0, Math.floor(Number(snapshot.matches) || 0)),
+    mvps: Math.max(0, Math.floor(Number(snapshot.mvps) || 0)),
+    // The buyer keeps the seller's certificate: first puller and pull date survive the trade.
+    pulledBy: typeof snapshot.pulledBy === 'string' ? snapshot.pulledBy : undefined,
+    pulledAt: Number.isFinite(Number(snapshot.pulledAt)) && Number(snapshot.pulledAt) > 0 ? Number(snapshot.pulledAt) : undefined,
+    packSource: typeof snapshot.packSource === 'string' ? snapshot.packSource : undefined,
   };
 };
 const dropTables: Record<PackId, DropRow[]> = {
@@ -1727,31 +1761,42 @@ const specialCard = (tier: SpecialTier | 'Era' | 'One of One'): PackCard => {
     });
   }
   if (tier === 'Major MVP') {
-    const pool = database.filter((card) => card.ovr >= 87);
-    const base = pickCard(pool.length ? pool : database);
+    // Mythic /50 is Tier-1 only: a regional pro can never be boosted into this band.
+    const pool = tierOnePool(87);
+    const base = pickCard(pool);
     const ovr = Math.min(93, Math.max(90, base.ovr + 2));
     return toPackCard({ ...base, tier: 'Major MVP', ovr, aim: cap(base.aim + 3), rfl: cap(base.rfl + 2), sns: cap(base.sns + 2), clt: cap(base.clt + 3), rarity: 'Major MVP', oneOfOne: false, era: false, serial: serialFor(ovr, base.name.length * 13 + 7) });
   }
   if (tier === 'TOTW') {
-    const pool = database.filter((card) => card.ovr >= 86);
-    const base = pickCard(pool.length ? pool : database);
+    // Legendary /100 is Tier-1 only; boosted regional pulls top out at Epic 85.
+    const pool = tierOnePool(86);
+    const base = pickCard(pool);
     const ovr = Math.min(89, Math.max(87, base.ovr));
     return toPackCard({ ...base, tier: 'TOTW', ovr, rarity: 'TOTW', oneOfOne: false, era: false, aim: cap(base.aim + 7), clt: cap(base.clt + 7), sns: cap(base.sns + 3), serial: serialFor(ovr, base.name.length * 17 + 3) });
   }
   if (tier === 'Era') {
     const pool = database.filter((card) => card.ovr >= 78);
     const base = pickCard(pool.length ? pool : database);
-    const ovr = 80 + Math.floor(Math.random() * 7);
+    const ovr = isTier1Star(base.name) ? 80 + Math.floor(Math.random() * 7) : regionalPullOvr();
     return toPackCard({ ...base, tier: 'Star', ovr, aim: cap(ovr + 2), rfl: cap(ovr + 1), sns: cap(ovr + 1), clt: cap(ovr + 2), rarity: 'Era', era: true, oneOfOne: false, serial: serialFor(ovr, base.name.length * 19 + 5) });
   }
   const pool = database.filter((card) => card.ovr >= 55 && card.ovr <= 74);
   const base = pickCard(pool.length ? pool : database);
-  const ovr = 80 + Math.floor(Math.random() * 7);
+  // Wonderkids are regional talents: their boosted pull stays inside Epic 83–85.
+  const ovr = capPullOvr(base.name, 80 + Math.floor(Math.random() * 7));
   return toPackCard({ ...base, tier, ovr, aim: cap(ovr + 3), rfl: cap(ovr + 1), sns: cap(ovr + 2), clt: cap(ovr + 1), rarity: 'Wonderkid', oneOfOne: false, era: false, serial: serialFor(ovr, base.name.length * 23 + 9) });
 };
+/** Tier-1 stars at or above an OVR floor; the only pool allowed to roll Mythic or Legendary. */
+function tierOnePool(minOvr: number): PlayerCard[] {
+  const pool = database.filter((card) => card.ovr >= minOvr && isTier1Star(card.name));
+  return pool.length ? pool : database.filter((card) => isTier1Star(card.name)).sort((a, b) => b.ovr - a.ovr).slice(0, 12);
+}
 const randomTierCard = (tier: DropKey): PackCard => {
   if (tier === 'Era' || tier === 'One of One' || isSpecialTier(tier as Tier)) return specialCard(tier as SpecialTier | 'Era' | 'One of One');
-  const options = database.filter((card) => card.tier === tier);
+  // A Legendary /100 (Icon tier) may only be a verified Tier-1 star.
+  const options = tier === 'Icon'
+    ? database.filter((card) => card.tier === 'Icon' && isTier1Star(card.name))
+    : database.filter((card) => card.tier === tier);
   return toPackCard(pickCard(options.length ? options : database));
 };
 const boostedTable = (table: DropRow[], luckPct: number): DropRow[] => luckPct > 0
@@ -1891,6 +1936,8 @@ function App() {
     let nextCoins = data.coins ?? 2500;
     let nextXp = savedXp;
     let nextOwned = withMyProCards((data.owned ?? []).map((card) => refreshOwnedCard({ ...card, level: cardLevel(card.level) })), data.myProCard);
+    // Existing cards pulled before the certificate existed get a clean origin.
+    nextOwned = backfillCardOrigins(nextOwned, data.profile?.nickname || 'Manager', Number(data.lastActiveAt) || now);
     const freshIds: string[] = [...(data.newCardIds ?? [])];
     let nextLeague: LeagueState;
     if (data.league && (data.league.teams?.length ?? 0) >= 16) {
@@ -2005,12 +2052,12 @@ function App() {
         const savedProfile = snapshot.profile;
         const avatar = (Object.keys(avatarDetails) as Avatar[]).includes(savedProfile.avatar) ? savedProfile.avatar : 'falcon';
         const restoredEmblem = EMBLEMS.find((item) => item.id === savedProfile.emblem)?.id ?? 'shield';
-        const cards = withMyProCards(
+        const cards = backfillCardOrigins(withMyProCards(
           snapshot.owned
             .filter((card): card is OwnedCard => Boolean(card) && typeof (card as OwnedCard).instanceId === 'string')
             .map((card) => refreshOwnedCard({ ...card, level: cardLevel(card.level) })),
           snapshot.myProCard,
-        );
+        ), savedProfile.nickname || remote.managerName || 'Manager', now);
         const restoredSquad = { ...emptySquad };
         roles.forEach((role) => { const id = snapshot.squad?.[role]; if (typeof id === 'string') restoredSquad[role] = id; });
         const savedQuests = snapshot.quests;
@@ -2473,7 +2520,15 @@ function App() {
     const matchKills = Math.max(1, Math.round((Math.max(0, score.us) + Math.max(0, score.them)) * 1.15));
     setOwned((current) => current.map((card) => {
       if (!starterIds.has(card.instanceId)) return card;
-      const advanced = { ...card, kills: cardKills(card.kills) + matchKills, wins: cardWins(card.wins) + (won ? 1 : 0) };
+      const cardMvp = Boolean(board && board.mvp.team === 'us' && board.mvp.name === card.name);
+      const advanced = {
+        ...card,
+        kills: cardKills(card.kills) + matchKills,
+        wins: cardWins(card.wins) + (won ? 1 : 0),
+        // Card-back career log: every start counts, plus any match MVP award.
+        matches: Math.max(cardWins(card.wins), Math.floor(Number(card.matches) || 0)) + 1,
+        mvps: Math.max(0, Math.floor(Number(card.mvps) || 0)) + (cardMvp ? 1 : 0),
+      };
       // MY PRO levels through its own 50→99 curve, not the five-star ladder.
       return card.myPro ? advanced : grantCardXp(advanced, SCRIM_CARD_XP);
     }));
@@ -2620,7 +2675,7 @@ function App() {
     if (cards.some((card) => tradeRarityFor(card) !== rarity)) { setToast(t('Trade-Up needs 10 cards of the same rarity.')); return; }
     const next = nextTradeRarity(rarity);
     if (!next) { setToast(t('Trade-Up stops at Mythic — 1 OF 1 cards only come from packs.')); return; }
-    const reward = randomTierCard(({ Common: 'Bronze', Uncommon: 'Silver', Rare: 'Gold', Epic: 'Star', Legendary: 'Icon', Mythic: 'Major MVP' } as Record<string, DropKey>)[next]);
+    const reward = withCardOrigin(randomTierCard(({ Common: 'Bronze', Uncommon: 'Silver', Rare: 'Gold', Epic: 'Star', Legendary: 'Icon', Mythic: 'Major MVP' } as Record<string, DropKey>)[next]), profile.nickname || t('Manager'), '10 → 1 Trade-Up');
     const consumed = new Set(cards.map((card) => card.instanceId));
     setOwned((current) => [...current.filter((card) => !consumed.has(card.instanceId)), reward]);
     setSquad((current) => Object.fromEntries(Object.entries(current).map(([role, id]) => [role, consumed.has(id) ? '' : id])) as Record<Role, string>);
@@ -2776,7 +2831,12 @@ function App() {
         oneOfOneReplaced = true;
       }
     }
-    const cardsForClub = generated.map((card) => { const copy = { ...card, level: cardLevel(card.level) }; delete copy.revealed; return copy; });
+    // Every pulled card carries its certificate: first puller, pack and date.
+    const cardsForClub = generated.map((card) => {
+      const copy = { ...card, level: cardLevel(card.level) };
+      delete copy.revealed;
+      return withCardOrigin(copy, profile.nickname || t('Manager'), definition.name);
+    });
     if (id === 'daily') { setDailyClaimAt(Date.now()); setToast(t('Daily free pack claimed. The next one unlocks in 24 hours.')); }
     else {
       setCoins((current) => current - totalPrice);
@@ -2807,7 +2867,7 @@ function App() {
     const correct = name === daily.answer.name;
     let rewardCards: PackCard[] = [];
     if (correct && daily.rewardKind === 'pack') {
-      rewardCards = generatePack('starter').map((card) => { const copy = { ...card, level: cardLevel(card.level) }; delete copy.revealed; return copy; });
+      rewardCards = generatePack('starter').map((card) => { const copy = { ...card, level: cardLevel(card.level) }; delete copy.revealed; return withCardOrigin(copy, profile.nickname || t('Manager'), 'Daily Quiz reward'); });
       setOwned((current) => [...current, ...rewardCards]);
       setNewCardIds((current) => [...current, ...rewardCards.map((card) => card.instanceId)]);
       bumpQuest('packs');
@@ -3649,6 +3709,11 @@ const toInspectCard = (value: unknown): InspectCard | null => {
     xp: Math.round(Number(raw.xp)) || 0,
     kills: cardKills(Number(raw.kills)),
     wins: cardWins(Number(raw.wins)),
+    matches: Math.max(0, Math.floor(Number(raw.matches) || 0)),
+    mvps: Math.max(0, Math.floor(Number(raw.mvps) || 0)),
+    pulledBy: typeof raw.pulledBy === 'string' ? raw.pulledBy : undefined,
+    pulledAt: Number.isFinite(Number(raw.pulledAt)) && Number(raw.pulledAt) > 0 ? Number(raw.pulledAt) : undefined,
+    packSource: typeof raw.packSource === 'string' ? raw.packSource : undefined,
     myPro: Boolean(raw.myPro),
     myProXp: Math.max(0, Math.floor(Number(raw.myProXp) || 0)),
     myProStyle: typeof raw.myProStyle === 'string' ? raw.myProStyle as Avatar : undefined,
@@ -3658,8 +3723,23 @@ const toInspectCard = (value: unknown): InspectCard | null => {
   };
 };
 
+/** A short, deterministic scouting line for the card-back certificate. */
+const cardScoutingNote = (card: InspectCard): string => {
+  const rarity = card.rarity ?? rarityForOvr(card.ovr);
+  if (card.oneOfOne || rarity === '1 of 1' || card.ovr >= 95) return 'Server-unique 1 OF 1 — a franchise-defining pull no rival club can own.';
+  if (card.tier === 'Major MVP' || rarity === 'Major MVP' || rarity === 'Mythic') return 'Tier-1 superstar with Mythic /50 pedigree and a tournament-winning ceiling.';
+  if (card.tier === 'Icon' || rarity === 'Legendary') return 'Verified Tier-1 talent: Legendary /100 pedigree and elite fragging output.';
+  if (card.tier === 'TOTW' || rarity === 'TOTW') return 'Team of the Week form — Tier-1 only, stamped Legendary /100.';
+  if (rarity === 'Wonderkid') return 'Rising regional prodigy: Epic ceiling today, long-term starter potential.';
+  if (rarity === 'Era') return 'Era veteran: proven in big matches, capped at the Epic band in packs.';
+  if (card.ovr >= 80) return 'Tier-2 starter who peaks at Epic. A dependable role player, not a franchise carry.';
+  return 'Rotation piece: solid utility, best used as evolution fodder.';
+};
+
 function CardInspectModal({ card, onClose, action, inspectOnly = false, onPhotoChange }: { card: InspectCard; onClose: () => void; action?: { label: string; onClick: () => void; disabled?: boolean }; inspectOnly?: boolean; onPhotoChange?: MyProPhotoChange }) {
   const { t } = useI18n();
+  const [flipped, setFlipped] = useState(false);
+  useEffect(() => { setFlipped(false); }, [card.id, card.name]);
   const power = cardPower(card);
   const level = cardLevel(card.level);
   const maxed = level >= CARD_MAX_LEVEL;
@@ -3673,6 +3753,13 @@ function CardInspectModal({ card, onClose, action, inspectOnly = false, onPhotoC
   const kills = cardKills(card.kills);
   const wins = cardWins(card.wins);
   const region = chemistryRegion(card.country) || card.country || 'Unknown';
+  // Official card back: certificate, origin and career log.
+  const serialStamp = card.serial || (card.oneOfOne || card.rarity === '1 of 1' ? '1 OF 1' : 'BASE');
+  const firstPulledBy = card.pulledBy || t('Unknown manager');
+  const pulledOn = card.pulledAt && card.pulledAt > 0 ? new Date(card.pulledAt).toLocaleDateString() : t('Unknown date');
+  const packSource = card.packSource || t('Unknown source');
+  const matchesPlayed = Math.max(cardWins(card.wins), Math.floor(Number(card.matches) || 0));
+  const mvpCount = Math.max(0, Math.floor(Number(card.mvps) || 0));
   const editionNote = card.tier === 'Major MVP' ? t('+3 OVR · 2× chemistry links on every pair')
     : card.tier === 'TOTW' ? t('Team of the Week · +7 AIM and +7 CLT')
       : card.tier === 'Wonderkid' ? t('Wonderkid · 80–86 OVR base · 2× match XP')
@@ -3686,7 +3773,41 @@ function CardInspectModal({ card, onClose, action, inspectOnly = false, onPhotoC
   return <ModalPortal><div className="league-overlay card-inspect-overlay" onClick={onClose}>
     <div className="card-inspect-modal" role="dialog" aria-modal="true" aria-label={`${card.name} card details`} onClick={(event) => event.stopPropagation()}>
       <button className="overlay-close" onClick={onClose} aria-label="Close card details"><X size={18} /></button>
-      <div className="card-inspect-card"><FutCard card={{ ...card, myProPhoto: photo }} /></div>
+      <div className="card-inspect-card">
+        <div className="card-flip-column">
+          <div
+            className={`card-flip-stage ${flipped ? 'is-flipped' : ''}`}
+            title={t('Flip Card')}
+            onClick={() => setFlipped((value) => !value)}
+          >
+            <div className="card-flip-inner">
+              <div className="card-flip-face is-front"><FutCard card={{ ...card, myProPhoto: photo }} /></div>
+              <div className="card-flip-face is-back" aria-hidden={!flipped}>
+                <div className="card-back">
+                  <div className="card-back-head"><span>{t('OFFICIAL CARD BACK')}</span><i>CS2 UT</i></div>
+                  <div className="card-back-serial"><small>{t('SERIAL')}</small><strong className={card.oneOfOne || serialStamp === '1 OF 1' ? 'one-of-one' : ''}>{serialStamp}</strong></div>
+                  <div className="card-back-rows">
+                    <div><small>{t('FIRST PULLED BY')}</small><b>{firstPulledBy}</b></div>
+                    <div><small>{t('PULLED DATE')}</small><b>{pulledOn}</b></div>
+                    <div><small>{t('PACK SOURCE')}</small><b>{t(packSource)}</b></div>
+                  </div>
+                  <div className="card-back-career">
+                    <span><small>{t('MATCHES')}</small><b>{matchesPlayed.toLocaleString()}</b></span>
+                    <span><small>{t('WINS')}</small><b>{wins.toLocaleString()}</b></span>
+                    <span><small>{t('TOTAL KILLS')}</small><b>{kills.toLocaleString()}</b></span>
+                    <span><small>{t('MVPS')}</small><b>{mvpCount.toLocaleString()}</b></span>
+                  </div>
+                  <p className="card-back-note">{t(cardScoutingNote(card))}</p>
+                  <div className="card-back-foot">{t('CERTIFIED · CS2 ULTIMATE TEAM')}</div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <button type="button" className="card-flip-toggle" aria-pressed={flipped} onClick={() => setFlipped((value) => !value)}>
+            <RotateCcw size={12} /> {flipped ? t('Show card front') : t('Flip Card')}
+          </button>
+        </div>
+      </div>
       <div className="card-inspect-body">
         <div className="eyebrow orange">{t(card.rarity ?? rarityForOvr(power.ovr))} · {t(roleLabel(card.role))} · OVR {power.ovr}</div>
         {inspectOnly && <div className="card-inspect-lock">🔎 {t('INSPECT ONLY')} · {t('This card belongs to another manager. Upgrade and transfer actions are hidden.')}</div>}

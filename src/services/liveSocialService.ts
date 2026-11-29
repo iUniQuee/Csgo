@@ -206,12 +206,56 @@ export async function fetchChatMessages(limit = 50): Promise<ChatMessage[]> {
   const client = getSupabase();
   if (!client) return [];
   try {
-    const { data, error } = await client.from('global_chat').select(CHAT_COLUMNS).order('created_at', { ascending: true }).limit(limit);
+    // Newest N, then oldest-first for display: the drawer always shows the live tail.
+    const { data, error } = await client.from('global_chat').select(CHAT_COLUMNS).order('created_at', { ascending: false }).limit(limit);
     if (error) throw error;
-    return (Array.isArray(data) ? data : []).map((row) => toChat(row as ChatRow));
+    return (Array.isArray(data) ? data : []).map((row) => toChat(row as ChatRow)).filter((message) => message.message).reverse();
   } catch (error) {
-    report('chat', '[global_chat] Could not load chat. Run supabase/live-social.sql to enable it.', error);
+    if (!isMissingTable(error)) report('chat', '[global_chat] Could not load chat. Run supabase/global-chat.sql to enable it.', error);
     return [];
+  }
+}
+
+/** How long a manager still counts as active after their last heartbeat. */
+export const PRESENCE_WINDOW_MS = 2 * 60 * 1000;
+
+/**
+ * Sends this manager's heartbeat so other clients can show a real online count.
+ * Missing table / signed-out sessions are silent: the chat keeps working locally.
+ */
+export async function touchPresence(input: { managerName: string; clubName: string }): Promise<boolean> {
+  const client = getSupabase();
+  if (!client) return false;
+  try {
+    const user = await client.auth.getUser();
+    const userId = user.data.user?.id;
+    if (!userId) return false;
+    const { error } = await client.from('global_presence').upsert({
+      user_id: userId,
+      manager_name: input.managerName.slice(0, 40),
+      club_name: input.clubName.slice(0, 40),
+      last_seen: new Date().toISOString(),
+    }, { onConflict: 'user_id' });
+    if (error) throw error;
+    return true;
+  } catch (error) {
+    if (!isMissingTable(error)) report('chat', '[global_presence] Could not send the online heartbeat.', error);
+    return false;
+  }
+}
+
+/** Distinct managers active within the presence window. */
+export async function fetchActiveManagerCount(): Promise<number> {
+  const client = getSupabase();
+  if (!client) return 0;
+  try {
+    const since = new Date(Date.now() - PRESENCE_WINDOW_MS).toISOString();
+    const { data, error } = await client.from('global_presence').select('user_id').gte('last_seen', since).limit(500);
+    if (error) throw error;
+    return new Set((Array.isArray(data) ? data : []).map((row) => String((row as { user_id?: string | null }).user_id ?? ''))).size;
+  } catch (error) {
+    if (!isMissingTable(error)) report('chat', '[global_presence] Could not read the online count.', error);
+    return 0;
   }
 }
 
@@ -233,7 +277,7 @@ export async function sendChatMessage(input: { managerName: string; clubName: st
     if (error) throw error;
     return data ? toChat(data as ChatRow) : null;
   } catch (error) {
-    report('chat', '[global_chat] Could not send the message.', error);
+    if (!isMissingTable(error)) report('chat', '[global_chat] Could not send the message.', error);
     return null;
   }
 }
@@ -242,12 +286,17 @@ export async function sendChatMessage(input: { managerName: string; clubName: st
 export function subscribeChat(onMessage: (message: ChatMessage) => void): () => void {
   const client = getSupabase();
   if (!client) return () => undefined;
-  const channel = client
-    .channel(`global-chat-${Math.random().toString(36).slice(2, 9)}`)
-    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'global_chat' }, (payload) => {
-      const message = toChat(payload.new as ChatRow);
-      if (message.message) onMessage(message);
-    })
-    .subscribe();
-  return () => { void client.removeChannel(channel); };
+  try {
+    const channel = client
+      .channel(`global-chat-${Math.random().toString(36).slice(2, 9)}`)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'global_chat' }, (payload) => {
+        const message = toChat(payload.new as ChatRow);
+        if (message.message) onMessage(message);
+      })
+      .subscribe();
+    return () => { void client.removeChannel(channel); };
+  } catch (error) {
+    report('chat', '[global_chat] Realtime subscription failed; the chat keeps polling.', error);
+    return () => undefined;
+  }
 }

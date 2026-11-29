@@ -1317,3 +1317,44 @@ export const serialFor = (ovr: number, seed: number): string | undefined => {
   if (ovr >= 87) return `#${String((seed % 100) + 1).padStart(3, '0')}/100`;
   return undefined;
 };
+
+/**
+ * Verified Tier-1 superstars and legends.
+ *
+ * Only this group may be pulled at Legendary /100 (87–89), Mythic /50 (90–94)
+ * or 1 OF 1 (95+). A regional or Tier-2 pro never exceeds the Epic ceiling,
+ * however much a pack or a roll boosts them.
+ */
+export const TIER1_STARS: string[] = [
+  'ZywOo', 'donk', 'm0NESY', 'NiKo', 'ropz', 'sh1ro', 'b1t', 'broky', 'frozen',
+  'XANTARES', 'torzsi', 'Spinx', 'xertioN', 'flameZ', 'molodoy', 'KSCERATO',
+  's1mple', 'Techno4K', '910', 'bLitz', 'Senzu',
+  'device', 'FalleN', 'dupreeh', 'apEX', 'karrigan', 'rain', 'Twistzz', 'Jame', 'coldzera',
+  'shox', 'kennyS', 'JW', 'olofmeister', 'GuardiaN', 'GeT_RiGhT', 'f0rest',
+  'electroNic', 'electronic', 'Ax1Le', 'NAF', 'EliGE', 'huNter-', 'Aleksib',
+  'stavn', 'jabbi', 'cadiaN', 'Snappi', 'SunPayus', 'w0nderful', 'HeavyGod',
+  'yuurih', 'mzinho', 'woxic', 'YEKINDAR', 'gla1ve', 'Magisk', 'Snax', 'NEO',
+];
+const TIER1_BY_LOWER = new Set(TIER1_STARS.map((name) => name.toLowerCase()));
+const TIER1_ALIASES: Record<string, string> = { techno: 'Techno4K' };
+
+/** True for a verified Tier-1 star or legend (alias-aware, case-insensitive). */
+export const isTier1Star = (name: string): boolean => {
+  const key = name.trim().toLowerCase();
+  if (TIER1_BY_LOWER.has(key)) return true;
+  const alias = TIER1_ALIASES[key];
+  return Boolean(alias && TIER1_BY_LOWER.has(alias.toLowerCase()));
+};
+
+/** The highest OVR a boosted pull of a regional / Tier-2 player may reach (Epic 83–85). */
+export const REGIONAL_PULL_CEILING = 85;
+
+/** Caps a boosted pack OVR: Tier-1 stars keep their roll, everyone else lands in Epic. */
+export const capPullOvr = (name: string, ovr: number): number => {
+  const value = Math.max(40, Math.min(99, Math.round(ovr)));
+  return isTier1Star(name) ? value : Math.min(REGIONAL_PULL_CEILING, value);
+};
+
+/** Rolls an Epic-band OVR (83–85) used for boosted regional / Tier-2 pulls. */
+export const regionalPullOvr = (): number => 83 + Math.floor(Math.random() * 3);
+
