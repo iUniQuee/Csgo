@@ -338,15 +338,20 @@ const withMyProXp = (card: OwnedCard, amount: number, patch: Partial<OwnedCard> 
     newTraits,
   };
 };
-/** Escalating career gates deliberately stop a card reaching 99 OVR in one sitting. */
-const STAR_MILESTONES: Record<number, { kills: number; wins: number }> = {
-  1: { kills: 150, wins: 20 },
-  2: { kills: 350, wins: 50 },
-  3: { kills: 700, wins: 100 },
-  4: { kills: 1200, wins: 180 },
-  5: { kills: 2000, wins: 300 },
-};
 type EvolutionProfile = 'standard' | 'epic' | 'legendary' | 'mythic' | 'oneOfOne';
+/**
+ * Career gates per collectible class. The expensive Mythic (90+) and Legendary
+ * (87–89) upgrades start at 120 kills / 15 wins, while Rare/Epic/Common/
+ * Uncommon start at 150 / 20; every later star scales from that base.
+ */
+// Keyed by the TARGET star: index 2 is the first upgrade (★1 → ★2).
+const STAR_MILESTONES: Record<EvolutionProfile, Record<number, { kills: number; wins: number }>> = {
+  standard: { 2: { kills: 150, wins: 20 }, 3: { kills: 300, wins: 45 }, 4: { kills: 600, wins: 90 }, 5: { kills: 1000, wins: 150 } },
+  epic: { 2: { kills: 150, wins: 20 }, 3: { kills: 320, wins: 48 }, 4: { kills: 650, wins: 96 }, 5: { kills: 1100, wins: 160 } },
+  legendary: { 2: { kills: 120, wins: 15 }, 3: { kills: 260, wins: 35 }, 4: { kills: 520, wins: 70 }, 5: { kills: 900, wins: 120 } },
+  mythic: { 2: { kills: 120, wins: 15 }, 3: { kills: 240, wins: 32 }, 4: { kills: 480, wins: 64 }, 5: { kills: 800, wins: 110 } },
+  oneOfOne: { 2: { kills: 120, wins: 15 }, 3: { kills: 220, wins: 30 }, 4: { kills: 440, wins: 60 }, 5: { kills: 720, wins: 100 } },
+};
 type EvolutionCardLike = { tier?: Tier; rarity?: string; serial?: string; oneOfOne?: boolean };
 const evolutionProfileFor = (card?: EvolutionCardLike): EvolutionProfile => {
   if (!card) return 'standard';
@@ -367,9 +372,10 @@ const EVOLUTION_COSTS: Record<EvolutionProfile, { coins: number[]; fodder: numbe
 };
 const nextStarRequirement = (level?: number, card?: EvolutionCardLike): { star: number; kills: number; wins: number; coins: number; fodder: number } | null => {
   const star = cardLevel(level) + 1;
-  const requirement = STAR_MILESTONES[star];
+  const profile = evolutionProfileFor(card);
+  const requirement = STAR_MILESTONES[profile][star];
   if (!requirement) return null;
-  const costs = EVOLUTION_COSTS[evolutionProfileFor(card)];
+  const costs = EVOLUTION_COSTS[profile];
   return { star, ...requirement, coins: costs.coins[star - 1], fodder: costs.fodder[star - 1] };
 };
 const SLOT1_PERKS: Perk[] = ['Tactical Genius', 'Aim Coach', 'Scout Master'];
@@ -1108,24 +1114,43 @@ const tierConfig: Record<Tier, { color: string; soft: string; price: number; sel
   TOTW: { color: '#ffd76a', soft: 'rgba(255,215,106,.16)', price: 0, sell: 16000, subtitle: 'Team of the Week' },
   'Major MVP': { color: '#c084fc', soft: 'rgba(192,132,252,.18)', price: 0, sell: 32000, subtitle: 'Mythic edition' },
 };
-const MARKET_PRICE_RANGES: Record<Tier, [number, number]> = {
-  Bronze: [100, 500],
-  Silver: [900, 3500],
-  Gold: [8000, 30000],
-  Wonderkid: [35000, 65000],
-  TOTW: [65000, 120000],
-  Star: [35000, 65000],
-  'Major MVP': [120000, 250000],
-  Icon: [65000, 120000],
+/** Ceilings kept for the premium collectibles, independent of the quick-sell band. */
+const PREMIUM_MARKET_CEILINGS: Partial<Record<EvolutionProfile, number>> = {
+  legendary: 120_000,
+  mythic: 250_000,
+  oneOfOne: 900_000,
 };
-const marketPriceRange = (tier: Tier): [number, number] => MARKET_PRICE_RANGES[tier] ?? MARKET_PRICE_RANGES.Gold;
-/** Rolls a tier-appropriate price, nudged by OVR and rounded to a clean 50-coin step. */
-const marketPriceFor = (tier: Tier, ovr = 70, oneOfOne = false): number => {
-  if (oneOfOne) return 500000 + Math.floor(Math.random() * 9) * 50000;
-  const [min, max] = marketPriceRange(tier);
-  const quality = Math.min(1, Math.max(0, (ovr - 50) / 47));
+type PriceableCard = { tier: Tier; ovr?: number; oneOfOne?: boolean; rarity?: string; serial?: string };
+/** The exact Quick Sell value a manager would receive, including Scout Master. */
+const quickSellValue = (card: PriceableCard, quickSellPct = 0): number =>
+  Math.round((card.oneOfOne ? 100_000 : tierConfig[card.tier].sell) * (1 + Math.max(0, quickSellPct) / 100));
+type MarketPriceBand = { quickSell: number; min: number; suggestedMin: number; suggestedMax: number; max: number };
+/**
+ * Dynamic market band tied to Quick Sell instead of a flat tier floor:
+ * min 1.1×, suggested 1.5–2.5×, max 4×, with the old premium ceilings kept.
+ */
+const marketPriceBand = (card: PriceableCard, quickSellPct = 0): MarketPriceBand => {
+  const quickSell = quickSellValue(card, quickSellPct);
+  const premium = PREMIUM_MARKET_CEILINGS[evolutionProfileFor(card)] ?? 0;
+  const min = Math.max(1, Math.round(quickSell * 1.1));
+  const max = Math.max(min, Math.round(quickSell * 4), premium);
+  return {
+    quickSell,
+    min,
+    suggestedMin: Math.max(min, Math.round(quickSell * 1.5)),
+    suggestedMax: Math.max(min, Math.round(quickSell * 2.5)),
+    max,
+  };
+};
+/** Rolls a price inside the quick-sell band, nudged by OVR and rounded to 50 coins. */
+const marketPriceFor = (card: PriceableCard, quickSellPct = 0): number => {
+  const band = marketPriceBand(card, quickSellPct);
+  if (band.max <= band.min) return band.min;
+  const quality = Math.min(1, Math.max(0, ((card.ovr ?? 70) - 50) / 47));
   const position = Math.min(1, Math.max(0, 0.12 + quality * 0.72 + (Math.random() - 0.5) * 0.24));
-  return Math.round((min + (max - min) * position) / 50) * 50;
+  const raw = band.min + (band.max - band.min) * position;
+  const stepped = Math.round(raw / 50) * 50;
+  return Math.max(band.min, Math.min(band.max, stepped));
 };
 const perkDetails: Record<Perk, string> = {
   'Tactical Genius': '+3 → +6 → +10 Chemistry (LV 15 / 30)',
@@ -3380,7 +3405,7 @@ function App() {
         {page === 'squad' && <SquadPage owned={inventory} squad={squad} setSquad={updateSquad} coachCard={coachCard} setCoachCard={setCoachCard} ownedCoaches={COACHES.filter((coach) => ownedCoaches.includes(coach.id))} tactic={tactic} setTactic={setTactic} teamRating={teamRating} chemistry={chemistry} perks={perks} tactChemBonus={perkValues.chemistry} profile={profile} onGoClub={() => setPage('club')} rosterSync={rosterSync} myPro={myProCard} managerLevel={level} onCreateMyPro={() => setMyProOpen(true)} onInspectMyPro={() => { if (myProCard) { setLiveInspectOnly(false); setLiveInspect(myProCard); } }} onAbsorbMyPro={() => setMyProAbsorbOpen(true)} onMyProPhotoChange={updateMyProPhoto} />}
         {page === 'store' && <StorePage coins={coins} level={level} dailyReadyAt={dailyReadyAt} onBuyPack={purchasePack} rosterSync={rosterSync} streak={streak} onClaimStreak={claimDailyStreak} />}
         {page === 'club' && <ClubPage coins={coins} owned={owned} albumLocks={albumLocks} albumBonusClubs={albumBonusClubs} onToggleAlbumLock={toggleAlbumLock} squad={squad} coachCard={coachCard} ownedCoaches={COACHES.filter((coach) => ownedCoaches.includes(coach.id))} setSquad={updateSquad} newCardIds={newCardIds} badge={profile.badge} claimedClubs={claimedClubs} onClaimClub={claimClubMilestone} onEquipBadge={equipClubBadge} onSell={quickSell} onSellCoach={quickSellCoach} onUpgrade={upgradeCard} onTradeUp={tradeUpCards} />}
-        {page === 'market' && <MarketPage userId={cloudUserId} coins={coins} owned={inventory} ownedCoaches={ownedCoaches} coachCard={coachCard} squad={squad} saved={savedMarketListings} onList={listOnMarket} onListCoach={listCoachOnMarket} onBuy={buyMarketCard} onCancel={cancelMarketListing} onClaim={claimMarketSale} />}
+        {page === 'market' && <MarketPage userId={cloudUserId} coins={coins} owned={inventory} ownedCoaches={ownedCoaches} coachCard={coachCard} squad={squad} saved={savedMarketListings} quickSellPct={perkValues.quickSellPct} onList={listOnMarket} onListCoach={listCoachOnMarket} onBuy={buyMarketCard} onCancel={cancelMarketListing} onClaim={claimMarketSale} />}
         {page === 'arena' && <ArenaPage userId={cloudUserId} teamRating={teamRating} chemistry={chemistry} perks={perks} teamName={profile.teamName} emblem={profile.emblem} accent={profile.accent} league={league} setLeague={applyLeague} onWin={awardArenaWin} onMvpBonus={awardMvpBonus} squad={squadDuelists} ecosystem={ecosystem.teams} scrimWins={quests.day === dayKeyOf(Date.now()) ? quests.scrimWins : 0} scrimsPlayed={quests.day === dayKeyOf(Date.now()) ? quests.scrims : 0} onScrimmage={resolveScrimmage} onCareerMatch={recordCareerMatch} recentForm={career.recent} liveSlotRef={liveSlotRef} onOpenQuiz={() => setQuizOpen(true)} quizDone={quizDone} tactic={tactic} setTactic={setTactic} onTrade={openTradeWith} />}
         {page === 'profile' && <ProfilePage profile={profile} setProfile={setProfile} managerXp={managerXp} trophies={league.trophies} career={career} myPro={myProCard} onCreateMyPro={() => setMyProOpen(true)} onInspectMyPro={() => { if (myProCard) { setLiveInspectOnly(false); setLiveInspect(myProCard); } }} onAbsorbMyPro={() => setMyProAbsorbOpen(true)} onMyProPhotoChange={updateMyProPhoto} achievements={achievements} achievementCtx={achievementCtx} onClaimAchievement={claimAchievement} onEquipTitle={equipTitle} />}
       </div>
@@ -4084,10 +4109,15 @@ function MyProAbsorbModal({ owned, squad, onAbsorb, onClose }: { owned: OwnedCar
   </div></ModalPortal>;
 }
 
-function FutCard({ card, compact = false, onClick, locked = false, isNew = false }: { card: PlayerCard & { level?: number; xp?: number; myPro?: boolean; myProXp?: number; myProStyle?: Avatar; myProClub?: string; myProCrest?: EmblemId; myProPhoto?: string }; compact?: boolean; onClick?: () => void; locked?: boolean; isNew?: boolean }) {
+function FutCard({ card, compact = false, onClick, locked = false, isNew = false, baseOvr = false }: { card: PlayerCard & { level?: number; xp?: number; myPro?: boolean; myProXp?: number; myProStyle?: Avatar; myProClub?: string; myProCrest?: EmblemId; myProPhoto?: string }; compact?: boolean; onClick?: () => void; locked?: boolean; isNew?: boolean; baseOvr?: boolean }) {
   const { t } = useI18n();
   const config = tierConfig[card.tier];
   const power = cardPower(card);
+  // Market surfaces show the unboosted Base OVR so the card face matches its
+  // listing sub-label (OVR 67 vs 68 came from the ★ bonus here).
+  const shown = baseOvr
+    ? { ovr: Math.min(99, card.ovr), aim: Math.min(99, card.aim), rfl: Math.min(99, card.rfl), sns: Math.min(99, card.sns), clt: Math.min(99, card.clt) }
+    : power;
   const level = cardLevel(card.level);
   const xp = cardXp(card.xp);
   const isMyPro = Boolean(card.myPro);
@@ -4104,7 +4134,7 @@ function FutCard({ card, compact = false, onClick, locked = false, isNew = false
   const hltvChampion = Boolean(card.oneOfOne) && (card.champion === 'HLTV #1' || Boolean(hltvChampionFor(card.name)));
   // Major MVP cards come from the Major & 1-of-1 Legend Pack, so they carry the live Major season stamp.
   const liveMajorMvp = card.tier === 'Major MVP' && card.rarity !== '1 of 1' && card.serial !== '1 OF 1';
-  return <button className={`fut-card tier-${tierSlug(card.tier)} ${card.era ? 'is-era' : ''} ${serialFrame} ${hltvChampion ? 'is-hltv-champion' : ''} ${isMyPro ? `is-mypro ${myProFrame}` : ''} ${compact ? 'compact' : ''} ${locked ? 'locked' : ''} ${!locked && power.ovr >= 99 ? 'maxed' : ''}`} onClick={onClick} style={{ '--tier-color': config.color, '--tier-soft': config.soft } as React.CSSProperties}>
+  return <button className={`fut-card tier-${tierSlug(card.tier)} ${card.era ? 'is-era' : ''} ${serialFrame} ${hltvChampion ? 'is-hltv-champion' : ''} ${isMyPro ? `is-mypro ${myProFrame}` : ''} ${compact ? 'compact' : ''} ${locked ? 'locked' : ''} ${!locked && shown.ovr >= 99 ? 'maxed' : ''}`} onClick={onClick} style={{ '--tier-color': config.color, '--tier-soft': config.soft } as React.CSSProperties}>
     <span className="card-shield" aria-hidden="true" />
     <span className="card-shine" aria-hidden="true" />
     {isNew && <span className="new-card-badge">{t('NEW')}</span>}
@@ -4114,7 +4144,7 @@ function FutCard({ card, compact = false, onClick, locked = false, isNew = false
     {!locked && liveMajorMvp && <span className="card-event-badge">{'SINGAPORE \'26'}</span>}
     <span className="card-body">
       <span className="card-top">
-        <span className="card-ovr-block"><b className="card-ovr">{locked ? '?' : power.ovr}</b><i>OVR</i>{edition && <span className={`card-edition-tag edition-${tierSlug(card.tier)}`}>{edition}</span>}</span>
+        <span className="card-ovr-block"><b className="card-ovr">{locked ? '?' : shown.ovr}</b><i>OVR</i>{edition && <span className={`card-edition-tag edition-${tierSlug(card.tier)}`}>{edition}</span>}</span>
         <span className="card-role">{t(roleLabel(card.role))}</span>
         <span className="card-rarity-icon">{card.tier === 'Major MVP' ? <Trophy size={13} /> : card.tier === 'TOTW' ? <Star size={13} /> : card.tier === 'Wonderkid' ? <Sparkles size={13} /> : card.tier === 'Icon' ? <Crown size={13} /> : card.tier === 'Star' ? <Star size={13} /> : <Medal size={13} />}</span>
       </span>
@@ -4140,10 +4170,10 @@ function FutCard({ card, compact = false, onClick, locked = false, isNew = false
       </span>
       <span className="card-name">{locked ? t('UNOWNED') : card.name}</span>
       <span className="card-team">{isMyPro ? <><Shield size={10} />{card.myProClub || card.team}</> : <><Shield size={10} />{locked ? t('FREE AGENT') : card.team}</>}</span>
-      <span className="card-stats"><span><b>{locked ? '--' : power.aim}</b>AIM</span><span><b>{locked ? '--' : power.rfl}</b>RFL</span><span><b>{locked ? '--' : power.sns}</b>SNS</span><span><b>{locked ? '--' : power.clt}</b>CLT</span></span>
+      <span className="card-stats"><span><b>{locked ? '--' : shown.aim}</b>AIM</span><span><b>{locked ? '--' : shown.rfl}</b>RFL</span><span><b>{locked ? '--' : shown.sns}</b>SNS</span><span><b>{locked ? '--' : shown.clt}</b>CLT</span></span>
       {!locked && (isMyPro
         ? <span className={`card-level mypro-card-level ${proRank >= MY_PRO_MAX_RANK ? 'max' : ''}`} title={`MY PRO rank ${proRank + 1} / 50 · ${Math.max(0, Math.floor(Number(card.myProXp) || 0)).toLocaleString()} ${t('match XP')}`}><span>MY PRO · {50 + proRank} OVR</span><i>{proRank >= MY_PRO_MAX_RANK ? t('MAX') : `${proInRank}/${proNeed} XP`}</i></span>
-        : <span className={`card-level ${maxed ? 'max' : ''}`} title={`${level} / ${CARD_MAX_LEVEL} ${t('stars')} · ${xp.toLocaleString()} ${t('match XP')}`}><span className="card-stars" aria-label={`${level} / ${CARD_MAX_LEVEL} ${t('stars')}`}>{'★'.repeat(level)}</span>{maxed && <i>{t('MAX')}</i>}</span>)}
+        : <span className={`card-level ${maxed ? 'max' : ''}`} title={`${level} / ${CARD_MAX_LEVEL} ${t('stars')} · ${xp.toLocaleString()} ${t('match XP')}`}><span className="card-stars" aria-label={`${level} / ${CARD_MAX_LEVEL} ${t('stars')}`}><b>{'★'.repeat(level)}</b><em>{'★'.repeat(CARD_MAX_LEVEL - level)}</em></span>{maxed && <i>{t('MAX')}</i>}</span>)}
     </span>
   </button>;
 }
@@ -4808,7 +4838,7 @@ const createBotListing = (): MarketListing => {
     sellerClub: BOT_MARKET_CLUBS[Math.floor(Math.random() * BOT_MARKET_CLUBS.length)] ?? 'AI Manager FC',
     cardId: card.id,
     card: { ...card, level: 1, xp: 0 },
-    price: marketPriceFor(card.tier, card.ovr, card.oneOfOne),
+    price: marketPriceFor(card),
     status: 'open',
     buyerId: null,
     claimed: false,
@@ -4842,7 +4872,7 @@ const readBotMarket = (): BotMarketRotation => {
   return freshBotMarket();
 };
 
-function MarketPage({ userId, coins, owned, ownedCoaches, coachCard, squad, saved = [], onList, onListCoach, onBuy, onCancel, onClaim }: { userId: string | null; coins: number; owned: OwnedCard[]; ownedCoaches: string[]; coachCard: string; squad: Record<Role, string>; saved?: MarketListing[]; onList: (card: OwnedCard, price: number) => Promise<boolean>; onListCoach: (coach: CoachCard, price: number) => Promise<boolean>; onBuy: (listing: MarketListing) => Promise<boolean>; onCancel: (listing: MarketListing) => Promise<boolean>; onClaim: (listing: MarketListing) => Promise<boolean> }) {
+function MarketPage({ userId, coins, owned, ownedCoaches, coachCard, squad, saved = [], quickSellPct = 0, onList, onListCoach, onBuy, onCancel, onClaim }: { userId: string | null; coins: number; owned: OwnedCard[]; ownedCoaches: string[]; coachCard: string; squad: Record<Role, string>; saved?: MarketListing[]; quickSellPct?: number; onList: (card: OwnedCard, price: number) => Promise<boolean>; onListCoach: (coach: CoachCard, price: number) => Promise<boolean>; onBuy: (listing: MarketListing) => Promise<boolean>; onCancel: (listing: MarketListing) => Promise<boolean>; onClaim: (listing: MarketListing) => Promise<boolean> }) {
   const { t } = useI18n();
   const [tab, setTab] = useState<'browse' | 'sell' | 'mine'>('browse');
   const [shop, setShop] = useState<MarketListing[]>([]);
@@ -4960,7 +4990,9 @@ function MarketPage({ userId, coins, owned, ownedCoaches, coachCard, squad, save
   const claimable = mine.filter((listing) => listing.status === 'sold' && !listing.claimed);
   const submitListing = async (): Promise<void> => {
     if (!sellTarget) return;
-    const value = Math.max(1, Math.min(999999, Math.floor(Number(price) || 0)));
+    // Stay inside the quick-sell band even if the typed value drifts.
+    const band = marketPriceBand(sellTarget, quickSellPct);
+    const value = Math.max(band.min, Math.min(band.max, Math.floor(Number(price) || 0)));
     const ok = await onList(sellTarget, value);
     if (ok) { setSellTarget(null); setPrice(''); setTab('mine'); void reload(); }
   };
@@ -4973,6 +5005,7 @@ function MarketPage({ userId, coins, owned, ownedCoaches, coachCard, squad, save
   const spareCoaches = ownedCoaches
     .map((id) => coachFor(id))
     .filter((coach): coach is CoachCard => Boolean(coach) && !coach?.starter);
+  const sellBand = sellTarget ? marketPriceBand(sellTarget, quickSellPct) : null;
   const runBuy = async (listing: MarketListing): Promise<void> => {
     if (buying) return;
     setBuying(listing.id);
@@ -5021,7 +5054,7 @@ function MarketPage({ userId, coins, owned, ownedCoaches, coachCard, squad, save
     const openCard = (): void => { const next = toInspectCard(listing.card); if (next) setInspect(next); };
     return <div className={`market-card market-listing ${ownedLabel ? 'is-owned' : ''}`} key={listing.id} role="button" tabIndex={0} onClick={openCard} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openCard(); } }}>
       <div className="market-card-visual">
-        {inspectCard ? <FutCard card={inspectCard} compact /> : <div className="market-card-placeholder">{name}</div>}
+        {inspectCard ? <FutCard card={inspectCard} compact baseOvr /> : <div className="market-card-placeholder">{name}</div>}
         {ownedLabel && <span className={`market-owned-badge ${ownedLabel === 'IN CLUB' ? 'in-club' : ''}`}><BadgeCheck size={11} /> {ownedLabel}</span>}
         {botListing && <span className="market-ai-badge floating">{t('AI BOT')}</span>}
       </div>
@@ -5061,16 +5094,16 @@ function MarketPage({ userId, coins, owned, ownedCoaches, coachCard, squad, save
         <div className="confirm-actions"><button className="league-ghost" onClick={() => setCoachSellTarget(null)}>{t('Back')}</button><button className="primary-button" onClick={() => void submitCoachListing()} disabled={!Number(price)}><Tag size={14} /> {t('List on market')}</button></div>
       </div> : sellTarget ? <div className="market-sell-panel">
         <div className="market-card-top"><span className="team-emblem"><ClubCrest seed={sellTarget.team} size={28} /></span><div><strong>{sellTarget.name}</strong><small>{t(sellTarget.tier)} · {t(roleLabel(sellTarget.role))} · OVR {sellTarget.ovr}{sellTarget.level > 1 ? ` · ${t('Lvl')} ${sellTarget.level}` : ''}</small></div></div>
-        <label className="market-price-input"><span>{t('Your price (coins) · Suggested')} {marketPriceRange(sellTarget.tier)[0].toLocaleString()}–{marketPriceRange(sellTarget.tier)[1].toLocaleString()}</span><input type="number" min={1} max={999999} value={price} onChange={(event) => setPrice(event.target.value)} /></label>
+        <label className="market-price-input"><span>{t('Your price (coins)')} · {t('Min')} {sellBand?.min.toLocaleString()} · {t('Max')} {sellBand?.max.toLocaleString()}</span><input type="number" min={sellBand?.min ?? 1} max={sellBand?.max ?? 999999} value={price} onChange={(event) => setPrice(event.target.value)} />{sellBand && <small>{t('Suggested')} {sellBand.suggestedMin.toLocaleString()}–{sellBand.suggestedMax.toLocaleString()} {t('coins')} · {t('Quick Sell')} {sellBand.quickSell.toLocaleString()}</small>}</label>
         <div className="market-payout"><span>{t('You receive')}</span><strong>{marketPayout(Math.max(0, Math.floor(Number(price) || 0))).toLocaleString()} {t('coins')}</strong><small>{Math.round(MARKET_TAX * 100)}% {t('market tax')} · {Math.max(0, Math.floor(Number(price) || 0)).toLocaleString()} − {Math.max(0, Math.floor(Number(price) || 0) - marketPayout(Math.max(0, Math.floor(Number(price) || 0)))).toLocaleString()}</small></div>
         <div className="confirm-actions"><button className="league-ghost" onClick={() => setSellTarget(null)}>{t('Back')}</button><button className="primary-button" onClick={() => void submitListing()} disabled={!Number(price)}><Tag size={14} /> {t('List on market')}</button></div>
       </div> : owned.length ? <div className="market-grid">{owned.map((card) => {
         const starting = inSquad.has(card.instanceId);
         return <div className={`market-card market-listing ${starting ? 'in-squad' : ''}`} key={card.instanceId} role="button" tabIndex={0} onClick={() => setInspect(card)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setInspect(card); } }}>
-          <div className="market-card-visual"><FutCard card={card} compact />{starting && <span className="market-owned-badge in-club"><BadgeCheck size={11} /> {t('IN CLUB')}</span>}</div>
+          <div className="market-card-visual"><FutCard card={card} compact baseOvr />{starting && <span className="market-owned-badge in-club"><BadgeCheck size={11} /> {t('IN CLUB')}</span>}</div>
           <div className="market-listing-line"><span>{t(card.tier)} · {t(roleLabel(card.role))}</span><b>OVR {card.ovr}</b></div>
-          <div className="market-seller"><span>{t('QUICK SELL VALUE')}</span><strong>{tierConfig[card.tier].sell.toLocaleString()}</strong></div>
-          <button className="primary-button" disabled={starting} onClick={(event) => { event.stopPropagation(); setSellTarget(card); setPrice(String(marketPriceFor(card.tier, card.ovr, card.oneOfOne))); }}>{starting ? t('In your squad') : t('Choose price')}</button>
+          <div className="market-seller"><span>{t('QUICK SELL VALUE')}</span><strong>{quickSellValue(card, quickSellPct).toLocaleString()}</strong></div>
+          <button className="primary-button" disabled={starting} onClick={(event) => { event.stopPropagation(); setSellTarget(card); setPrice(String(marketPriceFor(card, quickSellPct))); }}>{starting ? t('In your squad') : t('Choose price')}</button>
         </div>;
       })}</div> : spareCoaches.length ? null : <div className="empty-club"><Box size={32} /><h3>{t('No cards to sell')}</h3><p>{t('Open a pack or complete a league day to find surplus players.')}</p></div>}
       {spareCoaches.length > 0 && <>

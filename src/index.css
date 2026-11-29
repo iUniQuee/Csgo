@@ -1114,6 +1114,7 @@
   padding:.6rem .7rem; border-radius:.55rem; border:1px solid #334155; background:rgba(15,23,42,.8);
   color:#f8fafc; font-size:.85rem; font-weight:800;
 }
+.market-price-input small{ font-size:.6rem; font-weight:700; letter-spacing:.02em; color:#64748b; }
 .market-payout{ display:flex; flex-direction:column; gap:.2rem; padding:.65rem .75rem; border-radius:.6rem; background:rgba(52,211,153,.08); border:1px solid rgba(52,211,153,.22); }
 .market-payout span{ font-size:.6rem; font-weight:800; letter-spacing:.12em; color:#34d399; }
 .market-payout strong{ font-size:.95rem; color:#a7f3d0; }
@@ -3103,6 +3104,8 @@ body { -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
 .server-alert > svg { flex-shrink: 0; opacity: .55; }
 
 .card-stars { color: #fde68a; font-size: 8px; line-height: 1; letter-spacing: .02em; text-shadow: 0 0 6px rgba(251, 191, 36, .4); }
+.card-stars b { font-weight: 900; }
+.card-stars em { font-style: normal; color: rgba(253, 230, 138, .38); text-shadow: none; }
 .card-level i { font-style: normal; font-size: 6px; letter-spacing: .06em; }
 .card-inspect-stars { display: flex; gap: 1px; margin-top: .4rem; font-size: 15px; letter-spacing: .02em; }
 .card-inspect-stars span { color: #fbbf24; text-shadow: 0 0 10px rgba(251, 191, 36, .45); }
