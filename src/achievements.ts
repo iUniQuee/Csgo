@@ -96,7 +96,11 @@ export const normalizeAchievements = (value: unknown): AchievementState => {
 };
 
 /** Progress capped at the target, so every bar reads 0–target. */
-export const achievementProgress = (def: AchievementDef, ctx: AchievementContext): number => Math.min(def.target, Math.max(0, Math.floor(def.value(ctx))));
+export const achievementProgress = (def: AchievementDef, ctx: AchievementContext): number => {
+  const raw = Number(def.value((ctx ?? {}) as AchievementContext));
+  const value = Number.isFinite(raw) ? Math.floor(raw) : 0;
+  return Math.min(def.target, Math.max(0, value));
+};
 
 /* ---------------------------------------------------------------- streak -- */
 

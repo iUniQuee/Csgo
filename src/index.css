@@ -5976,3 +5976,23 @@ html[lang="mn"] .coach-fut-card .card-stats.coach-fut-stats { font-size: 6px; le
 .trade-manager-option small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #94a3b8; font-size: .52rem; }
 .trade-manager-option b { display: inline-flex; flex: none; align-items: center; gap: .25rem; color: #67e8f9; font-size: .52rem; white-space: nowrap; }
 .trade-manager-option:hover b { color: #a5f3fc; }
+
+/* ==== Guarded view fallback (Profile tab and any future guarded page) ==== */
+.view-error-fallback {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 1rem;
+  border: 1px solid rgba(251, 146, 60, .3); border-radius: 1rem;
+  background: linear-gradient(135deg, rgba(251, 146, 60, .1), rgba(15, 23, 42, .72));
+  padding: 1.5rem;
+}
+.view-error-icon {
+  display: flex; height: 3rem; width: 3rem; flex: none; align-items: center; justify-content: center;
+  border-radius: .9rem; border: 1px solid rgba(251, 146, 60, .4); background: rgba(251, 146, 60, .14); color: #fdba74;
+}
+.view-error-copy { flex: 1 1 240px; min-width: 0; }
+.view-error-copy h2 { font-size: 1.05rem; font-weight: 900; color: #f8fafc; }
+.view-error-copy p { margin-top: .3rem; font-size: .78rem; line-height: 1.4; color: #94a3b8; }
+.view-error-actions { display: flex; flex-wrap: wrap; gap: .6rem; margin-left: auto; }
+@media (max-width: 700px) {
+  .view-error-actions { width: 100%; margin-left: 0; }
+  .view-error-actions button { flex: 1 1 auto; justify-content: center; }
+}

@@ -25,6 +25,7 @@ import { challengeService, fetchClubPreview, type ChallengeManager, type ClubPre
 import { buildScoreboard, buildScoreboardFromRounds, type MatchScoreboard, type MatchRoundEvent } from './services/matchStats';
 import { TacticalRadar, type RadarDuelist, type RadarMapId, type RadarRoundResult } from './components/TacticalRadar';
 import { AchievementsPanel } from './components/AchievementsPanel';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { DailyStreakBar } from './components/DailyStreakBar';
 import { TradeComposer, TradeInbox, type TradeTarget } from './components/TradeCenter';
 import {
@@ -494,6 +495,16 @@ const normalizeCareer = (value?: Partial<CareerStats>): CareerStats => ({
     : {},
   recent: normalizeForm(value?.recent),
 });
+/** Old saves and cloud rows can miss the trophy shelf entirely; Profile reads it directly. */
+const normalizeTrophies = (value: unknown): LeagueTrophy[] => Array.isArray(value)
+  ? value
+      .filter((entry): entry is LeagueTrophy => Boolean(entry) && typeof entry === 'object')
+      .map((entry) => ({
+        season: Math.max(0, Math.floor(Number(entry.season) || 0)),
+        division: typeof entry.division === 'string' && entry.division.trim() ? entry.division : 'Division',
+        place: Math.max(1, Math.floor(Number(entry.place) || 1)),
+      }))
+  : [];
 const normalizeMatchReport = (value?: Partial<SavedMatchReport> | null): SavedMatchReport | null => {
   if (!value || !value.board || !Array.isArray(value.board.rows) || !value.score) return null;
   return {
@@ -1160,7 +1171,7 @@ function finalizeLeagueDay(league: LeagueState, teamRating: number): { league: L
   const teams = nextDivision === league.division
     ? league.teams.map(emptyTeamStats)
     : createLeagueTeams(nextDivision).map(emptyTeamStats);
-  const trophies = rank <= promotionSlots(league.division, zoneCount) ? [...league.trophies, { season: league.season, division: divisions[league.division].name, place: rank }] : league.trophies;
+  const trophies = rank <= promotionSlots(league.division, zoneCount) ? [...normalizeTrophies(league.trophies), { season: league.season, division: divisions[league.division].name, place: rank }] : normalizeTrophies(league.trophies);
   return {
     league: {
       ...league,
@@ -2650,6 +2661,7 @@ function App() {
         season: normalizeSavedSeason(Number(data.league.season) || 0, data.seasonZero === true),
         division: Math.max(0, Math.min(divisions.length - 1, Math.floor(Number(data.league.division) || 0))),
         teams: savedTeams,
+        trophies: normalizeTrophies(data.league.trophies),
         monthKey: data.league.monthKey ?? monthKeyOf(now),
         // Single shared table per division: every save converges on Zone A.
         zone: 0,
@@ -2689,7 +2701,7 @@ function App() {
         setSeasonNotice({ season, from: startDivision, to: division, coins: coinsEarned, packs: bonusCards.length });
       }
     } else {
-      nextLeague = createSeason(0, 0, data.league?.trophies ?? []);
+      nextLeague = createSeason(0, 0, normalizeTrophies(data.league?.trophies));
     }
     // Drop stale bot seats saved before the 240-club pyramid was rebuilt, so
     // Play Arena always shows the real clubs of the current division.
@@ -2792,6 +2804,7 @@ function App() {
             division: Math.max(0, Math.min(divisions.length - 1, Math.floor(Number(savedLeague.division) || 0))),
             zone: 0,
             zoneCount: 1,
+            trophies: normalizeTrophies(savedLeague.trophies),
             monthKey: savedLeague.monthKey ?? monthKeyOf(now),
           }
           : { ...createSeason(fallbackDivision, 0, savedLeague?.trophies ?? []), zone: 0, zoneCount: 1 };
@@ -4045,7 +4058,14 @@ function App() {
         {page === 'club' && <ClubPage coins={coins} owned={owned} albumLocks={albumLocks} albumBonusClubs={albumBonusClubs} onToggleAlbumLock={toggleAlbumLock} squad={squad} coachCard={coachCard} ownedCoaches={ownedCoachCards} coachStars={coachStars} coachWins={coachWins} onEvolveCoach={evolveCoachCard} onEquipCoach={setCoachCard} setSquad={updateSquad} newCardIds={newCardIds} badge={profile.badge} albumCoachBonusClubs={albumCoachBonusClubs} albumMilestoneClaims={albumMilestoneClaims} onClaimAlbumMilestone={claimAlbumMilestone} onEquipBadge={equipClubBadge} onSell={quickSell} onSellCoach={quickSellCoach} onUpgrade={upgradeCard} onTradeUp={tradeUpCards} />}
         {page === 'market' && <MarketPage userId={cloudUserId} coins={coins} owned={inventory} ownedCoaches={ownedCoaches} coachCard={coachCard} squad={squad} saved={savedMarketListings} quickSellPct={perkValues.quickSellPct} onList={listOnMarket} onListCoach={listCoachOnMarket} onBuy={buyMarketCard} onCancel={cancelMarketListing} onClaim={claimMarketSale} />}
         {page === 'arena' && <ArenaPage managerTitle={profile.title} userId={cloudUserId} teamRating={teamRating} chemistry={chemistry} perks={perks} teamName={profile.teamName} emblem={profile.emblem} accent={profile.accent} league={league} setLeague={applyLeague} onWin={awardArenaWin} onMvpBonus={awardMvpBonus} squad={squadDuelists} ecosystem={ecosystem.teams} scrimWins={quests.day === dayKeyOf(Date.now()) ? quests.scrimWins : 0} scrimsPlayed={quests.day === dayKeyOf(Date.now()) ? quests.scrims : 0} onScrimmage={resolveScrimmage} onCareerMatch={recordCareerMatch} recentForm={career.recent} liveSlotRef={liveSlotRef} tactic={tactic} setTactic={setTactic} coachTactical={coachTacticalBonus} onTrade={openTradeWith} lastMatchReport={lastMatchReport} onSaveMatchReport={setLastMatchReport} />}
-        {page === 'profile' && <ProfilePage profile={profile} setProfile={setProfile} managerXp={managerXp} trophies={league.trophies} career={career} myPro={myProCard} onCreateMyPro={() => setMyProOpen(true)} onInspectMyPro={() => { if (myProCard) { setLiveInspectOnly(false); setLiveInspect(myProCard); } }} onAbsorbMyPro={() => setMyProAbsorbOpen(true)} onMyProPhotoChange={updateMyProPhoto} albumMilestoneClaims={albumMilestoneClaims} achievements={achievements} achievementCtx={achievementCtx} onClaimAchievement={claimAchievement} onEquipTitle={equipTitle} />}
+        {page === 'profile' && <ErrorBoundary
+          title={t('Profile could not load')}
+          message={t('Your club data is safe. Retry the page, or head back to My Squad.')}
+          retryLabel={t('Retry Profile')}
+          extraAction={{ label: t('Back to My Squad'), onClick: () => setPage('squad') }}
+        >
+          <ProfilePage profile={profile} setProfile={setProfile} managerXp={managerXp} trophies={normalizeTrophies(league.trophies)} career={career} myPro={myProCard} onCreateMyPro={() => setMyProOpen(true)} onInspectMyPro={() => { if (myProCard) { setLiveInspectOnly(false); setLiveInspect(myProCard); } }} onAbsorbMyPro={() => setMyProAbsorbOpen(true)} onMyProPhotoChange={updateMyProPhoto} albumMilestoneClaims={albumMilestoneClaims} achievements={achievements} achievementCtx={achievementCtx} onClaimAchievement={claimAchievement} onEquipTitle={equipTitle} />
+        </ErrorBoundary>}
       </div>
     </main>
     <MobileTabBar page={page} setPage={setPage} />
@@ -7232,9 +7252,18 @@ function ArenaLive({ opponent, score, round, roundLog, ourSide, alive, paused, s
 
 function ProfilePage({ profile, setProfile, managerXp, trophies, career, myPro, onCreateMyPro, onInspectMyPro, onAbsorbMyPro, onMyProPhotoChange, albumMilestoneClaims, achievements, achievementCtx, onClaimAchievement, onEquipTitle }: { profile: Profile; setProfile: (profile: Profile) => void; managerXp: number; trophies: LeagueTrophy[]; career: CareerStats; myPro: OwnedCard | null; onCreateMyPro: () => void; onInspectMyPro: () => void; onAbsorbMyPro: () => void; onMyProPhotoChange: MyProPhotoChange; albumMilestoneClaims: number[]; achievements: AchievementState; achievementCtx: AchievementContext; onClaimAchievement: (id: string) => void; onEquipTitle: (title?: string) => void }) {
   const { t } = useI18n();
-  const totalMatches = career.matches;
-  const winRate = totalMatches > 0 ? Math.round((career.wins / totalMatches) * 100) : 0;
-  const favoriteMap = Object.entries(career.mapCounts).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0] ?? '—';
+  // Every value below can arrive from an older local save or cloud row, so the
+  // Profile view never trusts a prop to be the shape it was typed as.
+  const safeCareer = normalizeCareer(career);
+  const safeTrophies = Array.isArray(trophies) ? trophies : [];
+  const safeClaims = Array.isArray(albumMilestoneClaims) ? albumMilestoneClaims : [];
+  const safeAchievements = normalizeAchievements(achievements);
+  const safeAvatar = avatarDetails[profile?.avatar] ?? avatarDetails.falcon;
+  const totalMatches = Math.max(0, Number(safeCareer.matches) || 0);
+  const totalWins = Math.max(0, Number(safeCareer.wins) || 0);
+  const winRate = totalMatches > 0 ? Math.round((totalWins / totalMatches) * 100) : 0;
+  const mapCounts = safeCareer.mapCounts ?? {};
+  const favoriteMap = Object.entries(mapCounts).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0] ?? '—';
   const [draft, setDraft] = useState<Profile>(profile);
   const [editing, setEditing] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -7244,7 +7273,7 @@ function ProfilePage({ profile, setProfile, managerXp, trophies, career, myPro, 
   useEffect(() => () => { if (saveTimer.current) window.clearTimeout(saveTimer.current); }, []);
   const level = managerLevel(managerXp);
   const progress = levelProgress(managerXp);
-  const activeEmblem = EMBLEMS.find((item) => item.id === profile.emblem) ?? EMBLEMS[0];
+  const activeEmblem = EMBLEMS.find((item) => item.id === profile?.emblem) ?? EMBLEMS[0];
   const beginEdit = (): void => { setDraft(profile); setEditing(true); };
   const save = (): void => {
     const next: Profile = { ...draft, nickname: draft.nickname.trim() || t('Manager'), teamName: draft.teamName.trim() };
@@ -7260,7 +7289,7 @@ function ProfilePage({ profile, setProfile, managerXp, trophies, career, myPro, 
     <div className="profile-layout">
       <div className="profile-card">
         <div className="eyebrow profile-card-eyebrow">{t('MANAGER IDENTITY')}</div>
-        <div className="profile-portrait" style={{ backgroundColor: avatarDetails[profile.avatar].color }}>{avatarDetails[profile.avatar].icon}</div>
+        <div className="profile-portrait" style={{ backgroundColor: safeAvatar.color }}>{safeAvatar.icon}</div>
         <h2>{profile.nickname || t('New Manager')}</h2>
         {profile.title && <span className="profile-title-badge">🏅 {t(profile.title)}</span>}
         <p className="profile-club-line"><TeamEmblem emblem={profile.emblem} accent={profile.accent} size={16} /> {clubLabel(profile.teamName)}</p>
@@ -7293,9 +7322,9 @@ function ProfilePage({ profile, setProfile, managerXp, trophies, career, myPro, 
           <div className="career-card-head"><div><div className="eyebrow orange">{t('CAREER STATISTICS')}</div><h3>{t('Manager record')}</h3></div><Trophy size={22} /></div>
           <div className="career-grid">
             <div><small>{t('TOTAL MATCHES PLAYED')}</small><strong>{totalMatches}</strong><span>{t('played')}</span></div>
-            <div><small>{t('WIN RATE %')}</small><strong>{winRate}%</strong><span>{career.wins} {t('wins')}</span></div>
-            <div><small>{t('FAVORITE MAP')}</small><strong>{favoriteMap}</strong><span>{career.mapCounts[favoriteMap] ?? 0} {t('matches')}</span></div>
-            <div><small>{t('TOTAL TROPHIES WON')}</small><strong>{trophies.length}</strong><span>{t('lifted')}</span></div>
+            <div><small>{t('WIN RATE %')}</small><strong>{winRate}%</strong><span>{totalWins} {t('wins')}</span></div>
+            <div><small>{t('FAVORITE MAP')}</small><strong>{favoriteMap}</strong><span>{Number(mapCounts[favoriteMap]) || 0} {t('matches')}</span></div>
+            <div><small>{t('TOTAL TROPHIES WON')}</small><strong>{safeTrophies.length}</strong><span>{t('lifted')}</span></div>
           </div>
         </div>
         <div className="profile-crest-card">
@@ -7330,7 +7359,7 @@ function ProfilePage({ profile, setProfile, managerXp, trophies, career, myPro, 
         </div>}
       </div>
     </div>
-    <AchievementsPanel ctx={achievementCtx} state={achievements} activeTitle={profile.title} extraTitles={albumMilestoneClaims.includes(ALBUM_TOTAL_CARDS) ? [GRAND_COLLECTOR_TITLE] : []} onClaim={onClaimAchievement} onEquipTitle={onEquipTitle} />
+    <AchievementsPanel ctx={achievementCtx} state={safeAchievements} activeTitle={profile?.title} extraTitles={safeClaims.includes(ALBUM_TOTAL_CARDS) ? [GRAND_COLLECTOR_TITLE] : []} onClaim={onClaimAchievement} onEquipTitle={onEquipTitle} />
     {saved && <div className="toast profile-save-toast" role="status"><BadgeCheck size={17} /> {t('Profile Saved!')}</div>}
     {rewardsOpen && <LevelRewardsModal managerXp={managerXp} onClose={() => setRewardsOpen(false)} />}
   </>;

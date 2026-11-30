@@ -15,9 +15,11 @@ export function AchievementsPanel({ ctx, state, activeTitle, extraTitles = [], o
   onEquipTitle: (title?: string) => void;
 }) {
   const { t } = useI18n();
+  // Saved achievement state can be partial after a restore; never index it blind.
+  const claimedIds = Array.isArray(state?.claimed) ? state.claimed : [];
   const earned = ACHIEVEMENTS.filter((def) => achievementProgress(def, ctx) >= def.target).length;
-  const claimed = ACHIEVEMENTS.filter((def) => state.claimed.includes(def.id)).length;
-  const titles = ACHIEVEMENTS.filter((def) => def.title && state.claimed.includes(def.id));
+  const claimed = ACHIEVEMENTS.filter((def) => claimedIds.includes(def.id)).length;
+  const titles = ACHIEVEMENTS.filter((def) => def.title && claimedIds.includes(def.id));
   const specialTitles = extraTitles.filter((title) => title && !titles.some((def) => def.title === title));
   return <section className="achievements-panel" aria-label={t('Manager Achievements')}>
     <header className="achievements-head">
@@ -29,11 +31,11 @@ export function AchievementsPanel({ ctx, state, activeTitle, extraTitles = [], o
       </div>
       <div className="achievements-count"><strong>{claimed}/{ACHIEVEMENTS.length}</strong><span>{earned} {t('unlocked')}</span></div>
     </header>
-    {(titles.length > 0 || specialTitles.length > 0 || state.betaTester) && <div className="achievements-titles">
+    {(titles.length > 0 || specialTitles.length > 0 || state?.betaTester) && <div className="achievements-titles">
       <span className="eyebrow">{t('PROFILE TITLES')}</span>
       <div className="title-chip-row">
         <button type="button" className={`title-chip ${!activeTitle ? 'active' : ''}`} onClick={() => onEquipTitle(undefined)}>{t('No title')}</button>
-        {state.betaTester && <button type="button" className={`title-chip beta-title-chip ${activeTitle === BETA_TESTER_TITLE ? 'active' : ''}`} onClick={() => onEquipTitle(activeTitle === BETA_TESTER_TITLE ? undefined : BETA_TESTER_TITLE)}><Medal size={12} /> {BETA_TESTER_TITLE}</button>}
+        {state?.betaTester && <button type="button" className={`title-chip beta-title-chip ${activeTitle === BETA_TESTER_TITLE ? 'active' : ''}`} onClick={() => onEquipTitle(activeTitle === BETA_TESTER_TITLE ? undefined : BETA_TESTER_TITLE)}><Medal size={12} /> {BETA_TESTER_TITLE}</button>}
         {titles.map((def) => <button type="button" key={def.id} className={`title-chip ${activeTitle === def.title ? 'active' : ''}`} onClick={() => onEquipTitle(activeTitle === def.title ? undefined : def.title)}><Medal size={12} /> {t(def.title ?? '')}</button>)}
         {specialTitles.map((title) => <button type="button" key={title} className={`title-chip grand-collector-chip ${activeTitle === title ? 'active' : ''}`} onClick={() => onEquipTitle(activeTitle === title ? undefined : title)}><Medal size={12} /> {t(title)}</button>)}
       </div>
@@ -42,7 +44,7 @@ export function AchievementsPanel({ ctx, state, activeTitle, extraTitles = [], o
       {ACHIEVEMENTS.map((def) => {
         const value = achievementProgress(def, ctx);
         const unlocked = value >= def.target;
-        const isClaimed = state.claimed.includes(def.id);
+        const isClaimed = claimedIds.includes(def.id);
         const pct = Math.round((value / def.target) * 100);
         return <div key={def.id} className={`achievement-row ${unlocked ? 'unlocked' : ''} ${isClaimed ? 'claimed' : ''}`}>
           <span className="achievement-icon">{isClaimed ? <Check size={16} /> : def.icon}</span>
