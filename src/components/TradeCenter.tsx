@@ -29,7 +29,7 @@ const toggleId = (list: string[], id: string, otherCount = 0): string[] => list.
   : list.length + otherCount >= MAX_ITEMS ? list : [...list, id];
 
 /** Two-way offer composer: up to 3 cards + coaches + coins on each side. */
-export function TradeComposer({ target, me, coins, owned, albumLocks, squad, ownedCoaches, coachCard, coaches, onClose, onSend }: {
+export function TradeComposer({ target, me, coins, owned, albumLocks, squad, ownedCoaches, coachCard, coaches, renderCard, renderCoach, onClose, onSend }: {
   target: TradeTarget;
   me: { userId: string; managerName: string; clubName: string };
   coins: number;

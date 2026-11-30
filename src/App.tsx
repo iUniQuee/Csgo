@@ -501,7 +501,7 @@ const normalizeMatchReport = (value?: Partial<SavedMatchReport> | null): SavedMa
     at: Number(value.at) || Date.now(),
     kind: value.kind === 'league' || value.kind === 'challenge' ? value.kind : 'scrim',
     opponent: String(value.opponent ?? value.board.opponentName ?? 'Opponent'),
-    map: value.map ?? 'mirage',
+    map: value.map ?? 'Mirage',
     score: { us: Math.max(0, Number(value.score.us) || 0), them: Math.max(0, Number(value.score.them) || 0) },
     won: Boolean(value.won),
     board: value.board,
@@ -4045,7 +4045,7 @@ function App() {
         {page === 'club' && <ClubPage coins={coins} owned={owned} albumLocks={albumLocks} albumBonusClubs={albumBonusClubs} onToggleAlbumLock={toggleAlbumLock} squad={squad} coachCard={coachCard} ownedCoaches={ownedCoachCards} coachStars={coachStars} coachWins={coachWins} onEvolveCoach={evolveCoachCard} onEquipCoach={setCoachCard} setSquad={updateSquad} newCardIds={newCardIds} badge={profile.badge} albumCoachBonusClubs={albumCoachBonusClubs} albumMilestoneClaims={albumMilestoneClaims} onClaimAlbumMilestone={claimAlbumMilestone} onEquipBadge={equipClubBadge} onSell={quickSell} onSellCoach={quickSellCoach} onUpgrade={upgradeCard} onTradeUp={tradeUpCards} />}
         {page === 'market' && <MarketPage userId={cloudUserId} coins={coins} owned={inventory} ownedCoaches={ownedCoaches} coachCard={coachCard} squad={squad} saved={savedMarketListings} quickSellPct={perkValues.quickSellPct} onList={listOnMarket} onListCoach={listCoachOnMarket} onBuy={buyMarketCard} onCancel={cancelMarketListing} onClaim={claimMarketSale} />}
         {page === 'arena' && <ArenaPage managerTitle={profile.title} userId={cloudUserId} teamRating={teamRating} chemistry={chemistry} perks={perks} teamName={profile.teamName} emblem={profile.emblem} accent={profile.accent} league={league} setLeague={applyLeague} onWin={awardArenaWin} onMvpBonus={awardMvpBonus} squad={squadDuelists} ecosystem={ecosystem.teams} scrimWins={quests.day === dayKeyOf(Date.now()) ? quests.scrimWins : 0} scrimsPlayed={quests.day === dayKeyOf(Date.now()) ? quests.scrims : 0} onScrimmage={resolveScrimmage} onCareerMatch={recordCareerMatch} recentForm={career.recent} liveSlotRef={liveSlotRef} tactic={tactic} setTactic={setTactic} coachTactical={coachTacticalBonus} onTrade={openTradeWith} lastMatchReport={lastMatchReport} onSaveMatchReport={setLastMatchReport} />}
-        {page === 'profile' && <ProfilePage profile={profile} setProfile={setProfile} managerXp={managerXp} trophies={league.trophies} career={career} myPro={myProCard} onCreateMyPro={() => setMyProOpen(true)} onInspectMyPro={() => { if (myProCard) { setLiveInspectOnly(false); setLiveInspect(myProCard); } }} onAbsorbMyPro={() => setMyProAbsorbOpen(true)} onMyProPhotoChange={updateMyProPhoto} achievements={achievements} achievementCtx={achievementCtx} onClaimAchievement={claimAchievement} onEquipTitle={equipTitle} />}
+        {page === 'profile' && <ProfilePage profile={profile} setProfile={setProfile} managerXp={managerXp} trophies={league.trophies} career={career} myPro={myProCard} onCreateMyPro={() => setMyProOpen(true)} onInspectMyPro={() => { if (myProCard) { setLiveInspectOnly(false); setLiveInspect(myProCard); } }} onAbsorbMyPro={() => setMyProAbsorbOpen(true)} onMyProPhotoChange={updateMyProPhoto} albumMilestoneClaims={albumMilestoneClaims} achievements={achievements} achievementCtx={achievementCtx} onClaimAchievement={claimAchievement} onEquipTitle={equipTitle} />}
       </div>
     </main>
     <MobileTabBar page={page} setPage={setPage} />
@@ -6475,7 +6475,7 @@ function ArenaPage({ managerTitle, userId, teamRating, chemistry, perks, league,
     const scoreboardOpponent = {
       name: opponent.name,
       ovr: opponent.ovr,
-      roster: opponentRoster.map((player) => ({ name: player.name, role: player.role, ovr: player.ovr })),
+      roster: opponentRoster.map((player) => ({ name: player.name, role: (['Entry', 'AWPer', 'IGL', 'Rifler', 'Lurker'] as const).find((role) => role === player.role), ovr: player.ovr })),
     };
     const radarEvents: MatchRoundEvent[] = radarRoundsRef.current.map((result) => ({
       usWon: result.usWon,
@@ -7230,7 +7230,7 @@ function ArenaLive({ opponent, score, round, roundLog, ourSide, alive, paused, s
     <div className="arena-live-grid"><div><TacticalRadar mapId={radarMap} ours={lineup} theirs={opponentRoster} opponentName={opponent.name} round={round} paused={paused || Boolean(result)} speed={speed} broadcast={broadcast} economy={economy} tactic={tactic} coachTactical={coachTactical} opponentTactic={opponentStance} swapSides={ourSide === 't'} seed={seed} onRoundEnd={onRound} /><div className="arena-round-history"><span className="arena-round-history-label">{t('ROUND HISTORY')}</span><div className="arena-round-history-strip">{roundLog.length === 0 ? <span className="arena-round-history-empty">{t('R1')} — · {t('R2')} —</span> : roundLog.slice(-16).map((entry) => <span key={entry.round} className={`arena-history-pill ${entry.usWon ? 'win' : 'loss'}`} title={`Round ${entry.round} · ${entry.us}:${entry.them}`}><b>R{entry.round}</b><i>{entry.usWon ? 'W' : 'L'}</i></span>)}</div></div><div className="arena-controls"><button onClick={onPause} className="control-button">{paused ? <Play size={14} fill="currentColor" /> : <span>Ⅱ</span>} {paused ? t('Play') : t('Pause')}</button>{broadcast && <span className="broadcast-controls"><span className="broadcast-dot" /> {t('LIVE')} · {speed}x {t('speed')}</span>}<button onClick={() => setSpeed(speed === 1 ? 2 : speed === 2 ? 4 : 1)} className={`control-button ${speed > 1 ? 'selected' : ''}`}><Zap size={14} /> {speed}x {t('Speed')}</button><button onClick={onSkip} className="control-button accent">{t('Skip to Result')} <Trophy size={14} /></button></div></div></div>{result && <div className="arena-result"><div className={result === 'win' ? 'result-icon win' : 'result-icon loss'}>{result === 'win' ? <Trophy size={28} /> : <Shield size={28} />}</div><div className="eyebrow">{t('MATCH COMPLETE · MR12')}</div><h2>{result === 'win' ? t('VICTORY') : t('DEFEAT')}</h2><p>{resultNote || (result === 'win' ? `${t('You beat')} ${opponent.name} ${score.us}–${score.them} ${t('and earned')} ${opponent.reward.toLocaleString()} ${t('coins')}.` : `${opponent.name} ${t('takes the map')} ${score.them}–${score.us}. ${t('Rebuild and try again.')}`)}</p><button className="primary-button" onClick={onExit}>{t('Return to Arena')} <ChevronRight size={15} /></button></div>}</div>;
 }
 
-function ProfilePage({ profile, setProfile, managerXp, trophies, career, myPro, onCreateMyPro, onInspectMyPro, onAbsorbMyPro, onMyProPhotoChange, achievements, achievementCtx, onClaimAchievement, onEquipTitle }: { profile: Profile; setProfile: (profile: Profile) => void; managerXp: number; trophies: LeagueTrophy[]; career: CareerStats; myPro: OwnedCard | null; onCreateMyPro: () => void; onInspectMyPro: () => void; onAbsorbMyPro: () => void; onMyProPhotoChange: MyProPhotoChange; achievements: AchievementState; achievementCtx: AchievementContext; onClaimAchievement: (id: string) => void; onEquipTitle: (title?: string) => void }) {
+function ProfilePage({ profile, setProfile, managerXp, trophies, career, myPro, onCreateMyPro, onInspectMyPro, onAbsorbMyPro, onMyProPhotoChange, albumMilestoneClaims, achievements, achievementCtx, onClaimAchievement, onEquipTitle }: { profile: Profile; setProfile: (profile: Profile) => void; managerXp: number; trophies: LeagueTrophy[]; career: CareerStats; myPro: OwnedCard | null; onCreateMyPro: () => void; onInspectMyPro: () => void; onAbsorbMyPro: () => void; onMyProPhotoChange: MyProPhotoChange; albumMilestoneClaims: number[]; achievements: AchievementState; achievementCtx: AchievementContext; onClaimAchievement: (id: string) => void; onEquipTitle: (title?: string) => void }) {
   const { t } = useI18n();
   const totalMatches = career.matches;
   const winRate = totalMatches > 0 ? Math.round((career.wins / totalMatches) * 100) : 0;
@@ -7330,7 +7330,7 @@ function ProfilePage({ profile, setProfile, managerXp, trophies, career, myPro, 
         </div>}
       </div>
     </div>
-    <AchievementsPanel ctx={achievementCtx} state={achievements} activeTitle={profile.title} extraTitles={albumMilestoneClaims.includes(ALBUM_TOTAL_CARDS) ? [GRAND_COLLECTOR_TITLE] : []} onClaim={onClaimAchievement} onEquipTitle={equipTitle} />
+    <AchievementsPanel ctx={achievementCtx} state={achievements} activeTitle={profile.title} extraTitles={albumMilestoneClaims.includes(ALBUM_TOTAL_CARDS) ? [GRAND_COLLECTOR_TITLE] : []} onClaim={onClaimAchievement} onEquipTitle={onEquipTitle} />
     {saved && <div className="toast profile-save-toast" role="status"><BadgeCheck size={17} /> {t('Profile Saved!')}</div>}
     {rewardsOpen && <LevelRewardsModal managerXp={managerXp} onClose={() => setRewardsOpen(false)} />}
   </>;

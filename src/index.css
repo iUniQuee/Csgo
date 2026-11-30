@@ -1362,6 +1362,19 @@
   overflow: visible;
 }
 .radar-bg { fill: #07111a; }
+/* Dust 2 uses the official square radar as an exact 1:1 backdrop. */
+.radar-map-image {
+  opacity: .98;
+  filter: saturate(.92) brightness(.96);
+}
+.radar-svg--square {
+  width: min(100%, 600px, 58vh);
+  height: auto;
+  min-height: 0;
+  max-height: none;
+  aspect-ratio: 1 / 1;
+  margin-inline: auto;
+}
 .radar-area {
   fill: rgba(45, 212, 191, .045);
   stroke: rgba(148, 163, 184, .18);

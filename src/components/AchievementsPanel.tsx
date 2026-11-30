@@ -34,7 +34,7 @@ export function AchievementsPanel({ ctx, state, activeTitle, extraTitles = [], o
       <div className="title-chip-row">
         <button type="button" className={`title-chip ${!activeTitle ? 'active' : ''}`} onClick={() => onEquipTitle(undefined)}>{t('No title')}</button>
         {state.betaTester && <button type="button" className={`title-chip beta-title-chip ${activeTitle === BETA_TESTER_TITLE ? 'active' : ''}`} onClick={() => onEquipTitle(activeTitle === BETA_TESTER_TITLE ? undefined : BETA_TESTER_TITLE)}><Medal size={12} /> {BETA_TESTER_TITLE}</button>}
-        {titles.map((def) => <button type="button" key={def.id} className={`title-chip ${activeTitle === def.title ? 'active' : ''}`} onClick={() => onEquipTitle(activeTitle === def.title ? undefined : def.title)}><Medal size={12} /> {t(def.title)}</button>)}
+        {titles.map((def) => <button type="button" key={def.id} className={`title-chip ${activeTitle === def.title ? 'active' : ''}`} onClick={() => onEquipTitle(activeTitle === def.title ? undefined : def.title)}><Medal size={12} /> {t(def.title ?? '')}</button>)}
         {specialTitles.map((title) => <button type="button" key={title} className={`title-chip grand-collector-chip ${activeTitle === title ? 'active' : ''}`} onClick={() => onEquipTitle(activeTitle === title ? undefined : title)}><Medal size={12} /> {t(title)}</button>)}
       </div>
     </div>}

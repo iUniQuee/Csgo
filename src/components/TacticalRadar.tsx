@@ -13,6 +13,15 @@ import {
   playRadarPlant,
   playRadarSmoke,
 } from '../utils/radarSound';
+import {
+  DUST2_CT_A,
+  DUST2_CT_B,
+  DUST2_CT_MID,
+  DUST2_T_LONG,
+  DUST2_T_MID,
+  DUST2_T_TUNNELS,
+  type Dust2Point,
+} from '../data/dust2Nav';
 
 export type RadarDuelist = {
   name: string;
@@ -56,6 +65,8 @@ type ZoneKind = 'site' | 'spawn' | 'corridor' | 'room';
 
 type Zone = { d: string; kind?: ZoneKind };
 type MapLabel = { x: number; y: number; text: string; tone?: 'site' | 'spawn' | 'muted'; rotate?: number };
+/** A walkable waypoint network; nodes are percentages of the square radar. */
+type NavGraph = { nodes: Point[]; edges: Array<[number, number]> };
 type RadarMap = {
   name: string;
   areas: Zone[];
@@ -66,12 +77,60 @@ type RadarMap = {
   ctRoutes: Record<Lane, Point[]>;
   tRoutes: Record<Lane, Point[]>;
   holdAngles: Record<Lane, number>;
+  /** Official square radar artwork rendered as the exact map backdrop. */
+  image?: string;
+  /** Floor-aware lane network used for rotations and post-plant re-pathing. */
+  nav?: NavGraph;
 };
 
 const p = (x: number, y: number): Point => ({ x, y });
 const rect = (x: number, y: number, width: number, height: number): string => `M${x} ${y}H${x + width}V${y + height}H${x}Z`;
 const poly = (...points: Array<[number, number]>): string => `M${points.map(([x, y]) => `${x} ${y}`).join('L')}Z`;
 const zone = (d: string, kind: ZoneKind = 'room'): Zone => ({ d, kind });
+
+const dust2Route = (points: Dust2Point[]): Point[] => points.map(([x, y]) => p(x, y));
+
+/**
+ * Join the Dust 2 lane polylines into one undirected waypoint graph. Shared
+ * endpoints (spawns and sites) connect the lanes, so a rotation can only walk
+ * through floor that the radar itself shows as walkable.
+ */
+const buildNavGraph = (...routes: Point[][]): NavGraph => {
+  const nodes: Point[] = [];
+  const edges: Array<[number, number]> = [];
+  const index = new Map<string, number>();
+  const nodeFor = (point: Point): number => {
+    const key = `${point.x.toFixed(2)},${point.y.toFixed(2)}`;
+    const found = index.get(key);
+    if (found !== undefined) return found;
+    const next = nodes.length;
+    nodes.push(point);
+    index.set(key, next);
+    return next;
+  };
+  routes.forEach((route) => route.forEach((point, position) => {
+    const current = nodeFor(point);
+    if (position === 0) return;
+    const previous = nodeFor(route[position - 1]);
+    if (previous !== current) edges.push([previous, current]);
+  }));
+  return { nodes, edges };
+};
+
+const DUST2_T_LONG_ROUTE = dust2Route(DUST2_T_LONG);
+const DUST2_T_MID_ROUTE = dust2Route(DUST2_T_MID);
+const DUST2_T_TUNNELS_ROUTE = dust2Route(DUST2_T_TUNNELS);
+const DUST2_CT_A_ROUTE = dust2Route(DUST2_CT_A);
+const DUST2_CT_B_ROUTE = dust2Route(DUST2_CT_B);
+const DUST2_CT_MID_ROUTE = dust2Route(DUST2_CT_MID);
+const DUST2_NAV = buildNavGraph(
+  DUST2_T_LONG_ROUTE,
+  DUST2_T_MID_ROUTE,
+  DUST2_T_TUNNELS_ROUTE,
+  DUST2_CT_A_ROUTE,
+  DUST2_CT_B_ROUTE,
+  DUST2_CT_MID_ROUTE,
+);
 
 const MAPS: Record<RadarMapId, RadarMap> = {
   Mirage: {
@@ -205,46 +264,29 @@ const MAPS: Record<RadarMapId, RadarMap> = {
   },
   Dust2: {
     name: 'Dust 2',
-    areas: [
-      zone(rect(38, 3, 24, 11), 'spawn'),
-      zone(rect(68, 12, 28, 22), 'site'),
-      zone(rect(4, 12, 28, 22), 'site'),
-      zone(rect(68, 86, 24, 12), 'spawn'),
-      zone(rect(44, 34, 12, 48), 'corridor'),
-      zone(poly([84, 86], [94, 74], [94, 44], [84, 30], [84, 52]), 'corridor'),
-      zone(rect(82, 54, 12, 14)),
-      zone(rect(56, 32, 12, 16), 'corridor'),
-      zone(poly([52, 86], [64, 94], [70, 86], [58, 78], [48, 68], [36, 60], [28, 48], [22, 34]), 'corridor'),
-      zone(rect(22, 34, 16, 22), 'corridor'),
-      zone(rect(46, 72, 20, 16), 'corridor'),
-      zone(rect(52, 48, 8, 8)),
-      zone(rect(62, 28, 12, 14), 'corridor'),
-      zone(rect(30, 22, 14, 10), 'corridor'),
-    ],
-    walls: ['M68 34H56', 'M84 30H94', 'M82 54H94', 'M84 68H94', 'M62 28H56', 'M44 34H36', 'M44 60H36', 'M46 72H38', 'M30 34H22', 'M38 44H22', 'M68 12V34'],
+    // Official CS2 radar texture. The vector floor is deliberately omitted so
+    // the image itself is the exact 1:1 backdrop and the two never disagree.
+    image: '/maps/dust2.png',
+    areas: [],
+    walls: [],
     labels: [
-      { x: 82, y: 18, text: 'A SITE', tone: 'site' },
-      { x: 18, y: 18, text: 'B SITE', tone: 'site' },
-      { x: 50, y: 58, text: 'MID', tone: 'muted', rotate: -90 },
-      { x: 90, y: 58, text: 'LONG A', tone: 'muted', rotate: -90 },
-      { x: 62, y: 38, text: 'CATWALK', tone: 'muted' },
-      { x: 46, y: 73, text: 'TUNNELS', tone: 'muted' },
-      { x: 50, y: 8, text: 'CT SPAWN', tone: 'spawn' },
-      { x: 80, y: 92, text: 'T SPAWN', tone: 'spawn' },
+      { x: 82.5, y: 13, text: 'A SITE', tone: 'site' },
+      { x: 15.5, y: 7, text: 'B SITE', tone: 'site' },
+      { x: 45, y: 54, text: 'MID', tone: 'muted', rotate: -90 },
+      { x: 83, y: 58, text: 'LONG A', tone: 'muted', rotate: -90 },
+      { x: 62, y: 32, text: 'CATWALK', tone: 'muted' },
+      { x: 18, y: 60, text: 'TUNNELS', tone: 'muted', rotate: -90 },
+      { x: 50, y: 21, text: 'CT SPAWN', tone: 'spawn' },
+      { x: 38, y: 95.5, text: 'T SPAWN', tone: 'spawn' },
     ],
-    spawns: { ct: p(50, 9), t: p(80, 92) },
-    sites: { A: p(82, 24), B: p(18, 24) },
-    ctRoutes: {
-      A: [p(50, 9), p(64, 18), p(76, 24), p(82, 30)],
-      B: [p(50, 9), p(38, 18), p(24, 24), p(18, 30)],
-      mid: [p(50, 9), p(50, 28), p(50, 44)],
-    },
-    tRoutes: {
-      A: [p(80, 94), p(90, 82), p(90, 60), p(88, 44), p(82, 30)],
-      B: [p(80, 94), p(64, 94), p(52, 84), p(38, 76), p(26, 62), p(22, 44), p(20, 28)],
-      mid: [p(80, 94), p(64, 76), p(52, 60), p(50, 44), p(62, 34), p(78, 26)],
-    },
+    spawns: { ct: p(56, 18), t: p(38, 90) },
+    sites: { A: p(78, 18), B: p(20, 12) },
+    // Blue CTs hold A, B and Mid first. Orange Ts take Long A, Catwalk or B
+    // Tunnels. Every point below was sampled from the radar's walkable floor.
+    ctRoutes: { A: DUST2_CT_A_ROUTE, B: DUST2_CT_B_ROUTE, mid: DUST2_CT_MID_ROUTE },
+    tRoutes: { A: DUST2_T_LONG_ROUTE, B: DUST2_T_TUNNELS_ROUTE, mid: DUST2_T_MID_ROUTE },
     holdAngles: { A: 160, B: 20, mid: 90 },
+    nav: DUST2_NAV,
   },
   Nuke: {
     name: 'Nuke',
@@ -477,6 +519,75 @@ const turnToward = (current: number, target: number, maxStep: number): number =>
   return current + clamp(gap, -maxStep, maxStep);
 };
 
+const nearestNavNode = (nav: NavGraph, point: Point): number => {
+  let nearest = 0;
+  let gap = Number.POSITIVE_INFINITY;
+  nav.nodes.forEach((node, index) => {
+    const next = distance(node, point);
+    if (next < gap) { gap = next; nearest = index; }
+  });
+  return nearest;
+};
+
+/** Cached adjacency lists: the graph is static per map. */
+const navAdjacencyCache = new WeakMap<NavGraph, number[][]>();
+const navAdjacency = (nav: NavGraph): number[][] => {
+  const cached = navAdjacencyCache.get(nav);
+  if (cached) return cached;
+  const list = nav.nodes.map((): number[] => []);
+  nav.edges.forEach(([first, second]) => {
+    if (!list[first] || !list[second]) return;
+    list[first].push(second);
+    list[second].push(first);
+  });
+  navAdjacencyCache.set(nav, list);
+  return list;
+};
+
+/**
+ * Wall-aware re-path. Rotations, post-plant collapses and molotov retreats use
+ * Dijkstra over the map's waypoint graph, so they can only travel along lanes
+ * that were verified against the radar floor. Maps without a graph keep their
+ * existing vector routing.
+ */
+const navRoute = (map: RadarMap, from: Point, to: Point): Point[] | null => {
+  const nav = map.nav;
+  if (!nav || nav.nodes.length === 0) return null;
+  const start = nearestNavNode(nav, from);
+  const goal = nearestNavNode(nav, to);
+  const adjacency = navAdjacency(nav);
+  const costs = nav.nodes.map((): number => Number.POSITIVE_INFINITY);
+  const previous = nav.nodes.map((): number => -1);
+  const open = new Set<number>([start]);
+  costs[start] = 0;
+  while (open.size) {
+    let current = -1;
+    let best = Number.POSITIVE_INFINITY;
+    open.forEach((candidate) => {
+      if (costs[candidate] < best) { best = costs[candidate]; current = candidate; }
+    });
+    if (current < 0) break;
+    if (current === goal) break;
+    open.delete(current);
+    adjacency[current].forEach((next) => {
+      const step = costs[current] + distance(nav.nodes[current], nav.nodes[next]);
+      if (step < costs[next]) {
+        costs[next] = step;
+        previous[next] = current;
+        open.add(next);
+      }
+    });
+  }
+  if (!Number.isFinite(costs[goal])) return null;
+  const path: Point[] = [];
+  for (let node = goal; node >= 0; node = previous[node]) {
+    path.push(nav.nodes[node]);
+    if (node === start) break;
+  }
+  const points = [from, ...path.reverse(), to];
+  return points.filter((point, index) => index === 0 || distance(point, points[index - 1]) > 0.25);
+};
+
 const powerOf = (agent: Agent): number => agent.aim * 0.55 + agent.ovr * 0.3 + agent.rfl * 0.15 + (agent.role === 'AWPer' ? 11 : 0);
 
 /** Weapon flavour for the kill feed; the AWP is the only loud sniper crack. */
@@ -501,7 +612,9 @@ const createAgent = (player: RadarDuelist, side: Side, map: RadarMap, index: num
   const path = (side === 'ct' ? map.ctRoutes : map.tRoutes)[lane];
   const start = path[0] ?? (side === 'ct' ? map.spawns.ct : map.spawns.t);
   const site = lane === 'B' ? map.sites.B : map.sites.A;
-  const offset = (index - 2) * 0.85;
+  // Image-backed lanes are narrow: spawn exactly on the lane point so nobody
+  // starts inside a wall lip.
+  const offset = map.nav ? 0 : (index - 2) * 0.85;
   const awp = player.role === 'AWPer';
   const entry = player.role === 'Entry';
   return {
@@ -636,6 +749,21 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
     if (agent.forcedOutUntil > now) {
       const fire = fires.find((zone) => distance(agent, zone) < zone.radius + 1.6);
       if (fire) {
+        if (map.nav) {
+          // Fall back along the route the agent already walked: never straight
+          // through the wall behind the molotov.
+          const retreat = agent.path
+            .slice(0, Math.max(1, agent.waypoint))
+            .reverse()
+            .find((point) => distance(point, fire) > fire.radius + 2);
+          agent.path = retreat ? [{ x: agent.x, y: agent.y }, retreat] : [{ x: agent.x, y: agent.y }];
+          agent.waypoint = 1;
+          agent.holding = false;
+          agent.moving = Boolean(retreat);
+          if (retreat) agent.angle = angleTo(agent, retreat);
+          event = `MOLOTOV denies cover — ${agent.name} falls back along the lane.`;
+          return;
+        }
         const dx = agent.x - fire.x;
         const dy = agent.y - fire.y;
         const gap = Math.hypot(dx, dy) || 1;
@@ -716,21 +844,38 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
       if (!agent.alive) return;
       const isT = agent.side === 't';
       const slot = isT ? tSlot++ : ctSlot++;
-      const radius = isT ? 7 : 3.2;
-      const step = isT ? 68 : 52;
-      const deg = (slot - 2) * step;
-      const goal = {
-        x: clamp(planted.x + Math.cos((deg * Math.PI) / 180) * radius, 6, 94),
-        y: clamp(planted.y + Math.sin((deg * Math.PI) / 180) * radius, 6, 94),
-      };
-      const route = (isT ? map.tRoutes : map.ctRoutes)[site];
-      let nearest = 0;
-      let nearestGap = Number.POSITIVE_INFINITY;
-      route.forEach((point, index) => {
-        const gap = distance(agent, point);
-        if (gap < nearestGap) { nearestGap = gap; nearest = index; }
-      });
-      agent.path = [{ x: agent.x, y: agent.y }, ...route.slice(Math.min(nearest + 1, route.length - 1)), goal];
+      const lane = navRoute(map, agent, planted);
+      let goal: Point;
+      if (lane && lane.length > 2) {
+        // Keep the post-plant spread on the final approach so nobody cuts a
+        // wall. CTs walk all the way onto the bomb so the defuse can start.
+        const end = lane[lane.length - 1];
+        const before = lane[lane.length - 2];
+        const spread = isT ? Math.min(0.98, 0.86 + slot * 0.03) : 1;
+        goal = { x: before.x + (end.x - before.x) * spread, y: before.y + (end.y - before.y) * spread };
+        agent.path = [...lane.slice(0, -1), goal];
+      } else if (lane) {
+        // Already on the site: stay on the lane instead of using the radial
+        // ring, which can put a defender inside a wall.
+        goal = planted;
+        agent.path = lane;
+      } else {
+        const radius = isT ? 7 : 3.2;
+        const step = isT ? 68 : 52;
+        const deg = (slot - 2) * step;
+        goal = {
+          x: clamp(planted.x + Math.cos((deg * Math.PI) / 180) * radius, 6, 94),
+          y: clamp(planted.y + Math.sin((deg * Math.PI) / 180) * radius, 6, 94),
+        };
+        const route = (isT ? map.tRoutes : map.ctRoutes)[site];
+        let nearest = 0;
+        let nearestGap = Number.POSITIVE_INFINITY;
+        route.forEach((point, index) => {
+          const gap = distance(agent, point);
+          if (gap < nearestGap) { nearestGap = gap; nearest = index; }
+        });
+        agent.path = [{ x: agent.x, y: agent.y }, ...route.slice(Math.min(nearest + 1, route.length - 1)), goal];
+      }
       agent.waypoint = 1;
       agent.holding = false;
       agent.moving = true;
@@ -770,7 +915,8 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
       const from = aCount >= bCount ? 'A' : 'B';
       const to: 'A' | 'B' = from === 'A' ? 'B' : 'A';
       agents.filter((agent) => agent.side === 'ct' && agent.alive).slice(0, 3).forEach((agent) => {
-        agent.path = [{ x: agent.x, y: agent.y }, ...map.ctRoutes[to].slice(1)];
+        agent.path = navRoute(map, agent, map.sites[to])
+          ?? [{ x: agent.x, y: agent.y }, ...map.ctRoutes[to].slice(1)];
         agent.waypoint = 1;
         agent.holding = false;
         agent.baseAngle = map.holdAngles[to];
@@ -1168,7 +1314,7 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
             </div>
           ))}
         </div>
-        <svg className="radar-svg" viewBox="0 0 100 100" role="img" aria-label={`${map.name} tactical radar`}>
+        <svg className={`radar-svg${map.image ? ' radar-svg--square' : ''}`} viewBox="0 0 100 100" role="img" aria-label={`${map.name} tactical radar${map.image ? ' · official map image' : ''}`}>
           <defs>
             <radialGradient id="radar-vignette" cx="50%" cy="50%" r="72%">
               <stop offset="0%" stopColor="#0b1a24" stopOpacity="0" />
@@ -1186,12 +1332,25 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
             </filter>
           </defs>
           <rect className="radar-bg" x="0" y="0" width="100" height="100" />
+          {map.image && (
+            <image
+              className="radar-map-image"
+              href={map.image}
+              x="0"
+              y="0"
+              width="100"
+              height="100"
+              preserveAspectRatio="none"
+            />
+          )}
           <rect x="0" y="0" width="100" height="100" fill="url(#radar-grid)" />
-          <rect x="0" y="0" width="100" height="100" fill="url(#radar-vignette)" />
-          <g className="radar-floor">
-            {map.areas.map((area, index) => <path key={`area-${index}`} className={`radar-area ${area.kind ?? 'room'}`} d={area.d} />)}
-            {map.walls.map((wall, index) => <path key={`wall-${index}`} className="radar-wall" d={wall} />)}
-          </g>
+          {!map.image && <rect x="0" y="0" width="100" height="100" fill="url(#radar-vignette)" />}
+          {!map.image && (
+            <g className="radar-floor">
+              {map.areas.map((area, index) => <path key={`area-${index}`} className={`radar-area ${area.kind ?? 'room'}`} d={area.d} />)}
+              {map.walls.map((wall, index) => <path key={`wall-${index}`} className="radar-wall" d={wall} />)}
+            </g>
+          )}
           <g className="radar-labels">
             {map.labels.map((label) => (
               <text
