@@ -2171,20 +2171,37 @@ const SEASON_START_COINS = 1500;
 const seasonOneIsLive = (now = Date.now()): boolean => now >= SEASON_1_LAUNCH_AT;
 /** Beta managers started with 2,500 coins; every Season 1+ club starts at 1,500. */
 const startingCoins = (now = Date.now()): number => (seasonOneIsLive(now) ? SEASON_START_COINS : 2500);
-/** A fresh Season 1 table: Division 1 Bronze, every seat on 0/0, clock stopped at 0. */
+/**
+ * A fresh Season 1 table: Division 1 Bronze, every seat on 0/0 and the clock
+ * parked at 00:00. advanceLeague then replays every :30 round already passed
+ * today, so a table opened at 01:40 shows the 00:30 and 01:30 rounds instead of
+ * sitting on 0/0 until the next slot.
+ */
 const createSeasonOneLeague = (trophies: LeagueTrophy[] = []): LeagueState => {
   const league = createSeason(0, SEASON_1, trophies);
+  const now = Date.now();
   return {
     ...league,
     slot: 0,
     matchday: 0,
     teams: league.teams.map((team) => ({ ...team, kind: team.kind ?? (team.id === 'user' ? 'player' : 'bot'), played: 0, wins: 0, losses: 0, roundDiff: 0, points: 0, form: [] })),
-    lastSlotAt: Date.now(),
-    dayKey: dayKeyOf(Date.now()),
+    lastSlotAt: dayStartOf(now),
+    dayKey: dayKeyOf(now),
     dayResult: null,
     movementNotice: null,
     summary: null,
   };
+};
+/**
+ * Repairs a Season 1 table whose clock was parked after midnight while no round
+ * was recorded yet (a late first login, or a club created mid-day). Rewinding
+ * the untouched clock to 00:00 lets the regular catch-up loop fill the :30
+ * rounds that already passed, so the table cannot stay at 0/0 all day.
+ */
+const repairSeasonOneClock = (league: LeagueState, now = Date.now()): LeagueState => {
+  const midnight = dayStartOf(now);
+  if (league.dayKey !== dayKeyOf(now) || (league.slot ?? 0) > 0) return league;
+  return (Number(league.lastSlotAt) || 0) > midnight ? { ...league, lastSlotAt: midnight } : league;
 };
 /**
  * The one-time Season 1 launch reset: every Beta account keeps its identity (and
@@ -2775,6 +2792,7 @@ function App() {
     // Play Arena always shows the real clubs of the current division.
     nextLeague = reconcileLeagueTeams(nextLeague, ecoLoaded.teams);
     if (!nextLeague.lastSlotAt) nextLeague = { ...nextLeague, lastSlotAt: data.lastActiveAt && data.lastActiveAt > 0 ? data.lastActiveAt : now };
+    nextLeague = repairSeasonOneClock(nextLeague, now);
     const today = dayKeyOf(now);
     const savedQuests = data.quests;
     const loadedQuests: QuestState = savedQuests && savedQuests.day === today
@@ -2878,6 +2896,7 @@ function App() {
           : { ...createSeason(fallbackDivision, 0, savedLeague?.trophies ?? []), zone: 0, zoneCount: 1 };
         restoredLeague = reconcileLeagueTeams(restoredLeague, ecoRef.current.teams);
         if (!restoredLeague.lastSlotAt) restoredLeague = { ...restoredLeague, lastSlotAt: now };
+        restoredLeague = repairSeasonOneClock(restoredLeague, now);
         const restoredCareer = snapshot.career ? normalizeCareer(snapshot.career) : createCareer();
         const xp = Math.max(0, Math.floor(Number(snapshot.managerXp ?? remote.xp) || 0));
         leagueRef.current = restoredLeague;
