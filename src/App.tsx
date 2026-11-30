@@ -617,8 +617,8 @@ const divisionBand = (division: number): [number, number] => {
 /** Rescales saved/seed ecosystem clubs onto the 42–96 ladder and seeds live records for all 15 divisions. */
 const normalizeEcoTeams = (teams: EcoTeam[], now = Date.now()): EcoTeam[] => {
   const seasonSeed = `eco-${monthKeyOf(now)}`;
-  // Before the day's first :30 slot, seed one matchday so no division ever shows 0 0 0 0 0.
-  const seededNow = completedSlotsToday(now) > 0 ? now : slotStartOfDay(dayStartOf(now), 0) + 60000;
+  // A new day starts genuinely 0/0: no fake pre-00:30 matchday is seeded.
+  const seededNow = now;
   const rankedByDivision = new Map<number, EcoTeam[]>();
   teams.forEach((team) => {
     const group = rankedByDivision.get(team.division);
@@ -731,24 +731,27 @@ function divisionBots(divisionIndex: number): BotSeed[] {
  * seeded AI clubs keep a plausible record and every fetched real manager takes
  * the lowest AI seat, so viewers see real clubs with their live points.
  */
-function divisionPreviewRoom(divisionIndex: number, online: LeagueTeam[]): LeagueTeam[] {
-  const seeded = seedBotStats(
-    divisionBots(divisionIndex).map((seed) => ({
-      id: `${seed.id}-d${divisionIndex + 1}-z1`,
-      name: seed.name,
-      ovr: seed.ovr,
-      kind: 'bot' as const,
-      played: 0, wins: 0, losses: 0, roundDiff: 0, points: 0,
-    })),
-    divisionIndex,
-  );
-  const room = [...seeded];
+function divisionPreviewRoom(divisionIndex: number, online: LeagueTeam[], round = seasonRoundsElapsed(Date.now())): LeagueTeam[] {
+  const room: LeagueTeam[] = divisionBots(divisionIndex).map((seed) => ({
+    id: `${seed.id}-d${divisionIndex + 1}-z1`,
+    name: seed.name,
+    ovr: seed.ovr,
+    kind: 'bot' as const,
+    played: 0, wins: 0, losses: 0, roundDiff: 0, points: 0,
+  }));
+  const seen = new Set(room.map((team) => team.id));
   online.forEach((rival) => {
+    const id = rival.userId ? `online-${rival.userId}` : rival.id;
+    if (seen.has(id)) return;
+    const seat = { ...rival, id, kind: rival.kind === 'player' ? 'player' as const : 'human' as const };
     const victim = room.length >= ZONE_SIZE ? sortLeague(room.filter((team) => teamKind(team) === 'bot')).pop() : undefined;
-    if (victim) room[room.indexOf(victim)] = rival;
-    else if (room.length < ZONE_SIZE) room.push(rival);
+    if (victim) room[room.indexOf(victim)] = seat;
+    else if (room.length < ZONE_SIZE) room.push(seat);
+    seen.add(id);
   });
-  return room.slice(0, ZONE_SIZE);
+  // Only this division's own 16 clubs are on the pitch, and every seat plays
+  // the same number of rounds through the division-local schedule.
+  return simulateLeagueTable(room.slice(0, ZONE_SIZE), round, `${dayKeyOf(Date.now())}|d${divisionIndex + 1}`);
 }
 
 /**
@@ -852,7 +855,7 @@ function createSeason(divisionIndex: number, season: number, trophies: LeagueTro
   // New clubs join the day's shared table at the slot the clock is already on,
   // so their schedule and the seeded AI records line up with every other account.
   const now = Date.now();
-  const elapsed = completedSlotsToday(now);
+  const elapsed = seasonRoundsElapsed(now);
   return {
     division: divisionIndex, season, monthKey, matchday: elapsed,
     teams: createLeagueTeams(divisionIndex), trophies, summary: null,
@@ -936,7 +939,7 @@ const completedSlotsToday = (now: number): number => {
  * seat there starts 0/0/0 and earns points from the hourly slots.
  */
 function seedBotStats(teams: LeagueTeam[], divisionIndex: number, now = Date.now(), seasonSeed = monthKeyOf(now)): LeagueTeam[] {
-  const played = completedSlotsToday(now);
+  const played = seasonRoundsElapsed(now);
   const dayKey = dayKeyOf(now);
   const midOvr = divisions[Math.max(0, Math.min(divisions.length - 1, divisionIndex))]?.ovr ?? 60;
   return teams.map((team) => {
@@ -1041,6 +1044,15 @@ const nextSlotAt = (timestamp: number): number => {
   }
   return slotStartOfDay(dayStart + DAY_MS, 0);
 };
+/**
+ * The one canonical round count every division shows. The :30–:35 window is
+ * still live, so it is not counted as completed until it settles; outside that
+ * window this is simply the number of :30 boundaries that have passed today.
+ */
+const seasonRoundsElapsed = (now: number): number => {
+  const completed = completedSlotsToday(now);
+  return liveSlotHour(now) !== null ? Math.max(0, completed - 1) : completed;
+};
 const clockCountdown = (ms: number): string => { const total = Math.max(0, Math.floor(ms / 1000)); return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`; };
 
 type QuestDefinition = { id: QuestId; title: string; note: string; reward: number; target: number };
@@ -1055,11 +1067,47 @@ const questValue = (quests: QuestState, id: QuestId): number => quests[id];
 const emptyTeamStats = (team: LeagueTeam): LeagueTeam => ({ ...team, played: 0, wins: 0, losses: 0, roundDiff: 0, points: 0, form: [] });
 
 /**
+ * Simulates one division's own 16 clubs through the same round-robin schedule
+ * used by the live room. Every round pairs all 16 seats exactly once, so the
+ * table is always internally consistent: W + L = round for every club, total
+ * wins = total losses, total RD = 0 and points = 3 × wins. The seed is derived
+ * from the day and division, so every viewer sees the same table.
+ */
+function simulateLeagueTable(teams: LeagueTeam[], round: number, seed: string): LeagueTeam[] {
+  const table = teams.map(emptyTeamStats);
+  const byId = new Map(table.map((team) => [team.id, team]));
+  const schedule = buildSchedule(table.map((team) => team.id));
+  const rounds = Math.max(0, Math.min(SLOTS_PER_DAY, Math.floor(round)));
+  for (let slot = 0; slot < rounds; slot += 1) {
+    const pairs = schedule[slot % schedule.length] ?? [];
+    pairs.forEach(([homeId, awayId]) => {
+      if (homeId === 'bye' || awayId === 'bye') return;
+      const home = byId.get(homeId);
+      const away = byId.get(awayId);
+      if (!home || !away) return;
+      const random = seededRandom(hashSeed(`${seed}|r${slot}|${homeId}|${awayId}`));
+      const chance = 1 / (1 + Math.pow(10, (away.ovr - home.ovr) / 6));
+      const loserScore = 4 + Math.floor(random() * 8);
+      const homeWon = random() < chance;
+      const homeScore = homeWon ? 13 : loserScore;
+      const awayScore = homeWon ? loserScore : 13;
+      home.played += 1; away.played += 1;
+      home.wins += homeWon ? 1 : 0; home.losses += homeWon ? 0 : 1;
+      away.wins += homeWon ? 0 : 1; away.losses += homeWon ? 1 : 0;
+      home.points += homeWon ? 3 : 0; away.points += homeWon ? 0 : 3;
+      home.roundDiff += homeScore - awayScore; away.roundDiff += awayScore - homeScore;
+      withForm(home, homeWon); withForm(away, !homeWon);
+    });
+  }
+  return table;
+}
+
+/**
  * The canonical round every division table is showing. A division plays its
  * eight pairings once per completed hourly slot, so every seat must carry the
  * same W + L total no matter when it joined the room.
  */
-const currentSeasonRound = (now = Date.now()): number => completedSlotsToday(now);
+const currentSeasonRound = (now = Date.now()): number => seasonRoundsElapsed(now);
 
 /**
  * Align one seat to the division's season round: W + L === round. Pairings the
@@ -1157,9 +1205,9 @@ function finalizeLeagueDay(league: LeagueState, teamRating: number): { league: L
   const table = sortLeague(league.teams.map((team) => (team.id === 'user' ? { ...team, ovr: teamRating || team.ovr } : team)));
   const userRow = table.find((team) => team.id === 'user');
   const rank = Math.max(1, table.findIndex((team) => team.id === 'user') + 1);
-  // 1 zone: ranks 1-3 promote. Split division: ranks 1-2 in every zone promote.
-  // Div 15 keeps exactly 3 seats open for the top 3 from Div 14, and the bottom 3 relegate.
-  const movement = divisionOutcome(league.division, rank, zoneCount);
+  // Every 16-club division moves exactly three clubs: ranks 1–3 promote and
+  // ranks 14–16 relegate, regardless of how many human zones it needed.
+  const movement = divisionOutcome(league.division, rank, 1);
   const promoted = movement.promoted;
   const relegated = movement.relegated;
   const nextDivision = movement.next;
@@ -1171,7 +1219,7 @@ function finalizeLeagueDay(league: LeagueState, teamRating: number): { league: L
   const teams = nextDivision === league.division
     ? league.teams.map(emptyTeamStats)
     : createLeagueTeams(nextDivision).map(emptyTeamStats);
-  const trophies = rank <= promotionSlots(league.division, zoneCount) ? [...normalizeTrophies(league.trophies), { season: league.season, division: divisions[league.division].name, place: rank }] : normalizeTrophies(league.trophies);
+  const trophies = rank <= promotionSlots(league.division, 1) ? [...normalizeTrophies(league.trophies), { season: league.season, division: divisions[league.division].name, place: rank }] : normalizeTrophies(league.trophies);
   return {
     league: {
       ...league,
@@ -1193,10 +1241,17 @@ function finalizeLeagueDay(league: LeagueState, teamRating: number): { league: L
 
 function advanceLeague(league: LeagueState, now: number, teamRating: number, holdSlot: number | null = null): { league: LeagueState; matches: LeagueMatchLog[]; coins: number; dayResult: LeagueDayResult | null } {
   const cutoff = now - SLOT_WINDOW_MIN * 60000;
-  if (!league.lastSlotAt) {
-    return { league: { ...league, lastSlotAt: cutoff - 1, dayKey: league.dayKey ?? dayKeyOf(now), slot: league.slot ?? 0 }, matches: [], coins: 0, dayResult: null };
-  }
-  let state = league;
+  // A restored save may have lost lastSlotAt. Resume from the boundary that
+  // matches its recorded slot (or from midnight for a fresh 0/0 table) instead
+  // of skipping everything up to the next :30.
+  const state0 = league.lastSlotAt ? league : {
+    ...league,
+    lastSlotAt: (league.slot ?? 0) > 0
+      ? slotStartOfDay(dayStartOf(now), Math.max(0, Math.min(SLOTS_PER_DAY, league.slot ?? 0) - 1))
+      : dayStartOf(now),
+    dayKey: league.dayKey ?? dayKeyOf(now),
+  };
+  let state = state0;
   const matches: LeagueMatchLog[] = [];
   let coins = 0;
   let dayResult: LeagueDayResult | null = null;
@@ -1244,14 +1299,64 @@ function advanceLeague(league: LeagueState, now: number, teamRating: number, hol
     matches.push(played.log);
     coins += played.coins;
   }
+  // Safety net: a stale timestamp or a skipped live slot can leave the table
+  // behind the canonical round. Fill the missing rounds from the same schedule
+  // so every division reports the exact elapsed match count.
+  const targetRound = seasonRoundsElapsed(now);
+  if (state.dayKey === dayKeyOf(now) && (state.slot ?? 0) < targetRound) {
+    const dayStart = dayStartOf(now);
+    const slot = state.slot ?? 0;
+    const expectedBoundary = slot > 0 ? slotStartOfDay(dayStart, slot - 1) : dayStart;
+    if ((state.lastSlotAt ?? 0) > expectedBoundary) {
+      // The clock skipped ahead of the recorded round (a live match settled on
+      // an incomplete table). Recompute this division's day cleanly from its own
+      // 16-club schedule so the round count and every record line up again.
+      const teams = simulateLeagueTable(state.teams, targetRound, `${state.dayKey}|d${state.division + 1}`);
+      state = { ...state, teams, slot: targetRound, matchday: targetRound, lastSlotAt: slotStartOfDay(dayStart, Math.max(0, targetRound - 1)) };
+    } else {
+      const caught = catchUpLeagueSlots(state, targetRound, teamRating);
+      state = caught.league;
+      matches.push(...caught.matches);
+      coins += caught.coins;
+    }
+  }
   return { league: state, matches, coins, dayResult };
+}
+
+/**
+ * Fills every missing hourly round up to `targetSlot` from the division's own
+ * schedule. This is the safety net for a save whose clock skipped a :30 round
+ * (for example a live 02:30 match while the table was still on 00:30), so the
+ * table cannot jump from 1/0 to 2/1 while leaving 01:30 unplayed.
+ */
+function catchUpLeagueSlots(league: LeagueState, targetSlot: number, teamRating: number): { league: LeagueState; matches: LeagueMatchLog[]; coins: number } {
+  let state = league;
+  const matches: LeagueMatchLog[] = [];
+  let coins = 0;
+  let guard = 0;
+  while ((state.slot ?? 0) < targetSlot && guard < SLOTS_PER_DAY) {
+    guard += 1;
+    const played = playLeagueSlot(state, teamRating);
+    // Keep the timestamp clock on the boundary of the round just played, so
+    // advanceLeague resumes at the following :30 instead of skipping ahead.
+    const boundary = slotStartOfDay(dayStartOf(state.lastSlotAt ?? Date.now()), played.log.slot);
+    state = { ...played.league, lastSlotAt: boundary };
+    matches.push(played.log);
+    coins += played.coins;
+  }
+  return { league: state, matches, coins };
 }
 
 function settleLiveLeagueSlot(league: LeagueState, slotStart: number, teamRating: number, won: boolean, score: { us: number; them: number }): { league: LeagueState; coins: number; dayResult: LeagueDayResult | null } {
   if ((league.lastSlotAt ?? 0) >= slotStart) return { league, coins: 0, dayResult: null };
-  const slot = league.slot ?? 0;
-  const pairs = leagueSlotPairs(league);
-  const teams = league.teams.map((team) => ({ ...team }));
+  // The live fixture owns this :30 slot. Settle every earlier round first — a
+  // player who starts a 02:30 match on a 00:30 table still gets 01:30 counted.
+  const liveIndex = Math.max(0, Math.min(SLOTS_PER_DAY - 1, completedSlotsToday(slotStart) - 1));
+  const caught = catchUpLeagueSlots(league, liveIndex, teamRating);
+  const base = caught.league;
+  const slot = base.slot ?? liveIndex;
+  const pairs = leagueSlotPairs(base);
+  const teams = base.teams.map((team) => ({ ...team }));
   const user = teams.find((team) => team.id === 'user');
   if (user) {
     user.ovr = teamRating || user.ovr || 60;
@@ -1264,8 +1369,8 @@ function settleLiveLeagueSlot(league: LeagueState, slotStart: number, teamRating
   }
   applyLeaguePairs(teams, pairs.filter((pair) => !pair.includes('user')));
   const done = slot + 1;
-  let state: LeagueState = { ...league, teams, slot: done, matchday: done, lastSlotAt: slotStart, dayResult: null };
-  const coins = won ? LEAGUE_WIN_COINS : LEAGUE_LOSS_COINS;
+  const state: LeagueState = { ...base, teams, slot: done, matchday: done, lastSlotAt: slotStart, dayResult: null };
+  const coins = caught.coins + (won ? LEAGUE_WIN_COINS : LEAGUE_LOSS_COINS);
   // The 23:30 finale only closes the table. Promotion/relegation and the 0/0
   // reset for all 16 clubs land at 00:00 through the league clock.
   return { league: state, coins, dayResult: null };
@@ -2998,7 +3103,7 @@ function App() {
   }, [hydrated, ecosystem]);
 
   const applyLeague = useCallback((next: LeagueState): void => { leagueRef.current = next; setLeague(next); }, []);
-  const syncEcosystem = useCallback((now: number): void => {
+  const syncEcosystem = useCallback((now: number, reconcile = true): void => {
     const before = ecoRef.current;
     const advanced = advanceEcoState(before, now, ecoRanges);
     const after = { ...advanced, teams: normalizeEcoTeams(advanced.teams, now) };
@@ -3018,6 +3123,10 @@ function App() {
     }
     // Reconcile even when the ecosystem did not roll over: this repairs stale
     // saved rooms whose bot seats no longer match the division's real clubs.
+    // The midnight clock rolls the ladder first and only reconciles after the
+    // final table has been evaluated, so promotion/relegation never re-ranks a
+    // half-rebuilt room.
+    if (!reconcile) return;
     const current = leagueRef.current;
     const next = reconcileLeagueTeams(current, after.teams);
     if (next !== current) {
@@ -3026,6 +3135,9 @@ function App() {
     }
   }, []);
   const settleLeagueClock = useCallback((now: number): void => {
+    // Roll the AI ladder first so a midnight promotion/relegation rebuilds the
+    // new division from the clubs that actually finished 1–3 and 14–16.
+    syncEcosystem(now, false);
     const current = leagueRef.current;
     const result = advanceLeague(current, now, teamRatingRef.current, liveSlotRef.current);
     let next = result.league;
@@ -3037,6 +3149,8 @@ function App() {
       next = createSeason(next.division, season, next.trophies);
       setSeasonNotice({ season, from: next.division, to: next.division, coins: 0, packs: 0 });
     }
+    // Seat the new day's promoted/relegated AI clubs in the live room.
+    next = reconcileLeagueTeams(next, ecoRef.current.teams);
     if (next !== current) {
       leagueRef.current = next;
       setLeague(next);
@@ -6313,7 +6427,8 @@ function ArenaPage({ managerTitle, userId, teamRating, chemistry, perks, league,
   const matchLockRef = useRef(false);
   const zoneIndex = league.zone ?? 0;
   const zoneCount = league.zoneCount ?? 1;
-  const promoteCount = promotionSlots(league.division, zoneCount);
+  // Every 16-club division promotes exactly its top three clubs.
+  const promoteCount = promotionSlots(league.division, 1);
   const humanCount = league.teams.filter((team) => teamKind(team) !== 'bot').length;
   const slotStartRef = useRef<number | null>(null);
 
@@ -6379,11 +6494,7 @@ function ArenaPage({ managerTitle, userId, teamRating, chemistry, perks, league,
   }, [standingsDivision, league.division, userId]);
   const standingsTeams = standingsDivision === league.division
     ? sortedTeams
-    : sortLeague(alignDivisionTable(
-      divisionPreviewRoom(standingsDivision, divisionOnline[standingsDivision] ?? []),
-      currentSeasonRound(),
-      `preview-d${standingsDivision + 1}-${dayKeyOf(Date.now())}`,
-    ));
+    : sortLeague(divisionPreviewRoom(standingsDivision, divisionOnline[standingsDivision] ?? []));
   /** Standings rows open a scouting report: real managers use their cards, AI clubs their pro roster. */
   const openStandingsTeam = (team: LeagueTeam): void => {
     if (team.id === 'user') return;
@@ -7109,7 +7220,16 @@ function ClubSquadPreviewModal({ club, userId, onTrade, onClose, onChallenge }: 
 function DivisionBrowser({ division, ecosystem, liveTeams, onDivision, onTeam, onClose, teamName }: { division: number; ecosystem: EcoTeam[]; teamName?: string; liveTeams: LeagueTeam[] | null; onDivision: (division: number) => void; onTeam: (team: EcoTeam) => void; onClose: () => void }) {
   const { t } = useI18n();
   const info = divisions[division];
-  const ecoTable = ecoTeamsInDivision(ecosystem, division).map(displayEcoTeam);
+  const ecoRoster = ecoTeamsInDivision(ecosystem, division).map(displayEcoTeam);
+  // Browsed divisions use the same division-local, 16-club schedule as the live
+  // room: every club reports the exact elapsed round with consistent W/L/RD.
+  const ecoSimulation = simulateLeagueTable(
+    ecoRoster.map((team) => ({ ...team, kind: 'bot' as const })),
+    currentSeasonRound(),
+    `${dayKeyOf(Date.now())}|d${division + 1}`,
+  );
+  const ecoById = new Map(ecoRoster.map((team) => [team.id, team]));
+  const ecoTable = sortLeague(ecoSimulation).map((row) => ({ ...(ecoById.get(row.id) ?? ecoRoster[0]), ...row }));
   const clubs = liveTeams ?? ecoTable;
   return <div className="league-overlay division-overlay" onClick={onClose}><div className="division-modal" onClick={(event) => event.stopPropagation()}>
     <button className="overlay-close" onClick={onClose}><X size={18} /></button>
