@@ -2293,11 +2293,11 @@ const countdownLabel = (ms: number): string => {
 };
 
 const packDefinitions: PackDefinition[] = [
-  { id: 'daily', name: 'Daily Free Pack', price: 0, tier: 'Gold', art: 'FREE', tagline: 'Every 24 hours', description: 'Three free academy cards daily: every card rolls 80% Bronze, 18% Silver or 2% Gold.', odds: '80% Bronze (42–59) · 18% Silver (60–69) · 2% Gold (70–79)', count: 3, badge: 'FREE DAILY', color: '#34d399', soft: 'rgba(52,211,153,.14)' },
-  { id: 'starter', name: 'Starter Pack', price: 1000, tier: 'Bronze', art: 'STARTER', tagline: 'Build the base', description: 'One guaranteed Silver plus two Bronze/Silver cards with a rare Epic chase.', odds: '1× Silver (60–69) · 2× Bronze/Silver · 12% Gold (70–79) · 0.5% Epic (80–82) · 0% 83+', count: 3, badge: 'BEST VALUE', color: '#cbd5e1', soft: 'rgba(203,213,225,.14)' },
-  { id: 'prime', name: 'Gold Prime Pack', price: 4500, tier: 'Gold', art: 'PRIME', tagline: 'Prime talent', description: 'One guaranteed Gold plus two Silver/Gold cards, with Epic and Legendary step-ups. No Bronze and no 90+.', odds: '1× Gold (70–79) · 2× Silver/Gold (60–79) · 15% Epic (80–84) · 2.5% Legendary (85–89)', count: 3, badge: 'MOST POPULAR', color: '#facc15', soft: 'rgba(250,204,21,.14)' },
-  { id: 'wonderkid', name: 'Wonderkid & Era Pack', price: 12000, tier: 'Wonderkid', art: 'WONDER', tagline: 'Special editions', description: 'One guaranteed Epic (or Wonderkid/Era edition) plus two Gold cards. Never Bronze, Silver, Major MVP or 1 OF 1 — Mythic pulls can print a numbered #01/50–#50/50.', odds: '1× Epic 80–84 or Wonderkid/Era · 2× Gold (70–79) · 12% Legendary (85–89) · 2% Mythic (90–96) · 20% of Mythic Top-20 print #01/50–#50/50', count: 3, badge: 'SPECIAL EDITION', color: '#34f5c5', soft: 'rgba(52,245,197,.16)' },
-  { id: 'legend', name: 'Major & 1-of-1 Legend Pack', price: 35000, tier: 'Major MVP', art: 'LEGEND', tagline: 'The summit', description: 'Three cards, all 80+: one guaranteed Legendary plus two Epic slots that can step up to Mythic, Major MVP or a 1 OF 1 HLTV #1.', odds: '1× Legendary (85–89) · 2× Epic (80–84) · 22% Mythic (90–96) · 6% Major MVP · 0.5% 1 OF 1 (7 HLTV #1 · 99 OVR) · 20% of Mythic Top-20 print #01/50–#50/50', count: 3, badge: 'CHASE PACK', color: '#f43f5e', soft: 'rgba(244,63,94,.16)' },
+  { id: 'daily', name: 'Daily Free Pack', price: 0, tier: 'Gold', art: 'FREE', tagline: 'Every 24 hours', description: 'Three free academy cards daily. Every card is 97% Bronze at 40–48 OVR and 3% Bronze/Silver at 49–54 OVR — nothing above 54 OVR can ever drop.', odds: '97.0% Bronze (40–48 OVR) · 3.0% Bronze/Silver (49–54 OVR) · STRICT CAP: 55+ OVR never drops', count: 3, badge: 'FREE DAILY', color: '#34d399', soft: 'rgba(52,211,153,.14)' },
+  { id: 'starter', name: 'Starter Pack', price: 1000, tier: 'Bronze', art: 'STARTER', tagline: 'Build the base', description: 'Three academy cards with a hard 64 OVR ceiling: 91.5% land at 42–52, 8% at 53–59 and 0.5% at 60–64.', odds: '91.5% (42–52 OVR) · 8.0% (53–59 OVR) · 0.5% (60–64 OVR) · STRICT CAP: 65+ OVR never drops', count: 3, badge: 'BEST VALUE', color: '#cbd5e1', soft: 'rgba(203,213,225,.14)' },
+  { id: 'prime', name: 'Gold Prime Pack', price: 4500, tier: 'Gold', art: 'PRIME', tagline: 'Prime talent', description: 'Three Gold-tier cards with a hard 76 OVR ceiling: 55% at 48–54, 36% at 55–64, 8% at 65–72 and 1% at 73–76.', odds: '55.0% (48–54 OVR) · 36.0% (55–64 OVR) · 8.0% (65–72 OVR) · 1.0% (73–76 OVR) · STRICT CAP: 77+ OVR never drops', count: 3, badge: 'MOST POPULAR', color: '#facc15', soft: 'rgba(250,204,21,.14)' },
+  { id: 'wonderkid', name: 'Wonderkid & Era Pack', price: 12000, tier: 'Wonderkid', art: 'WONDER', tagline: 'Special editions', description: 'Three cards with a hard 85 OVR ceiling: 65% at 58–64, 28% at 65–74, 6% at 75–81 and 1% at 82–85, where Wonderkid and Era editions can appear. Major MVP and 1 OF 1 never drop.', odds: '65.0% (58–64 OVR) · 28.0% (65–74 OVR) · 6.0% (75–81 OVR) · 1.0% (82–85 OVR) · STRICT CAP: 86+ OVR, Major MVP, 1 OF 1 never drop', count: 3, badge: 'SPECIAL EDITION', color: '#34f5c5', soft: 'rgba(52,245,197,.16)' },
+  { id: 'legend', name: 'Major & 1-of-1 Legend Pack', price: 35000, tier: 'Major MVP', art: 'LEGEND', tagline: 'The summit', description: 'Three cards with the full summit in reach: 62% at 68–77, 27% at 78–83, 8.5% at 84–89, 2% Mythic at 90–95, 0.4% Major MVP at 90–96 and 0.1% a 99 OVR HLTV #1 1 OF 1 — only the seven official champions.', odds: '62.0% (68–77 OVR) · 27.0% (78–83 OVR) · 8.5% (84–89 OVR) · 2.0% Mythic (90–95 OVR) · 0.4% Major MVP (90–96 OVR) · 0.1% HLTV #1 · 1 OF 1 (99 OVR · 7 official champions)', count: 3, badge: 'CHASE PACK', color: '#f43f5e', soft: 'rgba(244,63,94,.16)' },
 ];
 // Packs are shown cheapest first, so the free daily pack always leads the row.
 const packCatalog: PackDefinition[] = [...packDefinitions].sort((left, right) => left.price - right.price);
@@ -2382,7 +2382,7 @@ const specialCard = (tier: SpecialTier | 'Era' | 'One of One'): PackCard => {
     // Mythic /50 is Tier-1 only: a regional pro can never be boosted into this band.
     const pool = tierOnePool(87);
     const base = pickCard(pool);
-    const ovr = Math.min(93, Math.max(90, base.ovr + 2));
+    const ovr = Math.min(96, Math.max(90, base.ovr + 2));
     return toPackCard({ ...base, tier: 'Major MVP', ovr, aim: cap(base.aim + 3), rfl: cap(base.rfl + 2), sns: cap(base.sns + 2), clt: cap(base.clt + 3), rarity: 'Major MVP', oneOfOne: false, era: false, serial: serialFor(ovr, base.name.length * 13 + 7) });
   }
   if (tier === 'TOTW') {
@@ -2424,99 +2424,84 @@ const randomTierCard = (tier: DropKey, packId?: PackId): PackCard => {
     : database.filter((card) => card.tier === tier);
   return toPackCard(pickCard(options.length ? options : database));
 };
-/** Pack Luck Boost raises the step-up odds without ever passing certainty. */
-const boostedChance = (chance: number, luckPct: number): number =>
-  Math.min(1, chance * (1 + Math.max(0, luckPct) / 100));
 /** Base players inside one OVR slice; special editions have their own slots. */
 const bandPool = (min: number, max: number): PlayerCard[] =>
   database.filter((card) => card.ovr >= min && card.ovr <= max && !card.oneOfOne && !isSpecialTier(card.tier));
-const pullBand = (min: number, max: number): PackCard => {
-  const pool = bandPool(min, max);
-  return toPackCard(pickCard(pool.length ? pool : database.filter((card) => !card.oneOfOne)));
+/**
+ * Every printed band is a hard cap. If a slice has no card at that exact OVR,
+ * the fallback card is re-stamped at a random OVR inside the band and its
+ * role-shaped stat line is rebuilt, so a pull can never escape its band.
+ */
+const pullFromPool = (pool: PlayerCard[], min: number, max: number): PackCard => {
+  const inBand = pool.filter((card) => card.ovr >= min && card.ovr <= max);
+  if (inBand.length) return toPackCard(pickCard(inBand));
+  const base = pickCard(pool);
+  const ovr = min + Math.floor(Math.random() * (max - min + 1));
+  return toPackCard({ ...base, ovr, tier: tierFromOvr(ovr), rarity: rarityForOvr(ovr), ...roleSubStats(ovr, base.role, base.name.length * 37 + ovr) });
 };
+const pullBand = (min: number, max: number): PackCard => pullFromPool(bandPool(0, 99), min, max);
 /** Free/Starter slots only ever read the academy pools (never a 2026 pro). */
-const pullAcademy = (min: number, max: number): PackCard => {
-  const pool = freeStarterPool.filter((card) => card.ovr >= min && card.ovr <= max);
-  return toPackCard(pickCard(pool.length ? pool : freeStarterPool));
-};
-const pullAcademyEpic = (): PackCard => toPackCard(pickCard(freeStarterEpicPool.length ? freeStarterEpicPool : freeStarterPool));
-/** Legendary (85–89) and Mythic (90–96) stay Tier-1; only Mythics are numbered. */
-const pullLegendary = (): PackCard => {
-  const pool = tierOnePool(85).filter((card) => card.ovr >= 85 && card.ovr <= 89);
-  return toPackCard(pickCard(pool.length ? pool : tierOnePool(85)));
-};
+const pullAcademy = (min: number, max: number): PackCard => pullFromPool(freeStarterPool, min, max);
+/** Mythic (90–95) stays Tier-1; only Mythics can be numbered. */
 const pullMythic = (max = 96): PackCard => {
   const pool = tierOnePool(90).filter((card) => card.ovr >= 90 && card.ovr <= max);
   const base = pickCard(pool.length ? pool : tierOnePool(90));
-  return toPackCard({ ...base, rarity: 'Mythic', oneOfOne: false, serial: undefined });
+  const ovr = Math.max(90, Math.min(max, Math.round(base.ovr)));
+  return toPackCard({
+    ...base,
+    ...(ovr === base.ovr ? {} : roleSubStats(ovr, base.role, base.name.length * 41 + ovr)),
+    ovr,
+    rarity: 'Mythic',
+    oneOfOne: false,
+    serial: undefined,
+  });
 };
-/** The Wonderkid/Era edition that may occupy the guaranteed Epic slot. */
-const pullSpecialEdition = (): PackCard => Math.random() < 0.5 ? specialCard('Wonderkid') : specialCard('Era');
+/** The 82–85 band can print a Wonderkid or Era edition, stamped inside that exact band. */
+const pullSpecialEditionBand = (min: number, max: number): PackCard => {
+  if (Math.random() < 0.5) return pullBand(min, max);
+  const edition = Math.random() < 0.5 ? specialCard('Wonderkid') : specialCard('Era');
+  const ovr = Math.max(min, Math.min(max, Math.round(edition.ovr)));
+  return ovr === edition.ovr ? edition : { ...edition, ovr, ...roleSubStats(ovr, edition.role, edition.name.length * 43 + ovr) };
+};
 /**
- * Every pack is three cards: one guaranteed slot plus two standard slots.
- * The slots are explicit OVR bands, so a cheap pack can never roll its way
- * into a Mythic and the Legend pack never fields Bronze/Silver/Gold trash.
+ * Every card in every pack rolls independently from its printed band table.
+ * There are no guaranteed slots and no luck-bent odds: each pack's bands add
+ * up to 100%, so the card text always matches the real roll.
  */
-const generatePack = (id: PackId, forceIcon = false, luckPct = 0): PackCard[] => {
-  let cards: PackCard[];
-  if (id === 'daily') {
-    // All three slots roll independently at the published odds — no guaranteed
-    // Silver and no luck-boost, so the card text always matches the real roll.
-    const rollAcademy = (): PackCard => {
-      const roll = Math.random();
-      if (roll < 0.8) return pullAcademy(42, 59);
-      if (roll < 0.98) return pullAcademy(60, 69);
-      return pullAcademy(70, 79);
-    };
-    cards = [rollAcademy(), rollAcademy(), rollAcademy()];
-  } else if (id === 'starter') {
-    cards = [pullAcademy(60, 69)];
-    for (let slot = 0; slot < 2; slot += 1) {
-      const roll = Math.random();
-      const epic = boostedChance(0.005, luckPct);
-      const gold = boostedChance(0.12, luckPct);
-      cards.push(roll < epic ? pullAcademyEpic()
-        : roll < epic + gold ? pullAcademy(70, 79)
-          : Math.random() < 0.5 ? pullAcademy(42, 59) : pullAcademy(60, 69));
+const generatePack = (id: PackId, forceIcon = false): PackCard[] => {
+  const rollCard = (): PackCard => {
+    const roll = Math.random();
+    if (id === 'daily') return roll < 0.97 ? pullAcademy(40, 48) : pullAcademy(49, 54);
+    if (id === 'starter') {
+      return roll < 0.915 ? pullAcademy(42, 52)
+        : roll < 0.995 ? pullAcademy(53, 59)
+          : pullAcademy(60, 64);
     }
-  } else if (id === 'prime') {
-    cards = [pullBand(70, 79)];
-    for (let slot = 0; slot < 2; slot += 1) {
-      const roll = Math.random();
-      const epic = boostedChance(0.15, luckPct);
-      const legendary = boostedChance(0.025, luckPct);
-      cards.push(roll < epic ? pullBand(80, 84)
-        : roll < epic + legendary ? pullLegendary()
-          : pullBand(60, 79));
+    if (id === 'prime') {
+      return roll < 0.55 ? pullBand(48, 54)
+        : roll < 0.91 ? pullBand(55, 64)
+          : roll < 0.99 ? pullBand(65, 72)
+            : pullBand(73, 76);
     }
-  } else if (id === 'wonderkid') {
-    cards = [Math.random() < 0.2 ? pullSpecialEdition() : pullBand(80, 84)];
-    for (let slot = 0; slot < 2; slot += 1) {
-      const roll = Math.random();
-      const legendary = boostedChance(0.12, luckPct);
-      const mythic = boostedChance(0.02, luckPct);
-      cards.push(roll < legendary ? pullLegendary()
-        : roll < legendary + mythic ? pullMythic()
-          : pullBand(70, 79));
+    if (id === 'wonderkid') {
+      return roll < 0.65 ? pullBand(58, 64)
+        : roll < 0.93 ? pullBand(65, 74)
+          : roll < 0.99 ? pullBand(75, 81)
+            : pullSpecialEditionBand(82, 85);
     }
-  } else {
-    cards = [pullLegendary()];
-    for (let slot = 0; slot < 2; slot += 1) {
-      const roll = Math.random();
-      const oneOfOne = boostedChance(0.005, luckPct);
-      const major = boostedChance(0.06, luckPct);
-      const mythic = boostedChance(0.22, luckPct);
-      cards.push(roll < oneOfOne ? specialCard('One of One')
-        : roll < oneOfOne + major ? specialCard('Major MVP')
-          : roll < oneOfOne + major + mythic ? pullMythic()
-            : pullBand(80, 84));
-    }
-  }
+    return roll < 0.62 ? pullBand(68, 77)
+      : roll < 0.89 ? pullBand(78, 83)
+        : roll < 0.975 ? pullBand(84, 89)
+          : roll < 0.995 ? pullMythic(95)
+            : roll < 0.999 ? specialCard('Major MVP')
+              : specialCard('One of One');
+  };
+  const cards = [rollCard(), rollCard(), rollCard()];
   // The 30-pack pity always pays the best card the pack may legally drop.
   if (forceIcon) {
     if (id === 'legend') cards[0] = specialCard('Major MVP');
-    else if (id === 'wonderkid') cards[0] = pullMythic();
-    else if (id === 'prime') cards[0] = pullLegendary();
+    else if (id === 'wonderkid') cards[0] = pullSpecialEditionBand(82, 85);
+    else if (id === 'prime') cards[0] = pullBand(73, 76);
   }
   return cards;
 };
@@ -3996,7 +3981,7 @@ function App() {
     for (let index = 0; index < quantity; index += 1) {
       // A pity Mythic is never allowed to bypass the academy-only budget pools.
       const guarantee = id !== 'daily' && id !== 'starter' && pity >= PITY_LIMIT;
-      const cards = generatePack(id, guarantee, perkValues.packLuckPct);
+      const cards = generatePack(id, guarantee);
       generated.push(...cards);
       const coachDrop = rollCoachDrop(id, [...ownedCoaches, ...coachDrops.map((coach) => coach.id)]);
       if (coachDrop) coachDrops.push(coachDrop);
