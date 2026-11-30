@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Radio, Sparkles } from 'lucide-react';
 import {
   fetchLiveDropsFeed,
+  isSeasonOneDrop,
   isServerRareDrop,
   subscribeLiveDrops,
   type LiveDrop,
@@ -11,7 +12,7 @@ import {
 const FEED_LIMIT = 10;
 /** Polling keeps the feed alive when Realtime is not enabled on the table. */
 const POLL_MS = 20000;
-const CACHE_KEY = 'cs2-live-drops-cache-v2';
+const CACHE_KEY = 'cs2-live-drops-cache-v3';
 const CACHE_LIMIT = 10;
 const CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -47,6 +48,7 @@ const dropKey = (drop: LiveDrop): string => `${drop.puller}|${drop.cardName}|${d
 const mergeDrops = (incoming: LiveDrop[], current: LiveDrop[]): LiveDrop[] => {
   const seen = new Set<string>();
   return [...incoming, ...current]
+    .filter(isSeasonOneDrop)
     .filter((drop) => {
       const key = dropKey(drop);
       if (seen.has(key)) return false;
@@ -57,8 +59,25 @@ const mergeDrops = (incoming: LiveDrop[], current: LiveDrop[]): LiveDrop[] => {
     .slice(0, FEED_LIMIT);
 };
 
+/**
+ * Beta builds cached the ticker under older keys. Season 1 starts the feed
+ * fresh: every earlier `live_drops` cache entry is removed on load, so no
+ * legacy pull can be replayed from this browser.
+ */
+const purgeLegacyCache = (): void => {
+  try {
+    const legacy: string[] = [];
+    for (let index = 0; index < localStorage.length; index += 1) {
+      const key = localStorage.key(index);
+      if (key && key !== CACHE_KEY && /live[-_]?drops/i.test(key)) legacy.push(key);
+    }
+    legacy.forEach((key) => localStorage.removeItem(key));
+  } catch { /* storage unavailable */ }
+};
+
 /** Cached feed: still shows the last server pulls when the table is not created yet. */
 const readCachedDrops = (): LiveDrop[] => {
+  purgeLegacyCache();
   try {
     const raw = localStorage.getItem(CACHE_KEY);
     if (!raw) return [];
@@ -67,6 +86,7 @@ const readCachedDrops = (): LiveDrop[] => {
     const cutoff = Date.now() - CACHE_TTL_MS;
     return (parsed as LiveDrop[])
       .filter((drop) => drop && typeof drop.id === 'string' && typeof drop.cardName === 'string' && Number(drop.createdAt) > cutoff)
+      .filter(isSeasonOneDrop)
       .slice(0, CACHE_LIMIT);
   } catch {
     return [];
@@ -75,7 +95,7 @@ const readCachedDrops = (): LiveDrop[] => {
 
 const writeCachedDrops = (drops: LiveDrop[]): void => {
   try {
-    localStorage.setItem(CACHE_KEY, JSON.stringify(drops.slice(0, CACHE_LIMIT)));
+    localStorage.setItem(CACHE_KEY, JSON.stringify(drops.filter(isSeasonOneDrop).slice(0, CACHE_LIMIT)));
   } catch { /* storage unavailable */ }
 };
 

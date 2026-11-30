@@ -111,6 +111,18 @@ export const isTickerRareDrop = (card: { rarity?: string; serial?: string; tier?
 };
 
 /**
+ * Season 1 went live at midnight Ulaanbaatar time (UTC+8). Rare pulls created
+ * before this instant are Beta test data: they never reach the ticker, so the
+ * feed starts the season empty and only shows pulls made from now on.
+ */
+export const SEASON_ONE_START_MS = Date.parse('2026-12-01T00:00:00+08:00');
+
+export const isSeasonOneDrop = (drop: Pick<LiveDrop, 'createdAt'>): boolean => {
+  const createdAt = Number(drop.createdAt);
+  return Number.isFinite(createdAt) && createdAt >= SEASON_ONE_START_MS;
+};
+
+/**
  * A missing optional table (the SQL has not been run yet) is an expected state:
  * the feed keeps its local fallback instead of reporting an error on every load.
  */
@@ -202,7 +214,9 @@ export async function fetchLiveDrops(limit = 16): Promise<LiveDrop[]> {
     // portrait_url shape or the legacy card_name/puller/card_snapshot one.
     const { data, error } = await client.from('live_drops').select('*').order('created_at', { ascending: false }).limit(limit);
     if (error) throw error;
-    return (Array.isArray(data) ? data : []).map((row) => toDrop(row as DropRow));
+    // Pre-Season 1 rows are filtered server-side as well as in the ticker, so a
+    // legacy Beta pull can never resurface in the feed.
+    return (Array.isArray(data) ? data : []).map((row) => toDrop(row as DropRow)).filter(isSeasonOneDrop);
   } catch (error) {
     if (!isMissingTable(error)) report('drops', '[live_drops] Could not load rare drops. Run supabase/live-drops.sql to enable the shared feed.', error);
     return [];
@@ -283,7 +297,7 @@ const collectProfileDrops = (rows: ProfileRow[], limit: number, accept: (card: P
       });
     });
   });
-  return drops.sort((left, right) => right.createdAt - left.createdAt).slice(0, limit);
+  return drops.filter(isSeasonOneDrop).sort((left, right) => right.createdAt - left.createdAt).slice(0, limit);
 };
 
 /**
@@ -407,7 +421,7 @@ export function subscribeLiveDrops(onDrop: (drop: LiveDrop) => void): () => void
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'live_drops' }, (payload) => {
         const row = payload.new as DropRow;
         const drop = toDrop(row);
-        if (drop.cardName) onDrop(drop);
+        if (drop.cardName && isSeasonOneDrop(drop)) onDrop(drop);
       })
       .subscribe();
     return () => { void client.removeChannel(channel); };

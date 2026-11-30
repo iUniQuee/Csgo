@@ -67,3 +67,13 @@ begin
     alter publication supabase_realtime add table public.live_drops;
   end if;
 end $$;
+
+-- ── SEASON 1 CLEANUP ─────────────────────────────────────────────────────────
+-- Beta test pulls from before Season 1 (2026-12-01 00:00 Asia/Ulaanbaatar) are
+-- legacy ticker data. Delete them so LIVE DROPS starts the season empty and
+-- only newly pulled rare cards appear. Only these feed rows go: no manager
+-- profile, owned card or card design is touched by this statement.
+-- The SQL editor runs as the table owner, which is the only role that may
+-- delete here; clients are granted SELECT and INSERT only.
+delete from public.live_drops
+where created_at < timestamptz '2026-12-01 00:00:00+08';
