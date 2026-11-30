@@ -2026,31 +2026,84 @@ const withCardOrigin = (card: OwnedCard, puller: string, packSource: string, pul
 const backfillCardOrigins = (cards: OwnedCard[], puller: string, fallbackAt: number): OwnedCard[] =>
   cards.map((card) => withCardOrigin(card, puller, LEGACY_PULL_SOURCE, fallbackAt));
 
-const createStarterCards = (): OwnedCard[] => {
+/** Builds the permanent 50 OVR MY PRO card for a manager; used at creation and for a fresh Season 1 club. */
+const createMyProCard = (input: { userId: string; name: string; country: string; role: Role; style: Avatar; club: string; crest: EmblemId }): OwnedCard => {
+  const role = roles.includes(input.role) ? input.role : 'Rifler';
+  return {
+    id: `my-pro-${input.userId}`,
+    instanceId: `my-pro-${input.userId}`,
+    name: input.name,
+    team: input.club,
+    country: input.country.trim().toUpperCase().slice(0, 2) || 'MN',
+    role,
+    tier: 'Gold',
+    ovr: 50,
+    ...myProStatsFor(role, 0),
+    rarity: 'Legendary',
+    serial: 'MY PRO',
+    level: 1,
+    myPro: true,
+    myProXp: 0,
+    myProStyle: input.style,
+    myProClub: input.club,
+    myProCrest: input.crest,
+    packSource: MY_PRO_PACK_SOURCE,
+    myProDrill: myProDrillFor({ myProDrill: undefined }),
+    myProClutches: 0,
+    myProPicks: 0,
+    myProTraits: [],
+  };
+};
+/** Bronze starters show 40–46 OVR: a 39–45 base plus the ★1 level bonus. */
+const STARTER_OVR_MIN = 39;
+const STARTER_OVR_MAX = 45;
+const starterOvr = (): number => STARTER_OVR_MIN + Math.floor(Math.random() * (STARTER_OVR_MAX - STARTER_OVR_MIN + 1));
+const createStarterCard = (role: Role): OwnedCard => {
   const bronze = database.filter((card) => card.tier === 'Bronze');
-  return roles.map((role) => {
-    const rolePool = bronze.filter((card) => card.role === role);
-    const card = (rolePool.length ? rolePool : bronze)[Math.floor(Math.random() * (rolePool.length || bronze.length))] ?? database[0];
-    // Base 39–44 shows as 40–45 OVR after the +1 level-one star bonus. This
-    // keeps the starter five Common, gives packs room to improve the squad,
-    // and makes the LV 5 / 50 OVR MY PRO unlock feel like a real upgrade.
-    const ovr = 39 + Math.floor(Math.random() * 6);
-    return {
-      ...card,
-      ...roleSubStats(ovr, role, Math.floor(Math.random() * 10000)),
-      ovr,
-      tier: 'Bronze',
-      rarity: 'Common',
-      serial: undefined,
-      oneOfOne: false,
-      era: false,
-      portrait: proPortraitFor(card.name),
-      instanceId: `starter-${randomId()}-${card.id}`,
-      level: 1,
-      starter: true,
-      packSource: 'Starter pack',
-    };
+  const rolePool = bronze.filter((card) => card.role === role);
+  const card = (rolePool.length ? rolePool : bronze)[Math.floor(Math.random() * (rolePool.length || bronze.length))] ?? database[0];
+  const ovr = starterOvr();
+  // The role is stamped explicitly, so a thin academy pool can never hand back
+  // a card for a different slot than the one being filled.
+  return {
+    ...card,
+    role,
+    ...roleSubStats(ovr, role, Math.floor(Math.random() * 10000)),
+    ovr,
+    tier: 'Bronze',
+    rarity: 'Common',
+    serial: undefined,
+    oneOfOne: false,
+    era: false,
+    portrait: proPortraitFor(card.name),
+    instanceId: `starter-${randomId()}-${card.id}`,
+    level: 1,
+    starter: true,
+    packSource: 'Starter pack',
+  };
+};
+const createStarterCards = (wantedRoles: Role[] = roles): OwnedCard[] => wantedRoles.map(createStarterCard);
+/**
+ * Every club must be able to field all five roles. Cards already in the club
+ * are returned untouched; only a role with no owned card receives a Bronze
+ * 40–46 OVR starter, so no inventory is ever deleted or overwritten.
+ */
+const withStarterRoles = (cards: OwnedCard[]): OwnedCard[] => {
+  const missing = roles.filter((role) => !cards.some((card) => card.role === role));
+  return missing.length ? [...cards, ...createStarterCards(missing)] : cards;
+};
+/** Fills only empty or stale lineup slots, so a manager's own choices always win. */
+const fillMissingSquad = (squad: Record<Role, string>, cards: OwnedCard[], locks: AlbumLocks): Record<Role, string> => {
+  const locked = new Set(Object.values(locks));
+  const held = new Set(cards.map((card) => card.instanceId));
+  const next = { ...squad };
+  roles.forEach((role) => {
+    if (next[role] && held.has(next[role]) && !locked.has(next[role])) return;
+    const pool = cards.filter((card) => card.role === role && !locked.has(card.instanceId));
+    if (!pool.length) { next[role] = ''; return; }
+    next[role] = pool.reduce((best, card) => cardPower(card).ovr > cardPower(best).ovr ? card : best, pool[0]).instanceId;
   });
+  return next;
 };
 const createProfile = (): Profile => ({ nickname: '', teamName: '', avatar: 'falcon', perk: 'Tactical Genius', emblem: 'shield', accent: DEFAULT_ACCENT });
 const randomId = (): string => Math.random().toString(36).slice(2, 10);
@@ -2134,45 +2187,51 @@ const createSeasonOneLeague = (trophies: LeagueTrophy[] = []): LeagueState => {
   };
 };
 /**
- * The one-time Season 1 launch wipe: every Beta account keeps its identity (and
- * earns the 🧪 BETA TESTER title) but starts again from 1,500 coins, LV 1 and a
- * clean Division 1 table. Nothing is carried over — cards, MY PRO, album locks,
- * market listings, trades, career stats and trophy history are all cleared.
+ * The one-time Season 1 launch reset: every Beta account keeps its identity (and
+ * earns the 🧪 BETA TESTER title), its cards and its collection progress, while
+ * coins, LV, the Division 1 table, market listings, trades, career stats and
+ * trophy history start clean. Missing lineup roles receive a Bronze starter.
  */
-const seasonOneSave = (source: Partial<SaveData>): SaveData => ({
-  profile: { ...(source.profile ?? createProfile()), title: BETA_TESTER_TITLE },
-  coins: SEASON_START_COINS,
-  owned: [],
-  squad: { ...emptySquad },
-  albumLocks: {},
-  albumBonusClubs: [],
-  albumCoachBonusClubs: [],
-  albumMilestoneClaims: [],
-  freePacks: [],
-  coachCard: STARTER_COACH_ID,
-  ownedCoaches: [STARTER_COACH_ID],
-  coachStars: {},
-  coachWins: {},
-  tactic: 'Balanced',
-  page: 'squad',
-  newCardIds: [],
-  managerXp: 0,
-  league: createSeasonOneLeague(),
-  dailyClaimAt: 0,
-  rewardedLevel: 1,
-  lastActiveAt: Date.now(),
-  quests: createQuestState(),
-  dailyQuiz: createQuizState(dayKeyOf(Date.now())),
-  claimedClubs: [],
-  career: createCareer(),
-  myProCard: null,
-  seasonZero: true,
-  seasonEpoch: SEASON_1,
-  streak: createStreak(),
-  achievements: { ...createAchievements(), betaTester: true },
-  marketListings: [],
-  savedAt: Date.now(),
-});
+const seasonOneSave = (source: Partial<SaveData>): SaveData => {
+  const owned = withStarterRoles((Array.isArray(source.owned) ? source.owned : [])
+    .filter((card): card is OwnedCard => Boolean(card) && typeof (card as OwnedCard).instanceId === 'string')
+    .map((card) => refreshOwnedCard({ ...card, level: cardLevel(card.level) })));
+  const albumLocks = sanitizeAlbumLocks(source.albumLocks, owned);
+  return {
+    profile: { ...(source.profile ?? createProfile()), title: BETA_TESTER_TITLE },
+    coins: SEASON_START_COINS,
+    owned,
+    squad: fillMissingSquad(sanitizeSquad(source.squad, albumLocks), owned, albumLocks),
+    albumLocks,
+    albumBonusClubs: Array.isArray(source.albumBonusClubs) ? source.albumBonusClubs.filter((club): club is string => typeof club === 'string') : [],
+    albumCoachBonusClubs: Array.isArray(source.albumCoachBonusClubs) ? source.albumCoachBonusClubs.filter((club): club is string => typeof club === 'string') : [],
+    albumMilestoneClaims: normalizeAlbumMilestoneClaims(source.albumMilestoneClaims),
+    freePacks: [],
+    coachCard: STARTER_COACH_ID,
+    ownedCoaches: [STARTER_COACH_ID],
+    coachStars: {},
+    coachWins: {},
+    tactic: 'Balanced',
+    page: 'squad',
+    newCardIds: [],
+    managerXp: 0,
+    league: createSeasonOneLeague(),
+    dailyClaimAt: 0,
+    rewardedLevel: 1,
+    lastActiveAt: Date.now(),
+    quests: createQuestState(),
+    dailyQuiz: createQuizState(dayKeyOf(Date.now())),
+    claimedClubs: [],
+    career: createCareer(),
+    myProCard: owned.find((card) => card.myPro) ?? null,
+    seasonZero: true,
+    seasonEpoch: SEASON_1,
+    streak: createStreak(),
+    achievements: { ...createAchievements(), betaTester: true },
+    marketListings: [],
+    savedAt: Date.now(),
+  };
+};
 /** Old saves started at Season 01; move them to Season 00 exactly once. */
 const normalizeSavedSeason = (season: number, alreadyMigrated: boolean): number => {
   const value = Math.max(0, Math.floor(Number(season) || 0));
@@ -2217,7 +2276,7 @@ const countdownLabel = (ms: number): string => {
 };
 
 const packDefinitions: PackDefinition[] = [
-  { id: 'daily', name: 'Daily Free Pack', price: 0, tier: 'Gold', art: 'FREE', tagline: 'Every 24 hours', description: 'Three free academy cards daily: two Bronze plus one Silver with a 10% Gold step-up.', odds: '2× Bronze (42–59) · 1× Silver (60–69) · 10% Gold (70–79) · 0% 80+', count: 3, badge: 'FREE DAILY', color: '#34d399', soft: 'rgba(52,211,153,.14)' },
+  { id: 'daily', name: 'Daily Free Pack', price: 0, tier: 'Gold', art: 'FREE', tagline: 'Every 24 hours', description: 'Three free academy cards daily: every card rolls 80% Bronze, 18% Silver or 2% Gold.', odds: '80% Bronze (42–59) · 18% Silver (60–69) · 2% Gold (70–79)', count: 3, badge: 'FREE DAILY', color: '#34d399', soft: 'rgba(52,211,153,.14)' },
   { id: 'starter', name: 'Starter Pack', price: 1000, tier: 'Bronze', art: 'STARTER', tagline: 'Build the base', description: 'One guaranteed Silver plus two Bronze/Silver cards with a rare Epic chase.', odds: '1× Silver (60–69) · 2× Bronze/Silver · 12% Gold (70–79) · 0.5% Epic (80–82) · 0% 83+', count: 3, badge: 'BEST VALUE', color: '#cbd5e1', soft: 'rgba(203,213,225,.14)' },
   { id: 'prime', name: 'Gold Prime Pack', price: 4500, tier: 'Gold', art: 'PRIME', tagline: 'Prime talent', description: 'One guaranteed Gold plus two Silver/Gold cards, with Epic and Legendary step-ups. No Bronze and no 90+.', odds: '1× Gold (70–79) · 2× Silver/Gold (60–79) · 15% Epic (80–84) · 2.5% Legendary (85–89)', count: 3, badge: 'MOST POPULAR', color: '#facc15', soft: 'rgba(250,204,21,.14)' },
   { id: 'wonderkid', name: 'Wonderkid & Era Pack', price: 12000, tier: 'Wonderkid', art: 'WONDER', tagline: 'Special editions', description: 'One guaranteed Epic (or Wonderkid/Era edition) plus two Gold cards. Never Bronze, Silver, Major MVP or 1 OF 1 — Mythic pulls can print a numbered #01/50–#50/50.', odds: '1× Epic 80–84 or Wonderkid/Era · 2× Gold (70–79) · 12% Legendary (85–89) · 2% Mythic (90–96) · 20% of Mythic Top-20 print #01/50–#50/50', count: 3, badge: 'SPECIAL EDITION', color: '#34f5c5', soft: 'rgba(52,245,197,.16)' },
@@ -2384,7 +2443,15 @@ const pullSpecialEdition = (): PackCard => Math.random() < 0.5 ? specialCard('Wo
 const generatePack = (id: PackId, forceIcon = false, luckPct = 0): PackCard[] => {
   let cards: PackCard[];
   if (id === 'daily') {
-    cards = [pullAcademy(42, 59), pullAcademy(42, 59), Math.random() < boostedChance(0.1, luckPct) ? pullAcademy(70, 79) : pullAcademy(60, 69)];
+    // All three slots roll independently at the published odds — no guaranteed
+    // Silver and no luck-boost, so the card text always matches the real roll.
+    const rollAcademy = (): PackCard => {
+      const roll = Math.random();
+      if (roll < 0.8) return pullAcademy(42, 59);
+      if (roll < 0.98) return pullAcademy(60, 69);
+      return pullAcademy(70, 79);
+    };
+    cards = [rollAcademy(), rollAcademy(), rollAcademy()];
   } else if (id === 'starter') {
     cards = [pullAcademy(60, 69)];
     for (let slot = 0; slot < 2; slot += 1) {
@@ -2643,7 +2710,8 @@ function App() {
     const savedXp = data.managerXp ?? 0;
     let nextCoins = data.coins ?? 2500;
     let nextXp = savedXp;
-    let nextOwned = withMyProCards((data.owned ?? []).map((card) => refreshOwnedCard({ ...card, level: cardLevel(card.level) })), data.myProCard);
+    // Saved cards are restored untouched; only a role with no owned card gets a starter.
+    let nextOwned = withStarterRoles(withMyProCards((data.owned ?? []).map((card) => refreshOwnedCard({ ...card, level: cardLevel(card.level) })), data.myProCard));
     // Existing cards pulled before the certificate existed get a clean origin.
     nextOwned = backfillCardOrigins(nextOwned, data.profile?.nickname || 'Manager', Number(data.lastActiveAt) || now);
     // The orange NEW ribbon is a session-only cue: a saved card is never "new".
@@ -2732,7 +2800,7 @@ function App() {
       ...data.profile,
       perk: SLOT1_PERKS.includes(data.profile.perk) ? data.profile.perk : 'Tactical Genius',
       perk2: data.profile.perk2 && SLOT2_PERKS.includes(data.profile.perk2) ? data.profile.perk2 : undefined,
-    }); setCoins(nextCoins); setOwned(nextOwned); setAlbumLocks(nextLocks); setAlbumBonusClubs(Array.isArray(data.albumBonusClubs) ? data.albumBonusClubs.filter((club): club is string => typeof club === 'string') : []); setAlbumCoachBonusClubs(Array.isArray(data.albumCoachBonusClubs) ? data.albumCoachBonusClubs.filter((club): club is string => typeof club === 'string') : []); setAlbumMilestoneClaims(normalizeAlbumMilestoneClaims(data.albumMilestoneClaims)); setFreePacks(Array.isArray(data.freePacks) ? data.freePacks.filter((id): id is PackId => packCatalog.some((item) => item.id === id)) : []); setSquad(sanitizeSquad(data.squad, nextLocks)); setPage(data.page); setNewCardIds(freshIds); setManagerXp(nextXp); setRewardedLevel(data.rewardedLevel ?? managerLevel(savedXp)); setDailyClaimAt(data.dailyClaimAt ?? 0); setLeague(nextLeague); setClaimedClubs(Array.isArray(data.claimedClubs) ? data.claimedClubs : []);     setCareer(nextCareer); setStreak(normalizeStreak(data.streak)); setAchievements(normalizeAchievements(data.achievements)); setSavedMarketListings(normalizeSavedListings(data.marketListings)); setLastMatchReport(normalizeMatchReport(data.lastMatchReport)); setLastActiveAt(now);
+    }); setCoins(nextCoins); setOwned(nextOwned); setAlbumLocks(nextLocks); setAlbumBonusClubs(Array.isArray(data.albumBonusClubs) ? data.albumBonusClubs.filter((club): club is string => typeof club === 'string') : []); setAlbumCoachBonusClubs(Array.isArray(data.albumCoachBonusClubs) ? data.albumCoachBonusClubs.filter((club): club is string => typeof club === 'string') : []); setAlbumMilestoneClaims(normalizeAlbumMilestoneClaims(data.albumMilestoneClaims)); setFreePacks(Array.isArray(data.freePacks) ? data.freePacks.filter((id): id is PackId => packCatalog.some((item) => item.id === id)) : []); setSquad(fillMissingSquad(sanitizeSquad(data.squad, nextLocks), nextOwned, nextLocks)); setPage(data.page); setNewCardIds(freshIds); setManagerXp(nextXp); setRewardedLevel(data.rewardedLevel ?? managerLevel(savedXp)); setDailyClaimAt(data.dailyClaimAt ?? 0); setLeague(nextLeague); setClaimedClubs(Array.isArray(data.claimedClubs) ? data.claimedClubs : []);     setCareer(nextCareer); setStreak(normalizeStreak(data.streak)); setAchievements(normalizeAchievements(data.achievements)); setSavedMarketListings(normalizeSavedListings(data.marketListings)); setLastMatchReport(normalizeMatchReport(data.lastMatchReport)); setLastActiveAt(now);
     setHydrated(true);
   }, [session?.userId]);
 
@@ -2783,14 +2851,14 @@ function App() {
         const savedProfile = snapshot.profile;
         const avatar = (Object.keys(avatarDetails) as Avatar[]).includes(savedProfile.avatar) ? savedProfile.avatar : 'falcon';
         const restoredEmblem = EMBLEMS.find((item) => item.id === savedProfile.emblem)?.id ?? 'shield';
-        const cards = backfillCardOrigins(withMyProCards(
+        const cards = backfillCardOrigins(withStarterRoles(withMyProCards(
           snapshot.owned
             .filter((card): card is OwnedCard => Boolean(card) && typeof (card as OwnedCard).instanceId === 'string')
             .map((card) => refreshOwnedCard({ ...card, level: cardLevel(card.level) })),
           snapshot.myProCard,
-        ), savedProfile.nickname || remote.managerName || 'Manager', now);
+        )), savedProfile.nickname || remote.managerName || 'Manager', now);
         const restoredLocks = sanitizeAlbumLocks(snapshot.albumLocks, cards);
-        const restoredSquad = sanitizeSquad(snapshot.squad, restoredLocks);
+        const restoredSquad = fillMissingSquad(sanitizeSquad(snapshot.squad, restoredLocks), cards, restoredLocks);
         const savedQuests = snapshot.quests;
         const restoredQuests: QuestState = savedQuests && savedQuests.day === today
           ? { ...createQuestState(today), ...savedQuests, claimed: Array.isArray(savedQuests.claimed) ? savedQuests.claimed : [] }
@@ -2883,10 +2951,10 @@ function App() {
       const avatar = (Object.keys(avatarDetails) as Avatar[]).includes(remote.avatar as Avatar) ? remote.avatar as Avatar : 'falcon';
       const division = Math.min(divisions.length - 1, Math.max(0, Math.floor(Number(remote.division) || 0)));
       const restoredLeague: LeagueState = { ...createSeason(division, 0, []), zone: 0, zoneCount: 1 };
-      const cards = (Array.isArray(remote.ownedCards) ? remote.ownedCards : [])
+      const cards = withStarterRoles((Array.isArray(remote.ownedCards) ? remote.ownedCards : [])
         .filter((card): card is OwnedCard => Boolean(card) && typeof (card as OwnedCard).instanceId === 'string')
-        .map((card) => refreshOwnedCard({ ...card, level: cardLevel(card.level) }));
-      const restoredSquad = sanitizeSquad(remote.activeSquad, {});
+        .map((card) => refreshOwnedCard({ ...card, level: cardLevel(card.level) })));
+      const restoredSquad = fillMissingSquad(sanitizeSquad(remote.activeSquad, {}), cards, {});
       leagueRef.current = restoredLeague;
       questsRef.current = restoredQuests;
       const restoredEmblem = EMBLEMS.find((item) => item.id === remote.emblem)?.id ?? 'shield';
@@ -3452,9 +3520,19 @@ function App() {
     return { name: card.name, role: card.role, ovr: power.ovr, aim: Math.min(99, power.aim + Math.max(0, perkValues.aim - 2) + (chemistry > 0 ? Math.ceil(chemistry / 20) : 0)), rfl: Math.min(99, power.rfl), sns: Math.min(99, power.sns), clt: Math.min(99, power.clt + perkValues.clutch) };
   });
   const openCreation = (nextProfile: Profile): void => {
-    const starters = createStarterCards();
-    const nextSquad = { ...emptySquad };
-    starters.forEach((card) => { nextSquad[card.role] = card.instanceId; });
+    // A fresh Season 1 club opens playable: four 40–46 OVR Bronze starters plus
+    // the 50 OVR MY PRO card, one for every role and all five in the lineup.
+    const myPro = createMyProCard({
+      userId: session?.userId ?? 'local',
+      name: nextProfile.nickname || t('Manager'),
+      country: 'MN',
+      role: 'Rifler',
+      style: nextProfile.avatar,
+      club: clubLabel(nextProfile.teamName),
+      crest: nextProfile.emblem ?? 'shield',
+    });
+    const starters = [...createStarterCards(roles.filter((role) => role !== myPro.role)), myPro];
+    const nextSquad = fillMissingSquad(emptySquad, starters, {});
     const freshLeague = seasonOneIsLive() ? createSeasonOneLeague() : createSeason(0, 0, []);
     leagueRef.current = freshLeague;
     const startCoins = startingCoins();
@@ -3579,36 +3657,19 @@ function App() {
     if (myProRef.current) { setToast(t('You already created your MY PRO card.')); return; }
     const name = input.nickname.trim().slice(0, 22);
     if (!name) { setToast(t('Choose a nickname')); return; }
-    const role = roles.includes(input.role) ? input.role : 'Rifler';
-    const stats = myProStatsFor(role, 0);
-    const card: OwnedCard = {
-      id: `my-pro-${session?.userId ?? 'local'}`,
-      instanceId: `my-pro-${session?.userId ?? 'local'}`,
+    const card = createMyProCard({
+      userId: session?.userId ?? 'local',
       name,
-      team: clubLabel(profile.teamName),
-      country: input.country.trim().toUpperCase().slice(0, 2) || 'MN',
-      role,
-      tier: 'Gold',
-      ovr: 50,
-      ...stats,
-      rarity: 'Legendary',
-      serial: 'MY PRO',
-      level: 1,
-      myPro: true,
-      myProXp: 0,
-      myProStyle: input.style,
-      myProClub: clubLabel(profile.teamName),
-      myProCrest: profile.emblem ?? 'shield',
-      packSource: MY_PRO_PACK_SOURCE,
-      myProDrill: myProDrillFor({ myProDrill: undefined }),
-      myProClutches: 0,
-      myProPicks: 0,
-      myProTraits: [],
-    };
+      country: input.country,
+      role: input.role,
+      style: input.style,
+      club: clubLabel(profile.teamName),
+      crest: profile.emblem ?? 'shield',
+    });
     setOwned((current) => [...current.filter((item) => !item.myPro), card]);
-    setSquad((current) => current[role] ? current : { ...current, [role]: card.instanceId });
+    setSquad((current) => current[card.role] ? current : { ...current, [card.role]: card.instanceId });
     setMyProOpen(false);
-    setToast(`✨ ${name} · ${t('MY PRO card created')} · OVR 50 · ${t(roleLabel(role))}`);
+    setToast(`✨ ${name} · ${t('MY PRO card created')} · OVR 50 · ${t(roleLabel(card.role))}`);
   };
   const updateSquad = (next: Record<Role, string>): void => { setSquad(next); };
   const resolveScrimmage = (won: boolean, asScrim = true): void => {
@@ -4224,7 +4285,7 @@ function Header({ profile, coins, cloud, quests, tradeCount, onOpenTrades, onOpe
     ? t('Local save · cloud sync unavailable')
     : cloud === 'error' ? t('Cloud save failed. Your club is safe on this device.')
       : cloud === 'idle' ? t('Syncing your club with cloud save...') : t('Club, squad and division seat saved to cloud');
-  return <header className="ut-header"><div className="mobile-title">CS2 <span>UT</span></div><div className="header-spacer" /><button type="button" className="language-toggle" onClick={toggleLanguage} aria-label={language === 'mn' ? 'Switch to English' : 'Монгол хэл рүү шилжих'} title={language === 'mn' ? 'Switch to English' : 'Монгол хэл рүү шилжих'}><span className={language === 'mn' ? 'active' : ''}>MN</span><i>/</i><span className={language === 'en' ? 'active' : ''}>EN</span></button><button className="sound-toggle" onClick={toggleMute} title={muted ? t('Sound off – click to unmute') : t('Sound on – click to mute')} aria-label={muted ? t('Unmute sound') : t('Mute sound')} aria-pressed={muted}>{muted ? <VolumeX size={16} /> : <Volume2 size={16} />}</button><button type="button" className={`daily-quiz-button ${quizDone ? 'done' : ''}`} onClick={onOpenQuiz} aria-haspopup="dialog" aria-label={quizDone ? t('Open Daily Quiz, already completed today') : t('Open Daily Quiz, one guess available')}><span className="quiz-emoji" aria-hidden="true">🎮</span><span className="quiz-label">{t('Daily Quiz')}</span>{quizDone ? <b><Check size={11} /></b> : <i />}</button><button type="button" className="quest-header-button" onClick={onOpenQuests} aria-haspopup="dialog" aria-label={`Open daily quests, ${claimedQuests} of ${dailyQuests.length} claimed`}><Target size={15} /><span>{t('Quests')}</span><b>({claimedQuests}/{dailyQuests.length})</b></button><button type="button" className={`header-trade-button ${tradeCount ? 'has-offers' : ''}`} onClick={onOpenTrades} aria-label={tradeCount ? `${tradeCount} trade offers waiting` : t('Trade Inbox')} title={t('Trade Inbox')}><Bell size={14} /><span>{t('Trades')}</span>{tradeCount > 0 && <i className="header-trade-badge">{tradeCount > 9 ? '9+' : tradeCount}</i>}</button><div className={`cloud-state ${cloud}`} title={cloudHint}><i />{t(cloudLabel)}</div><div className="header-manager"><div className="avatar-circle small" style={{ backgroundColor: avatarDetails[profile.avatar].color }}>{avatarDetails[profile.avatar].icon}</div><div className="header-manager-name"><span>{t('MANAGER')}</span><strong>{profile.nickname || t('New Manager')}</strong></div></div><div className="header-team"><span>{t('TEAM')}</span><strong>{profile.badge && <i className="club-badge" title={`${profile.badge} ${t('club badge')}`}><ClubCrest seed={profile.badge} size={14} /></i>}{clubLabel(profile.teamName)}</strong></div><div className="coin-balance"><Coins size={16} /><div><span>{t('COINS')}</span><strong>{coins.toLocaleString()}</strong></div></div><button className="logout-profile" onClick={onLogout} aria-label={t('Log out')}><LogOut size={14} /><span>{t('Log Out')}</span></button></header>;
+  return <header className="ut-header pt-[env(safe-area-inset-top)]"><div className="mobile-title">CS2 <span>UT</span></div><div className="header-spacer" /><button type="button" className="language-toggle" onClick={toggleLanguage} aria-label={language === 'mn' ? 'Switch to English' : 'Монгол хэл рүү шилжих'} title={language === 'mn' ? 'Switch to English' : 'Монгол хэл рүү шилжих'}><span className={language === 'mn' ? 'active' : ''}>MN</span><i>/</i><span className={language === 'en' ? 'active' : ''}>EN</span></button><button className="sound-toggle" onClick={toggleMute} title={muted ? t('Sound off – click to unmute') : t('Sound on – click to mute')} aria-label={muted ? t('Unmute sound') : t('Mute sound')} aria-pressed={muted}>{muted ? <VolumeX size={16} /> : <Volume2 size={16} />}</button><button type="button" className={`daily-quiz-button ${quizDone ? 'done' : ''}`} onClick={onOpenQuiz} aria-haspopup="dialog" aria-label={quizDone ? t('Open Daily Quiz, already completed today') : t('Open Daily Quiz, one guess available')}><span className="quiz-emoji" aria-hidden="true">🎮</span><span className="quiz-label">{t('Daily Quiz')}</span>{quizDone ? <b><Check size={11} /></b> : <i />}</button><button type="button" className="quest-header-button" onClick={onOpenQuests} aria-haspopup="dialog" aria-label={`Open daily quests, ${claimedQuests} of ${dailyQuests.length} claimed`}><Target size={15} /><span>{t('Quests')}</span><b>({claimedQuests}/{dailyQuests.length})</b></button><button type="button" className={`header-trade-button ${tradeCount ? 'has-offers' : ''}`} onClick={onOpenTrades} aria-label={tradeCount ? `${tradeCount} trade offers waiting` : t('Trade Inbox')} title={t('Trade Inbox')}><Bell size={14} /><span>{t('Trades')}</span>{tradeCount > 0 && <i className="header-trade-badge">{tradeCount > 9 ? '9+' : tradeCount}</i>}</button><div className={`cloud-state ${cloud}`} title={cloudHint}><i />{t(cloudLabel)}</div><div className="header-manager"><div className="avatar-circle small" style={{ backgroundColor: avatarDetails[profile.avatar].color }}>{avatarDetails[profile.avatar].icon}</div><div className="header-manager-name"><span>{t('MANAGER')}</span><strong>{profile.nickname || t('New Manager')}</strong></div></div><div className="header-team"><span>{t('TEAM')}</span><strong>{profile.badge && <i className="club-badge" title={`${profile.badge} ${t('club badge')}`}><ClubCrest seed={profile.badge} size={14} /></i>}{clubLabel(profile.teamName)}</strong></div><div className="coin-balance"><Coins size={16} /><div><span>{t('COINS')}</span><strong>{coins.toLocaleString()}</strong></div></div><button className="logout-profile" onClick={onLogout} aria-label={t('Log out')}><LogOut size={14} /><span>{t('Log Out')}</span></button></header>;
 }
 
 function AuthScreen({ onAuthenticated }: { onAuthenticated: (session: AuthSession) => void }) {

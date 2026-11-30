@@ -5233,9 +5233,11 @@ html[lang="mn"] .coach-fut-card .card-stats.coach-fut-stats { font-size: 6px; le
 /* ---- Narrow mobile header: compact brand + non-overlapping action cluster ---- */
 @media (max-width: 640px) {
   .ut-header {
-    height: 3.25rem;
+    /* Keep the notch/status-bar inset on iPhone widths: the shorthand below
+       must not reset the safe-area top padding set for the app shell. */
+    height: calc(3.25rem + env(safe-area-inset-top));
     gap: .2rem;
-    padding: 0 .35rem;
+    padding: env(safe-area-inset-top) .35rem 0;
     flex-wrap: nowrap;
     overflow: hidden;
   }
@@ -5352,7 +5354,7 @@ html[lang="mn"] .coach-fut-card .card-stats.coach-fut-stats { font-size: 6px; le
   .last-report-open { margin-left: auto; }
 }
 @media (max-width: 360px) {
-  .ut-header { gap: .14rem; padding: 0 .3rem; }
+  .ut-header { gap: .14rem; padding: env(safe-area-inset-top) .3rem 0; }
   .ut-header .mobile-title { font-size: .6rem; }
   .ut-header .language-toggle { padding: 0 .22rem; }
   /* At 320px the Daily Quiz stays reachable from the Arena page. */
