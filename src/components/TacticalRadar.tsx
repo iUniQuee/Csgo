@@ -197,6 +197,62 @@ const ANUBIS_NAV = buildNavGraph(
   ANUBIS_T_MID_ROUTE,
 );
 
+// Inferno is drawn as vector floorplans rather than an official radar image.
+// Its lanes still share exact spawn/site nodes so the same Dijkstra re-path can
+// rotate, retake and back out of a molotov without cutting a drawn wall.
+const INFERNO_CT_A_ROUTE: Point[] = [
+  p(50, 9),
+  p(56, 16),
+  p(62, 20),
+  p(66, 26),
+  p(70, 30),
+  p(76, 30),
+  p(78, 24),
+];
+const INFERNO_CT_B_ROUTE: Point[] = [
+  p(50, 9),
+  p(36, 30),
+  p(24, 48),
+  p(18, 68),
+  p(16, 76),
+];
+const INFERNO_CT_MID_ROUTE: Point[] = [
+  p(50, 9),
+  p(50, 30),
+  p(48, 44),
+];
+const INFERNO_T_A_ROUTE: Point[] = [
+  p(44, 95),
+  p(46, 78),
+  p(54, 62),
+  p(64, 46),
+  p(72, 32),
+  p(78, 24),
+];
+const INFERNO_T_B_ROUTE: Point[] = [
+  p(44, 95),
+  p(30, 88),
+  p(24, 76),
+  p(16, 68),
+  p(16, 76),
+];
+const INFERNO_T_MID_ROUTE: Point[] = [
+  p(44, 95),
+  p(48, 72),
+  p(50, 52),
+  p(60, 40),
+  p(70, 32),
+  p(78, 24),
+];
+const INFERNO_NAV = buildNavGraph(
+  INFERNO_CT_A_ROUTE,
+  INFERNO_CT_B_ROUTE,
+  INFERNO_CT_MID_ROUTE,
+  INFERNO_T_A_ROUTE,
+  INFERNO_T_B_ROUTE,
+  INFERNO_T_MID_ROUTE,
+);
+
 const MAPS: Record<RadarMapId, RadarMap> = {
   Mirage: {
     name: 'Mirage',
@@ -254,17 +310,10 @@ const MAPS: Record<RadarMapId, RadarMap> = {
     ],
     spawns: { ct: p(50, 9), t: p(47, 90) },
     sites: { A: p(78, 24), B: p(16, 76) },
-    ctRoutes: {
-      A: [p(50, 9), p(62, 18), p(72, 22), p(76, 29)],
-      B: [p(50, 9), p(36, 30), p(24, 48), p(18, 68)],
-      mid: [p(50, 9), p(50, 30), p(48, 44)],
-    },
-    tRoutes: {
-      A: [p(44, 95), p(46, 78), p(54, 62), p(64, 46), p(72, 32), p(76, 24)],
-      B: [p(44, 95), p(30, 88), p(24, 76), p(16, 68), p(14, 76)],
-      mid: [p(44, 95), p(48, 72), p(50, 52), p(60, 40), p(70, 30), p(76, 24)],
-    },
+    ctRoutes: { A: INFERNO_CT_A_ROUTE, B: INFERNO_CT_B_ROUTE, mid: INFERNO_CT_MID_ROUTE },
+    tRoutes: { A: INFERNO_T_A_ROUTE, B: INFERNO_T_B_ROUTE, mid: INFERNO_T_MID_ROUTE },
     holdAngles: { A: 155, B: 25, mid: 90 },
+    nav: INFERNO_NAV,
   },
   Ancient: {
     name: 'Ancient',
@@ -372,6 +421,8 @@ type Agent = {
   forcedOutUntil: number;
   blindUntil: number;
   utilityThrown: boolean;
+  /** The T carrying the bomb; only this agent can plant. */
+  carrier: boolean;
 };
 
 type Marker = { id: string; x: number; y: number; side: Side; name: string };
@@ -393,7 +444,7 @@ type Smoke = { id: string; x: number; y: number; radius: number; at: number; unt
 type Fire = { id: string; x: number; y: number; radius: number; at: number; until: number };
 type Flash = { id: string; x: number; y: number; at: number; until: number };
 type Clutch = { side: Side; name: string; enemies: number } | null;
-type C4 = { x: number; y: number; site: 'A' | 'B'; at: number; plantedElapsed: number } | null;
+type C4 = { x: number; y: number; site: 'A' | 'B'; at: number; plantedElapsed: number; retakeFlashed?: boolean } | null;
 type RadarState = {
   /** The MR12 round this state belongs to, used to reject stale callbacks. */
   round: number;
@@ -510,7 +561,28 @@ const navRoute = (map: RadarMap, from: Point, to: Point): Point[] | null => {
 const nearestSite = (map: RadarMap, point: Point): 'A' | 'B' =>
   distance(point, map.sites.A) <= distance(point, map.sites.B) ? 'A' : 'B';
 
-const powerOf = (agent: Agent): number => agent.aim * 0.55 + agent.ovr * 0.3 + agent.rfl * 0.15 + (agent.role === 'AWPer' ? 11 : 0);
+/**
+ * Every duel reads all four player stats. AIM and RFL win the exchange, SNS
+ * controls the first shot/trade timing, CLT decides the last-man duel, and OVR
+ * supplies the small general-quality edge. Pre-match stance/coach bonuses were
+ * already folded into aim/sns/clt by adjustStance before the round starts.
+ */
+const powerOf = (agent: Agent, lastMan = false): number => agent.aim * 0.38
+  + agent.rfl * 0.22
+  + agent.sns * 0.18
+  + agent.clt * 0.12
+  + agent.ovr * 0.1
+  + (agent.role === 'AWPer' ? 9 : 0)
+  + (lastMan ? agent.clt * 0.12 : 0);
+
+/** SNS scales utility: a 40-SNS player leaves gaps, a 99-SNS player covers the choke. */
+const utilityFactor = (sns: number): number => 0.82 + clamp(Number.isFinite(sns) ? sns : 60, 40, 99) / 99 * 0.34;
+
+/** Support/lurker throw first; the entry only throws if nobody else can. */
+const utilityPriority = (role: string): number => role === 'Lurker' ? 0 : role === 'IGL' ? 1 : role === 'Rifler' ? 2 : role === 'AWPer' ? 3 : 4;
+
+/** The lurker/support carries the bomb; entry players take the first duel instead. */
+const carrierPriority = (role: string): number => role === 'Lurker' ? 0 : role === 'Rifler' ? 1 : role === 'IGL' ? 2 : role === 'AWPer' ? 3 : 4;
 
 /** Weapon flavour for the kill feed; the AWP is the only loud sniper crack. */
 const weaponFor = (agent: Agent, type: Tracer['type'], rng: Rng = Math.random): Weapon => {
@@ -527,10 +599,22 @@ function WeaponGlyph({ weapon }: { weapon: Weapon }) {
   return <svg viewBox="0 0 24 12" aria-hidden="true"><path d="M2 4h14l3 2-2 3h-5l-2 2H7L6 8H2z" /><path d="M8 8v3" /><path d="M18 6h4" /></svg>;
 }
 
-const laneForRole = (role: string): Lane => role === 'IGL' ? 'mid' : role === 'Entry' || role === 'AWPer' ? 'A' : 'B';
+/**
+ * Role positioning per map. ENTRY always leads the A execute. The AWPer takes
+ * the map's long sightline: Mid Window on Mirage/Inferno, Long A on Dust 2 and
+ * the A main on Ancient/Anubis. The IGL backs up the other lane with utility
+ * while the support/lurker sets the B execute, so the five never stack one angle.
+ */
+const laneForRole = (role: string, mapName: string): Lane => {
+  if (role === 'Entry') return 'A';
+  const midLong = mapName === 'Mirage' || mapName === 'Inferno';
+  if (role === 'AWPer') return midLong ? 'mid' : 'A';
+  if (role === 'IGL') return midLong ? 'A' : 'mid';
+  return 'B';
+};
 
 const createAgent = (player: RadarDuelist, side: Side, map: RadarMap, index: number): Agent => {
-  const lane = laneForRole(player.role);
+  const lane = laneForRole(player.role, map.name);
   const path = (side === 'ct' ? map.ctRoutes : map.tRoutes)[lane];
   const start = path[0] ?? (side === 'ct' ? map.spawns.ct : map.spawns.t);
   // T mid lanes end on an actual site approach, not the mid hold, so aim at
@@ -573,6 +657,7 @@ const createAgent = (player: RadarDuelist, side: Side, map: RadarMap, index: num
     forcedOutUntil: 0,
     blindUntil: 0,
     utilityThrown: false,
+    carrier: false,
   };
 };
 
@@ -596,6 +681,12 @@ const createRadarRound = (map: RadarMap, ours: RadarDuelist[], theirs: RadarDuel
     ...padRoster(ours).map((player, index) => createAgent(player, ourSide, map, index)),
     ...padRoster(theirs).map((player, index) => createAgent(player, theirSide, map, index)),
   ].sort((first, second) => first.side === second.side ? first.id.localeCompare(second.id) : first.side === 'ct' ? -1 : 1);
+  // Exactly one T carries the C4. A dead carrier hands it to the next survivor
+  // in advanceRadar, so the plant can never be stranded on a corpse.
+  const carrier = agents
+    .filter((agent) => agent.side === 't')
+    .sort((first, second) => carrierPriority(first.role) - carrierPriority(second.role) || first.id.localeCompare(second.id))[0];
+  if (carrier) carrier.carrier = true;
   return {
     round,
     tick: 0,
@@ -660,6 +751,14 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
   const flashes = state.flashes.filter((flash) => now < flash.until);
   let c4 = state.c4;
   let postPlant = state.postPlant;
+  // C4 hand-off: if the carrier dies before the plant, the next surviving T
+  // (support first) picks the bomb up instead of the round losing its objective.
+  if (!c4 && !agents.some((agent) => agent.side === 't' && agent.alive && agent.carrier)) {
+    const nextCarrier = agents
+      .filter((agent) => agent.side === 't' && agent.alive)
+      .sort((first, second) => carrierPriority(first.role) - carrierPriority(second.role) || first.id.localeCompare(second.id))[0];
+    if (nextCarrier) nextCarrier.carrier = true;
+  }
   let defuse = state.defuse;
   let event = state.event;
   let fakeUsed = state.fakeUsed;
@@ -744,11 +843,11 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
     agent.moving = false;
     if (!agent.holding) {
       agent.holding = true;
-      if (agent.side === 't' && !c4) {
+      if (agent.side === 't' && agent.carrier && !c4) {
         const site = nearestSite(map, agent);
         const sitePoint = map.sites[site];
-        c4 = { x: sitePoint.x, y: sitePoint.y, site, at: now, plantedElapsed: roundElapsed };
-        event = `C4 PLANTED at ${site} · 0:40 fuse · defenders rotating to retake.`;
+        c4 = { x: sitePoint.x, y: sitePoint.y, site, at: now, plantedElapsed: roundElapsed, retakeFlashed: false };
+        event = `C4 PLANTED at ${site} by ${agent.name} · 0:40 fuse · defenders rotating to retake.`;
       }
     }
     if (agent.alertUntil > now && agent.alert) {
@@ -757,6 +856,40 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
       agent.angle = agent.baseAngle + Math.sin((tick + agent.sweep) * 0.12) * 24;
     }
   });
+
+  // CT setup utility: both bomb sites get a smoke on the choke and a molotov
+  // on the deep approach, while the mid player smokes the mid doors/window.
+  // SNS scales radius and burn time, so a weak utility player leaves a gap.
+  if (!c4) {
+    const used = (id: string): boolean => smokes.some((smoke) => smoke.id === id) || fires.some((fire) => fire.id === id);
+    agents
+      .filter((agent) => agent.side === 'ct' && agent.alive && agent.holding && !agent.utilityThrown)
+      .forEach((agent) => {
+        const quality = utilityFactor(agent.sns);
+        if (agent.lane === 'mid') {
+          if (used('ct-mid-smoke')) return;
+          const mid = map.ctRoutes.mid[map.ctRoutes.mid.length - 1] ?? map.spawns.ct;
+          smokes.push({ id: 'ct-mid-smoke', x: mid.x, y: mid.y, radius: 6.2 * quality, at: now, until: now + 7000 + agent.sns * 25 });
+          agent.utilityThrown = true;
+          event = `CT ${agent.name} smokes ${map.name} mid · SNS ${agent.sns} sets the smoke size.`;
+          return;
+        }
+        const approach = map.tRoutes[agent.lane];
+        const choke = approach[approach.length - 2] ?? map.sites[agent.lane];
+        const deep = approach[approach.length - 3] ?? choke;
+        if (!used(`ct-${agent.lane}-smoke`)) {
+          smokes.push({ id: `ct-${agent.lane}-smoke`, x: choke.x, y: choke.y, radius: 6.2 * quality, at: now, until: now + 7000 + agent.sns * 25 });
+          agent.utilityThrown = true;
+          event = `CT ${agent.name} smokes the ${agent.lane} choke · SNS ${agent.sns}.`;
+          return;
+        }
+        if (!used(`ct-${agent.lane}-fire`)) {
+          fires.push({ id: `ct-${agent.lane}-fire`, x: deep.x, y: deep.y, radius: 5.2 * quality, at: now, until: now + 5500 + agent.sns * 30 });
+          agent.utilityThrown = true;
+          event = `CT ${agent.name} molotovs the ${agent.lane} approach · SNS ${agent.sns}.`;
+        }
+      });
+  }
 
   // Post-plant: every survivor abandons their lane and collapses onto the bomb.
   // Terrorists take defensive positions around the site, Counter-Terrorists
@@ -813,25 +946,53 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
     event = `C4 DOWN at ${site} · all ${tSlot} Ts collapse onto the site, ${ctSlot} CTs start the retake.`;
   }
 
-  // Support sets up the execute: smoke the site, flash the defenders, molotov the anchor.
-  const support = agents.find((agent) => agent.side === 't' && (agent.role === 'Support' || agent.role === 'Lurker') && agent.alive && !agent.utilityThrown);
-  if (!c4 && support && support.waypoint >= support.path.length - 2) {
-    const site = nearestSite(map, support);
-    const sitePoint = map.sites[site];
-    const holdRoute = map.ctRoutes[site];
-    const holdPoint = holdRoute[holdRoute.length - 1] ?? sitePoint;
-    const approachRoute = map.tRoutes[site];
-    const flashPoint = approachRoute[approachRoute.length - 2] ?? sitePoint;
-    support.utilityThrown = true;
-    smokes.push({ id: `${now}-smoke`, x: sitePoint.x, y: sitePoint.y, radius: 6.4, at: now, until: now + 8000 });
-    flashes.push({ id: `${now}-flash`, x: flashPoint.x, y: flashPoint.y, at: now, until: now + 460 });
-    fires.push({ id: `${now}-fire`, x: holdPoint.x, y: holdPoint.y, radius: 5.6, at: now, until: now + 6500 });
-    agents.filter((agent) => agent.side === 'ct' && agent.alive).forEach((agent) => {
-      if (distance(agent, flashPoint) < 24 && angleGap(agent.angle, angleTo(agent, flashPoint)) < 85) {
-        agent.blindUntil = now + 2000;
-      }
+  // A retake always opens with a flash over the planted bomb. The highest-SNS
+  // CT throws it, and the SNS-scaled blind hits every T holding the site.
+  if (c4 && postPlant === c4.site && !c4.retakeFlashed) {
+    const bomb = c4;
+    const tosser = agents
+      .filter((agent) => agent.side === 'ct' && agent.alive)
+      .sort((first, second) => second.sns - first.sns || first.id.localeCompare(second.id))[0];
+    if (tosser) {
+      const quality = utilityFactor(tosser.sns);
+      flashes.push({ id: 'retake-flash', x: bomb.x, y: bomb.y, at: now, until: now + 520 });
+      agents.filter((agent) => agent.side === 't' && agent.alive).forEach((agent) => {
+        if (distance(agent, bomb) < 26 && angleGap(agent.angle, angleTo(agent, bomb)) < 100) {
+          agent.blindUntil = now + Math.round(1400 * quality);
+        }
+      });
+      c4 = { ...bomb, retakeFlashed: true };
+      event = `RETAKE FLASH by ${tosser.name} on ${bomb.site} · SNS ${tosser.sns} extends the blind.`;
+    }
+  }
+
+  // T execute utility: each site's support player (lurker/IGL first) throws a
+  // smoke onto the site, a flash over the entry path and a molotov onto the CT
+  // anchor. SNS scales every effect and a site never receives a duplicate set.
+  if (!c4) {
+    (['A', 'B'] as const).forEach((site) => {
+      if (smokes.some((smoke) => smoke.id === `t-${site}-smoke`)) return;
+      const thrower = agents
+        .filter((agent) => agent.side === 't' && agent.alive && !agent.utilityThrown && nearestSite(map, agent) === site && agent.waypoint >= agent.path.length - 2)
+        .sort((first, second) => utilityPriority(first.role) - utilityPriority(second.role) || first.id.localeCompare(second.id))[0];
+      if (!thrower) return;
+      const quality = utilityFactor(thrower.sns);
+      const sitePoint = map.sites[site];
+      const approachRoute = map.tRoutes[site];
+      const flashPoint = approachRoute[approachRoute.length - 2] ?? sitePoint;
+      const holdRoute = map.ctRoutes[site];
+      const holdPoint = holdRoute[holdRoute.length - 1] ?? sitePoint;
+      thrower.utilityThrown = true;
+      smokes.push({ id: `t-${site}-smoke`, x: sitePoint.x, y: sitePoint.y, radius: 6.4 * quality, at: now, until: now + 8000 + thrower.sns * 25 });
+      flashes.push({ id: `t-${site}-flash`, x: flashPoint.x, y: flashPoint.y, at: now, until: now + 460 });
+      fires.push({ id: `t-${site}-fire`, x: holdPoint.x, y: holdPoint.y, radius: 5.6 * quality, at: now, until: now + 6500 + thrower.sns * 25 });
+      agents.filter((agent) => agent.side === 'ct' && agent.alive).forEach((agent) => {
+        if (distance(agent, flashPoint) < 24 && angleGap(agent.angle, angleTo(agent, flashPoint)) < 85) {
+          agent.blindUntil = now + Math.round(1200 + thrower.sns * 8);
+        }
+      });
+      event = `T ${site} execute by ${thrower.name} · smoke + flash + molotov · SNS ${thrower.sns}.`;
     });
-    event = `SUPPORT executes ${site}: smoke + flash + molotov. Entry is clear to push.`;
   }
 
   // IGL mid-round fake: the call pulls defenders toward the wrong site.
@@ -929,8 +1090,12 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
 
       if (ctSees && tSees) {
         const antiEco = tactic === 'Defensive' && economy.theirs === 'Eco' ? 7 : 0;
-        const ctRating = (ready(pair.ct) ? powerOf(pair.ct) : 0) + (pair.ct.holding ? 9 : 2) + antiEco;
-        const tRating = ready(pair.t) ? powerOf(pair.t) : 0;
+        // CLT only gets the last-man weighting when this player is the side's
+        // final survivor; otherwise the base AIM/RFL/SNS/CLT line decides it.
+        const liveCt = agents.filter((agent) => agent.side === 'ct' && agent.alive).length;
+        const liveT = agents.filter((agent) => agent.side === 't' && agent.alive).length;
+        const ctRating = (ready(pair.ct) ? powerOf(pair.ct, liveCt === 1) : 0) + (pair.ct.holding ? 9 : 2) + antiEco;
+        const tRating = ready(pair.t) ? powerOf(pair.t, liveT === 1) : 0;
         const ctChance = clamp(1 / (1 + Math.pow(10, -(ctRating - tRating) / 22)), 0.12, 0.88);
         const ctWins = rng() < ctChance;
         winner = ctWins ? pair.ct : pair.t;
@@ -946,8 +1111,10 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
         if (!ready(attacker)) continue;
         const victim = ctSees ? pair.t : pair.ct;
         const behind = angleGap(victim.angle, angleTo(victim, attacker)) > 100;
-        const flankChance = 0.9 + rng() * 0.05;
-        const attackerWins = rng() < flankChance;
+        // Even a one-way peek is a stat check: AIM/RFL/SNS/CLT decide whether
+        // the off-angle shot lands, with CLT carrying the last-man retake.
+        const attackerEdge = clamp(0.62 + (powerOf(attacker) - powerOf(victim)) / 90, 0.5, 0.94);
+        const attackerWins = rng() < attackerEdge;
         winner = attackerWins ? attacker : victim;
         loser = attackerWins ? victim : attacker;
         type = behind ? 'flank' : 'angle';

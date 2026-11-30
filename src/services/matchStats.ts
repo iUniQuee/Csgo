@@ -33,29 +33,25 @@ const SLOTS: SimRole[] = ['Entry', 'AWPer', 'IGL', 'Rifler', 'Lurker'];
 const ROLE_LABEL: Record<SimRole, string> = { Entry: 'Entry', AWPer: 'AWPer', IGL: 'IGL', Rifler: 'Rifler', Lurker: 'Lurker' };
 
 /**
- * The radar occasionally ends a lost round on the bomb timer or a defuse with
- * survivors still shown. A report's death column must still track the rounds a
- * team lost, so every role gets a realistic participation floor: entry players
- * die in almost every lost round, while the IGL/lurker survive slightly more.
+ * A lost round always costs a life on the losing side. The live radar can end
+ * on a defuse or bomb timer with survivors still drawn, so the report applies a
+ * floor of "one death per lost round" per player. A 2–13 loss can therefore
+ * never show a two-death line, and the losing team's death column always tracks
+ * the rounds it actually dropped.
  */
-const LOST_ROUND_DEATH_RATE: Record<SimRole, number> = {
-  Entry: 0.95,
-  AWPer: 0.88,
-  IGL: 0.8,
-  Rifler: 0.9,
-  Lurker: 0.84,
-};
+const lostRoundDeathFloor = (lostRounds: number): number => Math.max(0, lostRounds);
 
 const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));
 
 /**
- * HLTV-style rating weighted by round impact, not a raw K/D ratio. KPR and ADR
- * carry most of the score; assists, opening picks, multi-kill rounds and
- * clutches add the rest. This keeps a 3-1-1 stat line around 0.85 even though
- * its K/D is 3.00, while a 22-kill, 145-ADR carry clears 1.65.
+ * HLTV Rating 2.1-style formula: KAST, KPR, DPR, impact and ADR. The radar has
+ * no per-round KAST flag, so KAST is reconstructed from kill/assist
+ * participation and the round count; every input still comes from the same
+ * round events as the K/A/D column.
  */
 const ratingFor = (stats: {
   kills: number;
+  deaths: number;
   assists: number;
   openingKills: number;
   clutches: number;
@@ -65,8 +61,16 @@ const ratingFor = (stats: {
 }): number => {
   const rounds = Math.max(1, stats.rounds);
   const kpr = stats.kills / rounds;
+  const dpr = stats.deaths / rounds;
   const impact = (stats.assists * 0.12 + stats.multiKills * 0.35 + stats.openingKills * 0.22 + stats.clutches * 0.45) / rounds;
-  return Number(clamp(0.6 + kpr * 0.55 + (stats.adr / 100) * 0.2 + impact, 0.35, 1.95).toFixed(2));
+  const kast = clamp(0.35 + (stats.kills + stats.assists) / (rounds * 2.6), 0, 0.95);
+  const rating = 0.0073 * kast * 100
+    + 0.3591 * kpr
+    - 0.5329 * dpr
+    + 0.2372 * impact
+    + 0.0032 * stats.adr
+    + 0.1587;
+  return Number(clamp(rating, 0.3, 2).toFixed(2));
 };
 
 type Acc = { name: string; role: SimRole; skill: number; kills: number; deaths: number };
@@ -181,7 +185,7 @@ export function buildScoreboard(
     const clutches = player.deaths <= 2 && rand() < 0.35 ? 1 : 0;
     // Belt and braces: no player can ever log more deaths than rounds played.
     const deaths = Math.min(player.deaths, rounds);
-    const rating = ratingFor({ kills: player.kills, assists, openingKills, clutches, multiKills, adr, rounds });
+    const rating = ratingFor({ kills: player.kills, deaths, assists, openingKills, clutches, multiKills, adr, rounds });
     return { name: player.name, role: player.role, team: side, kills: player.kills, deaths, assists, openingKills, clutches, multiKills, adr, rating, mvp: false };
   });
 
@@ -224,7 +228,10 @@ export function buildScoreboardFromRounds(
   const opening = new Map<string, number>();
   const clutches = new Map<string, number>();
   const multiKills = new Map<string, number>();
-  const lostRounds: Record<ScoreboardSide, number> = { us: 0, them: 0 };
+  // The final score is authoritative: a team that dropped N rounds must show N
+  // lost-round deaths per player, even if the radar ended a retake with
+  // survivors still on the map.
+  const lostRounds: Record<ScoreboardSide, number> = { us: Math.max(0, score.them), them: Math.max(0, score.us) };
 
   events.forEach((event) => {
     event.kills.forEach((kill, killIndex) => {
@@ -245,7 +252,6 @@ export function buildScoreboardFromRounds(
     perSide.forEach((count, name) => {
       if (count >= 2) multiKills.set(name, (multiKills.get(name) ?? 0) + 1);
     });
-    if (event.usWon) lostRounds.them += 1; else lostRounds.us += 1;
   });
 
   const toRow = (player: Acc, team: ScoreboardSide): ScoreboardRow => {
@@ -253,11 +259,10 @@ export function buildScoreboardFromRounds(
     const adr = Math.max(25, Math.min(165, Math.round(42 + killsPerRound * 72 + (player.role === 'AWPer' ? 5 : 0) + (player.skill - 70) * 0.18)));
     const assists = Math.max(0, Math.round(player.kills * 0.24));
     const multi = multiKills.get(player.name) ?? 0;
-    // Radar events are still the source of kills, but a player cannot finish a
-    // 2-13 loss with two deaths while their side lost thirteen rounds. The floor
-    // reflects the rounds their team actually lost, preserving a realistic 9-14
-    // death line without changing any player card or radar kill event.
-    const deathFloor = Math.round(lostRounds[team] * LOST_ROUND_DEATH_RATE[player.role]);
+    // Radar events remain the source of kills. Deaths are reconciled to the
+    // final score: every player on a side that dropped N rounds gets at least N
+    // deaths, so a 2–13 loss can never hide behind a two-death line.
+    const deathFloor = lostRoundDeathFloor(lostRounds[team]);
     const deaths = Math.min(rounds, Math.max(player.deaths, deathFloor));
     return {
       name: player.name,
@@ -270,7 +275,7 @@ export function buildScoreboardFromRounds(
       clutches: clutches.get(player.name) ?? 0,
       multiKills: multi,
       adr,
-      rating: ratingFor({ kills: player.kills, assists, openingKills: opening.get(player.name) ?? 0, clutches: clutches.get(player.name) ?? 0, multiKills: multi, adr, rounds }),
+      rating: ratingFor({ kills: player.kills, deaths, assists, openingKills: opening.get(player.name) ?? 0, clutches: clutches.get(player.name) ?? 0, multiKills: multi, adr, rounds }),
       mvp: false,
     };
   };
