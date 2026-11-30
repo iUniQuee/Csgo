@@ -60,7 +60,7 @@ import { isServerRareDrop, isTickerRareDrop, publishLiveDrop, type LiveDrop } fr
 import { claimCardSerial, claimMythicSerial, isMythicSerial, randomMythicSerial, ONE_OF_ONE_SERIAL } from './services/cardSerialService';
 import { useI18n } from './i18n';
 const RARITY_RANK: Record<Tier, number> = { Bronze: 0, Silver: 1, Gold: 2, Star: 3, Icon: 4, Wonderkid: 5, TOTW: 6, 'Major MVP': 7 };
-const RADAR_MAPS: RadarMapId[] = ['Mirage', 'Inferno', 'Dust2', 'Nuke', 'Ancient', 'Anubis', 'Train'];
+const RADAR_MAPS: RadarMapId[] = ['Mirage', 'Inferno', 'Dust2', 'Ancient', 'Anubis'];
 const pickRadarMap = (seed?: number): RadarMapId => RADAR_MAPS[Math.abs(Math.floor(seed ?? Math.random() * RADAR_MAPS.length)) % RADAR_MAPS.length];
 import { DEFAULT_ACCENT, EMBLEM_ACCENTS, EMBLEMS, TeamEmblem, type EmblemId } from './emblems';
 import { loadCloudProfile, saveCloudProfile } from './services/profileService';

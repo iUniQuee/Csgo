@@ -20,8 +20,28 @@ import {
   DUST2_T_LONG,
   DUST2_T_MID,
   DUST2_T_TUNNELS,
-  type Dust2Point,
 } from '../data/dust2Nav';
+import {
+  ANCIENT_CT_A,
+  ANCIENT_CT_B,
+  ANCIENT_CT_MID,
+  ANCIENT_T_A,
+  ANCIENT_T_B,
+  ANCIENT_T_MID,
+  ANUBIS_CT_A,
+  ANUBIS_CT_B,
+  ANUBIS_CT_MID,
+  ANUBIS_T_A,
+  ANUBIS_T_B,
+  ANUBIS_T_MID,
+  MIRAGE_CT_A,
+  MIRAGE_CT_B,
+  MIRAGE_CT_MID,
+  MIRAGE_T_A,
+  MIRAGE_T_B,
+  MIRAGE_T_MID,
+  type RadarPoint,
+} from '../data/radarNav';
 
 export type RadarDuelist = {
   name: string;
@@ -56,7 +76,7 @@ const adjustStance = (roster: RadarDuelist[], stance: RadarTactic, counters: boo
   return { ...player, aim: bump(player.aim, aimPct), clt: bump(player.clt, cltPct), sns: bump(player.sns, snsPct) };
 });
 
-export type RadarMapId = 'Mirage' | 'Inferno' | 'Ancient' | 'Dust2' | 'Nuke' | 'Anubis' | 'Train';
+export type RadarMapId = 'Mirage' | 'Inferno' | 'Ancient' | 'Dust2' | 'Anubis';
 
 type Point = { x: number; y: number };
 type Lane = 'A' | 'B' | 'mid';
@@ -88,10 +108,10 @@ const rect = (x: number, y: number, width: number, height: number): string => `M
 const poly = (...points: Array<[number, number]>): string => `M${points.map(([x, y]) => `${x} ${y}`).join('L')}Z`;
 const zone = (d: string, kind: ZoneKind = 'room'): Zone => ({ d, kind });
 
-const dust2Route = (points: Dust2Point[]): Point[] => points.map(([x, y]) => p(x, y));
+const toRoute = (points: RadarPoint[]): Point[] => points.map(([x, y]) => p(x, y));
 
 /**
- * Join the Dust 2 lane polylines into one undirected waypoint graph. Shared
+ * Join a map's lane polylines into one undirected waypoint graph. Shared
  * endpoints (spawns and sites) connect the lanes, so a rotation can only walk
  * through floor that the radar itself shows as walkable.
  */
@@ -117,12 +137,12 @@ const buildNavGraph = (...routes: Point[][]): NavGraph => {
   return { nodes, edges };
 };
 
-const DUST2_T_LONG_ROUTE = dust2Route(DUST2_T_LONG);
-const DUST2_T_MID_ROUTE = dust2Route(DUST2_T_MID);
-const DUST2_T_TUNNELS_ROUTE = dust2Route(DUST2_T_TUNNELS);
-const DUST2_CT_A_ROUTE = dust2Route(DUST2_CT_A);
-const DUST2_CT_B_ROUTE = dust2Route(DUST2_CT_B);
-const DUST2_CT_MID_ROUTE = dust2Route(DUST2_CT_MID);
+const DUST2_T_LONG_ROUTE = toRoute(DUST2_T_LONG);
+const DUST2_T_MID_ROUTE = toRoute(DUST2_T_MID);
+const DUST2_T_TUNNELS_ROUTE = toRoute(DUST2_T_TUNNELS);
+const DUST2_CT_A_ROUTE = toRoute(DUST2_CT_A);
+const DUST2_CT_B_ROUTE = toRoute(DUST2_CT_B);
+const DUST2_CT_MID_ROUTE = toRoute(DUST2_CT_MID);
 const DUST2_NAV = buildNavGraph(
   DUST2_T_LONG_ROUTE,
   DUST2_T_MID_ROUTE,
@@ -132,47 +152,75 @@ const DUST2_NAV = buildNavGraph(
   DUST2_CT_MID_ROUTE,
 );
 
+const MIRAGE_CT_A_ROUTE = toRoute(MIRAGE_CT_A);
+const MIRAGE_CT_B_ROUTE = toRoute(MIRAGE_CT_B);
+const MIRAGE_CT_MID_ROUTE = toRoute(MIRAGE_CT_MID);
+const MIRAGE_T_A_ROUTE = toRoute(MIRAGE_T_A);
+const MIRAGE_T_B_ROUTE = toRoute(MIRAGE_T_B);
+const MIRAGE_T_MID_ROUTE = toRoute(MIRAGE_T_MID);
+const MIRAGE_NAV = buildNavGraph(
+  MIRAGE_CT_A_ROUTE,
+  MIRAGE_CT_B_ROUTE,
+  MIRAGE_CT_MID_ROUTE,
+  MIRAGE_T_A_ROUTE,
+  MIRAGE_T_B_ROUTE,
+  MIRAGE_T_MID_ROUTE,
+);
+
+const ANCIENT_CT_A_ROUTE = toRoute(ANCIENT_CT_A);
+const ANCIENT_CT_B_ROUTE = toRoute(ANCIENT_CT_B);
+const ANCIENT_CT_MID_ROUTE = toRoute(ANCIENT_CT_MID);
+const ANCIENT_T_A_ROUTE = toRoute(ANCIENT_T_A);
+const ANCIENT_T_B_ROUTE = toRoute(ANCIENT_T_B);
+const ANCIENT_T_MID_ROUTE = toRoute(ANCIENT_T_MID);
+const ANCIENT_NAV = buildNavGraph(
+  ANCIENT_CT_A_ROUTE,
+  ANCIENT_CT_B_ROUTE,
+  ANCIENT_CT_MID_ROUTE,
+  ANCIENT_T_A_ROUTE,
+  ANCIENT_T_B_ROUTE,
+  ANCIENT_T_MID_ROUTE,
+);
+
+const ANUBIS_CT_A_ROUTE = toRoute(ANUBIS_CT_A);
+const ANUBIS_CT_B_ROUTE = toRoute(ANUBIS_CT_B);
+const ANUBIS_CT_MID_ROUTE = toRoute(ANUBIS_CT_MID);
+const ANUBIS_T_A_ROUTE = toRoute(ANUBIS_T_A);
+const ANUBIS_T_B_ROUTE = toRoute(ANUBIS_T_B);
+const ANUBIS_T_MID_ROUTE = toRoute(ANUBIS_T_MID);
+const ANUBIS_NAV = buildNavGraph(
+  ANUBIS_CT_A_ROUTE,
+  ANUBIS_CT_B_ROUTE,
+  ANUBIS_CT_MID_ROUTE,
+  ANUBIS_T_A_ROUTE,
+  ANUBIS_T_B_ROUTE,
+  ANUBIS_T_MID_ROUTE,
+);
+
 const MAPS: Record<RadarMapId, RadarMap> = {
   Mirage: {
     name: 'Mirage',
-    areas: [
-      zone(rect(38, 3, 24, 11), 'spawn'),
-      zone(rect(40, 14, 20, 18)),
-      zone(rect(68, 12, 26, 22), 'site'),
-      zone(rect(6, 14, 24, 20), 'site'),
-      zone(rect(45, 32, 10, 54), 'corridor'),
-      zone(rect(38, 88, 24, 10), 'spawn'),
-      zone(poly([58, 44], [68, 34], [82, 40], [82, 62], [60, 62])),
-      zone(rect(84, 36, 12, 28)),
-      zone(rect(30, 38, 14, 26), 'corridor'),
-      zone(rect(18, 34, 12, 14), 'corridor'),
-      zone(rect(30, 64, 15, 10), 'corridor'),
-      zone(rect(62, 14, 8, 14), 'corridor'),
-    ],
-    walls: ['M68 34H62', 'M82 40H84', 'M68 12V34', 'M30 14V22', 'M6 34H18', 'M45 32H40', 'M55 32H62', 'M55 58H60', 'M30 64H45', 'M68 62H82'],
+    image: '/maps/mirage.png',
+    areas: [],
+    walls: [],
     labels: [
-      { x: 50, y: 58, text: 'MID', tone: 'muted', rotate: -90 },
-      { x: 81, y: 18, text: 'A SITE', tone: 'site' },
-      { x: 18, y: 19, text: 'B SITE', tone: 'site' },
-      { x: 50, y: 8, text: 'CT SPAWN', tone: 'spawn' },
-      { x: 50, y: 94, text: 'T SPAWN', tone: 'spawn' },
-      { x: 90, y: 50, text: 'PALACE', tone: 'muted', rotate: -90 },
-      { x: 37, y: 51, text: 'APPS', tone: 'muted' },
-      { x: 71, y: 56, text: 'RAMP', tone: 'muted' },
+      { x: 88, y: 33, text: 'T SPAWN', tone: 'spawn' },
+      { x: 25, y: 69, text: 'CT SPAWN', tone: 'spawn' },
+      { x: 46, y: 19, text: 'A SITE', tone: 'site' },
+      { x: 78, y: 71, text: 'B SITE', tone: 'site' },
+      { x: 52.5, y: 48, text: 'MID', tone: 'muted' },
+      { x: 42.5, y: 36.5, text: 'WINDOW', tone: 'muted' },
+      { x: 61.5, y: 38, text: 'CONNECTOR', tone: 'muted' },
+      { x: 73, y: 63, text: 'A RAMP', tone: 'muted' },
+      { x: 87.5, y: 50, text: 'PALACE', tone: 'muted', rotate: -90 },
+      { x: 31, y: 61, text: 'B APARTMENTS', tone: 'muted' },
     ],
-    spawns: { ct: p(50, 9), t: p(50, 93) },
-    sites: { A: p(81, 25), B: p(18, 26) },
-    ctRoutes: {
-      A: [p(50, 9), p(60, 18), p(70, 26), p(78, 29)],
-      B: [p(50, 9), p(38, 18), p(26, 24), p(20, 30)],
-      mid: [p(50, 9), p(50, 22), p(50, 40)],
-    },
-    tRoutes: {
-      A: [p(50, 93), p(50, 76), p(53, 60), p(62, 48), p(72, 34), p(80, 28)],
-      B: [p(50, 93), p(40, 80), p(34, 62), p(28, 46), p(18, 34), p(18, 27)],
-      mid: [p(50, 93), p(50, 64), p(50, 42), p(58, 34), p(74, 27)],
-    },
-    holdAngles: { A: 140, B: 40, mid: 90 },
+    spawns: { ct: p(11, 74), t: p(88, 36) },
+    sites: { A: p(46, 22), B: p(78, 74) },
+    ctRoutes: { A: MIRAGE_CT_A_ROUTE, B: MIRAGE_CT_B_ROUTE, mid: MIRAGE_CT_MID_ROUTE },
+    tRoutes: { A: MIRAGE_T_A_ROUTE, B: MIRAGE_T_B_ROUTE, mid: MIRAGE_T_MID_ROUTE },
+    holdAngles: { A: 160, B: 20, mid: 90 },
+    nav: MIRAGE_NAV,
   },
   Inferno: {
     name: 'Inferno',
@@ -220,47 +268,26 @@ const MAPS: Record<RadarMapId, RadarMap> = {
   },
   Ancient: {
     name: 'Ancient',
-    areas: [
-      zone(rect(38, 3, 24, 10), 'spawn'),
-      zone(rect(66, 14, 28, 22), 'site'),
-      zone(rect(6, 16, 26, 22), 'site'),
-      zone(rect(38, 86, 24, 11), 'spawn'),
-      zone(rect(44, 32, 12, 54), 'corridor'),
-      zone(rect(62, 40, 16, 14)),
-      zone(rect(20, 42, 18, 16)),
-      zone(poly([58, 34], [68, 24], [84, 36], [84, 54], [66, 58])),
-      zone(poly([6, 38], [22, 38], [30, 54], [18, 64], [6, 56])),
-      zone(rect(40, 70, 20, 16), 'corridor'),
-      zone(rect(38, 14, 10, 16), 'corridor'),
-      zone(rect(52, 14, 10, 16), 'corridor'),
-      zone(rect(30, 68, 14, 14), 'corridor'),
-      zone(rect(72, 40, 14, 18)),
-    ],
-    walls: ['M66 24H58', 'M66 36H62', 'M78 36V40', 'M30 38V42', 'M20 58V64', 'M18 64V70', 'M38 30H30', 'M50 30H56', 'M40 70H30', 'M56 58V70'],
+    image: '/maps/ancient.png',
+    areas: [],
+    walls: [],
     labels: [
-      { x: 80, y: 18, text: 'A SITE', tone: 'site' },
-      { x: 18, y: 20, text: 'B SITE', tone: 'site' },
-      { x: 50, y: 58, text: 'MID', tone: 'muted', rotate: -90 },
-      { x: 70, y: 47, text: 'DONUT', tone: 'muted' },
-      { x: 29, y: 50, text: 'CAVE', tone: 'muted' },
-      { x: 50, y: 8, text: 'CT SPAWN', tone: 'spawn' },
-      { x: 50, y: 93, text: 'T SPAWN', tone: 'spawn' },
-      { x: 37, y: 75, text: 'RAMP', tone: 'muted' },
-      { x: 79, y: 50, text: 'TEMPLE', tone: 'muted' },
+      { x: 48, y: 85, text: 'T SPAWN', tone: 'spawn' },
+      { x: 50, y: 11, text: 'CT SPAWN', tone: 'spawn' },
+      { x: 31, y: 27, text: 'A SITE', tone: 'site' },
+      { x: 75, y: 41, text: 'B SITE', tone: 'site' },
+      { x: 50, y: 50, text: 'MID', tone: 'muted' },
+      { x: 62, y: 46, text: 'DONUT', tone: 'muted' },
+      { x: 37, y: 28, text: 'A MAIN', tone: 'muted' },
+      { x: 67, y: 50, text: 'B RAMP', tone: 'muted' },
+      { x: 34, y: 44, text: 'CAVE', tone: 'muted' },
     ],
-    spawns: { ct: p(50, 9), t: p(50, 93) },
-    sites: { A: p(80, 26), B: p(18, 28) },
-    ctRoutes: {
-      A: [p(50, 9), p(62, 18), p(72, 24), p(78, 30)],
-      B: [p(50, 9), p(38, 18), p(26, 24), p(18, 32)],
-      mid: [p(50, 9), p(50, 30), p(50, 44)],
-    },
-    tRoutes: {
-      A: [p(50, 94), p(56, 78), p(64, 60), p(72, 46), p(78, 32)],
-      B: [p(50, 94), p(42, 78), p(34, 58), p(22, 44), p(18, 30)],
-      mid: [p(50, 94), p(50, 66), p(50, 44), p(62, 34), p(76, 27)],
-    },
+    spawns: { ct: p(50, 14), t: p(48, 88) },
+    sites: { A: p(31, 25), B: p(75, 44) },
+    ctRoutes: { A: ANCIENT_CT_A_ROUTE, B: ANCIENT_CT_B_ROUTE, mid: ANCIENT_CT_MID_ROUTE },
+    tRoutes: { A: ANCIENT_T_A_ROUTE, B: ANCIENT_T_B_ROUTE, mid: ANCIENT_T_MID_ROUTE },
     holdAngles: { A: 160, B: 20, mid: 90 },
+    nav: ANCIENT_NAV,
   },
   Dust2: {
     name: 'Dust 2',
@@ -288,137 +315,28 @@ const MAPS: Record<RadarMapId, RadarMap> = {
     holdAngles: { A: 160, B: 20, mid: 90 },
     nav: DUST2_NAV,
   },
-  Nuke: {
-    name: 'Nuke',
-    areas: [
-      zone(rect(40, 3, 20, 10), 'spawn'),
-      zone(rect(66, 16, 28, 24), 'site'),
-      zone(rect(8, 54, 26, 24), 'site'),
-      zone(rect(38, 86, 24, 11), 'spawn'),
-      zone(rect(72, 40, 22, 44), 'corridor'),
-      zone(rect(56, 58, 16, 20), 'corridor'),
-      zone(rect(62, 30, 10, 10)),
-      zone(rect(26, 24, 22, 14)),
-      zone(rect(42, 44, 14, 10), 'corridor'),
-      zone(rect(38, 34, 12, 48), 'corridor'),
-      zone(rect(56, 14, 14, 18), 'corridor'),
-      zone(rect(18, 44, 18, 14), 'corridor'),
-      zone(rect(4, 36, 14, 14)),
-    ],
-    walls: ['M66 28H56', 'M72 40H66', 'M56 58H50', 'M72 58H56', 'M56 78H50', 'M42 54H38', 'M42 44H38', 'M38 34H26', 'M48 34V14', 'M36 44H18', 'M18 54H4'],
-    labels: [
-      { x: 80, y: 20, text: 'A SITE · UPPER', tone: 'site' },
-      { x: 21, y: 60, text: 'B SITE · LOWER', tone: 'site' },
-      { x: 83, y: 64, text: 'OUTSIDE', tone: 'muted', rotate: -90 },
-      { x: 64, y: 66, text: 'RAMP', tone: 'muted' },
-      { x: 67, y: 35, text: 'HUT', tone: 'muted' },
-      { x: 37, y: 31, text: 'GARAGE', tone: 'muted' },
-      { x: 49, y: 49, text: 'VENTS', tone: 'muted' },
-      { x: 50, y: 70, text: 'LOWER MID', tone: 'muted', rotate: -90 },
-      { x: 50, y: 8, text: 'CT SPAWN', tone: 'spawn' },
-      { x: 50, y: 91, text: 'T SPAWN', tone: 'spawn' },
-    ],
-    spawns: { ct: p(50, 9), t: p(50, 91) },
-    sites: { A: p(80, 28), B: p(21, 66) },
-    ctRoutes: {
-      A: [p(50, 9), p(62, 18), p(72, 24), p(78, 32)],
-      B: [p(50, 9), p(40, 26), p(30, 44), p(22, 62)],
-      mid: [p(50, 9), p(50, 30), p(50, 44)],
-    },
-    tRoutes: {
-      A: [p(50, 94), p(72, 88), p(86, 76), p(88, 58), p(78, 44), p(78, 34)],
-      B: [p(50, 94), p(44, 82), p(36, 74), p(28, 70), p(24, 62)],
-      mid: [p(50, 94), p(58, 74), p(64, 58), p(72, 44), p(78, 36)],
-    },
-    holdAngles: { A: 160, B: 20, mid: 90 },
-  },
   Anubis: {
     name: 'Anubis',
-    areas: [
-      zone(rect(38, 3, 24, 10), 'spawn'),
-      zone(rect(68, 10, 28, 24), 'site'),
-      zone(rect(4, 50, 26, 24), 'site'),
-      zone(rect(38, 86, 24, 11), 'spawn'),
-      // The canal cuts through mid and separates the two site approaches.
-      zone(rect(45, 28, 10, 50), 'corridor'),
-      zone(rect(56, 22, 12, 18), 'corridor'),
-      zone(rect(72, 36, 14, 14)),
-      zone(rect(26, 60, 14, 18), 'corridor'),
-      zone(rect(30, 44, 16, 14), 'corridor'),
-      zone(rect(54, 48, 14, 12), 'corridor'),
-      zone(rect(60, 10, 8, 12), 'corridor'),
-      zone(rect(20, 74, 14, 10), 'corridor'),
-      zone(rect(70, 62, 16, 14)),
-    ],
-    walls: ['M68 24H60', 'M68 38H72', 'M60 22V34', 'M56 40H45', 'M55 48H54', 'M54 60H45', 'M30 44H28', 'M30 58H26', 'M40 60V74', 'M34 74H20', 'M70 62H60', 'M78 50V62'],
+    image: '/maps/anubis.png',
+    areas: [],
+    walls: [],
     labels: [
-      { x: 82, y: 18, text: 'A SITE', tone: 'site' },
-      { x: 17, y: 58, text: 'B SITE', tone: 'site' },
-      { x: 50, y: 56, text: 'MID', tone: 'muted', rotate: -90 },
-      { x: 51, y: 38, text: 'ANUBIS CANAL', tone: 'muted', rotate: -90 },
-      { x: 79, y: 43, text: 'PALACE', tone: 'muted' },
-      { x: 61, y: 54, text: 'BRIDGE', tone: 'muted' },
-      { x: 33, y: 66, text: 'B MAIN', tone: 'muted' },
-      { x: 78, y: 69, text: 'TEMPLE', tone: 'muted' },
-      { x: 50, y: 8, text: 'CT SPAWN', tone: 'spawn' },
-      { x: 50, y: 92, text: 'T SPAWN', tone: 'spawn' },
+      { x: 48, y: 87, text: 'T SPAWN', tone: 'spawn' },
+      { x: 41, y: 19, text: 'CT SPAWN', tone: 'spawn' },
+      { x: 74, y: 28, text: 'A SITE', tone: 'site' },
+      { x: 31, y: 49, text: 'B SITE', tone: 'site' },
+      { x: 51, y: 44, text: 'MID', tone: 'muted' },
+      { x: 52, y: 57, text: 'CANAL', tone: 'muted' },
+      { x: 61, y: 38, text: 'CONNECTOR', tone: 'muted' },
+      { x: 69, y: 31, text: 'A MAIN', tone: 'muted' },
+      { x: 37, y: 56, text: 'B MAIN', tone: 'muted' },
     ],
-    spawns: { ct: p(50, 8), t: p(50, 92) },
-    sites: { A: p(82, 22), B: p(17, 62) },
-    ctRoutes: {
-      A: [p(50, 8), p(62, 16), p(74, 22), p(80, 28)],
-      B: [p(50, 8), p(38, 20), p(28, 40), p(22, 54), p(17, 60)],
-      mid: [p(50, 8), p(50, 30), p(50, 46)],
-    },
-    tRoutes: {
-      A: [p(50, 94), p(60, 78), p(68, 58), p(76, 42), p(82, 28)],
-      B: [p(50, 94), p(38, 82), p(28, 76), p(22, 66), p(17, 58)],
-      mid: [p(50, 94), p(50, 68), p(50, 48), p(60, 36), p(74, 24)],
-    },
+    spawns: { ct: p(41, 22), t: p(48, 91) },
+    sites: { A: p(74, 25), B: p(31, 52) },
+    ctRoutes: { A: ANUBIS_CT_A_ROUTE, B: ANUBIS_CT_B_ROUTE, mid: ANUBIS_CT_MID_ROUTE },
+    tRoutes: { A: ANUBIS_T_A_ROUTE, B: ANUBIS_T_B_ROUTE, mid: ANUBIS_T_MID_ROUTE },
     holdAngles: { A: 160, B: 20, mid: 90 },
-  },
-  Train: {
-    name: 'Train',
-    areas: [
-      zone(rect(38, 3, 24, 10), 'spawn'),
-      zone(rect(66, 10, 28, 26), 'site'),
-      zone(rect(6, 10, 28, 24), 'site'),
-      zone(rect(38, 86, 24, 11), 'spawn'),
-      zone(rect(40, 32, 20, 46), 'corridor'),
-      zone(rect(22, 40, 14, 20), 'corridor'),
-      zone(rect(60, 58, 16, 16), 'corridor'),
-      zone(rect(66, 34, 14, 16), 'corridor'),
-      zone(rect(28, 64, 22, 12), 'corridor'),
-      zone(rect(52, 24, 12, 10), 'corridor'),
-      zone(rect(54, 70, 12, 12), 'corridor'),
-      zone(rect(18, 24, 14, 12), 'corridor'),
-    ],
-    walls: ['M66 24H52', 'M66 36H60', 'M80 36V10', 'M52 24H40', 'M40 32H34', 'M60 32V24', 'M56 58H54', 'M76 50V58', 'M60 70H54', 'M50 70V76', 'M28 64H22', 'M32 40V52', 'M40 78H28'],
-    labels: [
-      { x: 81, y: 18, text: 'A SITE', tone: 'site' },
-      { x: 18, y: 18, text: 'B SITE', tone: 'site' },
-      { x: 50, y: 48, text: 'MID', tone: 'muted', rotate: -90 },
-      { x: 29, y: 50, text: 'IVY', tone: 'muted', rotate: -90 },
-      { x: 68, y: 66, text: 'POP DOG', tone: 'muted' },
-      { x: 72, y: 42, text: 'CONNECTOR', tone: 'muted' },
-      { x: 39, y: 70, text: 'TRAIN WAGONS', tone: 'muted' },
-      { x: 58, y: 29, text: 'Z', tone: 'muted' },
-      { x: 50, y: 8, text: 'CT SPAWN', tone: 'spawn' },
-      { x: 50, y: 92, text: 'T SPAWN', tone: 'spawn' },
-    ],
-    spawns: { ct: p(50, 8), t: p(50, 92) },
-    sites: { A: p(82, 23), B: p(18, 23) },
-    ctRoutes: {
-      A: [p(50, 8), p(62, 16), p(74, 20), p(80, 28)],
-      B: [p(50, 8), p(38, 16), p(26, 20), p(18, 28)],
-      mid: [p(50, 8), p(50, 26), p(50, 42)],
-    },
-    tRoutes: {
-      A: [p(50, 94), p(60, 80), p(68, 66), p(72, 48), p(80, 32)],
-      B: [p(50, 94), p(38, 82), p(28, 68), p(18, 48), p(18, 30)],
-      mid: [p(50, 94), p(50, 76), p(50, 52), p(60, 36), p(74, 24)],
-    },
-    holdAngles: { A: 160, B: 20, mid: 90 },
+    nav: ANUBIS_NAV,
   },
 };
 
@@ -588,6 +506,10 @@ const navRoute = (map: RadarMap, from: Point, to: Point): Point[] | null => {
   return points.filter((point, index) => index === 0 || distance(point, points[index - 1]) > 0.25);
 };
 
+/** The site a plant or execute belongs to: whichever bomb site the agent reached. */
+const nearestSite = (map: RadarMap, point: Point): 'A' | 'B' =>
+  distance(point, map.sites.A) <= distance(point, map.sites.B) ? 'A' : 'B';
+
 const powerOf = (agent: Agent): number => agent.aim * 0.55 + agent.ovr * 0.3 + agent.rfl * 0.15 + (agent.role === 'AWPer' ? 11 : 0);
 
 /** Weapon flavour for the kill feed; the AWP is the only loud sniper crack. */
@@ -611,7 +533,9 @@ const createAgent = (player: RadarDuelist, side: Side, map: RadarMap, index: num
   const lane = laneForRole(player.role);
   const path = (side === 'ct' ? map.ctRoutes : map.tRoutes)[lane];
   const start = path[0] ?? (side === 'ct' ? map.spawns.ct : map.spawns.t);
-  const site = lane === 'B' ? map.sites.B : map.sites.A;
+  // T mid lanes end on an actual site approach, not the mid hold, so aim at
+  // the lane's final point. CTs use their fixed hold angle below.
+  const target = path[path.length - 1] ?? (lane === 'B' ? map.sites.B : map.sites.A);
   // Image-backed lanes are narrow: spawn exactly on the lane point so nobody
   // starts inside a wall lip.
   const offset = map.nav ? 0 : (index - 2) * 0.85;
@@ -629,8 +553,8 @@ const createAgent = (player: RadarDuelist, side: Side, map: RadarMap, index: num
     clt: player.clt,
     x: start.x + offset,
     y: start.y,
-    angle: side === 'ct' ? map.holdAngles[lane] : angleTo(start, site),
-    baseAngle: side === 'ct' ? map.holdAngles[lane] : angleTo(start, site),
+    angle: side === 'ct' ? map.holdAngles[lane] : angleTo(start, target),
+    baseAngle: side === 'ct' ? map.holdAngles[lane] : angleTo(start, target),
     lane,
     path,
     waypoint: 1,
@@ -756,11 +680,15 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
             .slice(0, Math.max(1, agent.waypoint))
             .reverse()
             .find((point) => distance(point, fire) > fire.radius + 2);
-          agent.path = retreat ? [{ x: agent.x, y: agent.y }, retreat] : [{ x: agent.x, y: agent.y }];
+          // Re-path over the waypoint graph as well: the fallback point can be
+          // around a corner, so a straight line back would cut the wall.
+          const retreatLane = retreat ? navRoute(map, agent, retreat) : null;
+          agent.path = retreatLane ?? (retreat ? [{ x: agent.x, y: agent.y }, retreat] : [{ x: agent.x, y: agent.y }]);
           agent.waypoint = 1;
           agent.holding = false;
-          agent.moving = Boolean(retreat);
-          if (retreat) agent.angle = angleTo(agent, retreat);
+          agent.moving = Boolean(retreatLane ?? retreat);
+          const nextStep = retreatLane?.[1] ?? retreat;
+          if (nextStep) agent.angle = angleTo(agent, nextStep);
           event = `MOLOTOV denies cover — ${agent.name} falls back along the lane.`;
           return;
         }
@@ -817,7 +745,7 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
     if (!agent.holding) {
       agent.holding = true;
       if (agent.side === 't' && !c4) {
-        const site = agent.lane === 'B' ? 'B' : 'A';
+        const site = nearestSite(map, agent);
         const sitePoint = map.sites[site];
         c4 = { x: sitePoint.x, y: sitePoint.y, site, at: now, plantedElapsed: roundElapsed };
         event = `C4 PLANTED at ${site} · 0:40 fuse · defenders rotating to retake.`;
@@ -888,7 +816,7 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
   // Support sets up the execute: smoke the site, flash the defenders, molotov the anchor.
   const support = agents.find((agent) => agent.side === 't' && (agent.role === 'Support' || agent.role === 'Lurker') && agent.alive && !agent.utilityThrown);
   if (!c4 && support && support.waypoint >= support.path.length - 2) {
-    const site = support.lane === 'B' ? 'B' : 'A';
+    const site = nearestSite(map, support);
     const sitePoint = map.sites[site];
     const holdRoute = map.ctRoutes[site];
     const holdPoint = holdRoute[holdRoute.length - 1] ?? sitePoint;
