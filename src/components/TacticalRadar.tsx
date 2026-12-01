@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Volume2, VolumeX } from 'lucide-react';
 import { isSoundMuted, setSoundMuted, subscribeSoundMuted } from '../utils/sound';
-import { mulberry32, type Rng } from '../matchEngine';
+import { mulberry32, type Rng, type SimRole } from '../matchEngine';
+import { roundMvp } from '../services/matchStats';
+import { agentPower, chanceFromPower } from '../utils/tacticalPower';
 import {
   playRadarAwpShot,
   playRadarC4Beep,
@@ -355,6 +357,8 @@ type C4 = { x: number; y: number; site: 'A' | 'B'; at: number; plantedElapsed: n
 type RadarState = {
   /** The MR12 round this state belongs to, used to reject stale callbacks. */
   round: number;
+  /** The side that actually won this round; null while it is still live. */
+  winner: Side | null;
   tick: number;
   /** Game-clock milliseconds elapsed in this radar round (speed-scaled). */
   roundElapsed: number;
@@ -368,8 +372,8 @@ type RadarState = {
   c4: C4;
   /** Site the surviving teams have rotated onto after the plant. */
   postPlant: 'A' | 'B' | null;
-  /** Active defuse attempt: who is on the bomb and when it completes. */
-  defuse: { agentId: string; until: number } | null;
+  /** Active defuse attempt: who is on the bomb and the game-clock start. */
+  defuse: { agentId: string; startedAt: number } | null;
   kills: Kill[];
   fakeUsed: boolean;
   clutch: Clutch;
@@ -379,7 +383,7 @@ type RadarState = {
 
 const ROUND_MS = 115_000;
 const C4_FUSE_MS = 40_000;
-const DEFUSE_MS = 1_200;
+const DEFUSE_MS = 4_500;
 /**
  * Early defensive setup: the T side holds spawn for this long while the CTs
  * sprint to the A site, the B site and the mid hold, so a defender is always
@@ -479,18 +483,12 @@ const nearestSite = (map: RadarMap, point: Point): 'A' | 'B' =>
   distance(point, map.sites.A) <= distance(point, map.sites.B) ? 'A' : 'B';
 
 /**
- * Every duel reads all four player stats. AIM and RFL win the exchange, SNS
- * controls the first shot/trade timing, CLT decides the last-man duel, and OVR
- * supplies the small general-quality edge. Pre-match stance/coach bonuses were
- * already folded into aim/sns/clt by adjustStance before the round starts.
+ * Every duel reads all four player stats through the shared `agentPower` model
+ * (AIM + RFL + SNS + CLT + OVR, AWPer long-angle edge, last-man CLT weight), so
+ * the radar and the league fixtures can never rank two clubs differently.
+ * Pre-match stance/coach bonuses were already folded into aim/sns/clt by
+ * adjustStance before the round starts.
  */
-const powerOf = (agent: Agent, lastMan = false): number => agent.aim * 0.38
-  + agent.rfl * 0.22
-  + agent.sns * 0.18
-  + agent.clt * 0.12
-  + agent.ovr * 0.1
-  + (agent.role === 'AWPer' ? 9 : 0)
-  + (lastMan ? agent.clt * 0.12 : 0);
 
 /** SNS scales utility: a 40-SNS player leaves gaps, a 99-SNS player covers the choke. */
 const utilityFactor = (sns: number): number => 0.82 + clamp(Number.isFinite(sns) ? sns : 60, 40, 99) / 99 * 0.34;
@@ -517,26 +515,68 @@ function WeaponGlyph({ weapon }: { weapon: Weapon }) {
 }
 
 /**
- * Role positioning per map. ENTRY always leads the A execute. The AWPer takes
- * the map's long sightline: Mid Window on Mirage, Long A on Dust 2 and the A
- * main on Ancient/Anubis. The IGL backs up the other lane with utility while
- * the support/lurker sets the B execute, so the five never stack one angle.
+ * Role positioning per map and side. Both teams move at the same time:
+ *
+ *   • CT: the AWPer takes the map's long defensive sightline, ENTRY and RIFLER
+ *     anchor the two bomb sites, the IGL backs the third angle and the Lurker
+ *     holds the rotation lane.
+ *   • T: ENTRY leads the A execute, the AWPer (Mirage) or IGL takes the long
+ *     mid lane, and the support/lurker sets the B execute — so five attackers
+ *     never stack one choke while the defenders are still rotating.
  */
-const laneForRole = (role: string, mapName: string): Lane => {
-  if (role === 'Entry') return 'A';
+const laneForRole = (role: string, mapName: string, side: Side): Lane => {
   const midLong = mapName === 'Mirage';
+  if (side === 'ct') {
+    if (role === 'AWPer') return midLong ? 'mid' : 'A';
+    if (role === 'Entry') return 'A';
+    if (role === 'Rifler') return 'B';
+    if (role === 'IGL') return midLong ? 'A' : 'mid';
+    return 'B';
+  }
+  if (role === 'Entry') return 'A';
   if (role === 'AWPer') return midLong ? 'mid' : 'A';
   if (role === 'IGL') return midLong ? 'A' : 'mid';
   return 'B';
 };
 
+/**
+ * A defender holds the angle just off the site centre instead of standing on the
+ * bomb spot: the plant is contested from a real position, and a CT still has to
+ * walk onto the C4 to defuse it. The route is truncated (never back-tracked) so
+ * the agent only ever walks along the radar's own lane.
+ */
+const CT_HOLD_BACK = 6.5;
+const ctHoldPath = (route: Point[]): Point[] => {
+  const path = [...route];
+  let remaining = CT_HOLD_BACK;
+  while (path.length > 1 && remaining > 0) {
+    const end = path[path.length - 1];
+    const start = path[path.length - 2];
+    const length = distance(start, end);
+    if (length <= remaining) {
+      path.pop();
+      remaining -= length;
+      continue;
+    }
+    const part = remaining / length;
+    path[path.length - 1] = { x: end.x + (start.x - end.x) * part, y: end.y + (start.y - end.y) * part };
+    remaining = 0;
+  }
+  return path;
+};
+
 const createAgent = (player: RadarDuelist, side: Side, map: RadarMap, index: number): Agent => {
-  const lane = laneForRole(player.role, map.name);
-  const path = (side === 'ct' ? map.ctRoutes : map.tRoutes)[lane];
+  const lane = laneForRole(player.role, map.name, side);
+  const rawPath = (side === 'ct' ? map.ctRoutes : map.tRoutes)[lane];
+  const path = side === 'ct' ? ctHoldPath(rawPath) : rawPath;
   const start = path[0] ?? (side === 'ct' ? map.spawns.ct : map.spawns.t);
-  // T mid lanes end on an actual site approach, not the mid hold, so aim at
-  // the lane's final point. CTs use their fixed hold angle below.
-  const target = path[path.length - 1] ?? (lane === 'B' ? map.sites.B : map.sites.A);
+  const hold = path[path.length - 1] ?? (lane === 'B' ? map.sites.B : map.sites.A);
+  // Attackers look at the site they are executing; defenders look down the lane
+  // the attackers must walk in from, so every anchor is a real sightline.
+  const approach = map.tRoutes[lane];
+  const choke = approach[approach.length - 2] ?? approach[approach.length - 1] ?? hold;
+  const facing = side === 'ct' ? angleTo(hold, choke) : angleTo(start, hold);
+  const target = hold;
   // Image-backed lanes are narrow: spawn exactly on the lane point so nobody
   // starts inside a wall lip.
   const offset = map.nav ? 0 : (index - 2) * 0.85;
@@ -554,8 +594,8 @@ const createAgent = (player: RadarDuelist, side: Side, map: RadarMap, index: num
     clt: player.clt,
     x: start.x + offset,
     y: start.y,
-    angle: side === 'ct' ? map.holdAngles[lane] : angleTo(start, target),
-    baseAngle: side === 'ct' ? map.holdAngles[lane] : angleTo(start, target),
+    angle: facing,
+    baseAngle: facing,
     lane,
     path,
     waypoint: 1,
@@ -606,6 +646,7 @@ const createRadarRound = (map: RadarMap, ours: RadarDuelist[], theirs: RadarDuel
   if (carrier) carrier.carrier = true;
   return {
     round,
+    winner: null,
     tick: 0,
     roundElapsed: 0,
     agents,
@@ -642,11 +683,36 @@ const pointSegmentDistance = (point: Point, start: Point, end: Point): number =>
   return Math.hypot(point.x - (start.x + t * dx), point.y - (start.y + t * dy));
 };
 
-const canSee = (viewer: Agent, target: Agent, smokes: Smoke[], now: number): boolean => {
-  if (!viewer.alive || !target.alive || now < viewer.blindUntil) return false;
+/**
+ * A smoke is one-way: it cuts the sightline of anyone looking into it, while the
+ * player standing inside it can still see out. Blanketing the bomb spot would
+ * otherwise blind every duel on the site and hand out free defuses.
+ */
+const canSee = (viewer: Agent, target: Agent, smokes: Smoke[], clock: number): boolean => {
+  if (!viewer.alive || !target.alive || clock < viewer.blindUntil) return false;
   if (distance(viewer, target) > viewer.range) return false;
   if (angleGap(viewer.angle, angleTo(viewer, target)) > viewer.halfAngle) return false;
-  return !smokes.some((smoke) => pointSegmentDistance({ x: smoke.x, y: smoke.y }, viewer, target) < smoke.radius);
+  return !smokes.some((smoke) =>
+    distance(viewer, smoke) >= smoke.radius
+    && pointSegmentDistance({ x: smoke.x, y: smoke.y }, viewer, target) < smoke.radius,
+  );
+};
+
+/** The point `back` units before the end of a polyline, walking the lane backwards. */
+const backAlongRoute = (route: Point[], back: number): Point => {
+  let remaining = back;
+  for (let index = route.length - 1; index > 0; index -= 1) {
+    const end = route[index];
+    const start = route[index - 1];
+    const length = distance(start, end);
+    if (length <= 0) continue;
+    if (length >= remaining) {
+      const part = remaining / length;
+      return { x: end.x + (start.x - end.x) * part, y: end.y + (start.y - end.y) * part };
+    }
+    remaining -= length;
+  }
+  return route[0] ?? { x: 0, y: 0 };
 };
 
 const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], theirs: RadarDuelist[], economy: RadarEconomy, tactic: RadarTactic, swapSides = false, elapsedMs = 250, rng: Rng = Math.random): RadarState => {
@@ -663,9 +729,11 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
   const rings = state.rings.filter((ring) => now - ring.at < 1500);
   const tracers = state.tracers.filter((tracer) => now - tracer.at < 850);
   const markers = [...state.markers];
-  const smokes = state.smokes.filter((smoke) => now < smoke.until);
-  const fires = state.fires.filter((fire) => now < fire.until);
-  const flashes = state.flashes.filter((flash) => now < flash.until);
+  // Utility lifetimes run on the round's game clock (not wall time), so 1x, 2x
+  // and 4x speed all play the same smokes, molotovs and flashes.
+  const smokes = state.smokes.filter((smoke) => roundElapsed < smoke.until);
+  const fires = state.fires.filter((fire) => roundElapsed < fire.until);
+  const flashes = state.flashes.filter((flash) => roundElapsed < flash.until);
   let c4 = state.c4;
   let postPlant = state.postPlant;
   // C4 hand-off: if the carrier dies before the plant, the next surviving T
@@ -674,45 +742,69 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
     const nextCarrier = agents
       .filter((agent) => agent.side === 't' && agent.alive)
       .sort((first, second) => carrierPriority(first.role) - carrierPriority(second.role) || first.id.localeCompare(second.id))[0];
-    if (nextCarrier) nextCarrier.carrier = true;
+    if (nextCarrier) {
+      nextCarrier.carrier = true;
+      // A survivor who already reached his hold must re-check the objective,
+      // otherwise the bomb is inherited by a stationary player and never planted.
+      nextCarrier.holding = false;
+    }
   }
   let defuse = state.defuse;
   let event = state.event;
   let fakeUsed = state.fakeUsed;
   let clutch = state.clutch;
+  let roundWinner: Side | null = state.winner;
   let respawnAt: number | null = null;
 
   agents.forEach((agent) => {
     if (!agent.alive) return;
 
-    // Molotovs deny the corner: a holding defender is pushed out and must re-peek.
-    if (agent.forcedOutUntil > now) {
+          // Molotovs deny the corner: a holding defender is pushed out and must re-peek.
+    if (agent.forcedOutUntil > roundElapsed) {
       const fire = fires.find((zone) => distance(agent, zone) < zone.radius + 1.6);
       if (fire) {
         if (map.nav) {
-          // Fall back along the route the agent already walked: never straight
-          // through the wall behind the molotov.
-          const retreat = agent.path
+          const clear = fire.radius + 2.6;
+          // Fall back along the route the agent already walked first: never
+          // straight through the wall behind the molotov. If every walked point
+          // is still burning (an anchor that started inside the fire), pick the
+          // nearest walkable node on the far side of the fire instead of freezing.
+          const walked = agent.path
             .slice(0, Math.max(1, agent.waypoint))
             .reverse()
-            .find((point) => distance(point, fire) > fire.radius + 2);
-          // Re-path over the waypoint graph as well: the fallback point can be
-          // around a corner, so a straight line back would cut the wall.
-          const retreatLane = retreat ? navRoute(map, agent, retreat) : null;
-          agent.path = retreatLane ?? (retreat ? [{ x: agent.x, y: agent.y }, retreat] : [{ x: agent.x, y: agent.y }]);
+            .find((point) => distance(point, fire) >= clear);
+          const safeNode = walked ?? map.nav.nodes
+            .filter((node) => distance(node, agent) < 28 && distance(node, fire) >= clear)
+            .sort((first, second) => distance(second, fire) - distance(first, fire))[0];
+          const retreatLane = safeNode ? navRoute(map, agent, safeNode) : null;
+          if (retreatLane && retreatLane.length > 1) {
+            agent.path = retreatLane;
+            agent.waypoint = 1;
+            agent.holding = false;
+            agent.moving = true;
+            agent.angle = angleTo(agent, retreatLane[1]);
+            event = `MOLOTOV denies cover — ${agent.name} falls back along the lane.`;
+            return;
+          }
+          // Last resort: step straight out of the flame and re-check next tick.
+          const dx = agent.x - fire.x;
+          const dy = agent.y - fire.y;
+          const gap = Math.hypot(dx, dy) || 1;
+          agent.x = clamp(agent.x + (dx / gap) * 1.4, 6, 94);
+          agent.y = clamp(agent.y + (dy / gap) * 1.4, 6, 94);
+          agent.path = [{ x: agent.x, y: agent.y }];
           agent.waypoint = 1;
           agent.holding = false;
-          agent.moving = Boolean(retreatLane ?? retreat);
-          const nextStep = retreatLane?.[1] ?? retreat;
-          if (nextStep) agent.angle = angleTo(agent, nextStep);
-          event = `MOLOTOV denies cover — ${agent.name} falls back along the lane.`;
+          agent.moving = true;
+          agent.angle = (Math.atan2(dy, dx) * 180) / Math.PI;
+          event = `MOLOTOV denies cover — ${agent.name} is burned out of the angle.`;
           return;
         }
         const dx = agent.x - fire.x;
         const dy = agent.y - fire.y;
         const gap = Math.hypot(dx, dy) || 1;
-        agent.x += (dx / gap) * 1.05;
-        agent.y += (dy / gap) * 1.05;
+        agent.x = clamp(agent.x + (dx / gap) * 1.15, 6, 94);
+        agent.y = clamp(agent.y + (dy / gap) * 1.15, 6, 94);
         agent.angle = (Math.atan2(dy, dx) * 180) / Math.PI;
         agent.holding = false;
         agent.moving = true;
@@ -723,12 +815,9 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
     }
 
     if (agent.waypoint < agent.path.length) {
-      // Defensive setup: Terrorists wait in spawn until the CT anchors are set.
-      if (agent.side === 't' && roundElapsed < CT_SETUP_MS) {
-        agent.moving = false;
-        agent.angle = turnToward(agent.angle, angleTo(agent, agent.path[agent.waypoint]), 10);
-        return;
-      }
+      // Simultaneous movement: both sides leave their spawns on the same tick.
+      // The CTs get early footspeed (shorter rotations, anchors must be set), but
+      // the T push is never frozen in spawn waiting for them.
       const target = agent.path[agent.waypoint];
       const dx = target.x - agent.x;
       const dy = target.y - agent.y;
@@ -747,7 +836,7 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
       agent.y += (dy / gap) * step;
       agent.angle = angleTo(agent, target);
       agent.moving = true;
-      if (agent.alertUntil > now && agent.alert) {
+      if (agent.alertUntil > roundElapsed && agent.alert) {
         agent.angle = turnToward(agent.angle, angleTo(agent, agent.alert), 13);
       }
       // Lurkers and riflers walk silently: no footstep ring and no sound alert.
@@ -759,7 +848,7 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
           if (other.side === agent.side || !other.alive) return;
           if (distance(other, agent) <= 24) {
             other.alert = { x: agent.x, y: agent.y };
-            other.alertUntil = now + 1800;
+            other.alertUntil = roundElapsed + 1800;
           }
         });
       }
@@ -769,9 +858,10 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
     agent.moving = false;
     if (!agent.holding) {
       agent.holding = true;
-      // Make the setup phase visible: each anchor is called as it is taken.
+      // Make the defensive setup visible: each anchor is called as it is taken
+      // while the attacking side is already pushing the map.
       if (agent.side === 'ct' && roundElapsed < CT_SETUP_MS) {
-        event = `CT SETUP · ${agent.name} anchors ${agent.lane === 'mid' ? 'MID' : `${agent.lane} SITE`} before the T push.`;
+        event = `CT ANCHOR · ${agent.name} holds ${agent.lane === 'mid' ? 'MID' : `${agent.lane} SITE`} as the T push arrives.`;
       }
       if (agent.side === 't' && agent.carrier && !c4) {
         const site = nearestSite(map, agent);
@@ -780,7 +870,7 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
         event = `C4 PLANTED at ${site} by ${agent.name} · 0:40 fuse · defenders rotating to retake.`;
       }
     }
-    if (agent.alertUntil > now && agent.alert) {
+    if (agent.alertUntil > roundElapsed && agent.alert) {
       agent.angle = turnToward(agent.angle, angleTo(agent, agent.alert), 15);
     } else {
       agent.angle = agent.baseAngle + Math.sin((tick + agent.sweep) * 0.12) * 24;
@@ -799,7 +889,7 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
         if (agent.lane === 'mid') {
           if (used('ct-mid-smoke')) return;
           const mid = map.ctRoutes.mid[map.ctRoutes.mid.length - 1] ?? map.spawns.ct;
-          smokes.push({ id: 'ct-mid-smoke', x: mid.x, y: mid.y, radius: 6.2 * quality, at: now, until: now + 7000 + agent.sns * 25 });
+          smokes.push({ id: 'ct-mid-smoke', x: mid.x, y: mid.y, radius: 4.6 * quality, at: now, until: roundElapsed + 7000 + agent.sns * 25 });
           agent.utilityThrown = true;
           event = `CT ${agent.name} smokes ${map.name} mid · SNS ${agent.sns} sets the smoke size.`;
           return;
@@ -808,13 +898,13 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
         const choke = approach[approach.length - 2] ?? map.sites[agent.lane];
         const deep = approach[approach.length - 3] ?? choke;
         if (!used(`ct-${agent.lane}-smoke`)) {
-          smokes.push({ id: `ct-${agent.lane}-smoke`, x: choke.x, y: choke.y, radius: 6.2 * quality, at: now, until: now + 7000 + agent.sns * 25 });
+          smokes.push({ id: `ct-${agent.lane}-smoke`, x: choke.x, y: choke.y, radius: 4.6 * quality, at: now, until: roundElapsed + 7000 + agent.sns * 25 });
           agent.utilityThrown = true;
           event = `CT ${agent.name} smokes the ${agent.lane} choke · SNS ${agent.sns}.`;
           return;
         }
         if (!used(`ct-${agent.lane}-fire`)) {
-          fires.push({ id: `ct-${agent.lane}-fire`, x: deep.x, y: deep.y, radius: 5.2 * quality, at: now, until: now + 5500 + agent.sns * 30 });
+          fires.push({ id: `ct-${agent.lane}-fire`, x: deep.x, y: deep.y, radius: 5.2 * quality, at: now, until: roundElapsed + 5500 + agent.sns * 30 });
           agent.utilityThrown = true;
           event = `CT ${agent.name} molotovs the ${agent.lane} approach · SNS ${agent.sns}.`;
         }
@@ -838,13 +928,20 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
       const lane = navRoute(map, agent, planted);
       let goal: Point;
       if (lane && lane.length > 2) {
-        // Keep the post-plant spread on the final approach so nobody cuts a
-        // wall. CTs walk all the way onto the bomb so the defuse can start.
+        // The lane ends on the bomb. Ts hold the site around it instead of
+        // standing on it; CTs walk all the way onto it so the defuse can start.
         const end = lane[lane.length - 1];
         const before = lane[lane.length - 2];
-        const spread = isT ? Math.min(0.98, 0.86 + slot * 0.03) : 1;
-        goal = { x: before.x + (end.x - before.x) * spread, y: before.y + (end.y - before.y) * spread };
-        agent.path = [...lane.slice(0, -1), goal];
+        if (isT) {
+          // Ts hold the site entrance, not the bomb spot: the retake has to walk
+          // into their crossfire instead of walking onto an uncontested C4.
+          const spread = Math.min(0.72, 0.5 + slot * 0.055);
+          goal = { x: before.x + (end.x - before.x) * spread, y: before.y + (end.y - before.y) * spread };
+          agent.path = [...lane.slice(0, -1), goal];
+        } else {
+          goal = planted;
+          agent.path = lane;
+        }
       } else if (lane) {
         // Already on the site: stay on the lane instead of using the radial
         // ring, which can put a defender inside a wall.
@@ -871,7 +968,9 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
       agent.holding = false;
       agent.moving = true;
       agent.alert = null;
-      agent.baseAngle = angleTo(goal, planted);
+      // Defenders face the bomb they must defuse; attackers face out of the site
+      // toward the retaking CTs, because the C4 is already behind them.
+      agent.baseAngle = isT ? angleTo(planted, goal) : angleTo(goal, planted);
     });
     event = `C4 DOWN at ${site} · all ${tSlot} Ts collapse onto the site, ${ctSlot} CTs sprint the retake.`;
   }
@@ -885,10 +984,10 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
       .sort((first, second) => second.sns - first.sns || first.id.localeCompare(second.id))[0];
     if (tosser) {
       const quality = utilityFactor(tosser.sns);
-      flashes.push({ id: 'retake-flash', x: bomb.x, y: bomb.y, at: now, until: now + 520 });
+      flashes.push({ id: 'retake-flash', x: bomb.x, y: bomb.y, at: now, until: roundElapsed + 520 });
       agents.filter((agent) => agent.side === 't' && agent.alive).forEach((agent) => {
         if (distance(agent, bomb) < 26 && angleGap(agent.angle, angleTo(agent, bomb)) < 100) {
-          agent.blindUntil = now + Math.round(1400 * quality);
+          agent.blindUntil = roundElapsed + Math.round(1400 * quality);
         }
       });
       c4 = { ...bomb, retakeFlashed: true };
@@ -912,13 +1011,16 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
       const flashPoint = approachRoute[approachRoute.length - 2] ?? sitePoint;
       const holdRoute = map.ctRoutes[site];
       const holdPoint = holdRoute[holdRoute.length - 1] ?? sitePoint;
+      // Smoke the defenders' entry into the site, not the bomb spot: the Ts keep
+      // their own sightline while the CT rotate is cut off.
+      const seam = backAlongRoute(holdRoute, 9);
       thrower.utilityThrown = true;
-      smokes.push({ id: `t-${site}-smoke`, x: sitePoint.x, y: sitePoint.y, radius: 6.4 * quality, at: now, until: now + 8000 + thrower.sns * 25 });
-      flashes.push({ id: `t-${site}-flash`, x: flashPoint.x, y: flashPoint.y, at: now, until: now + 460 });
-      fires.push({ id: `t-${site}-fire`, x: holdPoint.x, y: holdPoint.y, radius: 5.6 * quality, at: now, until: now + 6500 + thrower.sns * 25 });
+      smokes.push({ id: `t-${site}-smoke`, x: seam.x, y: seam.y, radius: 4.8 * quality, at: now, until: roundElapsed + 8000 + thrower.sns * 25 });
+      flashes.push({ id: `t-${site}-flash`, x: flashPoint.x, y: flashPoint.y, at: now, until: roundElapsed + 460 });
+      fires.push({ id: `t-${site}-fire`, x: holdPoint.x, y: holdPoint.y, radius: 5.6 * quality, at: now, until: roundElapsed + 6500 + thrower.sns * 25 });
       agents.filter((agent) => agent.side === 'ct' && agent.alive).forEach((agent) => {
         if (distance(agent, flashPoint) < 24 && angleGap(agent.angle, angleTo(agent, flashPoint)) < 85) {
-          agent.blindUntil = now + Math.round(1200 + thrower.sns * 8);
+          agent.blindUntil = roundElapsed + Math.round(1200 + thrower.sns * 8);
         }
       });
       event = `T ${site} execute by ${thrower.name} · smoke + flash + molotov · SNS ${thrower.sns}.`;
@@ -951,17 +1053,37 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
     agents.forEach((agent) => {
       if (agent.side !== 'ct' || !agent.alive) return;
       if (distance(agent, fire) < fire.radius) {
-        agent.forcedOutUntil = now + 2400;
+        agent.forcedOutUntil = roundElapsed + 2400;
         agent.holding = false;
       }
     });
   });
 
+  // The retake is re-issued every tick: a CT who fled a molotov, got pulled by a
+  // fake, or whose first rotation was interrupted must still end up on the C4.
+  if (c4) {
+    const bomb = c4;
+    agents.forEach((agent) => {
+      if (!agent.alive || agent.side !== 'ct' || agent.forcedOutUntil > roundElapsed) return;
+      if (distance(agent, bomb) < 3.6) return;
+      const goal = agent.path[agent.path.length - 1];
+      if (goal && distance(goal, bomb) < 5) return;
+      const lane = navRoute(map, agent, bomb);
+      if (!lane || lane.length < 2) return;
+      agent.path = lane;
+      agent.waypoint = 1;
+      agent.holding = false;
+      agent.moving = true;
+      agent.angle = angleTo(agent, lane[1]);
+    });
+  }
+
   // Regulation time expires only when the bomb was never planted: a live C4
   // always plays out its 40-second fuse, even after every T is eliminated.
   if (!c4 && roundElapsed >= ROUND_MS) {
     event = 'TIME EXPIRED · no plant · Counter-Terrorists take the round.';
-    return { round: state.round, tick, roundElapsed, agents, markers, rings, tracers, smokes, fires, flashes, c4, postPlant, defuse, kills, fakeUsed, clutch, event, respawnAt: now + 1600 };
+    roundWinner = 'ct';
+    return { round: state.round, winner: roundWinner, tick, roundElapsed, agents, markers, rings, tracers, smokes, fires, flashes, c4, postPlant, defuse, kills, fakeUsed, clutch, event, respawnAt: now + 1600 };
   }
 
   // Retake execution: a CT that reaches the bomb starts the fast 1.2s defuse.
@@ -972,7 +1094,8 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
     const fuseLeft = Math.max(0, C4_FUSE_MS - (roundElapsed - planted.plantedElapsed));
     if (fuseLeft <= 0) {
       event = `C4 DETONATED at ${planted.site} · the Terrorists take the round.`;
-      return { round: state.round, tick, roundElapsed, agents, markers, rings, tracers, smokes, fires, flashes, c4, postPlant, defuse: null, kills, fakeUsed, clutch, event, respawnAt: now + 1600 };
+      roundWinner = 't';
+      return { round: state.round, winner: roundWinner, tick, roundElapsed, agents, markers, rings, tracers, smokes, fires, flashes, c4, postPlant, defuse: null, kills, fakeUsed, clutch, event, respawnAt: now + 1600 };
     }
     if (postPlant === planted.site) {
       const defuser = agents.find((agent) => agent.alive && agent.side === 'ct' && distance(agent, planted) < 3.6);
@@ -981,11 +1104,14 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
         defuser.moving = false;
         defuser.path = [{ x: defuser.x, y: defuser.y }];
         defuser.waypoint = 1;
-        if (!defuse || defuse.agentId !== defuser.id) defuse = { agentId: defuser.id, until: now + DEFUSE_MS };
-        const left = Math.max(0, defuse.until - now);
+        // The defuse runs on the round's game clock, so 1x/2x/4x speed all need
+        // the same 1.2s of game time and a fast-forward cannot skip a retake.
+        if (!defuse || defuse.agentId !== defuser.id) defuse = { agentId: defuser.id, startedAt: roundElapsed };
+        const left = Math.max(0, DEFUSE_MS - (roundElapsed - defuse.startedAt));
         if (left <= 0) {
           event = `C4 DEFUSED! ${defuser.name} completes the retake for the CT side.`;
-          return { round: state.round, tick, roundElapsed, agents, markers, rings, tracers, smokes, fires, flashes, c4, postPlant, defuse: null, kills, fakeUsed, clutch, event, respawnAt: now + 1600 };
+          roundWinner = 'ct';
+          return { round: state.round, winner: roundWinner, tick, roundElapsed, agents, markers, rings, tracers, smokes, fires, flashes, c4, postPlant, defuse: null, kills, fakeUsed, clutch, event, respawnAt: now + 1600 };
         }
         event = `DEFUSE on ${planted.site} · ${defuser.name} on the bomb · ${(left / 1000).toFixed(1)}s left.`;
       } else {
@@ -1009,8 +1135,8 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
     const ready = (agent: Agent): boolean => agent.rechamberMs === 0 || now >= agent.nextShotAt;
 
     for (const pair of pairs) {
-      const ctSees = canSee(pair.ct, pair.t, smokes, now);
-      const tSees = canSee(pair.t, pair.ct, smokes, now);
+      const ctSees = canSee(pair.ct, pair.t, smokes, roundElapsed);
+      const tSees = canSee(pair.t, pair.ct, smokes, roundElapsed);
       if (!ctSees && !tSees) continue;
       if (!ready(pair.ct) && !ready(pair.t)) continue;
 
@@ -1025,9 +1151,9 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
         // final survivor; otherwise the base AIM/RFL/SNS/CLT line decides it.
         const liveCt = agents.filter((agent) => agent.side === 'ct' && agent.alive).length;
         const liveT = agents.filter((agent) => agent.side === 't' && agent.alive).length;
-        const ctRating = (ready(pair.ct) ? powerOf(pair.ct, liveCt === 1) : 0) + (pair.ct.holding ? 9 : 2) + antiEco;
-        const tRating = ready(pair.t) ? powerOf(pair.t, liveT === 1) : 0;
-        const ctChance = clamp(1 / (1 + Math.pow(10, -(ctRating - tRating) / 22)), 0.12, 0.88);
+        const ctRating = (ready(pair.ct) ? agentPower(pair.ct, liveCt === 1) : 0) + (pair.ct.holding ? 4 : 2) + antiEco;
+        const tRating = ready(pair.t) ? agentPower(pair.t, liveT === 1) : 0;
+        const ctChance = clamp(chanceFromPower(ctRating, tRating), 0.12, 0.88);
         const ctWins = rng() < ctChance;
         winner = ctWins ? pair.ct : pair.t;
         loser = ctWins ? pair.t : pair.ct;
@@ -1044,7 +1170,7 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
         const behind = angleGap(victim.angle, angleTo(victim, attacker)) > 100;
         // Even a one-way peek is a stat check: AIM/RFL/SNS/CLT decide whether
         // the off-angle shot lands, with CLT carrying the last-man retake.
-        const attackerEdge = clamp(0.62 + (powerOf(attacker) - powerOf(victim)) / 90, 0.5, 0.94);
+        const attackerEdge = clamp(0.62 + (agentPower(attacker) - agentPower(victim)) / 90, 0.5, 0.94);
         const attackerWins = rng() < attackerEdge;
         winner = attackerWins ? attacker : victim;
         loser = attackerWins ? victim : attacker;
@@ -1093,9 +1219,11 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
         } else {
           event = 'Round secured · all attackers eliminated.';
         }
+        roundWinner = ctAlive.length ? 'ct' : 't';
         respawnAt = now + 1500;
         return {
           round: state.round,
+          winner: roundWinner,
           tick,
           roundElapsed,
           agents,
@@ -1119,7 +1247,7 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
     }
   }
 
-  return { round: state.round, tick, roundElapsed, agents, markers, rings, tracers, smokes, fires, flashes, c4, postPlant, defuse, kills, fakeUsed, clutch, event, respawnAt };
+  return { round: state.round, winner: roundWinner, tick, roundElapsed, agents, markers, rings, tracers, smokes, fires, flashes, c4, postPlant, defuse, kills, fakeUsed, clutch, event, respawnAt };
 };
 
 export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused, speed, broadcast, economy, tactic, opponentTactic = 'Balanced', coachTactical = 0, swapSides = false, seed, onRoundEnd }: {
@@ -1176,6 +1304,14 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
   // a ghost simulation ticking in the background.
   const radarTimerRef = useRef<number | null>(null);
   const radarActiveRef = useRef(false);
+  // Closing the radar (exit, navigation, unmount) stops the simulation for good.
+  useEffect(() => () => {
+    radarActiveRef.current = false;
+    if (radarTimerRef.current !== null) {
+      window.clearInterval(radarTimerRef.current);
+      radarTimerRef.current = null;
+    }
+  }, []);
   useEffect(() => {
     if (paused) {
       radarActiveRef.current = false;
@@ -1214,17 +1350,22 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
     const ourSide: Side = swapSides ? 't' : 'ct';
     const ourAlive = state.agents.filter((agent) => agent.side === ourSide && agent.alive).length;
     const theirAlive = state.agents.filter((agent) => agent.side !== ourSide && agent.alive).length;
-    const winnerSide: Side = state.event.includes('DETONATED') ? 't'
-      : state.event.includes('DEFUSED') || state.event.includes('TIME EXPIRED') ? 'ct'
-        : state.agents.some((agent) => agent.side === 'ct' && agent.alive) ? 'ct' : 't';
-    const winnerKills = new Map<string, number>();
-    state.kills.forEach((kill) => {
-      if (kill.killerSide !== winnerSide) return;
-      winnerKills.set(kill.killer, (winnerKills.get(kill.killer) ?? 0) + 1);
-    });
-    const winnerRoster = winnerSide === ourSide ? padRoster(rosterRef.current.ours) : padRoster(rosterRef.current.theirs);
-    const mvp = [...winnerKills.entries()].sort((a, b) => b[1] - a[1])[0]?.[0]
-      ?? winnerRoster[0]?.name ?? '910';
+    // The radar resolves the winner exactly once, at the moment the round ends.
+    // The round MVP is the highest HLTV Rating 2.1 line on that winning side,
+    // built from the same kill feed the post-match scoreboard uses.
+    const winnerSide: Side = state.winner
+      ?? (state.agents.some((agent) => agent.side === 'ct' && agent.alive) ? 'ct' : 't');
+    const winningAgents = state.agents.filter((agent) => agent.side === winnerSide);
+    const mvp = roundMvp(
+      state.kills.map((kill) => ({
+        killer: kill.killer,
+        victim: kill.victim,
+        killerSide: kill.killerSide === winnerSide ? 'us' : 'them',
+        victimSide: kill.victimSide === winnerSide ? 'us' : 'them',
+      })),
+      'us',
+      winningAgents.map((agent) => ({ name: agent.name, role: agent.role as SimRole, skill: agentPower(agent) })),
+    ).name;
     onRoundEnd?.({
       round,
       ourSide,
@@ -1235,7 +1376,7 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
       event: state.event,
       kills: state.kills,
     });
-  }, [state.respawnAt, state.round, round, onRoundEnd, swapSides, state.agents, state.event, state.kills]);
+  }, [state.respawnAt, state.round, state.winner, round, onRoundEnd, swapSides, state.agents, state.event, state.kills]);
 
   // Keep the radar header toggle in sync with the app-wide mute flag.
   const [muted, setMuted] = useState(isSoundMuted);
@@ -1401,7 +1542,7 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
             {state.rings.map((ring) => <circle key={ring.id} className={`radar-sound ${ring.side}`} cx={ring.x} cy={ring.y} r="5" />)}
           </g>
           <g className="radar-cones">
-            {state.agents.filter((agent) => agent.alive && now >= agent.blindUntil).map((agent) => (
+            {state.agents.filter((agent) => agent.alive && state.roundElapsed >= agent.blindUntil).map((agent) => (
               <g key={`cone-${agent.id}`} className="radar-cone-unit" style={{ transform: `translate(${agent.x}px, ${agent.y}px)` }}>
                 <g transform={`rotate(${agent.angle})`}>
                   <path className={`radar-cone ${agent.side} ${agent.role === 'AWPer' ? 'awp' : ''}`} d={conePath(agent.range, agent.halfAngle)} />
@@ -1469,7 +1610,7 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
                 <circle className="radar-agent-glow" r="3.1" />
                 <circle className="radar-dot" r="1.45" />
                 <text className={`radar-name ${agent.side}`} textAnchor="middle" y="-2.8">{agent.name}</text>
-                {now < agent.blindUntil && (
+                {state.roundElapsed < agent.blindUntil && (
                   <g className="radar-blind" transform="translate(0 -4.5)">
                     <circle r="1.7" />
                     <text textAnchor="middle" y="0.7">✦</text>
@@ -1500,3 +1641,12 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
     </div>
   );
 }
+
+/**
+ * The radar's pure simulation surface, shared with the parity checks. A league
+ * fixture, a live round and the scoreboard must resolve a round through the same
+ * map, power model and winner, so the simulation is testable on its own.
+ */
+export const radarMapById = (id: RadarMapId): RadarMap => MAPS[id];
+export { advanceRadar, createRadarRound };
+

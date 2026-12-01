@@ -1,3 +1,5 @@
+import { chanceFromPower } from './utils/tacticalPower';
+
 export type SimRole = 'Entry' | 'AWPer' | 'IGL' | 'Rifler' | 'Lurker';
 
 export type Duelist = {
@@ -90,7 +92,8 @@ export const MR12_REGULATION_ROUNDS = 24;
  */
 export function seededSeries(homeOvr: number, awayOvr: number, seed: number, homeBonus = 0): boolean[] {
   const rng = mulberry32(seed);
-  const homeChance = clamp(1 / (1 + Math.pow(10, ((awayOvr || 60) - (homeOvr || 60)) / 6)) + homeBonus, 0.08, 0.92);
+  // The same logistic chance the radar duels use, calibrated per round.
+  const homeChance = clamp(chanceFromPower(homeOvr || 60, awayOvr || 60, 6) + homeBonus, 0.08, 0.92);
   const plan: boolean[] = [];
   let home = 0;
   let away = 0;
@@ -106,10 +109,8 @@ export function seededSeries(homeOvr: number, awayOvr: number, seed: number, hom
 export const duelRating = (player: Duelist, bonus = 0): number => clamp(player.aim * 0.62 + player.rfl * 0.38 + bonus, 0, 120);
 
 /** Logistic duel odds — a 10-14 rating edge is roughly a 74-82% duel win chance. */
-export const duelWinChance = (attacker: Duelist, defender: Duelist, attackerBonus = 0, defenderBonus = 0): number => {
-  const diff = duelRating(attacker, attackerBonus) - duelRating(defender, defenderBonus);
-  return clamp(1 / (1 + Math.pow(10, -diff / 22)), 0.05, 0.95);
-};
+export const duelWinChance = (attacker: Duelist, defender: Duelist, attackerBonus = 0, defenderBonus = 0): number =>
+  clamp(chanceFromPower(duelRating(attacker, attackerBonus), duelRating(defender, defenderBonus), 22), 0.05, 0.95);
 
 /** Clutch boost once a player is the last one standing (1vN). */
 const clutchBonus = (player: Duelist): number => clamp(3 + (player.clt - 80) * 0.4, 2, 9);

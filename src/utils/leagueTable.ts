@@ -13,6 +13,7 @@
  * still read the same 16-club table.
  */
 import type { LeagueTeam } from './matchmakingEngine';
+import { chanceFromPower, LEAGUE_POWER_SCALE, teamPower } from './tacticalPower';
 
 export const SLOTS_PER_DAY = 24;
 export const SLOT_OFFSET_MIN = 30;
@@ -25,12 +26,12 @@ export const SLOT_WINDOW_MIN = 10;
 export const LEAGUE_DRAW_CHANCE = 0.1;
 /**
  * How many points of effective Team OVR move a fixture's win share by one
- * logistic e-fold. 6 keeps an 11-point gap at roughly 86% and a 14-point gap at
- * roughly 90% for the stronger club (so an OVR 57 squad beats OVR 43–46 clubs
- * reliably) while two clubs within a point or two stay close to a coin flip
- * with the occasional 12:12.
+ * logistic decade (see `chanceFromPower`). 14.5 keeps an 11-point gap at
+ * roughly 86% and a 14-point gap at roughly 90% for the stronger club (so an
+ * OVR 57 squad beats OVR 43–46 clubs reliably) while two clubs within a point
+ * or two stay close to a coin flip with the occasional 12:12.
  */
-export const FIXTURE_WIN_SCALE = 6;
+export const FIXTURE_WIN_SCALE = LEAGUE_POWER_SCALE;
 /** Lowest / highest effective strength fed into the fixture probabilities. */
 export const MIN_TEAM_STRENGTH = 30;
 export const MAX_TEAM_STRENGTH = 99;
@@ -194,15 +195,17 @@ export const teamStrength = (team: LeagueTeam): number =>
   clampStrength(team.strength ?? team.ovr);
 
 /**
- * The one result function of the league. The score is OVR-weighted: the win
- * share comes from the two clubs' effective Team OVR (chemistry + coach
- * included), and a 12:12 only stays likely while the two sides are close. The
- * random roll is still seeded by Season + day + Division + Round + pair, so a
- * fixture is reproducible for the strengths it was played with.
+ * The one result function of the league. The score is OVR-weighted through the
+ * same tactical power model the live radar uses: the win share comes from the
+ * two clubs' effective Team OVR (cards + chemistry + coach), and the margin
+ * follows the gap — close clubs finish 13–11 / 13–12 or draw 12:12, while a
+ * real mismatch wins by a wider score.
  *
- * Because a card upgrade changes `strength`, an already played round must never
- * call this again: the shared table keeps the first recorded score in
- * `league_rounds` and replays it forever.
+ * The random roll is still seeded by Season + day + Division + Round + pair, so
+ * a fixture is reproducible for the strengths it was played with. Because a
+ * card upgrade changes `strength`, an already played round must never call this
+ * again: the shared table keeps the first recorded score in `league_rounds` and
+ * replays it forever.
  */
 export function leagueFixtureScores(opts: {
   dayKey: string;
@@ -218,14 +221,17 @@ export function leagueFixtureScores(opts: {
   const home = clampStrength(opts.homeStrength);
   const away = clampStrength(opts.awayStrength);
   const gap = home - away;
-  // Logistic win share: equal clubs are a coin flip, +9 OVR is ~73%, +18 ~88%.
-  const homeWinShare = 1 / (1 + Math.exp(-gap / FIXTURE_WIN_SCALE));
+  // One logistic duel chance from the shared power model: equal clubs are a coin
+  // flip, +14 OVR is ~90% for the stronger side.
+  const homeWinShare = chanceFromPower(teamPower(home), teamPower(away), FIXTURE_WIN_SCALE);
   // Evenly matched clubs draw ~1 in 10; every 18 points of separation divides
   // that by up to ten, so a mismatch almost never ends 12:12.
   const drawChance = LEAGUE_DRAW_CHANCE * Math.max(0.1, 1 - Math.abs(gap) / 18);
   if (random() < drawChance) return { homeScore: 12, awayScore: 12 };
-  // The stronger club also wins by a wider margin, never below 13:1.
-  const loserScore = Math.max(1, 4 + Math.floor(random() * 8) - Math.min(3, Math.floor(Math.abs(gap) / 8)));
+  // Close clubs trade rounds (13:11, 13:12); a wide OVR gap ends 13:1–13:4.
+  const marginFloor = Math.max(1, Math.min(12, 11 - Math.round(Math.abs(gap) * 0.62)));
+  const marginSpread = 1 + Math.round(Math.abs(gap) / 7);
+  const loserScore = Math.max(1, Math.min(12, marginFloor - Math.floor(random() * marginSpread)));
   return random() < homeWinShare
     ? { homeScore: 13, awayScore: loserScore }
     : { homeScore: loserScore, awayScore: 13 };

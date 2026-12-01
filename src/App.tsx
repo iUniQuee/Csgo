@@ -6705,6 +6705,10 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, teamRating, 
       void broadcastMatchEvent({ type: 'start', matchId, season: league.season, round: 0, seed, score: { us: 0, them: 0 }, homeId: weAreHome ? ourId : rivalId, senderId: userId });
     }
     settledRef.current = false;
+    // A new fixture starts clean: no kill events, MVP or skip flag from the
+    // previous match may leak into this report.
+    radarRoundsRef.current = [];
+    skippedRef.current = false;
     setSpeed(1); setLive(true); setPaused(false); setResult(null); setResultNote(''); setScoreboard(null); setRound(1);
     matchRef.current = { score: { us: 0, them: 0 }, round: 1 };
     setRoundLog([]);

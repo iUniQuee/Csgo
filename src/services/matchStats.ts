@@ -32,16 +32,25 @@ export type MatchScoreboard = {
 const SLOTS: SimRole[] = ['Entry', 'AWPer', 'IGL', 'Rifler', 'Lurker'];
 const ROLE_LABEL: Record<SimRole, string> = { Entry: 'Entry', AWPer: 'AWPer', IGL: 'IGL', Rifler: 'Rifler', Lurker: 'Lurker' };
 
-/**
- * A lost round always costs a life on the losing side. The live radar can end
- * on a defuse or bomb timer with survivors still drawn, so the report applies a
- * floor of "one death per lost round" per player. A 2–13 loss can therefore
- * never show a two-death line, and the losing team's death column always tracks
- * the rounds it actually dropped.
- */
-const lostRoundDeathFloor = (lostRounds: number): number => Math.max(0, lostRounds);
-
 const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));
+
+/** FNV-1a: a stable per-player jitter, so a report always rebuilds identically. */
+const hashString = (value: string): number => {
+  let hash = 2166136261;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+};
+
+/**
+ * ADR from the same kill events as the K column: one kill ≈ 100 damage spread
+ * over the rounds played. It never reads `Math.random`, so the K/D/ADR/Rating
+ * block is one deterministic function of the radar's kill feed.
+ */
+export const adrFromKills = (kills: number, rounds: number, role: SimRole, skill = 70): number =>
+  Math.max(25, Math.min(165, Math.round(42 + (kills / Math.max(1, rounds)) * 72 + (role === 'AWPer' ? 5 : 0) + (skill - 70) * 0.18)));
 
 /**
  * HLTV Rating 2.1-style formula: KAST, KPR, DPR, impact and ADR. The radar has
@@ -49,7 +58,7 @@ const clamp = (value: number, min: number, max: number): number => Math.min(max,
  * participation and the round count; every input still comes from the same
  * round events as the K/A/D column.
  */
-const ratingFor = (stats: {
+export const ratingFor = (stats: {
   kills: number;
   deaths: number;
   assists: number;
@@ -131,10 +140,13 @@ const buildTheirs = (opponent: { name: string; ovr: number; roster?: ScoreboardP
     const listed = opponent.roster?.[index];
     const role = listed?.role && SLOTS.includes(listed.role) ? listed.role : slotRole;
     const ovr = Math.max(40, Math.min(99, Math.round(Number(listed?.ovr) || opponent.ovr)));
+    const name = listed?.name?.trim() || `${opponent.name} #${index + 1}`;
+    // Stable ±4 skill jitter: the same lineup always produces the same report.
+    const jitter = (hashString(`${name}|${index}`) % 1000) / 1000 - 0.5;
     return {
-      name: listed?.name?.trim() || `${opponent.name} #${index + 1}`,
+      name,
       role,
-      skill: ovr + (rand() - 0.5) * 8,
+      skill: ovr + jitter * 8,
       kills: 0,
       deaths: 0,
     };
@@ -230,10 +242,9 @@ export function buildScoreboardFromRounds(
   const opening = new Map<string, number>();
   const clutches = new Map<string, number>();
   const multiKills = new Map<string, number>();
-  // The final score is authoritative: a team that dropped N rounds must show N
-  // lost-round deaths per player, even if the radar ended a retake with
-  // survivors still on the map.
-  const lostRounds: Record<ScoreboardSide, number> = { us: Math.max(0, score.them), them: Math.max(0, score.us) };
+  // The radar kill feed is the only source of kills and deaths: a saved player
+  // really does keep a clean death column, so the report matches what was
+  // watched instead of inventing deaths for lost rounds.
 
   events.forEach((event) => {
     event.kills.forEach((kill, killIndex) => {
@@ -257,15 +268,10 @@ export function buildScoreboardFromRounds(
   });
 
   const toRow = (player: Acc, team: ScoreboardSide): ScoreboardRow => {
-    const killsPerRound = player.kills / rounds;
-    const adr = Math.max(25, Math.min(165, Math.round(42 + killsPerRound * 72 + (player.role === 'AWPer' ? 5 : 0) + (player.skill - 70) * 0.18)));
+    const adr = adrFromKills(player.kills, rounds, player.role, player.skill);
     const assists = Math.max(0, Math.round(player.kills * 0.24));
     const multi = multiKills.get(player.name) ?? 0;
-    // Radar events remain the source of kills. Deaths are reconciled to the
-    // final score: every player on a side that dropped N rounds gets at least N
-    // deaths, so a 2–13 loss can never hide behind a two-death line.
-    const deathFloor = lostRoundDeathFloor(lostRounds[team]);
-    const deaths = Math.min(rounds, Math.max(player.deaths, deathFloor));
+    const deaths = Math.min(rounds, player.deaths);
     return {
       name: player.name,
       role: player.role,
@@ -293,4 +299,30 @@ export function buildScoreboardFromRounds(
   mvp.mvp = true;
   rows.sort((a, b) => (a.team === b.team ? b.rating - a.rating : a.team === 'us' ? -1 : 1));
   return { opponentName: opponent.name, rows, mvp, rounds, score, bonus: mvp.team === 'us' ? 50 : 0 };
+}
+
+/** One player's radar power, as the scoreboard ranks it. */
+export type RoundMvpPlayer = { name: string; role: SimRole; skill: number };
+
+/**
+ * Round MVP under the same rule as Match MVP: the highest HLTV Rating 2.1 line
+ * on the winning side. The stats come from that round's radar kills only, so the
+ * in-round award, the kill feed and the final scoreboard tell one story.
+ */
+export function roundMvp(
+  kills: RoundKillEvent[],
+  winnerSide: ScoreboardSide,
+  roster: RoundMvpPlayer[],
+): { name: string; rating: number } {
+  const scored = roster.map((player) => {
+    const playerKills = kills.filter((kill) => kill.killerSide === winnerSide && kill.killer === player.name).length;
+    const deaths = kills.filter((kill) => kill.victimSide === winnerSide && kill.victim === player.name).length;
+    const openingKills = kills[0] && kills[0].killerSide === winnerSide && kills[0].killer === player.name ? 1 : 0;
+    const multiKills = playerKills >= 2 ? 1 : 0;
+    const adr = adrFromKills(playerKills, 1, player.role, player.skill);
+    const rating = ratingFor({ kills: playerKills, deaths, assists: 0, openingKills, clutches: 0, multiKills, adr, rounds: 1 });
+    return { name: player.name, rating, kills: playerKills };
+  });
+  scored.sort((a, b) => b.rating - a.rating || b.kills - a.kills || a.name.localeCompare(b.name));
+  return scored[0] ? { name: scored[0].name, rating: scored[0].rating } : { name: roster[0]?.name ?? '910', rating: 0 };
 }
