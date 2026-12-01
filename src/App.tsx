@@ -6517,6 +6517,42 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, teamRating, 
     : sharedStandings[standingsDivision]?.length === ZONE_SIZE
       ? sharedStandings[standingsDivision]
       : sortLeague(divisionPreviewRoom(standingsDivision, divisionOnline[standingsDivision] ?? []));
+  // One rating for a real manager everywhere. A standings row can come from the
+  // shared table or from the local room (whose `squad_ovr` may still be the old
+  // 50 placeholder), so every rival seat is re-read with the exact same live
+  // five-card average + coach TACTICAL that Global Top Clubs displays.
+  const [remoteRowOvr, setRemoteRowOvr] = useState<Record<string, number>>({});
+  const standingsOvrKey = standingsTeams
+    .filter((team) => team.userId && team.id !== 'user')
+    .map((team) => `${team.userId as string}:${team.ovr}`)
+    .join('|');
+  useEffect(() => {
+    const targets = [...new Set(standingsOvrKey.split('|').filter(Boolean).map((entry) => entry.split(':')[0]))];
+    if (!targets.length) return;
+    let active = true;
+    void Promise.all(targets.map(async (target) => ({ userId: target, ovr: await resolveRemoteTeamOvr(target) })))
+      .then((rows) => {
+        if (!active) return;
+        setRemoteRowOvr((current) => {
+          const next = { ...current };
+          let changed = false;
+          rows.forEach((row) => {
+            if (row.ovr > 0 && next[row.userId] !== row.ovr) {
+              next[row.userId] = row.ovr;
+              changed = true;
+            }
+          });
+          return changed ? next : current;
+        });
+      });
+    return () => { active = false; };
+  }, [standingsOvrKey]);
+  // Apply the resolved ratings to the rows actually rendered in FORM/W-D-L order.
+  const standingsRows = standingsTeams.map((team) => {
+    if (team.id === 'user') return displayOvr && displayOvr > 0 ? { ...team, ovr: displayOvr } : team;
+    const resolved = team.userId ? remoteRowOvr[team.userId] : undefined;
+    return resolved && resolved > 0 ? { ...team, ovr: resolved } : team;
+  });
   /** Standings rows open a scouting report: real managers use their cards, AI clubs their pro roster. */
   const openStandingsTeam = (team: LeagueTeam): void => {
     if (team.id === 'user') return;
@@ -6977,7 +7013,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, teamRating, 
       </button>}
       <PreMatchTactics tactic={tactic} onChange={setTactic} />
       <div className="league-actions"><button className="primary-button" onClick={() => setScrimOpen(true)}><Swords size={16} /> {scrimLimitReached ? <span className="scrim-limit-label">{t(scrimLimitLabel)}</span> : <>{t('Play Scrimmage (Friendly)')} <span className="scrim-count">{scrimsToday}/{SCRIM_DAILY_LIMIT} {t('Daily Scrims')}</span></>}</button><button className="league-ghost" onClick={openChallenge}><Users size={15} /> {t('Challenge Friend')}</button><button className="league-ghost" onClick={() => setShowTopClubs(true)}><Globe size={15} /> {t('Global Top Clubs')}</button><span className="league-prize"><Trophy size={13} /> {t('TODAY')} {scrimsToday}/{SCRIM_DAILY_LIMIT} {t('PLAYED TODAY')} · {t('EACH WIN PAYS')} +{SCRIM_WIN_COINS} {t('coins')}</span></div>
-      <LeagueStandings teams={standingsTeams} division={standingsDivision} divisionName={t(divisions[standingsDivision].name)} zone={t(zoneLabel(standingsDivision === league.division ? zoneIndex : 0))} teamName={teamName} emblem={emblem} accent={accent} managerTitle={managerTitle} onTeam={openStandingsTeam} onDivision={setStandingsDivision} />
+      <LeagueStandings teams={standingsRows} division={standingsDivision} divisionName={t(divisions[standingsDivision].name)} zone={t(zoneLabel(standingsDivision === league.division ? zoneIndex : 0))} teamName={teamName} emblem={emblem} accent={accent} managerTitle={managerTitle} onTeam={openStandingsTeam} onDivision={setStandingsDivision} />
     </div>
     {scrimModal}
     {challengeModal}
