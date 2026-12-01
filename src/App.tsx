@@ -21,10 +21,10 @@ import { standingsService, standingToLeagueTeam } from './services/standingsServ
 import {
   alignDivisionTable,
   buildSchedule,
-  divisionSeed,
   emptyTeamStats,
   hashSeed,
   leagueDayKey,
+  leagueFixtureScores,
   leaguePoints,
   leagueRoundsElapsed,
   LEAGUE_DRAW_CHANCE,
@@ -779,7 +779,7 @@ function divisionPreviewRoom(divisionIndex: number, online: LeagueTeam[], round 
   });
   // Only this division's own 16 clubs are on the pitch, and every seat plays
   // the same number of rounds through the division-local schedule.
-  return simulateLeagueTable(room.slice(0, ZONE_SIZE), round, divisionSeed(divisionIndex));
+  return simulateLeagueTable(room.slice(0, ZONE_SIZE), round, leagueDayKey(), divisionIndex);
 }
 
 /**
@@ -971,13 +971,6 @@ function seedBotStats(teams: LeagueTeam[], divisionIndex: number, now = Date.now
   });
 }
 
-function simulateLeagueMatch(home: LeagueTeam, away: LeagueTeam, rng: () => number = Math.random): { homeScore: number; awayScore: number } {
-  // MR12 is 24 regulation rounds: a level map is an official 12:12 draw.
-  if (rng() < LEAGUE_DRAW_CHANCE) return { homeScore: 12, awayScore: 12 };
-  const chance = 1 / (1 + Math.pow(10, (away.ovr - home.ovr) / 6));
-  const loserScore = 4 + Math.floor(rng() * 8);
-  return rng() < chance ? { homeScore: 13, awayScore: loserScore } : { homeScore: loserScore, awayScore: 13 };
-}
 
 /** End-of-season prize money is Top-3 only: 100% / 65% / 40%, everyone else earns match coins. */
 function seasonPayout(reward: number, place: number): number {
@@ -1052,7 +1045,14 @@ function leagueSlotPairs(league: LeagueState): [string, string][] {
   return schedule[slot % schedule.length] ?? [];
 }
 
-function applyLeaguePairs(teams: LeagueTeam[], pairs: [string, string][]): { userWon: boolean; us: number; them: number } {
+/**
+ * Applies one round's eight fixtures. Every score is the seeded
+ * `leagueFixtureScores` result for this Season + day + Division + Round + pair,
+ * so replaying the same round (a reload, a catch-up, another client) can never
+ * change a past result. The two seats of a fixture always share its outcome, so
+ * every 12:12 draw is symmetric and total wins equal total losses.
+ */
+function applyLeaguePairs(teams: LeagueTeam[], pairs: [string, string][], ctx: { season: number; dayKey: string; division: number; round: number }): { userWon: boolean; us: number; them: number } {
   let userWon = false;
   let us = 0;
   let them = 0;
@@ -1061,7 +1061,14 @@ function applyLeaguePairs(teams: LeagueTeam[], pairs: [string, string][]): { use
     const home = teams.find((team) => team.id === homeId);
     const away = teams.find((team) => team.id === awayId);
     if (!home || !away) return;
-    const outcome = simulateLeagueMatch(home, away);
+    const outcome = leagueFixtureScores({
+      season: ctx.season,
+      dayKey: ctx.dayKey,
+      division: ctx.division,
+      round: ctx.round,
+      homeId,
+      awayId,
+    });
     const drew = outcome.homeScore === outcome.awayScore;
     const homeWon = outcome.homeScore > outcome.awayScore;
     const homeResult: 'W' | 'L' | 'D' = drew ? 'D' : homeWon ? 'W' : 'L';
@@ -1089,7 +1096,7 @@ function playLeagueSlot(league: LeagueState, teamRating: number): { league: Leag
   if (user) user.ovr = teamRating || user.ovr || 60;
   const opponentId = pairs.find((pair) => pair.includes('user'))?.find((id) => id !== 'user');
   const opponentTeam = league.teams.find((team) => team.id === opponentId);
-  const outcome = applyLeaguePairs(teams, pairs);
+  const outcome = applyLeaguePairs(teams, pairs, { season: league.season, dayKey: league.dayKey ?? leagueDayKey(), division: league.division, round: slot });
   const done = slot + 1;
   const draw = outcome.us === outcome.them;
   const coins = outcome.userWon ? LEAGUE_WIN_COINS : draw ? LEAGUE_DRAW_COINS : LEAGUE_LOSS_COINS;
@@ -1211,7 +1218,7 @@ function advanceLeague(league: LeagueState, now: number, teamRating: number, hol
       // The clock skipped ahead of the recorded round (a live match settled on
       // an incomplete table). Recompute this division's day cleanly from its own
       // 16-club schedule so the round count and every record line up again.
-      const teams = simulateLeagueTable(state.teams, targetRound, `${state.dayKey}|d${state.division + 1}`);
+      const teams = simulateLeagueTable(state.teams, targetRound, state.dayKey ?? leagueDayKey(), state.division, state.season);
       state = { ...state, teams, slot: targetRound, matchday: targetRound, lastSlotAt: slotStartOfDay(dayStart, Math.max(0, targetRound - 1)) };
     } else {
       const caught = catchUpLeagueSlots(state, targetRound, teamRating);
@@ -1269,7 +1276,21 @@ function settleLiveLeagueSlot(league: LeagueState, slotStart: number, teamRating
     user.roundDiff += score.us - score.them;
     withForm(user, won ? 'W' : outcome === 'draw' ? 'D' : 'L');
   }
-  applyLeaguePairs(teams, pairs.filter((pair) => !pair.includes('user')));
+  const liveOpponentId = pairs.find((pair) => pair.includes('user'))?.find((id) => id !== 'user');
+  const liveOpponent = teams.find((team) => team.id === liveOpponentId);
+  if (liveOpponent) {
+    // The real played fixture is shared symmetrically: a user win is the
+    // opponent's loss, and a 12:12 draw counts for both clubs.
+    const opponentWon = outcome === 'loss';
+    liveOpponent.played += 1;
+    liveOpponent.wins += opponentWon ? 1 : 0;
+    liveOpponent.losses += won ? 1 : 0;
+    liveOpponent.draws = teamDraws(liveOpponent) + (outcome === 'draw' ? 1 : 0);
+    liveOpponent.points += opponentWon ? 3 : outcome === 'draw' ? 1 : 0;
+    liveOpponent.roundDiff += score.them - score.us;
+    withForm(liveOpponent, opponentWon ? 'W' : outcome === 'draw' ? 'D' : 'L');
+  }
+  applyLeaguePairs(teams, pairs.filter((pair) => !pair.includes('user')), { season: base.season, dayKey: base.dayKey ?? leagueDayKey(), division: base.division, round: slot });
   const done = slot + 1;
   const state: LeagueState = { ...base, teams, slot: done, matchday: done, lastSlotAt: slotStart, dayResult: null };
   const coins = caught.coins + (won ? LEAGUE_WIN_COINS : outcome === 'draw' ? LEAGUE_DRAW_COINS : LEAGUE_LOSS_COINS);
@@ -6407,8 +6428,13 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, teamRating, 
   // standings service persists, so two clients can never show different tables.
   const [sharedStandings, setSharedStandings] = useState<Record<number, LeagueTeam[]>>({});
   const sharedSyncRef = useRef('');
-  const localTeams = sortLeague(alignDivisionTable(league.teams, seasonRound, league.dayKey ?? ''));
+  const localTeams = sortLeague(alignDivisionTable(league.teams, seasonRound, league.dayKey ?? leagueDayKey(), league.division, league.season));
   const sharedOwn = sharedStandings[league.division];
+  // The exact AI seat pool the shared table simulates, so the Global Top Clubs
+  // leaderboard computes the identical division records.
+  const standingsBots = useMemo(() => divisions.map((_, division) => ecoTeamsInDivision(ecosystem, division)
+    .map(displayEcoTeam)
+    .map((team) => ({ id: team.id, name: team.name, ovr: team.ovr }))), [ecosystem]);
   // Only a complete 16-club table that contains this club replaces the local
   // room; otherwise the deterministic local table keeps the UI playable.
   const sortedTeams = sharedOwn && sharedOwn.length === ZONE_SIZE && sharedOwn.some((team) => team.id === 'user')
@@ -6457,9 +6483,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, teamRating, 
     if (!userId) return;
     let active = true;
     const ownTeam = league.teams.find((team) => team.id === 'user');
-    const botsByDivision = divisions.map((_, division) => ecoTeamsInDivision(ecosystem, division)
-      .map(displayEcoTeam)
-      .map((team) => ({ id: team.id, name: team.name, ovr: team.ovr })));
+    const botsByDivision = standingsBots;
     const own = ownTeam ? {
       userId,
       division: league.division,
@@ -6511,7 +6535,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, teamRating, 
     pull();
     const timer = window.setInterval(pull, 60000);
     return () => { active = false; window.clearInterval(timer); };
-  }, [userId, managerName, teamName, displayOvr, league, ecosystem, standingsDivision]);
+  }, [userId, managerName, teamName, displayOvr, league, standingsBots, standingsDivision]);
   const standingsTeams = standingsDivision === league.division
     ? sortedTeams
     : sharedStandings[standingsDivision]?.length === ZONE_SIZE
@@ -7017,7 +7041,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, teamRating, 
     </div>
     {scrimModal}
     {challengeModal}
-    {showTopClubs && <GlobalClubsBoard userId={userId} managerTitle={managerTitle} onTrade={onTrade} onClose={() => setShowTopClubs(false)} onChallenge={(manager) => { setShowTopClubs(false); beginChallenge(manager); }} />}
+    {showTopClubs && <GlobalClubsBoard userId={userId} managerTitle={managerTitle} botsByDivision={standingsBots} onTrade={onTrade} onClose={() => setShowTopClubs(false)} onChallenge={(manager) => { setShowTopClubs(false); beginChallenge(manager); }} />}
     {browseDivision !== null && <DivisionBrowser teamName={teamName} division={browseDivision} ecosystem={ecosystem} liveTeams={browseDivision === league.division ? sortedTeams : null} onDivision={setBrowseDivision} onTeam={setScoutTeam} onClose={() => setBrowseDivision(null)} />}
     {scoutTeam && <TeamRosterModal team={scoutTeam} onClose={() => setScoutTeam(null)} />}
     {managerTeam && <ManagerRosterModal team={managerTeam} division={managerTeamDivision} zone={zoneLabel(managerTeamDivision === league.division ? zoneIndex : 0)} userId={userId} onTrade={onTrade} onClose={() => setManagerTeam(null)} />}
@@ -7162,7 +7186,7 @@ function LeagueRoadmap({ current, onClose, onOpen }: { current: number; onClose:
   </div>;
 }
 
-function GlobalClubsBoard({ userId, managerTitle, onTrade, onClose, onChallenge }: { userId: string | null; managerTitle?: string; onTrade?: (target: TradeTarget) => void; onClose: () => void; onChallenge?: (manager: ChallengeManager) => void }) {
+function GlobalClubsBoard({ userId, managerTitle, botsByDivision, onTrade, onClose, onChallenge }: { userId: string | null; managerTitle?: string; botsByDivision?: Array<Array<{ id: string; name: string; ovr: number }>>; onTrade?: (target: TradeTarget) => void; onClose: () => void; onChallenge?: (manager: ChallengeManager) => void }) {
   const { t } = useI18n();
   const [rows, setRows] = useState<TopClubRow[] | null>(null);
   const [previewClub, setPreviewClub] = useState<TopClubRow | null>(null);
@@ -7171,7 +7195,7 @@ function GlobalClubsBoard({ userId, managerTitle, onTrade, onClose, onChallenge 
     // The leaderboard reads the canonical Season 1 Division Standings, so its
     // Div / W-D-L / RD / PTS / OVR match the league table exactly and no stale
     // pre-Season 1 profile stats can appear.
-    void standingsService.fetchGlobalClubs().then(async (result) => {
+    void standingsService.fetchGlobalClubs(500, leagueDayKey(), botsByDivision).then(async (result) => {
       if (!active) return;
       setRows(result);
       // A stored OVR can predate the five-card + coach TACTICAL formula (the old
@@ -7315,7 +7339,8 @@ function DivisionBrowser({ division, ecosystem, liveTeams, onDivision, onTeam, o
   const ecoSimulation = simulateLeagueTable(
     ecoRoster.map((team) => ({ ...team, kind: 'bot' as const })),
     leagueRoundsElapsed(),
-    divisionSeed(division),
+    leagueDayKey(),
+    division,
   );
   const ecoById = new Map(ecoRoster.map((team) => [team.id, team]));
   const ecoTable = sortLeague(ecoSimulation).map((row) => ({

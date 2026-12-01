@@ -159,14 +159,47 @@ export function buildSchedule(teamIds: string[]): [string, string][][] {
 }
 
 /**
+ * Seed of one head-to-head fixture. Season, league day, division, round and the
+ * two club ids are all part of it, so a completed :30 round can never change.
+ */
+export const fixtureSeed = (season: number, dayKey: string, division: number, round: number, homeId: string, awayId: string): string =>
+  `s${clampInt(season, 1, 99)}|${dayKey}|d${clampInt(division, 0, 14) + 1}|r${clampInt(round, 0, SLOTS_PER_DAY)}|${homeId}|${awayId}`;
+
+export type FixtureScores = { homeScore: number; awayScore: number };
+
+/**
+ * The one result function of the league. Two clubs paired in the same Season /
+ * Division / Round always get the same 13:x or 12:12 score, in every browser
+ * and on every reload, because the result reads nothing but the fixture seed:
+ * no clock, no `Math.random` and no live rating, so upgrading a card can never
+ * re-roll a round that has already been played.
+ */
+export function leagueFixtureScores(opts: {
+  dayKey: string;
+  division: number;
+  round: number;
+  homeId: string;
+  awayId: string;
+  season?: number;
+}): FixtureScores {
+  const random = seededRandom(hashSeed(fixtureSeed(opts.season ?? SEASON_NUMBER, opts.dayKey, opts.division, opts.round, opts.homeId, opts.awayId)));
+  const loserScore = 4 + Math.floor(random() * 8);
+  const drew = random() < LEAGUE_DRAW_CHANCE;
+  if (drew) return { homeScore: 12, awayScore: 12 };
+  return random() < 0.5
+    ? { homeScore: 13, awayScore: loserScore }
+    : { homeScore: loserScore, awayScore: 13 };
+}
+
+/**
  * Simulates one division's own 16 clubs through the same round-robin schedule
  * used by the live room. Every round pairs all 16 seats exactly once, so the
  * table is always internally consistent: W + D + L = round for every club,
- * total wins = total losses, total RD = 0 and points = 3 × wins + draws. The
- * seed is derived from the league day and division, so every viewer sees the
- * same table.
+ * total wins = total losses, total RD = 0 and points = 3 × wins + draws. Every
+ * fixture is the seeded `leagueFixtureScores` result, so the table for a given
+ * Season + Division + Round is identical for every viewer, forever.
  */
-export function simulateLeagueTable(teams: LeagueTeam[], round: number, seed: string): LeagueTeam[] {
+export function simulateLeagueTable(teams: LeagueTeam[], round: number, dayKey: string, division: number, season = SEASON_NUMBER): LeagueTeam[] {
   const table = teams.map(emptyTeamStats);
   const byId = new Map(table.map((team) => [team.id, team]));
   const schedule = buildSchedule(table.map((team) => team.id));
@@ -178,13 +211,11 @@ export function simulateLeagueTable(teams: LeagueTeam[], round: number, seed: st
       const home = byId.get(homeId);
       const away = byId.get(awayId);
       if (!home || !away) return;
-      const random = seededRandom(hashSeed(`${seed}|r${slot}|${homeId}|${awayId}`));
-      const chance = 1 / (1 + Math.pow(10, (away.ovr - home.ovr) / 6));
-      const loserScore = 4 + Math.floor(random() * 8);
-      const drew = random() < LEAGUE_DRAW_CHANCE;
-      const homeWon = !drew && random() < chance;
-      const homeScore = drew ? 12 : homeWon ? 13 : loserScore;
-      const awayScore = drew ? 12 : homeWon ? loserScore : 13;
+      const { homeScore, awayScore } = leagueFixtureScores({
+        season, dayKey, division, round: slot, homeId, awayId,
+      });
+      const drew = homeScore === awayScore;
+      const homeWon = homeScore > awayScore;
       const homeResult: 'W' | 'L' | 'D' = drew ? 'D' : homeWon ? 'W' : 'L';
       home.played += 1; away.played += 1;
       home.wins += homeResult === 'W' ? 1 : 0; home.losses += homeResult === 'L' ? 1 : 0;
@@ -201,50 +232,26 @@ export function simulateLeagueTable(teams: LeagueTeam[], round: number, seed: st
 }
 
 /**
- * Align one seat to the division's season round: W + D + L === round. Pairings
- * the seat has not recorded yet are simulated from its OVR, so a real manager
- * joining mid-day lands on the same match count as the rest of the table
- * instead of sitting on 1/0.
+ * A completed division table must be strictly paired: every seat played the same
+ * round, and each of the 8 fixtures per round produced one win + one loss or a
+ * shared 12:12 draw. Anything else (an old random table, a late joiner, a stale
+ * save) is rebuilt from the seeded schedule instead of patched seat by seat.
  */
-export const alignTeamRecord = (team: LeagueTeam, round: number, seasonSeed = ''): LeagueTeam => {
-  const target = Math.max(0, Math.floor(Number(round) || 0));
-  let wins = Math.min(target, Math.max(0, Math.floor(Number(team.wins) || 0)));
-  let losses = Math.min(target - wins, Math.max(0, Math.floor(Number(team.losses) || 0)));
-  let draws = Math.min(target - wins - losses, teamDraws(team));
-  let roundDiff = Number(team.roundDiff) || 0;
-  const form: Array<'W' | 'L' | 'D'> = Array.isArray(team.form)
-    ? team.form.filter((entry): entry is 'W' | 'L' | 'D' => entry === 'W' || entry === 'L' || entry === 'D')
-    : [];
-  const missing = target - wins - losses - draws;
-  if (missing > 0) {
-    const random = seededRandom(hashSeed(`${seasonSeed}|${team.id}|${team.ovr}|${target}`));
-    for (let index = 0; index < missing; index += 1) {
-      const chance = 1 / (1 + Math.pow(10, (70 - team.ovr) / 6));
-      const drew = random() < LEAGUE_DRAW_CHANCE;
-      const won = !drew && random() < chance;
-      const margin = 9 - Math.floor(random() * 6);
-      wins += won ? 1 : 0;
-      losses += drew || won ? 0 : 1;
-      draws += drew ? 1 : 0;
-      roundDiff += drew ? 0 : won ? margin : -margin;
-      form.push(drew ? 'D' : won ? 'W' : 'L');
-    }
-  }
-  const points = leaguePoints(wins, draws);
-  const same = team.played === target && team.wins === wins && team.losses === losses
-    && teamDraws(team) === draws && team.points === points && team.roundDiff === roundDiff;
-  return same ? team : {
-    ...team,
-    played: target,
-    wins,
-    losses,
-    draws,
-    points,
-    roundDiff: target === 0 ? 0 : roundDiff,
-    form: target === 0 ? [] : form.slice(-Math.min(5, target)),
-  };
+export const isBalancedDivisionTable = (teams: LeagueTeam[], round: number): boolean => {
+  if (!teams.length) return false;
+  const target = clampInt(round, 0, SLOTS_PER_DAY);
+  if (!teams.every((team) => team.played === target && team.wins + team.losses + teamDraws(team) === target)) return false;
+  const wins = teams.reduce((sum, team) => sum + team.wins, 0);
+  const losses = teams.reduce((sum, team) => sum + team.losses, 0);
+  const draws = teams.reduce((sum, team) => sum + teamDraws(team), 0);
+  return wins === losses && draws % 2 === 0;
 };
 
-/** Every seat in a table is stamped with the same round, real manager or BOT. */
-export const alignDivisionTable = (teams: LeagueTeam[], round: number, seasonSeed = ''): LeagueTeam[] =>
-  teams.map((team) => alignTeamRecord(team, round, seasonSeed));
+/**
+ * Keeps the live room on the same round as the shared table. A complete pair-
+ * balanced table is kept as-is (it already carries this club's real results); an
+ * incomplete or unpaired one is rebuilt from the one seeded schedule, so no seat
+ * is ever filled in on its own.
+ */
+export const alignDivisionTable = (teams: LeagueTeam[], round: number, dayKey: string, division: number, season = SEASON_NUMBER): LeagueTeam[] =>
+  isBalancedDivisionTable(teams, round) ? teams : simulateLeagueTable(teams, round, dayKey, division, season);

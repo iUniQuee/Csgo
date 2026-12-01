@@ -26,7 +26,6 @@
 import { getSupabase, isSupabaseConfigured } from './supabase';
 import type { TopClubRow } from './leagueService';
 import {
-  alignTeamRecord,
   leagueDayKey,
   leagueRoundsElapsed,
   SEASON_NUMBER,
@@ -267,35 +266,12 @@ export function buildDivisionStandings(opts: {
     seats.push(seat);
   });
 
-  const seed = `${opts.dayKey}|d${division + 1}`;
-  const table = simulateLeagueTable(seats.slice(0, 16), opts.round, seed);
-  // A real manager's own played results are authoritative: align their seat to
-  // the shared round and keep their actual W/D/L instead of the simulated one.
-  const merged = table.map((team) => {
-    const managerSeat = opts.managers.find((manager) => `online-${manager.userId}` === team.id);
-    if (managerSeat) {
-      return alignTeamRecord({
-        ...team,
-        wins: managerSeat.wins,
-        losses: managerSeat.losses,
-        draws: managerSeat.draws,
-        roundDiff: managerSeat.roundDiff,
-        points: managerSeat.points,
-      }, opts.round, `${seed}|human`);
-    }
-    if (own && `online-${own.userId}` === team.id) {
-      return alignTeamRecord({
-        ...team,
-        wins: own.wins,
-        losses: own.losses,
-        roundDiff: own.roundDiff,
-        points: own.points,
-        ...(typeof own.draws === 'number' ? { draws: own.draws } : {}),
-      }, opts.round, `${seed}|human`);
-    }
-    return team;
-  });
-  return merged
+  // One seeded, strictly paired schedule for the whole division. Every round
+  // pairs all 16 seats exactly once, so total wins equal total losses and every
+  // 12:12 draw is shared by the two opposing clubs. Stored per-seat records are
+  // never patched in: a filled-in seat used to re-roll and unbalance the table.
+  const table = simulateLeagueTable(seats.slice(0, 16), opts.round, opts.dayKey, division);
+  return table
     .map((team) => rowFromTeam(team, division, opts.dayKey, managerNames.get(team.id) ?? (team.userId ? '' : 'AI MANAGER')))
     .map((row) => (row.managerName ? row : { ...row, managerName: 'MANAGER' }));
 }
@@ -385,7 +361,7 @@ export const standingsService = {
    * AI clubs are never listed. A missing `league_standings` table only costs the
    * persisted half; every registered manager is still returned.
    */
-  async fetchGlobalClubs(limit = 500, dayKey = leagueDayKey()): Promise<TopClubRow[]> {
+  async fetchGlobalClubs(limit = 500, dayKey = leagueDayKey(), botsByDivision: BotSeat[][] = []): Promise<TopClubRow[]> {
     const client = getSupabase();
     if (!client) return [];
     const round = leagueRoundsElapsed();
@@ -516,25 +492,33 @@ export const standingsService = {
       report('[league_standings] Could not load the persisted leaderboard rows.', error);
     }
 
+    // 4. The canonical division tables. Each registered manager is read from the
+    // exact seeded, strictly paired 16-club schedule its Division Standings row
+    // uses, so a club's W/D/L cannot differ between the two views.
+    const canonical = new Map<string, SharedStanding>();
+    if (botsByDivision.length) {
+      const managers = await this.fetchManagers();
+      const managersByDivision = new Map<number, ManagerSeat[]>();
+      managers.forEach((manager) => {
+        const group = managersByDivision.get(manager.division);
+        if (group) group.push(manager); else managersByDivision.set(manager.division, [manager]);
+      });
+      const divisionsWithClubs = new Set([...registry.values()].map((manager) => clampDivision(manager.division)));
+      divisionsWithClubs.forEach((division) => {
+        const table = buildDivisionStandings({
+          division,
+          dayKey,
+          round,
+          bots: botsByDivision[division] ?? [],
+          managers: managersByDivision.get(division) ?? [],
+          own: null,
+        });
+        table.forEach((row) => { if (row.userId) canonical.set(row.userId, row); });
+      });
+    }
+
     const rows: TopClubRow[] = [...registry.values()].map((manager) => {
-      // Aligned with the exact seed `buildDivisionStandings` uses for a human
-      // seat, so this club's row is byte-identical to its Division Standings row.
-      const seat: LeagueTeam = {
-        id: `online-${manager.userId}`,
-        userId: manager.userId,
-        name: manager.clubName,
-        manager: manager.managerName,
-        kind: 'human',
-        ovr: manager.ovr,
-        played: 0,
-        wins: manager.wins,
-        losses: manager.losses,
-        draws: manager.draws,
-        roundDiff: manager.roundDiff,
-        points: manager.points,
-        form: [],
-      };
-      const aligned = alignTeamRecord(seat, round, `${dayKey}|d${manager.division + 1}|human`);
+      const shared = canonical.get(manager.userId);
       return {
         rank: 0,
         userId: manager.userId,
@@ -542,12 +526,12 @@ export const standingsService = {
         managerName: manager.managerName,
         emblem: manager.emblem,
         division: manager.division,
-        teamOvr: aligned.ovr,
-        wins: aligned.wins,
-        draws: Math.max(0, aligned.draws ?? 0),
-        losses: aligned.losses,
-        roundDiff: aligned.roundDiff,
-        points: aligned.points,
+        teamOvr: shared?.ovr ?? manager.ovr,
+        wins: shared?.wins ?? manager.wins,
+        draws: Math.max(0, shared?.draws ?? manager.draws),
+        losses: shared?.losses ?? manager.losses,
+        roundDiff: shared?.roundDiff ?? manager.roundDiff,
+        points: shared?.points ?? manager.points,
       };
     });
     return rows
