@@ -403,8 +403,16 @@ const managerNameOf = (column: unknown, saved?: string): string => {
 
 /** Optional inputs of the Global Top Clubs registry read. */
 export type GlobalClubsOptions = {
-  /** The signed-in manager's own club, listed even before its row is readable. */
-  self?: { userId: string; clubName: string; managerName: string; division: number; ovr: number } | null;
+  /**
+   * The signed-in manager's own club, listed even before its row is readable.
+   * `strength` is the same effective strength (cards + chemistry + coach) its
+   * Division Standings seat is built with, so a recomputed fallback row can
+   * never disagree with the persisted one.
+   */
+  self?: {
+    userId: string; clubName: string; managerName: string; division: number; ovr: number;
+    strength?: number;
+  } | null;
   /** Handed every registered club as soon as the registry reads finish. */
   onRegistry?: (rows: TopClubRow[]) => void;
 };
@@ -722,6 +730,16 @@ export const standingsService = {
       }
     }
 
+    /**
+     * The canonical Season 1 Division Standings rows.
+     *
+     * These are the exact same rows Division Standings reads back from
+     * `league_standings` (`fetchDivision`), so a club can never show a different
+     * Див / Я-Т-Х / РД / Оноо in the two views. A recompute below only fills in
+     * clubs that have no persisted row at all.
+     */
+    const canonical = new Map<string, SharedStanding>();
+
     // 3. A row the manager's own client wrote today is the most accurate record.
     try {
       const { data, error } = await client
@@ -747,6 +765,7 @@ export const standingsService = {
           roundDiff: row.roundDiff,
           points: row.points,
         });
+        canonical.set(row.userId, row);
       });
     } catch (error) {
       // The registry above already lists every club; only the freshest record is missing.
@@ -756,9 +775,6 @@ export const standingsService = {
     // 4. The signed-in club is always on the board, even when its own profile
     // row is not readable yet (a fresh sign-up) or has not been saved today.
     if (options.self) mergeSeat({ ...options.self });
-
-    /** Canonical division rows, once the division tables below are aligned. */
-    const canonical = new Map<string, SharedStanding>();
 
     /**
      * The registry rows, ranked division → points → team OVR. Every registered
@@ -774,7 +790,9 @@ export const standingsService = {
           clubName: manager.clubName,
           managerName: manager.managerName,
           emblem: manager.emblem,
-          division: manager.division,
+          // Division, W/D/L, RD, PTS and OVR all come from the canonical Season 1
+          // Division Standings row; the registry only covers clubs without one.
+          division: shared?.division ?? manager.division,
           teamOvr: shared?.ovr ?? manager.ovr,
           wins: shared?.wins ?? manager.wins,
           draws: Math.max(0, shared?.draws ?? manager.draws),
@@ -783,10 +801,13 @@ export const standingsService = {
           points: shared?.points ?? manager.points,
         };
       })
+      // Inside a division this is the exact Division Standings order:
+      // points → round difference → wins → team OVR (`sortLeague`).
       .sort((a, b) => b.division - a.division
         || b.points - a.points
-        || b.teamOvr - a.teamOvr
+        || b.roundDiff - a.roundDiff
         || b.wins - a.wins
+        || b.teamOvr - a.teamOvr
         || a.clubName.localeCompare(b.clubName))
       .slice(0, limit)
       .map((row, index) => ({ ...row, rank: index + 1 }));
@@ -819,18 +840,39 @@ export const standingsService = {
           const group = managersByDivision.get(manager.division);
           if (group) group.push(manager); else managersByDivision.set(manager.division, [manager]);
         });
+        const self = options.self;
+        const selfDivision = self ? clampDivision(self.division) : -1;
         const divisionsWithClubs = new Set([...registry.values()].map((manager) => clampDivision(manager.division)));
+        if (self) divisionsWithClubs.add(selfDivision);
         divisionsWithClubs.forEach((division) => {
           const table = buildDivisionStandings({
             division,
             dayKey,
             round,
             bots: botsByDivision[division] ?? [],
-            managers: managersByDivision.get(division) ?? [],
-            own: null,
+            // The signed-in club is built from its live seat — the same
+            // effective strength its Division Standings row uses — instead of
+            // its stored `league_teams` OVR.
+            managers: (managersByDivision.get(division) ?? []).filter((manager) => manager.userId !== self?.userId),
+            own: self && selfDivision === division ? {
+              userId: self.userId,
+              clubName: self.clubName,
+              managerName: self.managerName,
+              ovr: self.ovr,
+              strength: self.strength,
+              wins: 0,
+              losses: 0,
+              roundDiff: 0,
+              points: 0,
+            } : null,
             locked: fixtureLookup(lockedByDivision.get(division) ?? []),
           });
-          table.forEach((row) => { if (row.userId) canonical.set(row.userId, row); });
+          // Never replace a persisted canonical row: the recompute only fills
+          // clubs whose own client has not written today's Division Standings
+          // row yet, so the leaderboard can never disagree with the table.
+          table.forEach((row) => {
+            if (row.userId && !canonical.has(row.userId)) canonical.set(row.userId, row);
+          });
         });
       }
     } catch (error) {

@@ -6443,6 +6443,8 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, teamRating, 
     managerName: managerName || 'MANAGER',
     division: league.division,
     ovr: (displayOvr && displayOvr > 0 ? displayOvr : league.teams.find((team) => team.id === 'user')?.ovr) ?? 50,
+    // Same effective strength the division table builds this club's seat with.
+    strength: teamRating > 0 ? teamRating : (displayOvr && displayOvr > 0 ? displayOvr : league.teams.find((team) => team.id === 'user')?.ovr) ?? 50,
   } : null;
   // Only a complete 16-club table that contains this club replaces the local
   // room; otherwise the deterministic local table keeps the UI playable.
@@ -7202,7 +7204,7 @@ function LeagueRoadmap({ current, onClose, onOpen }: { current: number; onClose:
   </div>;
 }
 
-function GlobalClubsBoard({ userId, selfClub, managerTitle, botsByDivision, onTrade, onClose, onChallenge }: { userId: string | null; selfClub?: { userId: string; clubName: string; managerName: string; division: number; ovr: number } | null; managerTitle?: string; botsByDivision?: Array<Array<{ id: string; name: string; ovr: number }>>; onTrade?: (target: TradeTarget) => void; onClose: () => void; onChallenge?: (manager: ChallengeManager) => void }) {
+function GlobalClubsBoard({ userId, selfClub, managerTitle, botsByDivision, onTrade, onClose, onChallenge }: { userId: string | null; selfClub?: { userId: string; clubName: string; managerName: string; division: number; ovr: number; strength?: number } | null; managerTitle?: string; botsByDivision?: Array<Array<{ id: string; name: string; ovr: number }>>; onTrade?: (target: TradeTarget) => void; onClose: () => void; onChallenge?: (manager: ChallengeManager) => void }) {
   const { t } = useI18n();
   const [rows, setRows] = useState<TopClubRow[] | null>(null);
   const [failed, setFailed] = useState(false);
