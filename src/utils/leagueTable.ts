@@ -18,8 +18,22 @@ export const SLOTS_PER_DAY = 24;
 export const SLOT_OFFSET_MIN = 30;
 /** The live broadcast window runs :30–:40, long enough to watch all 24 rounds. */
 export const SLOT_WINDOW_MIN = 10;
-/** 12:12 draws happen at the same rate the live radar produces them (~1 in 10). */
+/**
+ * 12:12 draws happen at the same rate the live radar produces them (~1 in 10)
+ * between evenly matched clubs; a wide Team OVR gap makes them far rarer.
+ */
 export const LEAGUE_DRAW_CHANCE = 0.1;
+/**
+ * How many points of effective Team OVR move a fixture's win share by one
+ * logistic e-fold. 6 keeps an 11-point gap at roughly 86% and a 14-point gap at
+ * roughly 90% for the stronger club (so an OVR 57 squad beats OVR 43–46 clubs
+ * reliably) while two clubs within a point or two stay close to a coin flip
+ * with the occasional 12:12.
+ */
+export const FIXTURE_WIN_SCALE = 6;
+/** Lowest / highest effective strength fed into the fixture probabilities. */
+export const MIN_TEAM_STRENGTH = 30;
+export const MAX_TEAM_STRENGTH = 99;
 
 /** Season 1 opened at 00:00 on 2026-12-01 in the league's own +08:00 clock. */
 export const SEASON_ONE_START_MS = Date.parse('2026-12-01T00:00:00+08:00');
@@ -167,12 +181,28 @@ export const fixtureSeed = (season: number, dayKey: string, division: number, ro
 
 export type FixtureScores = { homeScore: number; awayScore: number };
 
+const clampStrength = (value: number | undefined): number =>
+  Math.max(MIN_TEAM_STRENGTH, Math.min(MAX_TEAM_STRENGTH, Math.round(Number(value) || 50)));
+
 /**
- * The one result function of the league. Two clubs paired in the same Season /
- * Division / Round always get the same 13:x or 12:12 score, in every browser
- * and on every reload, because the result reads nothing but the fixture seed:
- * no clock, no `Math.random` and no live rating, so upgrading a card can never
- * re-roll a round that has already been played.
+ * The strength a club actually plays with: Team OVR plus its chemistry and
+ * coach bonuses (`strength`), or its published OVR when no live squad rating was
+ * supplied. AI clubs pass their owner-free display OVR, which already carries
+ * their coach power.
+ */
+export const teamStrength = (team: LeagueTeam): number =>
+  clampStrength(team.strength ?? team.ovr);
+
+/**
+ * The one result function of the league. The score is OVR-weighted: the win
+ * share comes from the two clubs' effective Team OVR (chemistry + coach
+ * included), and a 12:12 only stays likely while the two sides are close. The
+ * random roll is still seeded by Season + day + Division + Round + pair, so a
+ * fixture is reproducible for the strengths it was played with.
+ *
+ * Because a card upgrade changes `strength`, an already played round must never
+ * call this again: the shared table keeps the first recorded score in
+ * `league_rounds` and replays it forever.
  */
 export function leagueFixtureScores(opts: {
   dayKey: string;
@@ -181,25 +211,102 @@ export function leagueFixtureScores(opts: {
   homeId: string;
   awayId: string;
   season?: number;
+  homeStrength?: number;
+  awayStrength?: number;
 }): FixtureScores {
   const random = seededRandom(hashSeed(fixtureSeed(opts.season ?? SEASON_NUMBER, opts.dayKey, opts.division, opts.round, opts.homeId, opts.awayId)));
-  const loserScore = 4 + Math.floor(random() * 8);
-  const drew = random() < LEAGUE_DRAW_CHANCE;
-  if (drew) return { homeScore: 12, awayScore: 12 };
-  return random() < 0.5
+  const home = clampStrength(opts.homeStrength);
+  const away = clampStrength(opts.awayStrength);
+  const gap = home - away;
+  // Logistic win share: equal clubs are a coin flip, +9 OVR is ~73%, +18 ~88%.
+  const homeWinShare = 1 / (1 + Math.exp(-gap / FIXTURE_WIN_SCALE));
+  // Evenly matched clubs draw ~1 in 10; every 18 points of separation divides
+  // that by up to ten, so a mismatch almost never ends 12:12.
+  const drawChance = LEAGUE_DRAW_CHANCE * Math.max(0.1, 1 - Math.abs(gap) / 18);
+  if (random() < drawChance) return { homeScore: 12, awayScore: 12 };
+  // The stronger club also wins by a wider margin, never below 13:1.
+  const loserScore = Math.max(1, 4 + Math.floor(random() * 8) - Math.min(3, Math.floor(Math.abs(gap) / 8)));
+  return random() < homeWinShare
     ? { homeScore: 13, awayScore: loserScore }
     : { homeScore: loserScore, awayScore: 13 };
 }
+
+/** One recorded fixture of a completed :30 round. */
+export type LeagueFixture = { round: number; homeId: string; awayId: string; homeScore: number; awayScore: number };
+
+/** Recorded results of finished rounds, looked up by round + pair. */
+export type FixtureLookup = (round: number, homeId: string, awayId: string) => FixtureScores | undefined;
+
+/**
+ * Lookup over the fixtures Supabase already locked. Both orientations resolve,
+ * so a stored fixture is reused even if a later seat change flips home/away.
+ */
+export const fixtureLookup = (fixtures: Iterable<LeagueFixture>): FixtureLookup => {
+  const recorded = new Map<string, FixtureScores>();
+  for (const fixture of fixtures) {
+    recorded.set(`${fixture.round}|${fixture.homeId}|${fixture.awayId}`, { homeScore: fixture.homeScore, awayScore: fixture.awayScore });
+    recorded.set(`${fixture.round}|${fixture.awayId}|${fixture.homeId}`, { homeScore: fixture.awayScore, awayScore: fixture.homeScore });
+  }
+  return (round, homeId, awayId) => recorded.get(`${round}|${homeId}|${awayId}`);
+};
+
+/**
+ * The eight head-to-head fixtures of one :30 round for a 16-club division, with
+ * the OVR-weighted seeded score of every pair. The sync writes them to
+ * `league_rounds` before the round counts, so the values computed here become
+ * the permanent record of that round.
+ */
+export function leagueRoundFixtures(teams: LeagueTeam[], round: number, dayKey: string, division: number, season = SEASON_NUMBER): LeagueFixture[] {
+  const slot = clampInt(round, 0, SLOTS_PER_DAY - 1);
+  const byId = new Map(teams.map((team) => [team.id, team]));
+  const schedule = buildSchedule(teams.map((team) => team.id));
+  const pairs = schedule[slot % Math.max(1, schedule.length)] ?? [];
+  return pairs.flatMap(([homeId, awayId]) => {
+    if (homeId === 'bye' || awayId === 'bye') return [];
+    const home = byId.get(homeId);
+    const away = byId.get(awayId);
+    if (!home || !away) return [];
+    const { homeScore, awayScore } = leagueFixtureScores({
+      season,
+      dayKey,
+      division,
+      round: slot,
+      homeId,
+      awayId,
+      homeStrength: teamStrength(home),
+      awayStrength: teamStrength(away),
+    });
+    return [{ round: slot, homeId, awayId, homeScore, awayScore }];
+  });
+}
+
+/** Applies one fixture to the two seats of a table. */
+const applyFixture = (home: LeagueTeam, away: LeagueTeam, homeScore: number, awayScore: number): void => {
+  const drew = homeScore === awayScore;
+  const homeWon = homeScore > awayScore;
+  const homeResult: 'W' | 'L' | 'D' = drew ? 'D' : homeWon ? 'W' : 'L';
+  home.played += 1; away.played += 1;
+  home.wins += homeResult === 'W' ? 1 : 0; home.losses += homeResult === 'L' ? 1 : 0;
+  home.draws = teamDraws(home) + (homeResult === 'D' ? 1 : 0);
+  away.wins += homeResult === 'L' ? 1 : 0; away.losses += homeResult === 'W' ? 1 : 0;
+  away.draws = teamDraws(away) + (homeResult === 'D' ? 1 : 0);
+  home.points += homeResult === 'W' ? 3 : homeResult === 'D' ? 1 : 0;
+  away.points += homeResult === 'L' ? 3 : homeResult === 'D' ? 1 : 0;
+  home.roundDiff += homeScore - awayScore; away.roundDiff += awayScore - homeScore;
+  withForm(home, homeResult); withForm(away, homeResult === 'W' ? 'L' : homeResult === 'L' ? 'W' : 'D');
+};
 
 /**
  * Simulates one division's own 16 clubs through the same round-robin schedule
  * used by the live room. Every round pairs all 16 seats exactly once, so the
  * table is always internally consistent: W + D + L = round for every club,
- * total wins = total losses, total RD = 0 and points = 3 × wins + draws. Every
- * fixture is the seeded `leagueFixtureScores` result, so the table for a given
- * Season + Division + Round is identical for every viewer, forever.
+ * total wins = total losses, total RD = 0 and points = 3 × wins + draws.
+ *
+ * A round that Supabase already locked is replayed from `locked` exactly as it
+ * was recorded, whatever the clubs' ratings are today; only rounds without a
+ * locked record are scored from the OVR-weighted seed.
  */
-export function simulateLeagueTable(teams: LeagueTeam[], round: number, dayKey: string, division: number, season = SEASON_NUMBER): LeagueTeam[] {
+export function simulateLeagueTable(teams: LeagueTeam[], round: number, dayKey: string, division: number, season = SEASON_NUMBER, locked?: FixtureLookup): LeagueTeam[] {
   const table = teams.map(emptyTeamStats);
   const byId = new Map(table.map((team) => [team.id, team]));
   const schedule = buildSchedule(table.map((team) => team.id));
@@ -211,21 +318,18 @@ export function simulateLeagueTable(teams: LeagueTeam[], round: number, dayKey: 
       const home = byId.get(homeId);
       const away = byId.get(awayId);
       if (!home || !away) return;
-      const { homeScore, awayScore } = leagueFixtureScores({
-        season, dayKey, division, round: slot, homeId, awayId,
+      const recorded = locked?.(slot, homeId, awayId);
+      const { homeScore, awayScore } = recorded ?? leagueFixtureScores({
+        season,
+        dayKey,
+        division,
+        round: slot,
+        homeId,
+        awayId,
+        homeStrength: teamStrength(home),
+        awayStrength: teamStrength(away),
       });
-      const drew = homeScore === awayScore;
-      const homeWon = homeScore > awayScore;
-      const homeResult: 'W' | 'L' | 'D' = drew ? 'D' : homeWon ? 'W' : 'L';
-      home.played += 1; away.played += 1;
-      home.wins += homeResult === 'W' ? 1 : 0; home.losses += homeResult === 'L' ? 1 : 0;
-      home.draws = teamDraws(home) + (homeResult === 'D' ? 1 : 0);
-      away.wins += homeResult === 'L' ? 1 : 0; away.losses += homeResult === 'W' ? 1 : 0;
-      away.draws = teamDraws(away) + (homeResult === 'D' ? 1 : 0);
-      home.points += homeResult === 'W' ? 3 : homeResult === 'D' ? 1 : 0;
-      away.points += homeResult === 'L' ? 3 : homeResult === 'D' ? 1 : 0;
-      home.roundDiff += homeScore - awayScore; away.roundDiff += awayScore - homeScore;
-      withForm(home, homeResult); withForm(away, homeResult === 'W' ? 'L' : homeResult === 'L' ? 'W' : 'D');
+      applyFixture(home, away, homeScore, awayScore);
     });
   }
   return table;
@@ -253,5 +357,5 @@ export const isBalancedDivisionTable = (teams: LeagueTeam[], round: number): boo
  * incomplete or unpaired one is rebuilt from the one seeded schedule, so no seat
  * is ever filled in on its own.
  */
-export const alignDivisionTable = (teams: LeagueTeam[], round: number, dayKey: string, division: number, season = SEASON_NUMBER): LeagueTeam[] =>
-  isBalancedDivisionTable(teams, round) ? teams : simulateLeagueTable(teams, round, dayKey, division, season);
+export const alignDivisionTable = (teams: LeagueTeam[], round: number, dayKey: string, division: number, season = SEASON_NUMBER, locked?: FixtureLookup): LeagueTeam[] =>
+  isBalancedDivisionTable(teams, round) ? teams : simulateLeagueTable(teams, round, dayKey, division, season, locked);

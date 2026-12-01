@@ -6492,6 +6492,9 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, teamRating, 
       // Published rating is the five-card average + coach TACTICAL, not the
       // chemistry-boosted match strength the live room simulates with.
       ovr: displayOvr && displayOvr > 0 ? displayOvr : ownTeam.ovr,
+      // Effective strength weights the OVR-driven fixtures: cards + chemistry +
+      // coach. Only upcoming :30 rounds use it; played rounds stay locked.
+      strength: teamRating > 0 ? teamRating : displayOvr && displayOvr > 0 ? displayOvr : ownTeam.ovr,
       wins: ownTeam.wins,
       losses: ownTeam.losses,
       draws: teamDraws(ownTeam),
@@ -6535,7 +6538,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, teamRating, 
     pull();
     const timer = window.setInterval(pull, 60000);
     return () => { active = false; window.clearInterval(timer); };
-  }, [userId, managerName, teamName, displayOvr, league, standingsBots, standingsDivision]);
+  }, [userId, managerName, teamName, displayOvr, teamRating, league, standingsBots, standingsDivision]);
   const standingsTeams = standingsDivision === league.division
     ? sortedTeams
     : sharedStandings[standingsDivision]?.length === ZONE_SIZE

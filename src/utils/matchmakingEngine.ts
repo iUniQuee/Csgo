@@ -30,7 +30,14 @@ export type SquadCard = {
 export type LeagueTeam = {
   id: string;
   name: string;
+  /** Published club rating (five-card average + coach TACTICAL). */
   ovr: number;
+  /**
+   * Effective match strength used by the league fixture engine: Team OVR plus
+   * the chemistry and coach bonuses the club actually plays with. Falls back to
+   * `ovr` for AI clubs, whose `ovr` already includes their coach power.
+   */
+  strength?: number;
   played: number;
   wins: number;
   losses: number;
