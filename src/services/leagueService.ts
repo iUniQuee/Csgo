@@ -44,6 +44,8 @@ export type TopClubRow = {
   division: number;
   teamOvr: number;
   wins: number;
+  /** 12:12 draws; points = wins × 3 + draws. */
+  draws: number;
   losses: number;
   roundDiff: number;
   points: number;
@@ -238,6 +240,7 @@ export const leagueService = {
         division: number(raw.division),
         teamOvr: number(raw.team_ovr ?? raw.squad_ovr, 50),
         wins: number(raw.wins),
+        draws: Math.max(0, number(raw.points) - number(raw.wins) * 3),
         losses: number(raw.losses),
         roundDiff: number(raw.round_diff),
         points: number(raw.points),

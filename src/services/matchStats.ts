@@ -190,9 +190,11 @@ export function buildScoreboard(
   });
 
   // HLTV-style Match MVP belongs to the winning team only. Never let a big
-  // individual rating on the losing side steal the award.
+  // individual rating on the losing side steal the award. A 12:12 draw has no
+  // winning side, so the best-rated player on either team takes it.
+  const drew = score.us === score.them;
   const winningTeam: ScoreboardSide = score.us > score.them ? 'us' : 'them';
-  const winningRows = rows.filter((row) => row.team === winningTeam);
+  const winningRows = drew ? [] : rows.filter((row) => row.team === winningTeam);
   const mvp = [...(winningRows.length ? winningRows : rows)].sort((a, b) => b.rating - a.rating || b.kills - a.kills || a.deaths - b.deaths)[0];
   mvp.mvp = true;
   rows.sort((a, b) => (a.team === b.team ? b.rating - a.rating : a.team === 'us' ? -1 : 1));
@@ -282,9 +284,11 @@ export function buildScoreboardFromRounds(
 
   const rows = [...ours.map((player) => toRow(player, 'us')), ...theirs.map((player) => toRow(player, 'them'))];
   // The live radar is the source of truth, but the award rule is fixed: the
-  // best-rated player on the winning team takes Match MVP.
+  // best-rated player on the winning team takes Match MVP. A draw has no
+  // winning team, so the highest rating on the board wins it.
+  const drew = score.us === score.them;
   const winningTeam: ScoreboardSide = score.us > score.them ? 'us' : 'them';
-  const winningRows = rows.filter((row) => row.team === winningTeam);
+  const winningRows = drew ? [] : rows.filter((row) => row.team === winningTeam);
   const mvp = [...(winningRows.length ? winningRows : rows)].sort((a, b) => b.rating - a.rating || b.kills - a.kills || a.deaths - b.deaths)[0];
   mvp.mvp = true;
   rows.sort((a, b) => (a.team === b.team ? b.rating - a.rating : a.team === 'us' ? -1 : 1));

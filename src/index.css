@@ -85,6 +85,7 @@
   .result-icon { @apply mb-5 flex h-16 w-16 items-center justify-center rounded-2xl; }
   .result-icon.win { @apply bg-emerald-400/15 text-emerald-300; }
   .result-icon.loss { @apply bg-rose-400/15 text-rose-300; }
+  .result-icon.draw { @apply bg-slate-400/15 text-slate-200; }
   .arena-result h2 { @apply mt-3 text-4xl font-black text-white; }
   .arena-result p { @apply mt-2 text-sm text-slate-400; }
   .arena-result button { @apply mt-7; }
@@ -1846,6 +1847,8 @@
 .form-pill.win b { color: #34d399; }
 .form-pill.loss { border-color: rgba(251, 113, 133, .4); background: rgba(251, 113, 133, .1); }
 .form-pill.loss b { color: #fb7185; }
+.form-pill.draw { border-color: rgba(148, 163, 184, .38); background: rgba(148, 163, 184, .12); }
+.form-pill.draw b, .form-pill.draw small { color: #cbd5e1; }
 .form-pill.pending { min-width: 64px; border-style: dashed; border-color: #263244; background: transparent; color: #334155; }
 @media (max-width: 640px) { .recent-form, .recent-form-head { flex-direction: column; align-items: flex-start; } }
 
@@ -2042,6 +2045,8 @@
 .crest-shell { fill: color-mix(in srgb, var(--crest-color) 18%, #0b1220); stroke: color-mix(in srgb, var(--crest-color) 75%, #fff); stroke-width: 1.1; }
 .crest-mark { fill: var(--crest-color); opacity: .92; }
 .standings-table .league-table-head, .standings-table .league-row { grid-template-columns: 38px minmax(160px, 1fr) 86px 50px 44px 44px; min-width: 500px; }
+/* Global Top Clubs: Div / W-D-L / RD / PTS all read the shared standings. */
+.global-clubs-table .league-table-head, .global-clubs-table .league-row { grid-template-columns: 34px minmax(140px, 1fr) 34px 64px 46px 44px; }
 .league-row-button { width: 100%; border: 0; border-radius: .5rem; background: transparent; font: inherit; color: inherit; text-align: left; cursor: pointer; transition: background .15s ease; }
 .league-row-button:hover { background: rgba(148, 163, 184, .08); }
 .league-row-button.promotion { box-shadow: inset 3px 0 0 #34d399; }
@@ -2051,6 +2056,8 @@
 .league-form i { display: inline-flex; align-items: center; justify-content: center; width: 1rem; height: 1rem; border-radius: .25rem; font-size: 7.5px; font-style: normal; font-weight: 900; }
 .league-form i.w { background: rgba(52, 211, 153, .18); color: #6ee7b7; }
 .league-form i.l { background: rgba(251, 113, 133, .16); color: #fda4af; }
+/* A 12:12 draw is a grey badge that carries its score: "D 12–12". */
+.league-form i.d { width: auto; padding: 0 .22rem; letter-spacing: .02em; background: rgba(148, 163, 184, .18); color: #cbd5e1; }
 .league-form em { font-style: normal; color: #475569; font-size: 9px; }
 .standings-legend { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .9rem; padding: .55rem .25rem .1rem; font-size: 8px; font-weight: 900; letter-spacing: .09em; color: #526078; }
 .standings-legend .promotion { color: #34d399; }
@@ -2180,6 +2187,7 @@
   .standings-table .league-table-head > span:nth-child(5),
   .standings-table .league-row > span:nth-child(5) { display: none; } /* RD */
   .standings-table .league-form i { width: .82rem; height: .82rem; font-size: 6.5px; }
+  .standings-table .league-form i.d { width: auto; padding: 0 .16rem; font-size: 6.5px; }
   .standings-table .league-form { gap: .12rem; }
   /* Keep the FORM cell from spilling into W/L: show the most recent three. */
   .standings-table .league-form i:nth-child(-n+2) { display: none; }
@@ -5347,6 +5355,7 @@ html[lang="mn"] .coach-fut-card .card-stats.coach-fut-stats { font-size: 6px; le
 .last-report-state { flex: none; border-radius: 5px; padding: .18rem .4rem; font-size: .5rem; font-weight: 900; letter-spacing: .1em; }
 .last-report-state.win { border: 1px solid rgba(52, 211, 153, .4); background: rgba(6, 78, 59, .5); color: #6ee7b7; }
 .last-report-state.loss { border: 1px solid rgba(248, 113, 113, .35); background: rgba(127, 29, 29, .35); color: #fca5a5; }
+.last-report-state.draw { border: 1px solid rgba(148, 163, 184, .38); background: rgba(51, 65, 85, .45); color: #cbd5e1; }
 .last-report-open { display: inline-flex; align-items: center; gap: .15rem; flex: none; font-size: .55rem; font-weight: 900; letter-spacing: .06em; color: #fdba74; text-transform: uppercase; }
 @media (max-width: 640px) {
   .last-report-card { flex-wrap: wrap; gap: .35rem .6rem; padding: .55rem .65rem; }

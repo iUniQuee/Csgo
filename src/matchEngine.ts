@@ -78,8 +78,15 @@ export const matchSeed = (matchId: string, season: number, round: number, lineup
   hashString(`${matchId}|s${season}|r${round}|${lineups}`);
 
 /**
+ * Regulation MR12: 24 rounds, first to 13. A 12:12 after 24 rounds is an
+ * official draw — there is no artificial 25th tie-breaker round.
+ */
+export const MR12_REGULATION_ROUNDS = 24;
+
+/**
  * Deterministic MR12 series from the home side's perspective.
- * `true` means the home team won that round; the list ends at 13 rounds won.
+ * `true` means the home team won that round; the list ends at 13 rounds won or
+ * after 24 rounds, which leaves a 12:12 draw.
  */
 export function seededSeries(homeOvr: number, awayOvr: number, seed: number, homeBonus = 0): boolean[] {
   const rng = mulberry32(seed);
@@ -87,7 +94,7 @@ export function seededSeries(homeOvr: number, awayOvr: number, seed: number, hom
   const plan: boolean[] = [];
   let home = 0;
   let away = 0;
-  while (home < 13 && away < 13 && plan.length < 40) {
+  while (home < 13 && away < 13 && plan.length < MR12_REGULATION_ROUNDS) {
     const homeWon = rng() < homeChance;
     plan.push(homeWon);
     if (homeWon) home += 1; else away += 1;

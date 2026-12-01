@@ -34,6 +34,8 @@ export type LeagueTeam = {
   played: number;
   wins: number;
   losses: number;
+  /** 12–12 draws; points = wins × 3 + draws. Older seats derive it from points. */
+  draws?: number;
   roundDiff: number;
   points: number;
   /** 'player' = local user, 'human' = real online manager, 'bot' = AI pro team. */
@@ -46,7 +48,7 @@ export type LeagueTeam = {
   perk2?: string;
   squad?: SquadCard[];
   /** Last five result letters, oldest first, for the league FORM column. */
-  form?: Array<'W' | 'L'>;
+  form?: Array<'W' | 'L' | 'D'>;
   /** Arrival ticket: a mid-day joiner sits below every team already in the room on 0 points. */
   joinedAt?: number;
 };
