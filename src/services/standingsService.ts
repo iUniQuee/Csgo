@@ -14,10 +14,16 @@
  *     `utils/leagueTable` engine with a league-day + division seed.
  *
  * Any client that runs the same completed :30 rounds therefore computes exactly
- * the same records. Bots are written by whoever syncs (they are identical), and
- * a manager only ever writes their own row, which RLS also enforces. Readers
- * always read this persisted table, so Division Standings and the Global Top
- * Clubs leaderboard cannot drift apart.
+ * the same records. Readers always read this persisted table, so Division
+ * Standings and the Global Top Clubs leaderboard cannot drift apart.
+ *
+ * The table is only a cache: the insert-only `league_rounds` record stays the
+ * authority for every played fixture. That is why any signed-in manager may
+ * refresh today's rows through `sync_league_standings`
+ * (supabase/league-standings-sync.sql) — without it, RLS let a client correct
+ * only its own row and the AI rows, so a club that had not opened the Arena
+ * since an earlier :30 kept a stale `12/0/1` while the live table showed
+ * `9/1/4`.
  *
  * Everything degrades to an empty result when Supabase is not configured or
  * `supabase/season-one-standings.sql` has not been applied; the app then keeps
@@ -131,6 +137,9 @@ const ROUND_COLUMNS = 'season, day_key, division, round, home_id, away_id, home_
 /** Stamped on every lock so a strength-weighted fixture is identifiable. */
 const FIXTURE_ENGINE = 'ovr-weighted-v2';
 
+/** Refreshes today's shared standings cache (see supabase/league-standings-sync.sql). */
+const SYNC_FUNCTION = 'sync_league_standings';
+
 const int = (value: unknown, fallback = 0): number =>
   typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.floor(value)) : fallback;
 const text = (value: unknown, fallback = ''): string => (typeof value === 'string' && value.trim() ? value.trim() : fallback);
@@ -140,6 +149,14 @@ let reported = false;
 const report = (message: string, error: unknown): void => {
   if (reported) return;
   reported = true;
+  console.warn(message, error);
+};
+
+/** Same once-per-session logging, kept apart from the read warnings. */
+let syncReported = false;
+const reportSync = (message: string, error: unknown): void => {
+  if (syncReported) return;
+  syncReported = true;
   console.warn(message, error);
 };
 
@@ -602,6 +619,49 @@ export const standingsService = {
   },
 
   /**
+   * Writes a live 16-club division table back to `league_standings`, overwriting
+   * any older or mismatched record for the same club (W/D/L, RD, points, OVR).
+   *
+   * This is the refresh both views run on load. The rows are exactly the
+   * deterministic table Division Standings renders, so `Дэлхийн шилдэг клубүүд`
+   * cannot show a stale `12/0/1` beside a live `9/1/4`. RLS cannot give a client
+   * write access to another manager's row, so the overwrite goes through
+   * `sync_league_standings` (supabase/league-standings-sync.sql). Until that
+   * function is installed the write falls back to the AI rows and the caller's
+   * own row — everything the client could always persist.
+   */
+  async persistDivisionTable(rows: SharedStanding[], ownUserId?: string | null): Promise<boolean> {
+    const client = getSupabase();
+    if (!client || !rows.length) return false;
+    // One row per cache key: a batch that named the same club twice would make
+    // the upsert touch the same row in a single statement, which Postgres rejects.
+    const unique = new Map<string, SharedStanding>();
+    rows.forEach((row) => unique.set(`${row.season}|${row.dayKey}|${row.division}|${row.clubId}`, row));
+    const payload = [...unique.values()].map(dbPayload);
+    let serverError: unknown = null;
+    try {
+      const { error } = await client.rpc(SYNC_FUNCTION, { p_rows: payload });
+      if (!error) return true;
+      serverError = error;
+    } catch (error) {
+      serverError = error;
+    }
+    reportSync('[league_standings] Could not refresh the shared division table. Did you run supabase/league-standings-sync.sql?', serverError);
+    // Fallback: the AI rows plus the signed-in manager's own row are the only
+    // rows RLS lets a client write without the refresh function.
+    const writable = payload.filter((row) => row.user_id === null || (Boolean(ownUserId) && row.user_id === ownUserId));
+    if (!writable.length) return false;
+    try {
+      const { error } = await client.from(TABLE).upsert(writable, { onConflict: 'season,day_key,division,club_id' });
+      if (error) throw error;
+      return true;
+    } catch (error) {
+      report('[league_standings] Could not persist the division table.', error);
+      return false;
+    }
+  },
+
+  /**
    * Global Top Clubs (`Дэлхийн шилдэг клубүүд`) listing **every registered real
    * manager**, whatever their last login was.
    *
@@ -612,10 +672,11 @@ export const standingsService = {
    * registry (`profiles` + `league_teams`, never filtered by any timestamp),
    * while each record is resolved exactly like its Division Standings row:
    *
-   *   • a row the manager's own client persisted today wins,
-   *   • otherwise the stored seat is aligned to the completed :30 rounds with the
-   *     very same division seed the league table uses, so the leaderboard and
-   *     the 16-club table always show identical W/D/L, RD and points.
+   *   • the division is rebuilt from the completed :30 rounds with the very same
+   *     seed and 16 seats the league table uses, so the leaderboard and the
+   *     16-club table always show identical W/D/L, RD and points,
+   *   • a persisted row that disagrees with that live table is stale: it is
+   *     overwritten in `league_standings` instead of being displayed.
    *
    * AI clubs are never listed. A missing `league_standings` table only costs the
    * persisted half; every registered manager is still returned.
@@ -844,6 +905,8 @@ export const standingsService = {
         const selfDivision = self ? clampDivision(self.division) : -1;
         const divisionsWithClubs = new Set([...registry.values()].map((manager) => clampDivision(manager.division)));
         if (self) divisionsWithClubs.add(selfDivision);
+        /** Every live 16-club table built on this open, written back below. */
+        const live: SharedStanding[] = [];
         divisionsWithClubs.forEach((division) => {
           const table = buildDivisionStandings({
             division,
@@ -867,13 +930,17 @@ export const standingsService = {
             } : null,
             locked: fixtureLookup(lockedByDivision.get(division) ?? []),
           });
-          // Never replace a persisted canonical row: the recompute only fills
-          // clubs whose own client has not written today's Division Standings
-          // row yet, so the leaderboard can never disagree with the table.
+          // The recompute *is* the live Division Standings table, so it wins over
+          // the persisted row instead of the other way round: a club that has not
+          // synced since an earlier :30 must not keep showing `12/0/1` while the
+          // table shows `9/1/4`. The whole table is then written back below, so
+          // the cache every client reads carries these live numbers too.
           table.forEach((row) => {
-            if (row.userId && !canonical.has(row.userId)) canonical.set(row.userId, row);
+            live.push(row);
+            if (row.userId) canonical.set(row.userId, row);
           });
         });
+        if (live.length) await this.persistDivisionTable(live, self?.userId);
       }
     } catch (error) {
       report('[league_standings] Could not align the global leaderboard to the division tables.', error);
@@ -891,8 +958,10 @@ export const standingsService = {
    * the round is replayed from that locked record, so upgrading a card later
    * changes only the rounds that have not been played yet. Rows are therefore
    * recomputed once (for the elapsed Season 1 rounds and for each new :30) and
-   * never re-rolled with new ratings. Bots are deterministic; a manager only
-   * writes their own row, so no client can overwrite another manager's record.
+   * never re-rolled with new ratings. The whole 16-club table is then refreshed
+   * in `league_standings` (`persistDivisionTable`), so a manager who has not
+   * opened the Arena today cannot leave a stale row behind for the two
+   * leaderboards to read.
    */
   async syncSeasonOne(opts: {
     botsByDivision: BotSeat[][];
@@ -917,6 +986,8 @@ export const standingsService = {
     const ownDivision = opts.own ? clampDivision(opts.own.division) : -1;
     const botRows: SharedStanding[] = [];
     const ownRows: SharedStanding[] = [];
+    /** Every club of every division, the complete cache refresh of this round. */
+    const tableRows: SharedStanding[] = [];
     let ok = lock.ok;
     const lockedCount = lock.added;
     for (let division = 0; division < 15; division += 1) {
@@ -945,18 +1016,16 @@ export const standingsService = {
         locked: fixtureLookup(lockedByDivision.get(division) ?? []),
       });
       rows.forEach((row) => {
+        tableRows.push(row);
         if (row.userId && row.userId === opts.own?.userId) ownRows.push(row);
         else if (!row.userId) botRows.push(row);
       });
     }
-    if (botRows.length) {
-      const { error } = await client.from(TABLE).upsert(botRows.map(dbPayload), { onConflict: 'season,day_key,division,club_id' });
-      if (error) { ok = false; report('[league_standings] Could not persist the AI division tables.', error); }
-    }
-    if (ok && ownRows.length) {
-      const { error } = await client.from(TABLE).upsert(ownRows.map(dbPayload), { onConflict: 'season,day_key,division,club_id' });
-      if (error) { ok = false; report('[league_standings] Could not persist your season row.', error); }
-    }
+    // One refresh for the whole season: the AI rows and the caller's own row are
+    // rewritten either way, and with `sync_league_standings` installed the stale
+    // rows of managers who have not opened the Arena today are corrected too, so
+    // Division Standings and `Дэлхийн шилдэг клубүүд` read the same live records.
+    if (tableRows.length && !(await this.persistDivisionTable(tableRows, opts.own?.userId))) ok = false;
     return { ok, divisions: 15, bots: botRows.length, own: ownRows.length > 0, locked: lockedCount };
   },
 };
