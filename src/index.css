@@ -2056,8 +2056,8 @@
 .league-form i { display: inline-flex; align-items: center; justify-content: center; width: 1rem; height: 1rem; border-radius: .25rem; font-size: 7.5px; font-style: normal; font-weight: 900; }
 .league-form i.w { background: rgba(52, 211, 153, .18); color: #6ee7b7; }
 .league-form i.l { background: rgba(251, 113, 133, .16); color: #fda4af; }
-/* A 12:12 draw is a grey badge that carries its score: "D 12–12". */
-.league-form i.d { width: auto; padding: 0 .22rem; letter-spacing: .02em; background: rgba(148, 163, 184, .18); color: #cbd5e1; }
+/* A 12:12 draw is the same square neutral-slate badge as W/L, holding one "D". */
+.league-form i.d { background: rgba(148, 163, 184, .18); color: #cbd5e1; }
 .league-form em { font-style: normal; color: #475569; font-size: 9px; }
 .standings-legend { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .9rem; padding: .55rem .25rem .1rem; font-size: 8px; font-weight: 900; letter-spacing: .09em; color: #526078; }
 .standings-legend .promotion { color: #34d399; }
@@ -2187,7 +2187,6 @@
   .standings-table .league-table-head > span:nth-child(5),
   .standings-table .league-row > span:nth-child(5) { display: none; } /* RD */
   .standings-table .league-form i { width: .82rem; height: .82rem; font-size: 6.5px; }
-  .standings-table .league-form i.d { width: auto; padding: 0 .16rem; font-size: 6.5px; }
   .standings-table .league-form { gap: .12rem; }
   /* Keep the FORM cell from spilling into W/L: show the most recent three. */
   .standings-table .league-form i:nth-child(-n+2) { display: none; }

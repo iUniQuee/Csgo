@@ -6301,7 +6301,7 @@ function LeagueStandings({ teams, division, divisionName, zone, teamName, emblem
             {team.id === 'user' ? <i>{t('YOU')}</i> : <em className={`seat-badge ${teamKind(team) === 'bot' ? 'bot' : 'player'}`}>{teamKind(team) === 'bot' ? t('BOT') : t('PLAYER')}</em>}
             <small>{team.manager ? `${team.manager} · ` : teamKind(team) === 'bot' ? `${t('AI club')} · ` : `${t('Real manager')} · `}OVR {team.ovr}{team.id === 'user' && managerTitle && <> · <em className="manager-title-badge">🏅 {t(managerTitle)}</em></>}</small>
           </span>
-          <span className="league-form">{form.length ? form.map((entry, entryIndex) => <i key={`${entry}-${entryIndex}`} className={entry === 'W' ? 'w' : entry === 'D' ? 'd' : 'l'}>{entry === 'D' ? 'D 12–12' : entry}</i>) : <em>—</em>}</span>
+          <span className="league-form">{form.length ? form.map((entry, entryIndex) => <i key={`${entry}-${entryIndex}`} className={entry === 'W' ? 'w' : entry === 'D' ? 'd' : 'l'}>{entry}</i>) : <em>—</em>}</span>
           <span>{team.wins}/{teamDraws(team)}/{team.losses}</span>
           <span>{team.roundDiff > 0 ? `+${team.roundDiff}` : team.roundDiff}</span>
           <strong>{team.points}</strong>
