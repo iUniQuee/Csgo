@@ -9,7 +9,7 @@
  * rotations, post-plant retakes and molotov retreats without cutting a wall.
  *
  * Requested anchors (kept exactly in the map config): Mirage T (88,36),
- * CT (11,74), A (46,22), B (78,74); Ancient T (48,88), CT (50,14), A (31,25),
+ * CT (11,74), A (78,74), B (46,22); Ancient T (48,88), CT (50,14), A (31,25),
  * B (75,44); Anubis T (48,91), CT (41,22), A (74,25), B (31,52). Mirage's CT
  * anchor falls outside this radar crop's floor, so its routes start at the
  * nearest walkable point on the CT-spawn lane (23.5,73.0).
@@ -18,20 +18,9 @@
 export type RadarPoint = [number, number];
 
 // Mirage: CT holds A, B and mid; T attacks A, B and the mid route.
+// A site is the bottom-right site (entered from T Spawn via A Ramp / Palace),
+// B site is the top site (entered from B Apartments), matching the map art.
 export const MIRAGE_CT_A: RadarPoint[] = [
-  [23.5, 73.0],
-  [30.1, 65.9],
-  [31.3, 47.2],
-  [26.0, 41.3],
-  [25.4, 38.4],
-  [32.9, 19.4],
-  [34.2, 18.8],
-  [40.5, 20.0],
-  [45.0, 21.7],
-  [46.0, 21.9],
-];
-
-export const MIRAGE_CT_B: RadarPoint[] = [
   [23.5, 73.0],
   [33.9, 73.2],
   [35.2, 77.3],
@@ -42,6 +31,19 @@ export const MIRAGE_CT_B: RadarPoint[] = [
   [68.9, 78.3],
   [71.0, 74.0],
   [78.1, 74.0],
+];
+
+export const MIRAGE_CT_B: RadarPoint[] = [
+  [23.5, 73.0],
+  [30.1, 65.9],
+  [31.3, 47.2],
+  [26.0, 41.3],
+  [25.4, 38.4],
+  [32.9, 19.4],
+  [34.2, 18.8],
+  [40.5, 20.0],
+  [45.0, 21.7],
+  [46.0, 21.9],
 ];
 
 export const MIRAGE_CT_MID: RadarPoint[] = [
@@ -57,6 +59,16 @@ export const MIRAGE_CT_MID: RadarPoint[] = [
 
 export const MIRAGE_T_A: RadarPoint[] = [
   [88.1, 36.0],
+  [88.8, 60.5],
+  [84.9, 62.0],
+  [83.2, 62.0],
+  [82.4, 64.0],
+  [81.6, 71.6],
+  [78.1, 74.0],
+];
+
+export const MIRAGE_T_B: RadarPoint[] = [
+  [88.1, 36.0],
   [85.1, 27.8],
   [81.4, 23.9],
   [74.8, 19.2],
@@ -65,16 +77,6 @@ export const MIRAGE_T_A: RadarPoint[] = [
   [60.7, 17.4],
   [52.4, 21.7],
   [46.0, 21.9],
-];
-
-export const MIRAGE_T_B: RadarPoint[] = [
-  [88.1, 36.0],
-  [88.8, 60.5],
-  [84.9, 62.0],
-  [83.2, 62.0],
-  [82.4, 64.0],
-  [81.6, 71.6],
-  [78.1, 74.0],
 ];
 
 export const MIRAGE_T_MID: RadarPoint[] = [

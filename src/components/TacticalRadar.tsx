@@ -76,7 +76,7 @@ const adjustStance = (roster: RadarDuelist[], stance: RadarTactic, counters: boo
   return { ...player, aim: bump(player.aim, aimPct), clt: bump(player.clt, cltPct), sns: bump(player.sns, snsPct) };
 });
 
-export type RadarMapId = 'Mirage' | 'Inferno' | 'Ancient' | 'Dust2' | 'Anubis';
+export type RadarMapId = 'Mirage' | 'Ancient' | 'Dust2' | 'Anubis';
 
 type Point = { x: number; y: number };
 type Lane = 'A' | 'B' | 'mid';
@@ -104,9 +104,6 @@ type RadarMap = {
 };
 
 const p = (x: number, y: number): Point => ({ x, y });
-const rect = (x: number, y: number, width: number, height: number): string => `M${x} ${y}H${x + width}V${y + height}H${x}Z`;
-const poly = (...points: Array<[number, number]>): string => `M${points.map(([x, y]) => `${x} ${y}`).join('L')}Z`;
-const zone = (d: string, kind: ZoneKind = 'room'): Zone => ({ d, kind });
 
 const toRoute = (points: RadarPoint[]): Point[] => points.map(([x, y]) => p(x, y));
 
@@ -197,62 +194,6 @@ const ANUBIS_NAV = buildNavGraph(
   ANUBIS_T_MID_ROUTE,
 );
 
-// Inferno is drawn as vector floorplans rather than an official radar image.
-// Its lanes still share exact spawn/site nodes so the same Dijkstra re-path can
-// rotate, retake and back out of a molotov without cutting a drawn wall.
-const INFERNO_CT_A_ROUTE: Point[] = [
-  p(50, 9),
-  p(56, 16),
-  p(62, 20),
-  p(66, 26),
-  p(70, 30),
-  p(76, 30),
-  p(78, 24),
-];
-const INFERNO_CT_B_ROUTE: Point[] = [
-  p(50, 9),
-  p(36, 30),
-  p(24, 48),
-  p(18, 68),
-  p(16, 76),
-];
-const INFERNO_CT_MID_ROUTE: Point[] = [
-  p(50, 9),
-  p(50, 30),
-  p(48, 44),
-];
-const INFERNO_T_A_ROUTE: Point[] = [
-  p(44, 95),
-  p(46, 78),
-  p(54, 62),
-  p(64, 46),
-  p(72, 32),
-  p(78, 24),
-];
-const INFERNO_T_B_ROUTE: Point[] = [
-  p(44, 95),
-  p(30, 88),
-  p(24, 76),
-  p(16, 68),
-  p(16, 76),
-];
-const INFERNO_T_MID_ROUTE: Point[] = [
-  p(44, 95),
-  p(48, 72),
-  p(50, 52),
-  p(60, 40),
-  p(70, 32),
-  p(78, 24),
-];
-const INFERNO_NAV = buildNavGraph(
-  INFERNO_CT_A_ROUTE,
-  INFERNO_CT_B_ROUTE,
-  INFERNO_CT_MID_ROUTE,
-  INFERNO_T_A_ROUTE,
-  INFERNO_T_B_ROUTE,
-  INFERNO_T_MID_ROUTE,
-);
-
 const MAPS: Record<RadarMapId, RadarMap> = {
   Mirage: {
     name: 'Mirage',
@@ -262,8 +203,10 @@ const MAPS: Record<RadarMapId, RadarMap> = {
     labels: [
       { x: 88, y: 33, text: 'T SPAWN', tone: 'spawn' },
       { x: 25, y: 69, text: 'CT SPAWN', tone: 'spawn' },
-      { x: 46, y: 19, text: 'A SITE', tone: 'site' },
-      { x: 78, y: 71, text: 'B SITE', tone: 'site' },
+      // Bottom-right site, attacked from T Spawn through A Ramp / Palace.
+      { x: 78, y: 71, text: 'A SITE', tone: 'site' },
+      // Top site, attacked through B Apartments.
+      { x: 46, y: 19, text: 'B SITE', tone: 'site' },
       { x: 52.5, y: 48, text: 'MID', tone: 'muted' },
       { x: 42.5, y: 36.5, text: 'WINDOW', tone: 'muted' },
       { x: 61.5, y: 38, text: 'CONNECTOR', tone: 'muted' },
@@ -272,48 +215,12 @@ const MAPS: Record<RadarMapId, RadarMap> = {
       { x: 31, y: 61, text: 'B APARTMENTS', tone: 'muted' },
     ],
     spawns: { ct: p(11, 74), t: p(88, 36) },
-    sites: { A: p(46, 22), B: p(78, 74) },
+    sites: { A: p(78, 74), B: p(46, 22) },
     ctRoutes: { A: MIRAGE_CT_A_ROUTE, B: MIRAGE_CT_B_ROUTE, mid: MIRAGE_CT_MID_ROUTE },
     tRoutes: { A: MIRAGE_T_A_ROUTE, B: MIRAGE_T_B_ROUTE, mid: MIRAGE_T_MID_ROUTE },
-    holdAngles: { A: 160, B: 20, mid: 90 },
+    // Hold angles follow the swapped sites: A looks toward Palace, B toward apps.
+    holdAngles: { A: 20, B: 160, mid: 90 },
     nav: MIRAGE_NAV,
-  },
-  Inferno: {
-    name: 'Inferno',
-    areas: [
-      zone(rect(38, 3, 24, 11), 'spawn'),
-      zone(rect(64, 10, 30, 24), 'site'),
-      zone(rect(4, 64, 26, 24), 'site'),
-      zone(rect(36, 86, 22, 11), 'spawn'),
-      zone(rect(42, 36, 16, 50), 'corridor'),
-      zone(poly([8, 32], [24, 32], [30, 64], [18, 70], [8, 62]), 'corridor'),
-      zone(rect(58, 36, 18, 18)),
-      zone(rect(58, 54, 14, 20), 'corridor'),
-      zone(rect(56, 28, 14, 10), 'corridor'),
-      zone(rect(38, 20, 24, 12), 'corridor'),
-      zone(rect(4, 44, 12, 14)),
-      zone(rect(28, 72, 16, 14)),
-      zone(rect(30, 76, 12, 14), 'corridor'),
-    ],
-    walls: ['M64 28H56', 'M72 28V10', 'M64 34H58', 'M42 36H38', 'M42 54H38', 'M58 64H56', 'M30 64H42', 'M30 40H24', 'M18 44V64', 'M12 64V72', 'M28 86H8'],
-    labels: [
-      { x: 79, y: 16, text: 'A SITE', tone: 'site' },
-      { x: 17, y: 70, text: 'B SITE', tone: 'site' },
-      { x: 50, y: 58, text: 'MID', tone: 'muted', rotate: -90 },
-      { x: 17, y: 46, text: 'BANANA', tone: 'muted', rotate: -70 },
-      { x: 50, y: 8, text: 'CT SPAWN', tone: 'spawn' },
-      { x: 47, y: 91, text: 'T SPAWN', tone: 'spawn' },
-      { x: 67, y: 45, text: 'APPS', tone: 'muted' },
-      { x: 63, y: 32, text: 'ARCH', tone: 'muted' },
-      { x: 10, y: 51, text: 'PIT', tone: 'muted' },
-      { x: 36, y: 79, text: 'LIBRARY', tone: 'muted' },
-    ],
-    spawns: { ct: p(50, 9), t: p(47, 90) },
-    sites: { A: p(78, 24), B: p(16, 76) },
-    ctRoutes: { A: INFERNO_CT_A_ROUTE, B: INFERNO_CT_B_ROUTE, mid: INFERNO_CT_MID_ROUTE },
-    tRoutes: { A: INFERNO_T_A_ROUTE, B: INFERNO_T_B_ROUTE, mid: INFERNO_T_MID_ROUTE },
-    holdAngles: { A: 155, B: 25, mid: 90 },
-    nav: INFERNO_NAV,
   },
   Ancient: {
     name: 'Ancient',
@@ -473,6 +380,16 @@ type RadarState = {
 const ROUND_MS = 115_000;
 const C4_FUSE_MS = 40_000;
 const DEFUSE_MS = 1_200;
+/**
+ * Early defensive setup: the T side holds spawn for this long while the CTs
+ * sprint to the A site, the B site and the mid hold, so a defender is always
+ * anchored before the attackers leave their choke points.
+ */
+const CT_SETUP_MS = 9_000;
+/** CT setup footspeed, sized so every anchor is reached inside the window. */
+const SETUP_SPRINT = 1.35;
+/** Defenders sprint this much faster once the C4 is down and the retake starts. */
+const RETAKE_SPRINT = 1.35;
 const MAX_KILLS = 5;
 const formatClock = (ms: number): string => {
   const total = Math.max(0, Math.ceil(ms / 1000));
@@ -601,13 +518,13 @@ function WeaponGlyph({ weapon }: { weapon: Weapon }) {
 
 /**
  * Role positioning per map. ENTRY always leads the A execute. The AWPer takes
- * the map's long sightline: Mid Window on Mirage/Inferno, Long A on Dust 2 and
- * the A main on Ancient/Anubis. The IGL backs up the other lane with utility
- * while the support/lurker sets the B execute, so the five never stack one angle.
+ * the map's long sightline: Mid Window on Mirage, Long A on Dust 2 and the A
+ * main on Ancient/Anubis. The IGL backs up the other lane with utility while
+ * the support/lurker sets the B execute, so the five never stack one angle.
  */
 const laneForRole = (role: string, mapName: string): Lane => {
   if (role === 'Entry') return 'A';
-  const midLong = mapName === 'Mirage' || mapName === 'Inferno';
+  const midLong = mapName === 'Mirage';
   if (role === 'AWPer') return midLong ? 'mid' : 'A';
   if (role === 'IGL') return midLong ? 'A' : 'mid';
   return 'B';
@@ -806,6 +723,12 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
     }
 
     if (agent.waypoint < agent.path.length) {
+      // Defensive setup: Terrorists wait in spawn until the CT anchors are set.
+      if (agent.side === 't' && roundElapsed < CT_SETUP_MS) {
+        agent.moving = false;
+        agent.angle = turnToward(agent.angle, angleTo(agent, agent.path[agent.waypoint]), 10);
+        return;
+      }
       const target = agent.path[agent.waypoint];
       const dx = target.x - agent.x;
       const dy = target.y - agent.y;
@@ -816,7 +739,10 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
       }
       const executing = agent.role === 'Entry' && agent.waypoint >= agent.path.length - 2;
       const tacticSpeed = agent.side === 't' && tactic === 'Aggressive' ? 1.12 : agent.side === 'ct' && tactic === 'Defensive' ? 0.94 : 1;
-      const step = Math.min(gap, agent.speed * (executing ? (tactic === 'Aggressive' ? 1.48 : 1.28) : 1) * tacticSpeed);
+      // CTs get setup footspeed, then a full sprint on the retake once the C4 is down.
+      const setupSprint = agent.side === 'ct' && roundElapsed < CT_SETUP_MS ? SETUP_SPRINT : 1;
+      const retakeSprint = c4 && agent.side === 'ct' ? RETAKE_SPRINT : 1;
+      const step = Math.min(gap, agent.speed * (executing ? (tactic === 'Aggressive' ? 1.48 : 1.28) : 1) * tacticSpeed * setupSprint * retakeSprint);
       agent.x += (dx / gap) * step;
       agent.y += (dy / gap) * step;
       agent.angle = angleTo(agent, target);
@@ -843,6 +769,10 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
     agent.moving = false;
     if (!agent.holding) {
       agent.holding = true;
+      // Make the setup phase visible: each anchor is called as it is taken.
+      if (agent.side === 'ct' && roundElapsed < CT_SETUP_MS) {
+        event = `CT SETUP · ${agent.name} anchors ${agent.lane === 'mid' ? 'MID' : `${agent.lane} SITE`} before the T push.`;
+      }
       if (agent.side === 't' && agent.carrier && !c4) {
         const site = nearestSite(map, agent);
         const sitePoint = map.sites[site];
@@ -943,7 +873,7 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
       agent.alert = null;
       agent.baseAngle = angleTo(goal, planted);
     });
-    event = `C4 DOWN at ${site} · all ${tSlot} Ts collapse onto the site, ${ctSlot} CTs start the retake.`;
+    event = `C4 DOWN at ${site} · all ${tSlot} Ts collapse onto the site, ${ctSlot} CTs sprint the retake.`;
   }
 
   // A retake always opens with a flash over the planted bomb. The highest-SNS
@@ -995,8 +925,9 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
     });
   }
 
-  // IGL mid-round fake: the call pulls defenders toward the wrong site.
-  if (!c4 && !fakeUsed && tick === 16) {
+  // IGL mid-round fake: the call pulls defenders toward the wrong site. It only
+  // fires once the CT anchors are set, so the setup phase is never interrupted.
+  if (!c4 && !fakeUsed && tick >= 16 && roundElapsed >= CT_SETUP_MS) {
     const igl = agents.find((agent) => agent.side === 't' && agent.role === 'IGL' && agent.alive);
     if (igl) {
       const aCount = agents.filter((agent) => agent.side === 't' && agent.alive && agent.lane === 'A').length;
