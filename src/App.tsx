@@ -17,7 +17,7 @@ import {
   type SquadCard,
 } from './utils/matchmakingEngine';
 import { leagueService, type OnlineTeamRow, type TopClubRow } from './services/leagueService';
-import { standingsService, standingToLeagueTeam } from './services/standingsService';
+import { registerClubRatings, standingsService, standingToLeagueTeam } from './services/standingsService';
 import {
   alignDivisionTable,
   buildSchedule,
@@ -1822,23 +1822,39 @@ const squadTeamOvr = (players: Array<Pick<ClubPreviewPlayer, 'ovr' | 'aim' | 'rf
 /** The equipped coach with its earned stars, resolved from a remote save. */
 const remoteCoachFor = (coachId: string, stars?: Record<string, number>): CoachCard =>
   coachWithStars(coachFor(coachId) ?? STARTER_COACH, stars?.[coachId]);
-/** Real managers probed for their true OVR this session (5-minute cache). */
-const remoteOvrCache = new Map<string, { ovr: number; at: number }>();
+/** Real managers probed for their true rating this session (5-minute cache). */
+const remoteOvrCache = new Map<string, { ovr: number; strength: number; at: number }>();
 const REMOTE_OVR_TTL = 5 * 60000;
 /**
- * Reads a real manager's published active five and coach so the UI never
- * trusts a stale `squad_ovr` / `team_ovr` column (the old 50 OVR placeholder).
+ * Reads a real manager's published active five and head coach, so neither the
+ * standings nor `Дэлхийн шилдэг клубүүд` ever trusts a stale `squad_ovr` /
+ * `team_ovr` column (the old 50 placeholder).
+ *
+ * `ovr` is the published Team OVR (five-card average + coach TACTICAL) and
+ * `strength` adds the chemistry bonus, exactly like the signed-in club's own
+ * seat — so the fixture engine weights every real manager by the same rule.
  */
-const resolveRemoteTeamOvr = async (targetUserId: string): Promise<number> => {
+const resolveRemoteClubRating = async (targetUserId: string): Promise<{ ovr: number; strength: number } | null> => {
   const cached = remoteOvrCache.get(targetUserId);
-  if (cached && Date.now() - cached.at < REMOTE_OVR_TTL) return cached.ovr;
+  if (cached && Date.now() - cached.at < REMOTE_OVR_TTL) return { ovr: cached.ovr, strength: cached.strength };
   const preview = await fetchClubPreview(targetUserId);
-  if (!preview || !preview.players.length) return 0;
+  if (!preview || !preview.players.length) return null;
   const coach = remoteCoachFor(preview.coachId, preview.coachStars);
   const ovr = squadTeamOvr(preview.players, coach.tacticalBonus);
-  if (ovr > 0) remoteOvrCache.set(targetUserId, { ovr, at: Date.now() });
-  return ovr;
+  if (ovr <= 0) return null;
+  const cards = preview.players.flatMap((player) => {
+    const card = cardFromSnapshot({ ...player, id: player.instanceId }, 'rating');
+    return card ? [card] : [];
+  });
+  const chemistry = Math.min(100, calculateChemistry(cards, []) + coach.chemBonus);
+  const strength = Math.min(99, ovr + Math.round(chemistry / 25));
+  remoteOvrCache.set(targetUserId, { ovr, strength, at: Date.now() });
+  return { ovr, strength };
 };
+const resolveRemoteTeamOvr = async (targetUserId: string): Promise<number> =>
+  (await resolveRemoteClubRating(targetUserId))?.ovr ?? 0;
+// The one fixture/standings engine rates every real manager through this.
+registerClubRatings(resolveRemoteClubRating);
 /** Restores a persisted coach-id → number map (stars or wins). */
 const normalizeCoachCounter = (value: unknown, max?: number): Record<string, number> => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
@@ -2229,6 +2245,46 @@ const SEASON_1_LAUNCH_AT = Date.parse('2026-12-01T00:00:00+08:00');
 const SEASON_1 = 1;
 const SEASON_START_COINS = 1500;
 const seasonOneIsLive = (now = Date.now()): boolean => now >= SEASON_1_LAUNCH_AT;
+/** Browser-cached league table, versioned so a stale snapshot is dropped once. */
+const LEAGUE_CACHE_KEY = 'cs2-league-table-cache';
+const LEAGUE_CACHE_VERSION = 3;
+/**
+ * Purges the browser's cached league table on boot.
+ *
+ * `league_standings` in Supabase is the only canonical table now, so a cached
+ * W/D/L snapshot must never render beside it — that is what made a stale
+ * `MonQue 12/0/2` flash before the shared table arrived. Standalone cache keys
+ * from earlier builds are deleted, and this account's marker reports whether the
+ * table stored in its save predates the current engine.
+ */
+const purgeLeagueCache = (userId: string, now = Date.now()): boolean => {
+  const marker = `${LEAGUE_CACHE_KEY}:${userId}`;
+  const today = leagueDayKey(now);
+  let stale = true;
+  try {
+    const raw = localStorage.getItem(marker);
+    const stamp = raw ? JSON.parse(raw) as { version?: number; dayKey?: string } | null : null;
+    stale = stamp?.version !== LEAGUE_CACHE_VERSION || stamp?.dayKey !== today;
+    for (let index = localStorage.length - 1; index >= 0; index -= 1) {
+      const key = localStorage.key(index);
+      if (!key || key === marker || key === SAVE_KEY || key.startsWith(`${SAVE_KEY}:`)) continue;
+      if (/league[-_]?(standings|table|cache)/i.test(key)) localStorage.removeItem(key);
+    }
+    localStorage.setItem(marker, JSON.stringify({ version: LEAGUE_CACHE_VERSION, dayKey: today }));
+  } catch { /* storage unavailable */ }
+  return stale;
+};
+/**
+ * Rebuilds a saved division's cached table with the current OVR-weighted engine
+ * for the exact elapsed :30 rounds. Seats, cards, OVR and the league clock are
+ * kept, so no round is replayed and no coin is re-awarded.
+ */
+const rebuildLeagueCache = (league: LeagueState, now = Date.now()): LeagueState => {
+  const sameDay = league.dayKey === leagueDayKey(now);
+  const round = sameDay ? leagueRoundsElapsed(now) : 0;
+  const teams = simulateLeagueTable(league.teams, round, league.dayKey ?? leagueDayKey(now), league.division, league.season);
+  return { ...league, teams };
+};
 /** Beta managers started with 2,500 coins; every Season 1+ club starts at 1,500. */
 const startingCoins = (now = Date.now()): number => (seasonOneIsLive(now) ? SEASON_START_COINS : 2500);
 /**
@@ -2681,6 +2737,9 @@ function App() {
   // The local autosave rewrites localStorage immediately, so this ref preserves
   // the value needed to compare against the cloud row without a race.
   const localSaveAtRef = useRef(0);
+  // Set when this browser's cached table predates the current engine, so the
+  // cloud snapshot restored later gets the same one-time rebuild.
+  const leagueCacheStaleRef = useRef(false);
   ecoRef.current = ecosystem;
   leagueRef.current = league;
   const questsRef = useRef(quests);
@@ -2838,6 +2897,13 @@ function App() {
     nextLeague = reconcileLeagueTeams(nextLeague, ecoLoaded.teams);
     if (!nextLeague.lastSlotAt) nextLeague = { ...nextLeague, lastSlotAt: data.lastActiveAt && data.lastActiveAt > 0 ? data.lastActiveAt : now };
     nextLeague = repairSeasonOneClock(nextLeague, now);
+    // The saved table is a cache, not a second source of truth: purge it once
+    // and rebuild it with the current engine. The Arena then renders only the
+    // canonical Supabase rows, so two different tables can never flash.
+    if (seasonOneIsLive(now) && purgeLeagueCache(session.userId, now)) {
+      leagueCacheStaleRef.current = true;
+      nextLeague = rebuildLeagueCache(nextLeague, now);
+    }
     const today = dayKeyOf(now);
     const savedQuests = data.quests;
     const loadedQuests: QuestState = savedQuests && savedQuests.day === today
@@ -2942,6 +3008,9 @@ function App() {
         restoredLeague = reconcileLeagueTeams(restoredLeague, ecoRef.current.teams);
         if (!restoredLeague.lastSlotAt) restoredLeague = { ...restoredLeague, lastSlotAt: now };
         restoredLeague = repairSeasonOneClock(restoredLeague, now);
+        // A cloud snapshot carries the same browser-cached table, so apply the
+        // one-time rebuild decided at boot.
+        if (leagueCacheStaleRef.current) restoredLeague = rebuildLeagueCache(restoredLeague, now);
         const restoredCareer = snapshot.career ? normalizeCareer(snapshot.career) : createCareer();
         const xp = Math.max(0, Math.floor(Number(snapshot.managerXp ?? remote.xp) || 0));
         leagueRef.current = restoredLeague;
@@ -6295,7 +6364,7 @@ function ClubCrest({ seed, size = 22 }: { seed: string; size?: number }) {
   </span>;
 }
 
-function LeagueStandings({ teams, division, divisionName, zone, teamName, emblem, accent, managerTitle, onTeam, onDivision }: { teams: LeagueTeam[]; division: number; divisionName: string; zone: string; teamName: string; emblem?: EmblemId; accent?: string; managerTitle?: string; onTeam: (team: LeagueTeam) => void; onDivision?: (division: number) => void }) {
+function LeagueStandings({ teams, division, divisionName, zone, teamName, emblem, accent, managerTitle, onTeam, onDivision, loading }: { teams: LeagueTeam[]; division: number; divisionName: string; zone: string; teamName: string; emblem?: EmblemId; accent?: string; managerTitle?: string; onTeam: (team: LeagueTeam) => void; onDivision?: (division: number) => void; loading?: boolean }) {
   const { t } = useI18n();
   const relegateFrom = 14;
   const lastDivision = divisions.length - 1;
@@ -6328,6 +6397,7 @@ function LeagueStandings({ teams, division, divisionName, zone, teamName, emblem
           <strong>{team.points}</strong>
         </button>;
       })}
+      {!teams.length && loading && <div className="division-empty">{t('Syncing the canonical league table…')}</div>}
     </div>
     <div className="standings-legend">
       <span className="promotion">{t('1–3 PROMOTE')}</span>
@@ -6427,6 +6497,9 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, teamRating, 
   // Canonical shared Season 1 standings: every manager reads the same rows the
   // standings service persists, so two clients can never show different tables.
   const [sharedStandings, setSharedStandings] = useState<Record<number, LeagueTeam[]>>({});
+  // True once the canonical read of this visit has finished, so a broken
+  // Supabase setup degrades to the local table instead of spinning forever.
+  const [sharedSettled, setSharedSettled] = useState(false);
   const sharedSyncRef = useRef('');
   const localTeams = sortLeague(alignDivisionTable(league.teams, seasonRound, league.dayKey ?? leagueDayKey(), league.division, league.season));
   const sharedOwn = sharedStandings[league.division];
@@ -6446,11 +6519,14 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, teamRating, 
     // Same effective strength the division table builds this club's seat with.
     strength: teamRating > 0 ? teamRating : (displayOvr && displayOvr > 0 ? displayOvr : league.teams.find((team) => team.id === 'user')?.ovr) ?? 50,
   } : null;
-  // Only a complete 16-club table that contains this club replaces the local
-  // room; otherwise the deterministic local table keeps the UI playable.
-  const sortedTeams = sharedOwn && sharedOwn.length === ZONE_SIZE && sharedOwn.some((team) => team.id === 'user')
+  // One canonical table only: a signed-in club renders the 16 shared rows and
+  // never the browser-cached table (that was the stale `MonQue 12/0/2` flash).
+  // The local table is used only when Supabase cannot provide the canonical
+  // rows, and only after the read has settled, so the two can never alternate.
+  const canonicalOwn = sharedOwn && sharedOwn.length === ZONE_SIZE && sharedOwn.some((team) => team.id === 'user')
     ? sharedOwn
-    : localTeams;
+    : null;
+  const sortedTeams = canonicalOwn ?? (userId && !sharedSettled ? [] : localTeams);
   // Follow the club's own division when promotion/relegation moves it.
   useEffect(() => { setStandingsDivision(league.division); }, [league.division]);
   // Rival divisions: pull their real managers once per visit so the browsed
@@ -6544,6 +6620,12 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, teamRating, 
           }
           if (!active) return;
           setSharedStandings((current) => ({ ...current, ...resolved }));
+        })
+        .catch((error) => {
+          console.warn('[league_standings] Could not read the canonical table.', error);
+        })
+        .finally(() => {
+          if (active) setSharedSettled(true);
         });
     };
     pull();
@@ -6554,7 +6636,12 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, teamRating, 
     ? sortedTeams
     : sharedStandings[standingsDivision]?.length === ZONE_SIZE
       ? sharedStandings[standingsDivision]
-      : sortLeague(divisionPreviewRoom(standingsDivision, divisionOnline[standingsDivision] ?? []));
+      : userId && !sharedSettled
+        ? []
+        : sortLeague(divisionPreviewRoom(standingsDivision, divisionOnline[standingsDivision] ?? []));
+  // A signed-in club waits for the canonical rows instead of painting a table
+  // that a second later has to be replaced.
+  const standingsLoading = Boolean(userId) && standingsTeams.length === 0;
   // One rating for a real manager everywhere. A standings row can come from the
   // shared table or from the local room (whose `squad_ovr` may still be the old
   // 50 placeholder), so every rival seat is re-read with the exact same live
@@ -7055,12 +7142,12 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, teamRating, 
       </button>}
       <PreMatchTactics tactic={tactic} onChange={setTactic} />
       <div className="league-actions"><button className="primary-button" onClick={() => setScrimOpen(true)}><Swords size={16} /> {scrimLimitReached ? <span className="scrim-limit-label">{t(scrimLimitLabel)}</span> : <>{t('Play Scrimmage (Friendly)')} <span className="scrim-count">{scrimsToday}/{SCRIM_DAILY_LIMIT} {t('Daily Scrims')}</span></>}</button><button className="league-ghost" onClick={openChallenge}><Users size={15} /> {t('Challenge Friend')}</button><button className="league-ghost" onClick={() => setShowTopClubs(true)}><Globe size={15} /> {t('Global Top Clubs')}</button><span className="league-prize"><Trophy size={13} /> {t('TODAY')} {scrimsToday}/{SCRIM_DAILY_LIMIT} {t('PLAYED TODAY')} · {t('EACH WIN PAYS')} +{SCRIM_WIN_COINS} {t('coins')}</span></div>
-      <LeagueStandings teams={standingsRows} division={standingsDivision} divisionName={t(divisions[standingsDivision].name)} zone={t(zoneLabel(standingsDivision === league.division ? zoneIndex : 0))} teamName={teamName} emblem={emblem} accent={accent} managerTitle={managerTitle} onTeam={openStandingsTeam} onDivision={setStandingsDivision} />
+      <LeagueStandings teams={standingsRows} division={standingsDivision} divisionName={t(divisions[standingsDivision].name)} zone={t(zoneLabel(standingsDivision === league.division ? zoneIndex : 0))} teamName={teamName} emblem={emblem} accent={accent} managerTitle={managerTitle} onTeam={openStandingsTeam} onDivision={setStandingsDivision} loading={standingsLoading} />
     </div>
     {scrimModal}
     {challengeModal}
     {showTopClubs && <GlobalClubsBoard userId={userId} selfClub={ownClubRow} managerTitle={managerTitle} botsByDivision={standingsBots} onTrade={onTrade} onClose={() => setShowTopClubs(false)} onChallenge={(manager) => { setShowTopClubs(false); beginChallenge(manager); }} />}
-    {browseDivision !== null && <DivisionBrowser teamName={teamName} division={browseDivision} ecosystem={ecosystem} liveTeams={browseDivision === league.division ? sortedTeams : null} onDivision={setBrowseDivision} onTeam={setScoutTeam} onClose={() => setBrowseDivision(null)} />}
+    {browseDivision !== null && <DivisionBrowser teamName={teamName} division={browseDivision} ecosystem={ecosystem} liveTeams={browseDivision === league.division && sortedTeams.length ? sortedTeams : null} onDivision={setBrowseDivision} onTeam={setScoutTeam} onClose={() => setBrowseDivision(null)} />}
     {scoutTeam && <TeamRosterModal team={scoutTeam} onClose={() => setScoutTeam(null)} />}
     {managerTeam && <ManagerRosterModal team={managerTeam} division={managerTeamDivision} zone={zoneLabel(managerTeamDivision === league.division ? zoneIndex : 0)} userId={userId} onTrade={onTrade} onClose={() => setManagerTeam(null)} />}
     {recapModal}

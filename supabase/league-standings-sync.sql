@@ -1,5 +1,6 @@
 -- Season 1 shared standings refresh (the write path behind Division Standings
--- and `Дэлхийн шилдэг клубүүд`).
+-- and `Дэлхийн шилдэг клубүүд`) plus the one-time clean recompute of the
+-- Season 1 opener (`2026-12-01`).
 --
 -- Run this once in Supabase → SQL Editor. It is idempotent: re-running it only
 -- replaces the same function and grants.
@@ -25,6 +26,17 @@
 --     this function cannot change a locked fixture, only the readable cache
 --     derived from it. A forged cache row is corrected by the next client that
 --     recomputes the same division from those locked rounds.
+--
+-- One-time clean recompute:
+--   * Rounds locked by the older 50/50 engine were recorded before every club's
+--     true Team OVR (five cards + coach TACTICAL + chemistry) could be read, so
+--     the cached table could show an OVR 42 club at `13/0/1` ahead of an OVR 57
+--     club. `reset_league_day` deletes only rows whose `engine` differs from the
+--     current one, for the current league day (2026-12-01 on launch), and the
+--     next client then re-locks every elapsed :30 with the true-strength engine
+--     and rewrites the whole table (`sync_league_standings`).
+--   * It is idempotent: once the rows carry the current engine stamp it deletes
+--     nothing. It can never rewrite a round already played under that engine.
 --
 -- Nothing here touches cards, squads, portraits or `save_data`.
 
@@ -136,6 +148,54 @@ begin
 end;
 $$;
 
+-- One-time reset of a day's stale locks. Restricted to the current league day
+-- (00:00 UTC+8) — the Season 1 opener on launch day — and to rounds stamped
+-- with an older engine, so it can never rewrite this engine's history.
+create or replace function public.reset_league_day(p_day_key text, p_engine text default 'ovr-weighted-v3')
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_today  text := to_char((now() at time zone 'UTC') + interval '8 hours', 'YYYY-MM-DD');
+  v_engine text := coalesce(nullif(p_engine, ''), 'ovr-weighted-v3');
+  v_rounds integer := 0;
+  v_rows   integer := 0;
+begin
+  if auth.uid() is null then
+    raise exception 'Sign in before resetting the shared standings.' using errcode = '42501';
+  end if;
+
+  -- Only the live league day can be rebuilt: the readable cache it clears is
+  -- written back by `sync_league_standings`, which accepts today's rows only.
+  if p_day_key is distinct from v_today then
+    return jsonb_build_object('cleared', false, 'rounds', 0, 'rows', 0);
+  end if;
+
+  delete from public.league_rounds
+  where season = 1
+    and day_key = p_day_key
+    and engine is distinct from v_engine;
+  get diagnostics v_rounds = row_count;
+
+  -- Only a real migration clears the readable cache; a normal visit leaves it in
+  -- place until `sync_league_standings` rewrites it in the same load.
+  if v_rounds > 0 then
+    delete from public.league_standings
+    where season = 1
+      and day_key = p_day_key;
+    get diagnostics v_rows = row_count;
+  end if;
+
+  return jsonb_build_object('cleared', v_rounds > 0, 'rounds', v_rounds, 'rows', v_rows);
+end;
+$$;
+
 revoke all on function public.sync_league_standings(jsonb) from public;
 grant execute on function public.sync_league_standings(jsonb) to authenticated;
 grant all on function public.sync_league_standings(jsonb) to service_role;
+
+revoke all on function public.reset_league_day(text, text) from public;
+grant execute on function public.reset_league_day(text, text) to authenticated;
+grant all on function public.reset_league_day(text, text) to service_role;

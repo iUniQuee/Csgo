@@ -17,6 +17,11 @@
  * the same records. Readers always read this persisted table, so Division
  * Standings and the Global Top Clubs leaderboard cannot drift apart.
  *
+ * Every real manager plays with their true Team OVR (five-card average + coach
+ * TACTICAL) plus their chemistry bonus, resolved from the lineup they publish —
+ * never the old placeholder `squad_ovr` of 50. `registerClubRatings` installs
+ * that resolver (`App.tsx` owns the card and coach catalogs).
+ *
  * The table is only a cache: the insert-only `league_rounds` record stays the
  * authority for every played fixture. That is why any signed-in manager may
  * refresh today's rows through `sync_league_standings`
@@ -134,11 +139,55 @@ const COLUMNS = 'season, day_key, division, club_id, user_id, club_name, manager
 /** Permanent record of completed :30 fixtures (see supabase/league-round-lock.sql). */
 const ROUND_TABLE = 'league_rounds';
 const ROUND_COLUMNS = 'season, day_key, division, round, home_id, away_id, home_score, away_score';
-/** Stamped on every lock so a strength-weighted fixture is identifiable. */
-const FIXTURE_ENGINE = 'ovr-weighted-v2';
+/**
+ * Stamped on every lock so a strength-weighted fixture is identifiable. v3 is
+ * the true-Team-OVR engine: every seat, real managers included, is weighted by
+ * its five-card average + coach TACTICAL + chemistry instead of a stored
+ * placeholder. 
+ */
+const FIXTURE_ENGINE = 'ovr-weighted-v3';
 
 /** Refreshes today's shared standings cache (see supabase/league-standings-sync.sql). */
 const SYNC_FUNCTION = 'sync_league_standings';
+/** One-time clean recompute of today's table (supabase/league-standings-sync.sql). */
+const RESET_FUNCTION = 'reset_league_day';
+
+/** A rival club's true Team OVR and the strength its fixtures are weighted by. */
+export type ClubRating = { ovr: number; strength: number };
+type ClubRatingResolver = (userId: string) => Promise<ClubRating | null>;
+
+let rateClub: ClubRatingResolver | null = null;
+/**
+ * Installs the resolver that reads a real manager's published five + coach.
+ * `standingsService` cannot own it: the card and coach catalogs live in the app.
+ */
+export const registerClubRatings = (resolver: ClubRatingResolver | null): void => {
+  rateClub = resolver;
+};
+
+/** Batches rating reads so a full leaderboard never fires every one at once. */
+const RATING_BATCH = 6;
+const withClubRatings = async (seats: ManagerSeat[]): Promise<ManagerSeat[]> => {
+  const resolve = rateClub;
+  if (!resolve || !seats.length) return seats;
+  const rated = [...seats];
+  for (let index = 0; index < rated.length; index += RATING_BATCH) {
+    const batch = rated.slice(index, index + RATING_BATCH);
+    const ratings = await Promise.all(batch.map(async (seat) => {
+      try { return await resolve(seat.userId); } catch { return null; }
+    }));
+    ratings.forEach((rating, offset) => {
+      if (!rating || rating.ovr <= 0) return;
+      const seat = rated[index + offset];
+      rated[index + offset] = {
+        ...seat,
+        squadOvr: Math.max(1, Math.min(99, Math.round(rating.ovr))),
+        strength: Math.max(1, Math.min(99, Math.round(rating.strength || rating.ovr))),
+      };
+    });
+  }
+  return rated;
+};
 
 const int = (value: unknown, fallback = 0): number =>
   typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.floor(value)) : fallback;
@@ -151,6 +200,9 @@ const report = (message: string, error: unknown): void => {
   reported = true;
   console.warn(message, error);
 };
+
+/** League day whose one-time clean recompute already ran in this session. */
+let dayResetKey = '';
 
 /** Same once-per-session logging, kept apart from the read warnings. */
 let syncReported = false;
@@ -438,7 +490,13 @@ export const standingsService = {
   /** True when the shared Season 1 table is in use. */
   get isRemote(): boolean { return isSupabaseConfigured; },
 
-  /** Every real manager seat, across all divisions, from `league_teams`. */
+  /**
+   * Every real manager seat, across all divisions, from `league_teams`.
+   *
+   * Each seat's rating is replaced by the club's true Team OVR and effective
+   * strength (`registerClubRatings`) before it is used, so a stored 50
+   * placeholder can never decide a fixture or appear in either table.
+   */
   async fetchManagers(): Promise<ManagerSeat[]> {
     const client = getSupabase();
     if (!client) return [];
@@ -450,7 +508,7 @@ export const standingsService = {
       try {
         const { data, error } = await client.from('league_teams').select(columns).limit(500);
         if (error) throw error;
-        return ((data ?? []) as LeagueSeatRow[])
+        const seats = ((data ?? []) as LeagueSeatRow[])
           .flatMap((raw) => {
             const userId = text(raw.user_id);
             if (!userId) return [];
@@ -467,6 +525,7 @@ export const standingsService = {
               points: int(raw.points),
             }];
           });
+        return withClubRatings(seats);
       } catch (error) {
         report('[league_standings] Could not load the division managers.', error);
       }
@@ -662,6 +721,30 @@ export const standingsService = {
   },
 
   /**
+   * One-time clean recompute of a league day: deletes today's locked fixtures
+   * that an older engine produced, plus today's cached table, so the next
+   * `syncSeasonOne` re-locks every elapsed :30 with the true-Team-OVR engine and
+   * rewrites `league_standings` (see supabase/league-standings-sync.sql).
+   *
+   * The server only accepts the current league day and only rows whose `engine`
+   * differs from the current one, so this can never rewrite history that was
+   * already played under this engine. Afterwards it is a no-op.
+   */
+  async resetLeagueDay(dayKey = leagueDayKey()): Promise<{ ok: boolean; cleared: boolean; rounds: number; rows: number }> {
+    const client = getSupabase();
+    if (!client) return { ok: false, cleared: false, rounds: 0, rows: 0 };
+    try {
+      const { data, error } = await client.rpc(RESET_FUNCTION, { p_day_key: dayKey, p_engine: FIXTURE_ENGINE });
+      if (error) throw error;
+      const row = (Array.isArray(data) ? data[0] : data) as { rounds?: number; rows?: number; cleared?: boolean } | null;
+      return { ok: true, cleared: Boolean(row?.cleared), rounds: int(row?.rounds), rows: int(row?.rows) };
+    } catch (error) {
+      reportSync('[league_standings] Could not reset today\'s locked rounds. Did you run supabase/league-standings-sync.sql?', error);
+      return { ok: false, cleared: false, rounds: 0, rows: 0 };
+    }
+  },
+
+  /**
    * Global Top Clubs (`Дэлхийн шилдэг клубүүд`) listing **every registered real
    * manager**, whatever their last login was.
    *
@@ -757,37 +840,47 @@ export const standingsService = {
     }
 
     // 2. The live seat overrides the registry defaults: division, team OVR and
-    // the stored season record always come from `league_teams`.
-    for (const columns of [
-      'user_id, club_name, division, squad_ovr, wins, losses, round_diff, points, profiles(manager_name)',
-      'user_id, club_name, division, squad_ovr, wins, losses, round_diff, points',
-    ]) {
-      try {
-        const { data, error } = await client.from('league_teams').select(columns).limit(500);
-        if (error) throw error;
-        ((data ?? []) as LeagueSeatRow[]).forEach((raw) => {
-          const userId = text(raw.user_id);
-          if (!userId) return;
-          // Only a real embedded name may override the registry; the seat query
-          // without the profiles join has none.
-          const profile = Array.isArray(raw.profiles) ? raw.profiles[0] ?? null : raw.profiles ?? null;
-          const managerName = text(profile?.manager_name, '');
-          mergeSeat({
-            userId,
-            clubName: text(raw.club_name, 'NEW CLUB'),
-            managerName: managerName || undefined,
-            division: clampDivision(raw.division),
-            ovr: int(raw.squad_ovr, 50),
-            wins: int(raw.wins),
-            losses: int(raw.losses),
-            draws: drawsFromRecord(raw.points, raw.wins),
-            roundDiff: typeof raw.round_diff === 'number' ? Math.floor(raw.round_diff) : 0,
-            points: int(raw.points),
-          });
+    // the stored season record always come from `league_teams`, rated with the
+    // club's true Team OVR + chemistry strength rather than a stored placeholder.
+    // The same seats build the division tables below, so one read and one rating
+    // decide every record in both views.
+    let managers: ManagerSeat[] = [];
+    try {
+      managers = await this.fetchManagers();
+      managers.forEach((manager) => {
+        mergeSeat({
+          userId: manager.userId,
+          clubName: manager.clubName,
+          // A seat row without the profiles join reports the generic MANAGER;
+          // only a real name may replace the registry's.
+          managerName: manager.managerName && manager.managerName !== 'MANAGER' ? manager.managerName : undefined,
+          division: manager.division,
+          ovr: manager.squadOvr,
+          wins: manager.wins,
+          losses: manager.losses,
+          draws: manager.draws,
+          roundDiff: manager.roundDiff,
+          points: manager.points,
         });
-        break;
-      } catch (error) {
-        report('[league_standings] Could not load the registered manager seats.', error);
+      });
+    } catch (error) {
+      report('[league_standings] Could not load the registered manager seats.', error);
+    }
+
+    // 2b. A club registered without a live seat still publishes its lineup, so
+    // it is rated too: no placeholder 50 is ever listed in `Дэлхийн шилдэг клубүүд`.
+    const rate = rateClub;
+    if (rate) {
+      const clubs = [...registry.values()];
+      for (let index = 0; index < clubs.length; index += RATING_BATCH) {
+        const batch = clubs.slice(index, index + RATING_BATCH);
+        const ratings = await Promise.all(batch.map(async (club) => {
+          try { return await rate(club.userId); } catch { return null; }
+        }));
+        ratings.forEach((rating, offset) => {
+          if (!rating || rating.ovr <= 0) return;
+          mergeSeat({ userId: batch[offset].userId, ovr: Math.max(1, Math.min(99, Math.round(rating.ovr))) });
+        });
       }
     }
 
@@ -851,10 +944,11 @@ export const standingsService = {
           clubName: manager.clubName,
           managerName: manager.managerName,
           emblem: manager.emblem,
-          // Division, W/D/L, RD, PTS and OVR all come from the canonical Season 1
-          // Division Standings row; the registry only covers clubs without one.
+          // Division, W/D/L, RD and PTS come from the canonical Season 1 Division
+          // Standings row. The team OVR is the club's own published rating
+          // (five cards + coach TACTICAL), never a cached placeholder column.
           division: shared?.division ?? manager.division,
-          teamOvr: shared?.ovr ?? manager.ovr,
+          teamOvr: manager.ovr,
           wins: shared?.wins ?? manager.wins,
           draws: Math.max(0, shared?.draws ?? manager.draws),
           losses: shared?.losses ?? manager.losses,
@@ -873,15 +967,6 @@ export const standingsService = {
       .slice(0, limit)
       .map((row, index) => ({ ...row, rank: index + 1 }));
 
-    // Hand the registry list over before the division recompute: the modal shows
-    // every club immediately instead of waiting on `league_rounds` and
-    // `league_standings`.
-    try {
-      options.onRegistry?.(buildRows());
-    } catch (error) {
-      console.warn('[league_standings] Could not hand over the registered clubs.', error);
-    }
-
     // 5. The canonical division tables. Each registered manager is read from the
     // exact seeded, strictly paired 16-club schedule its Division Standings row
     // uses, so a club's W/D/L cannot differ between the two views. Completed
@@ -889,8 +974,9 @@ export const standingsService = {
     // failure here only keeps the registry records above: it never empties or
     // rejects the leaderboard that is already on screen.
     try {
-      if (botsByDivision.length) {
-        const managers = await this.fetchManagers();
+      // A registry without readable seats cannot be rebuilt safely: writing an
+      // AI-only table would prune the real managers out of the cache.
+      if (botsByDivision.length && managers.length) {
         // Opening this leaderboard alone must also freeze the elapsed rounds, so
         // the global view can never re-roll a past result for a manager who has
         // not opened the Arena today.
@@ -946,6 +1032,15 @@ export const standingsService = {
       report('[league_standings] Could not align the global leaderboard to the division tables.', error);
     }
 
+    // Hand the first complete list over only after the canonical records and
+    // true OVRs are in place, so the modal cannot paint a stale table (the old
+    // 50 OVR) that a moment later has to be replaced.
+    try {
+      options.onRegistry?.(buildRows());
+    } catch (error) {
+      console.warn('[league_standings] Could not hand over the registered clubs.', error);
+    }
+
     return buildRows();
   },
 
@@ -978,6 +1073,18 @@ export const standingsService = {
     const dayKey = leagueDayKey(now);
     if (!client) return { ok: false, divisions: 0, bots: 0, own: false, locked: 0 };
     const round = leagueRoundsElapsed(now);
+    // The one-time clean recompute: rounds recorded by an older engine are
+    // dropped once per league day so the refreeze below weights every elapsed
+    // :30 by the true Team OVR of the clubs that played it. Installed through
+    // supabase/league-standings-sync.sql; without it the call is a no-op and the
+    // stored rounds stay authoritative.
+    if (dayResetKey !== dayKey) {
+      dayResetKey = dayKey;
+      const reset = await this.resetLeagueDay(dayKey);
+      if (reset.cleared) {
+        console.info(`[league_standings] Rebuilt today with true Team OVR · ${reset.rounds} rounds re-locked.`);
+      }
+    }
     const managers = await this.fetchManagers();
     // Freeze every elapsed round that has no record yet, then build the table
     // strictly from those locked fixtures.
