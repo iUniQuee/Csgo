@@ -102,12 +102,22 @@ export type ClubPreview = {
   players: ClubPreviewPlayer[];
   /** Id of the equipped head coach, read from the manager's saved club. */
   coachId: string;
+  /** Evolved coach stars (coach id → ★), so the TACTICAL bonus can be resolved. */
+  coachStars: Record<string, number>;
 };
 
 /** Mirrors the +1..+5 level bonus used by the club screens, capped at 99. */
 const levelBonus = (level?: number): number => {
   const lvl = Math.min(5, Math.max(1, Math.floor(level || 1)));
   return lvl <= 1 ? 0 : lvl === 5 ? 5 : lvl - 1;
+};
+
+/** Coach id → earned ★ (1–5); other keys are ignored. */
+const sanitizeCoachStars = (value: unknown): Record<string, number> => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  return Object.fromEntries(Object.entries(value as Record<string, unknown>)
+    .filter((entry): entry is [string, number] => typeof entry[1] === 'number' && Number.isFinite(entry[1]))
+    .map(([id, stars]) => [id, Math.min(5, Math.max(1, Math.floor(stars)))]));
 };
 
 let reported = false;
@@ -310,6 +320,9 @@ export async function fetchClubPreview(userId: string): Promise<ClubPreview | nu
       .forEach(pushCard);
   }
 
+  // Team OVR is the true rounded average of the five displayed cards (levels
+  // included). The equipped coach's TACTICAL stat is added by the caller; a
+  // missing lineup must never masquerade as a hardcoded 50 OVR.
   const average = players.length
     ? Math.round(players.reduce((sum, player) => sum + player.ovr + levelBonus(player.level), 0) / players.length)
     : 0;
@@ -336,13 +349,14 @@ export async function fetchClubPreview(userId: string): Promise<ClubPreview | nu
     avatar: String(row.avatar ?? 'falcon'),
     emblem: typeof row.emblem === 'string' && row.emblem ? row.emblem : 'shield',
     division: Math.max(0, Math.floor(Number(row.division) || 0)),
-    teamOvr: Math.max(50, Math.round(Number(row.team_ovr) || 0), average),
+    teamOvr: average,
     wins: Math.max(0, Math.floor(Number(row.wins) || 0)),
     losses: Math.max(0, Math.floor(Number(row.losses) || 0)),
     roundDiff: Math.floor(Number(row.round_diff) || 0),
     points: Math.max(0, Math.floor(Number(row.points) || 0)),
     players,
     coachId: coachCandidate?.trim() ?? '',
+    coachStars: sanitizeCoachStars(saveData?.coachStars ?? saveData?.activeCoachStars),
   };
 }
 

@@ -1784,6 +1784,38 @@ const coachWithStars = (coach: CoachCard, stars?: number): CoachCard => {
   const ovr = Math.min(99, coach.ovr + extra);
   return { ...coach, stars: level, ovr, chemBonus: coach.chemBonus + extra, tacticalBonus: coach.tacticalBonus + extra, tier: tierFromOvr(ovr) };
 };
+/**
+ * The real-manager Team OVR shown on the League Standings and the rival
+ * inspect header: the true rounded average of the five displayed cards (level
+ * bonus included) plus only the equipped coach's actual TACTICAL stat.
+ * Chemistry is a match bonus, not part of this rating, and a club is never
+ * forced to a hardcoded 50 OVR.
+ */
+const squadTeamOvr = (players: Array<Pick<ClubPreviewPlayer, 'ovr' | 'aim' | 'rfl' | 'sns' | 'clt' | 'level'>>, coachTactical = 0): number => {
+  if (!players.length) return 0;
+  const average = players.reduce((sum, player) => sum + cardPower(player).ovr, 0) / players.length;
+  return Math.min(99, Math.round(average) + Math.max(0, Math.floor(Number(coachTactical) || 0)));
+};
+/** The equipped coach with its earned stars, resolved from a remote save. */
+const remoteCoachFor = (coachId: string, stars?: Record<string, number>): CoachCard =>
+  coachWithStars(coachFor(coachId) ?? STARTER_COACH, stars?.[coachId]);
+/** Real managers probed for their true OVR this session (5-minute cache). */
+const remoteOvrCache = new Map<string, { ovr: number; at: number }>();
+const REMOTE_OVR_TTL = 5 * 60000;
+/**
+ * Reads a real manager's published active five and coach so the UI never
+ * trusts a stale `squad_ovr` / `team_ovr` column (the old 50 OVR placeholder).
+ */
+const resolveRemoteTeamOvr = async (targetUserId: string): Promise<number> => {
+  const cached = remoteOvrCache.get(targetUserId);
+  if (cached && Date.now() - cached.at < REMOTE_OVR_TTL) return cached.ovr;
+  const preview = await fetchClubPreview(targetUserId);
+  if (!preview || !preview.players.length) return 0;
+  const coach = remoteCoachFor(preview.coachId, preview.coachStars);
+  const ovr = squadTeamOvr(preview.players, coach.tacticalBonus);
+  if (ovr > 0) remoteOvrCache.set(targetUserId, { ovr, at: Date.now() });
+  return ovr;
+};
 /** Restores a persisted coach-id → number map (stars or wins). */
 const normalizeCoachCounter = (value: unknown, max?: number): Record<string, number> => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
@@ -3421,10 +3453,15 @@ function App() {
     && squadCards.some((card) => card.instanceId === myProCard.instanceId)
     && myProTraitsFor(myProCard).includes('Tactical Genius') ? MY_PRO_TRAIT_BONUS['Tactical Genius'].chem : 0;
   const chemistry = calculateChemistry(squadCards, perks, perkValues.chemistry, coachChemistryBonus, myProChemistryBonus);
-  // Team OVR = exact average of the 5 active cards + chemistry and coach tactical bonuses.
+  // Match strength = exact average of the 5 active cards + chemistry and coach tactical bonuses.
   const chemBonus = squadCards.length ? Math.round(chemistry / 25) : 0;
   const teamRating = squadCards.length
     ? Math.min(99, Math.round(squadCards.reduce((sum, card) => sum + cardPower(card).ovr, 0) / squadCards.length) + chemBonus + coachTacticalBonus)
+    : 0;
+  // Published Team OVR = average of the five active cards + ONLY the equipped
+  // coach's TACTICAL stat (chemistry is a live match bonus, not club rating).
+  const displayTeamOvr = squadCards.length
+    ? Math.min(99, Math.round(squadCards.reduce((sum, card) => sum + cardPower(card).ovr, 0) / squadCards.length) + coachTacticalBonus)
     : 0;
   teamRatingRef.current = teamRating;
 
@@ -3452,7 +3489,7 @@ function App() {
       emblem: profile.emblem ?? 'shield',
       accent: profile.accent || DEFAULT_ACCENT,
       claimedClubs,
-      teamOvr: Math.max(50, teamRating, userRow?.ovr ?? 0),
+      teamOvr: displayTeamOvr || Math.max(1, userRow?.ovr ?? 0),
       wins: userRow?.wins ?? 0,
       losses: userRow?.losses ?? 0,
       roundDiff: userRow?.roundDiff ?? 0,
@@ -3472,7 +3509,7 @@ function App() {
           clubName: snapshot.clubName,
           division: snapshot.division,
           zone: snapshot.zone,
-          squadOvr: Math.max(50, teamRating, userRow?.ovr ?? 0),
+          squadOvr: displayTeamOvr || Math.max(1, userRow?.ovr ?? 0),
           wins: userRow?.wins ?? 0,
           losses: userRow?.losses ?? 0,
           roundDiff: userRow?.roundDiff ?? 0,
@@ -4136,7 +4173,7 @@ function App() {
         {page === 'store' && <StorePage coins={coins} level={level} dailyReadyAt={dailyReadyAt} onBuyPack={purchasePack} rosterSync={rosterSync} streak={streak} onClaimStreak={claimDailyStreak} />}
         {page === 'club' && <ClubPage coins={coins} owned={owned} albumLocks={albumLocks} albumBonusClubs={albumBonusClubs} onToggleAlbumLock={toggleAlbumLock} squad={squad} coachCard={coachCard} ownedCoaches={ownedCoachCards} coachStars={coachStars} coachWins={coachWins} onEvolveCoach={evolveCoachCard} onEquipCoach={setCoachCard} setSquad={updateSquad} newCardIds={newCardIds} badge={profile.badge} albumCoachBonusClubs={albumCoachBonusClubs} albumMilestoneClaims={albumMilestoneClaims} onClaimAlbumMilestone={claimAlbumMilestone} onEquipBadge={equipClubBadge} onSell={quickSell} onSellCoach={quickSellCoach} onUpgrade={upgradeCard} onTradeUp={tradeUpCards} />}
         {page === 'market' && <MarketPage userId={cloudUserId} coins={coins} owned={inventory} ownedCoaches={ownedCoaches} coachCard={coachCard} squad={squad} saved={savedMarketListings} quickSellPct={perkValues.quickSellPct} onList={listOnMarket} onListCoach={listCoachOnMarket} onBuy={buyMarketCard} onCancel={cancelMarketListing} onClaim={claimMarketSale} />}
-        {page === 'arena' && <ArenaPage managerTitle={profile.title} managerName={profile.nickname || 'NEW MANAGER'} userId={cloudUserId} teamRating={teamRating} chemistry={chemistry} perks={perks} teamName={profile.teamName} emblem={profile.emblem} accent={profile.accent} league={league} setLeague={applyLeague} onWin={awardArenaWin} onMvpBonus={awardMvpBonus} squad={squadDuelists} ecosystem={ecosystem.teams} scrimWins={quests.day === dayKeyOf(Date.now()) ? quests.scrimWins : 0} scrimsPlayed={quests.day === dayKeyOf(Date.now()) ? quests.scrims : 0} onScrimmage={resolveScrimmage} onCareerMatch={recordCareerMatch} recentForm={career.recent} liveSlotRef={liveSlotRef} tactic={tactic} setTactic={setTactic} coachTactical={coachTacticalBonus} onTrade={openTradeWith} lastMatchReport={lastMatchReport} onSaveMatchReport={setLastMatchReport} />}
+        {page === 'arena' && <ArenaPage managerTitle={profile.title} managerName={profile.nickname || 'NEW MANAGER'} displayOvr={displayTeamOvr} userId={cloudUserId} teamRating={teamRating} chemistry={chemistry} perks={perks} teamName={profile.teamName} emblem={profile.emblem} accent={profile.accent} league={league} setLeague={applyLeague} onWin={awardArenaWin} onMvpBonus={awardMvpBonus} squad={squadDuelists} ecosystem={ecosystem.teams} scrimWins={quests.day === dayKeyOf(Date.now()) ? quests.scrimWins : 0} scrimsPlayed={quests.day === dayKeyOf(Date.now()) ? quests.scrims : 0} onScrimmage={resolveScrimmage} onCareerMatch={recordCareerMatch} recentForm={career.recent} liveSlotRef={liveSlotRef} tactic={tactic} setTactic={setTactic} coachTactical={coachTacticalBonus} onTrade={openTradeWith} lastMatchReport={lastMatchReport} onSaveMatchReport={setLastMatchReport} />}
         {page === 'profile' && <ErrorBoundary
           title={t('Profile could not load')}
           message={t('Your club data is safe. Retry the page, or head back to My Squad.')}
@@ -6276,7 +6313,7 @@ function LeagueStandings({ teams, division, divisionName, zone, teamName, emblem
     </div>
   </div>;
 }
-function ArenaPage({ managerTitle, managerName, userId, teamRating, chemistry, perks, league, setLeague, onWin, onMvpBonus, squad, scrimWins, scrimsPlayed, onScrimmage, onCareerMatch, recentForm, ecosystem, teamName, emblem, accent, liveSlotRef, tactic, setTactic, coachTactical, onTrade, lastMatchReport, onSaveMatchReport }: { managerTitle?: string; managerName?: string; teamRating: number; chemistry: number; perks: Perk[]; teamName: string; emblem?: EmblemId; accent?: string; league: LeagueState; setLeague: (next: LeagueState) => void; onWin: (reward: number, xp: number, message?: string) => void; onMvpBonus: (amount: number) => void; squad: Duelist[]; scrimWins: number; onScrimmage: (won: boolean, asScrim?: boolean) => void;   onCareerMatch: (won: boolean, map: RadarMapId, score: { us: number; them: number }, opponent: string, board?: MatchScoreboard, asScrim?: boolean, draw?: boolean) => void; recentForm: MatchForm[]; scrimsPlayed: number; ecosystem: EcoTeam[]; userId: string | null; liveSlotRef: { current: number | null }; tactic: Tactic; setTactic: (tactic: Tactic) => void; coachTactical: number; onTrade: (target: TradeTarget) => void; lastMatchReport: SavedMatchReport | null; onSaveMatchReport: (report: SavedMatchReport) => void }) {
+function ArenaPage({ managerTitle, managerName, displayOvr, userId, teamRating, chemistry, perks, league, setLeague, onWin, onMvpBonus, squad, scrimWins, scrimsPlayed, onScrimmage, onCareerMatch, recentForm, ecosystem, teamName, emblem, accent, liveSlotRef, tactic, setTactic, coachTactical, onTrade, lastMatchReport, onSaveMatchReport }: { managerTitle?: string; managerName?: string; displayOvr?: number; teamRating: number; chemistry: number; perks: Perk[]; teamName: string; emblem?: EmblemId; accent?: string; league: LeagueState; setLeague: (next: LeagueState) => void; onWin: (reward: number, xp: number, message?: string) => void; onMvpBonus: (amount: number) => void; squad: Duelist[]; scrimWins: number; onScrimmage: (won: boolean, asScrim?: boolean) => void;   onCareerMatch: (won: boolean, map: RadarMapId, score: { us: number; them: number }, opponent: string, board?: MatchScoreboard, asScrim?: boolean, draw?: boolean) => void; recentForm: MatchForm[]; scrimsPlayed: number; ecosystem: EcoTeam[]; userId: string | null; liveSlotRef: { current: number | null }; tactic: Tactic; setTactic: (tactic: Tactic) => void; coachTactical: number; onTrade: (target: TradeTarget) => void; lastMatchReport: SavedMatchReport | null; onSaveMatchReport: (report: SavedMatchReport) => void }) {
   const { t } = useI18n();
   const [opponentId, setOpponentId] = useState('tier2');
   const [opponentStance, setOpponentStance] = useState<Tactic>('Balanced');
@@ -6383,7 +6420,7 @@ function ArenaPage({ managerTitle, managerName, userId, teamRating, chemistry, p
     if (!userId || standingsDivision === league.division) return;
     let active = true;
     const division = standingsDivision;
-    void leagueService.fetchDivision(division).then((rows) => {
+    void leagueService.fetchDivision(division).then(async (rows) => {
       if (!active) return;
       const seats: LeagueTeam[] = rows.map((row) => ({
         id: `online-${row.userId}`,
@@ -6399,6 +6436,14 @@ function ArenaPage({ managerTitle, managerName, userId, teamRating, chemistry, p
         roundDiff: row.roundDiff,
         points: row.points,
       }));
+      // Never show the old 50 OVR placeholder for a real manager: read their
+      // actual five cards + coach TACTICAL for the browsed division.
+      await Promise.all(seats.map(async (seat) => {
+        if (!seat.userId) return;
+        const ovr = await resolveRemoteTeamOvr(seat.userId);
+        if (ovr > 0) seat.ovr = ovr;
+      }));
+      if (!active) return;
       setDivisionOnline((current) => ({ ...current, [division]: seats }));
     });
     return () => { active = false; };
@@ -6418,7 +6463,9 @@ function ArenaPage({ managerTitle, managerName, userId, teamRating, chemistry, p
       division: league.division,
       clubName: clubLabel(teamName),
       managerName: managerName || 'MANAGER',
-      ovr: ownTeam.ovr,
+      // Published rating is the five-card average + coach TACTICAL, not the
+      // chemistry-boosted match strength the live room simulates with.
+      ovr: displayOvr && displayOvr > 0 ? displayOvr : ownTeam.ovr,
       wins: ownTeam.wins,
       losses: ownTeam.losses,
       draws: teamDraws(ownTeam),
@@ -6429,28 +6476,40 @@ function ArenaPage({ managerTitle, managerName, userId, teamRating, chemistry, p
     const pull = (): void => {
       // The signature pins one complete recompute to a league day + round +
       // the club's own record, so the 60-second refresh does not rewrite them.
-      const key = `${leagueDayKey()}|${leagueRoundsElapsed()}|${league.division}|${ownTeam?.wins ?? 0}/${ownTeam?.losses ?? 0}/${ownTeam?.points ?? 0}/${Math.round(ownTeam?.ovr ?? 0)}`;
+      const key = `${leagueDayKey()}|${leagueRoundsElapsed()}|${league.division}|${ownTeam?.wins ?? 0}/${ownTeam?.losses ?? 0}/${ownTeam?.points ?? 0}/${Math.round(ownTeam?.ovr ?? 0)}/${Math.round(displayOvr ?? 0)}`;
       const sync = sharedSyncRef.current === key
         ? Promise.resolve()
         : standingsService.syncSeasonOne({ botsByDivision, own }).then((result) => { if (result.ok) sharedSyncRef.current = key; });
       void sync
         .then(() => Promise.all(divisionsToRead.map((division) => standingsService.fetchDivision(division))))
-        .then((tables) => {
+        .then(async (tables) => {
           if (!active) return;
-          setSharedStandings((current) => {
-            const next = { ...current };
-            divisionsToRead.forEach((division, index) => {
-              const rows = tables[index];
-              if (rows.length) next[division] = rows.map((row) => standingToLeagueTeam(row, userId));
-            });
-            return next;
-          });
+          const resolved: Record<number, LeagueTeam[]> = {};
+          for (let index = 0; index < divisionsToRead.length; index += 1) {
+            const rows = tables[index];
+            if (!rows.length) continue;
+            const teams = rows.map((row) => standingToLeagueTeam(row, userId));
+            // A real manager's stored OVR can be an old placeholder, so the
+            // table reads their actual five cards + coach TACTICAL instead.
+            await Promise.all(teams.map(async (team) => {
+              if (!team.userId) return;
+              if (team.id === 'user') {
+                if (displayOvr && displayOvr > 0) team.ovr = displayOvr;
+                return;
+              }
+              const ovr = await resolveRemoteTeamOvr(team.userId);
+              if (ovr > 0) team.ovr = ovr;
+            }));
+            resolved[divisionsToRead[index]] = teams;
+          }
+          if (!active) return;
+          setSharedStandings((current) => ({ ...current, ...resolved }));
         });
     };
     pull();
     const timer = window.setInterval(pull, 60000);
     return () => { active = false; window.clearInterval(timer); };
-  }, [userId, managerName, teamName, league, ecosystem, standingsDivision]);
+  }, [userId, managerName, teamName, displayOvr, league, ecosystem, standingsDivision]);
   const standingsTeams = standingsDivision === league.division
     ? sortedTeams
     : sharedStandings[standingsDivision]?.length === ZONE_SIZE
@@ -7074,7 +7133,18 @@ function GlobalClubsBoard({ userId, managerTitle, onTrade, onClose, onChallenge 
     // The leaderboard reads the canonical Season 1 Division Standings, so its
     // Div / W-D-L / RD / PTS / OVR match the league table exactly and no stale
     // pre-Season 1 profile stats can appear.
-    void standingsService.fetchGlobalClubs().then((result) => { if (active) setRows(result); });
+    void standingsService.fetchGlobalClubs().then(async (result) => {
+      if (!active) return;
+      setRows(result);
+      // A stored OVR can predate the five-card + coach TACTICAL formula, so the
+      // clubs on screen are re-read from their published lineups.
+      const patched = await Promise.all(result.slice(0, 24).map(async (club) => {
+        const ovr = await resolveRemoteTeamOvr(club.userId);
+        return ovr > 0 ? { ...club, teamOvr: ovr } : club;
+      }));
+      if (!active) return;
+      setRows([...patched, ...result.slice(24)]);
+    });
     return () => { active = false; };
   }, []);
   return <div className="league-overlay division-overlay" onClick={onClose}><div className="division-modal" onClick={(event) => event.stopPropagation()}>
@@ -7122,12 +7192,11 @@ function ClubSquadPreviewModal({ club, userId, onTrade, onClose, onChallenge }: 
   }), [preview]);
   // Every club always fields a coach; an empty id only means the rival's save
   // predates coach persistence, so fall back to the Starter Coach.
-  const coach = preview ? coachFor(preview.coachId) ?? STARTER_COACH : undefined;
+  const coach = preview ? remoteCoachFor(preview.coachId, preview.coachStars) : undefined;
   const baseChemistry = calculateChemistry(owned, []);
   const chemistry = Math.min(100, baseChemistry + (coach?.chemBonus ?? 0));
-  const chemBonus = owned.length ? Math.round(chemistry / 25) : 0;
-  const average = owned.length ? owned.reduce((sum, card) => sum + cardPower(card).ovr, 0) / owned.length : 0;
-  const teamOvr = owned.length ? Math.min(99, Math.round(average) + chemBonus + (coach?.tacticalBonus ?? 0)) : preview?.teamOvr ?? club.teamOvr;
+  // Team OVR is the five-player average + coach TACTICAL only, never a stale 50.
+  const teamOvr = preview?.players.length ? squadTeamOvr(preview.players, coach?.tacticalBonus ?? 0) : club.teamOvr;
   const divisionInfo = divisions[Math.max(0, Math.min(divisions.length - 1, preview?.division ?? club.division))];
   const isSelf = Boolean(userId && club.userId === userId);
   const manager: ChallengeManager = {
@@ -7259,9 +7328,13 @@ function ManagerRosterModal({ team, division, zone, userId, onTrade, onClose }: 
   const managerPerks = [team.perk, team.perk2].filter((perk): perk is string => Boolean(perk));
   // Every club always fields a coach; an empty id only means the rival's save
   // predates coach persistence, so fall back to the club/Starter Coach.
-  const coach = preview ? coachFor(preview.coachId) ?? coachForClub(team.name, team.ovr) : coachForClub(team.name, team.ovr);
+  const equippedCoach = preview ? coachFor(preview.coachId) : undefined;
+  const coach = equippedCoach
+    ? coachWithStars(equippedCoach, preview?.coachStars?.[equippedCoach.id])
+    : coachForClub(team.name, team.ovr);
   const remotePlayers = preview?.players ?? [];
-  const squadOvr = preview?.teamOvr ?? team.ovr;
+  // Header Team OVR: true average of the five active cards + coach TACTICAL.
+  const squadOvr = remotePlayers.length ? squadTeamOvr(remotePlayers, coach.tacticalBonus) : team.ovr;
   return <div className="league-overlay roster-overlay" onClick={onClose}><div className="roster-modal manager-modal" onClick={(event) => event.stopPropagation()}>
     <button className="overlay-close" onClick={onClose}><X size={18} /></button>
     <div className="roster-head">
