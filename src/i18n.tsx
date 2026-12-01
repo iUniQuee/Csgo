@@ -172,6 +172,7 @@ const MN: Record<string, string> = {
   'Global Top Clubs': 'Дэлхийн шилдэг клубүүд',
   'Ranked by division, then points, then team rating (OVR).': 'Эхлээд дивизионоор, дараа нь оноогоор, эцэст нь багийн үнэлгээгээр (OVR) эрэмбэлнэ.',
   'No clubs on the global leaderboard yet.': 'Дэлхийн лидербордод клуб байхгүй байна.',
+  'The global leaderboard could not load. Reopen this window to retry.': 'Дэлхийн лидербордыг ачаалж чадсангүй. Цонхыг дахин нээж оролдоно уу.',
   'Loading the global leaderboard…': 'Дэлхийн лидербордыг ачаалж байна…',
   'CLUB': 'ЦУГЛУУЛГА',
   'DIV': 'ДИВ',

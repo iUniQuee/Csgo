@@ -6435,6 +6435,15 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, teamRating, 
   const standingsBots = useMemo(() => divisions.map((_, division) => ecoTeamsInDivision(ecosystem, division)
     .map(displayEcoTeam)
     .map((team) => ({ id: team.id, name: team.name, ovr: team.ovr }))), [ecosystem]);
+  // The signed-in club is always on the global leaderboard, even when its own
+  // profile row cannot be read yet (a fresh sign-up still holds its seat here).
+  const ownClubRow = userId ? {
+    userId,
+    clubName: clubLabel(teamName),
+    managerName: managerName || 'MANAGER',
+    division: league.division,
+    ovr: (displayOvr && displayOvr > 0 ? displayOvr : league.teams.find((team) => team.id === 'user')?.ovr) ?? 50,
+  } : null;
   // Only a complete 16-club table that contains this club replaces the local
   // room; otherwise the deterministic local table keeps the UI playable.
   const sortedTeams = sharedOwn && sharedOwn.length === ZONE_SIZE && sharedOwn.some((team) => team.id === 'user')
@@ -7048,7 +7057,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, teamRating, 
     </div>
     {scrimModal}
     {challengeModal}
-    {showTopClubs && <GlobalClubsBoard userId={userId} managerTitle={managerTitle} botsByDivision={standingsBots} onTrade={onTrade} onClose={() => setShowTopClubs(false)} onChallenge={(manager) => { setShowTopClubs(false); beginChallenge(manager); }} />}
+    {showTopClubs && <GlobalClubsBoard userId={userId} selfClub={ownClubRow} managerTitle={managerTitle} botsByDivision={standingsBots} onTrade={onTrade} onClose={() => setShowTopClubs(false)} onChallenge={(manager) => { setShowTopClubs(false); beginChallenge(manager); }} />}
     {browseDivision !== null && <DivisionBrowser teamName={teamName} division={browseDivision} ecosystem={ecosystem} liveTeams={browseDivision === league.division ? sortedTeams : null} onDivision={setBrowseDivision} onTeam={setScoutTeam} onClose={() => setBrowseDivision(null)} />}
     {scoutTeam && <TeamRosterModal team={scoutTeam} onClose={() => setScoutTeam(null)} />}
     {managerTeam && <ManagerRosterModal team={managerTeam} division={managerTeamDivision} zone={zoneLabel(managerTeamDivision === league.division ? zoneIndex : 0)} userId={userId} onTrade={onTrade} onClose={() => setManagerTeam(null)} />}
@@ -7193,35 +7202,67 @@ function LeagueRoadmap({ current, onClose, onOpen }: { current: number; onClose:
   </div>;
 }
 
-function GlobalClubsBoard({ userId, managerTitle, botsByDivision, onTrade, onClose, onChallenge }: { userId: string | null; managerTitle?: string; botsByDivision?: Array<Array<{ id: string; name: string; ovr: number }>>; onTrade?: (target: TradeTarget) => void; onClose: () => void; onChallenge?: (manager: ChallengeManager) => void }) {
+function GlobalClubsBoard({ userId, selfClub, managerTitle, botsByDivision, onTrade, onClose, onChallenge }: { userId: string | null; selfClub?: { userId: string; clubName: string; managerName: string; division: number; ovr: number } | null; managerTitle?: string; botsByDivision?: Array<Array<{ id: string; name: string; ovr: number }>>; onTrade?: (target: TradeTarget) => void; onClose: () => void; onChallenge?: (manager: ChallengeManager) => void }) {
   const { t } = useI18n();
   const [rows, setRows] = useState<TopClubRow[] | null>(null);
+  const [failed, setFailed] = useState(false);
   const [previewClub, setPreviewClub] = useState<TopClubRow | null>(null);
   useEffect(() => {
     let active = true;
+    let delivered = false;
+    // Whatever Supabase answers (or fails to answer), this window stops showing
+    // "loading" and always renders a state a manager can act on.
+    const failsafe = window.setTimeout(() => {
+      if (!active || delivered) return;
+      delivered = true;
+      setFailed(true);
+      setRows([]);
+    }, 15000);
     // The leaderboard reads the canonical Season 1 Division Standings, so its
-    // Div / W-D-L / RD / PTS / OVR match the league table exactly and no stale
-    // pre-Season 1 profile stats can appear.
-    void standingsService.fetchGlobalClubs(500, leagueDayKey(), botsByDivision).then(async (result) => {
-      if (!active) return;
-      setRows(result);
-      // A stored OVR can predate the five-card + coach TACTICAL formula (the old
-      // 50 placeholder), so every listed club is re-read from the lineup it
-      // publishes. Small batches keep a full registry from firing every read at
-      // once, and the result is cached for 5 minutes per club.
-      const patched = [...result];
-      const batchSize = 6;
-      for (let index = 0; index < patched.length; index += batchSize) {
-        const batch = await Promise.all(patched.slice(index, index + batchSize).map(async (club) => {
-          const ovr = await resolveRemoteTeamOvr(club.userId);
-          return ovr > 0 ? { ...club, teamOvr: ovr } : club;
-        }));
+    // Div / W-D-L / RD / PTS / OVR match the league table exactly, while the
+    // registered clubs are rendered as soon as their registry rows arrive.
+    void (async () => {
+      try {
+        const result = await standingsService.fetchGlobalClubs(500, leagueDayKey(), botsByDivision, {
+          self: selfClub,
+          onRegistry: (registered) => {
+            if (!active) return;
+            delivered = true;
+            setRows((current) => current ?? registered);
+          },
+        });
         if (!active) return;
-        patched.splice(index, batch.length, ...batch);
-        setRows([...patched]);
+        delivered = true;
+        setRows(result);
+        // A stored OVR can predate the five-card + coach TACTICAL formula (the old
+        // 50 placeholder), so every listed club is re-read from the lineup it
+        // publishes. Small batches keep a full registry from firing every read at
+        // once, the result is cached for 5 minutes per club, and a failed preview
+        // leaves the club listed with its registry rating.
+        const patched = [...result];
+        const batchSize = 6;
+        for (let index = 0; index < patched.length; index += batchSize) {
+          const batch = await Promise.all(patched.slice(index, index + batchSize).map(async (club) => {
+            try {
+              const ovr = await resolveRemoteTeamOvr(club.userId);
+              return ovr > 0 ? { ...club, teamOvr: ovr } : club;
+            } catch { return club; }
+          }));
+          if (!active) return;
+          patched.splice(index, batch.length, ...batch);
+          setRows([...patched]);
+        }
+      } catch (error) {
+        if (!active || delivered) return;
+        delivered = true;
+        console.warn('[leaderboard] Could not load the global clubs.', error);
+        setFailed(true);
+        setRows([]);
+      } finally {
+        if (active) window.clearTimeout(failsafe);
       }
-    });
-    return () => { active = false; };
+    })();
+    return () => { active = false; window.clearTimeout(failsafe); };
   }, []);
   return <div className="league-overlay division-overlay" onClick={onClose}><div className="division-modal" onClick={(event) => event.stopPropagation()}>
     <button className="overlay-close" onClick={onClose}><X size={18} /></button>
@@ -7235,7 +7276,7 @@ function GlobalClubsBoard({ userId, managerTitle, botsByDivision, onTrade, onClo
         <span className="league-club"><TeamEmblem emblem={emblem} size={16} /><b>{clubLabel(club.clubName)}</b>{isUser && <i>{t('YOU')}</i>}<small>{club.managerName}{isUser && managerTitle ? <em className="manager-title-badge">🏅 {t(managerTitle)}</em> : null} · OVR {club.teamOvr}</small></span>
         <span>{club.division + 1}</span><span>{club.wins}/{club.draws}/{club.losses}</span><span>{club.roundDiff > 0 ? `+${club.roundDiff}` : club.roundDiff}</span><strong>{club.points}</strong>
       </button>; })}
-      {rows && !rows.length && <div className="division-empty">{t('No clubs on the global leaderboard yet.')}</div>}
+      {rows && !rows.length && <div className="division-empty">{failed ? t('The global leaderboard could not load. Reopen this window to retry.') : t('No clubs on the global leaderboard yet.')}</div>}
       {!rows && <div className="division-empty">{t('Loading the global leaderboard…')}</div>}
     </div>
     {previewClub && <ClubSquadPreviewModal club={previewClub} userId={userId} onTrade={onTrade} onClose={() => setPreviewClub(null)} onChallenge={onChallenge} />}

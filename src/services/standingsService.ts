@@ -355,6 +355,60 @@ export function buildDivisionStandings(opts: {
     .map((row) => (row.managerName ? row : { ...row, managerName: 'MANAGER' }));
 }
 
+/** A plain stored payload (a `save_data` snapshot, a saved team, ...). */
+const recordOf = (value: unknown): Record<string, unknown> | null =>
+  value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
+
+/** The defaults a trigger-created profile row carries before the club is saved. */
+const PLACEHOLDER_CLUB = /^(your club|new club)$/i;
+const PLACEHOLDER_MANAGER = /^(manager|new manager|ai manager)$/i;
+
+/**
+ * The club identity a manager publishes inside their full `save_data` snapshot.
+ *
+ * `profiles` rows are created by the sign-up trigger with the default
+ * "YOUR CLUB / NEW MANAGER" columns, and some installs only ever receive the
+ * real club, crest and division through the snapshot, so the leaderboard reads
+ * both instead of dropping or mislabelling those clubs.
+ */
+const savedIdentity = (value: unknown): { clubName?: string; managerName?: string; emblem?: string; division?: number; ovr?: number } => {
+  const save = recordOf(value);
+  if (!save) return {};
+  const profile = recordOf(save.profile);
+  const league = recordOf(save.league);
+  const ownSeat = (Array.isArray(league?.teams) ? league.teams : [])
+    .map((team) => recordOf(team))
+    .find((team) => team?.id === 'user');
+  const asText = (candidate: unknown): string | undefined => (typeof candidate === 'string' && candidate.trim() ? candidate.trim() : undefined);
+  const asNumber = (candidate: unknown): number | undefined => (typeof candidate === 'number' && Number.isFinite(candidate) ? Math.round(candidate) : undefined);
+  return {
+    clubName: asText(profile?.teamName),
+    managerName: asText(profile?.nickname),
+    emblem: asText(profile?.emblem),
+    division: asNumber(league?.division),
+    ovr: asNumber(ownSeat?.ovr),
+  };
+};
+
+/** A published club name wins over an empty column or the trigger's default. */
+const clubNameOf = (column: unknown, saved?: string): string => {
+  const value = text(column);
+  return value && !PLACEHOLDER_CLUB.test(value) ? value : saved || value || 'NEW CLUB';
+};
+
+const managerNameOf = (column: unknown, saved?: string): string => {
+  const value = text(column);
+  return value && !PLACEHOLDER_MANAGER.test(value) ? value : saved || value || 'MANAGER';
+};
+
+/** Optional inputs of the Global Top Clubs registry read. */
+export type GlobalClubsOptions = {
+  /** The signed-in manager's own club, listed even before its row is readable. */
+  self?: { userId: string; clubName: string; managerName: string; division: number; ovr: number } | null;
+  /** Handed every registered club as soon as the registry reads finish. */
+  onRegistry?: (rows: TopClubRow[]) => void;
+};
+
 export const standingsService = {
   /** True when the shared Season 1 table is in use. */
   get isRemote(): boolean { return isSupabaseConfigured; },
@@ -558,7 +612,12 @@ export const standingsService = {
    * AI clubs are never listed. A missing `league_standings` table only costs the
    * persisted half; every registered manager is still returned.
    */
-  async fetchGlobalClubs(limit = 500, dayKey = leagueDayKey(), botsByDivision: BotSeat[][] = []): Promise<TopClubRow[]> {
+  async fetchGlobalClubs(
+    limit = 500,
+    dayKey = leagueDayKey(),
+    botsByDivision: BotSeat[][] = [],
+    options: GlobalClubsOptions = {},
+  ): Promise<TopClubRow[]> {
     const client = getSupabase();
     if (!client) return [];
     const round = leagueRoundsElapsed();
@@ -590,6 +649,7 @@ export const standingsService = {
     // 1. The registry of every registered club: identity, crest and rating.
     // Older installs without the leaderboard columns still list every club.
     const registrySelects = [
+      'id, club_name, manager_name, division, emblem, team_ovr, save_data',
       'id, club_name, manager_name, division, emblem, team_ovr',
       'id, club_name, manager_name, division, emblem',
       'id, club_name, manager_name, division',
@@ -605,16 +665,20 @@ export const standingsService = {
         ((data ?? []) as Array<{
           id?: string | null; club_name?: string | null; manager_name?: string | null;
           division?: number | null; emblem?: string | null; team_ovr?: number | null;
+          save_data?: unknown;
         }>).forEach((row) => {
           const userId = text(row.id);
           if (!userId) return;
+          // Columns first, then the club's own snapshot: a row that still holds
+          // the trigger defaults is listed under the club it actually saves.
+          const saved = savedIdentity(row.save_data);
           mergeSeat({
             userId,
-            clubName: text(row.club_name, 'NEW CLUB'),
-            managerName: text(row.manager_name, 'MANAGER'),
-            emblem: text(row.emblem, 'shield'),
-            division: clampDivision(row.division),
-            ovr: int(row.team_ovr, 50),
+            clubName: clubNameOf(row.club_name, saved.clubName),
+            managerName: managerNameOf(row.manager_name, saved.managerName),
+            emblem: text(row.emblem, saved.emblem ?? 'shield'),
+            division: row.division === null || row.division === undefined ? clampDivision(saved.division) : clampDivision(row.division),
+            ovr: int(row.team_ovr, saved.ovr ?? 50),
           });
         });
         break;
@@ -689,56 +753,36 @@ export const standingsService = {
       report('[league_standings] Could not load the persisted leaderboard rows.', error);
     }
 
-    // 4. The canonical division tables. Each registered manager is read from the
-    // exact seeded, strictly paired 16-club schedule its Division Standings row
-    // uses, so a club's W/D/L cannot differ between the two views. Completed
-    // rounds come from the locked fixtures, never from today's ratings.
-    const canonical = new Map<string, SharedStanding>();
-    if (botsByDivision.length) {
-      const managers = await this.fetchManagers();
-      // Opening this leaderboard alone must also freeze the elapsed rounds, so
-      // the global view can never re-roll a past result for a manager who has
-      // not opened the Arena today.
-      const lock = await this.lockCompletedRounds({ botsByDivision, managers });
-      const lockedByDivision = groupLockedFixtures(lock.fixtures);
-      const managersByDivision = new Map<number, ManagerSeat[]>();
-      managers.forEach((manager) => {
-        const group = managersByDivision.get(manager.division);
-        if (group) group.push(manager); else managersByDivision.set(manager.division, [manager]);
-      });
-      const divisionsWithClubs = new Set([...registry.values()].map((manager) => clampDivision(manager.division)));
-      divisionsWithClubs.forEach((division) => {
-        const table = buildDivisionStandings({
-          division,
-          dayKey,
-          round,
-          bots: botsByDivision[division] ?? [],
-          managers: managersByDivision.get(division) ?? [],
-          own: null,
-          locked: fixtureLookup(lockedByDivision.get(division) ?? []),
-        });
-        table.forEach((row) => { if (row.userId) canonical.set(row.userId, row); });
-      });
-    }
+    // 4. The signed-in club is always on the board, even when its own profile
+    // row is not readable yet (a fresh sign-up) or has not been saved today.
+    if (options.self) mergeSeat({ ...options.self });
 
-    const rows: TopClubRow[] = [...registry.values()].map((manager) => {
-      const shared = canonical.get(manager.userId);
-      return {
-        rank: 0,
-        userId: manager.userId,
-        clubName: manager.clubName,
-        managerName: manager.managerName,
-        emblem: manager.emblem,
-        division: manager.division,
-        teamOvr: shared?.ovr ?? manager.ovr,
-        wins: shared?.wins ?? manager.wins,
-        draws: Math.max(0, shared?.draws ?? manager.draws),
-        losses: shared?.losses ?? manager.losses,
-        roundDiff: shared?.roundDiff ?? manager.roundDiff,
-        points: shared?.points ?? manager.points,
-      };
-    });
-    return rows
+    /** Canonical division rows, once the division tables below are aligned. */
+    const canonical = new Map<string, SharedStanding>();
+
+    /**
+     * The registry rows, ranked division → points → team OVR. Every registered
+     * club is listed from the registry alone, so this is a complete leaderboard
+     * even when the canonical division tables cannot be read or recomputed.
+     */
+    const buildRows = (): TopClubRow[] => [...registry.values()]
+      .map((manager) => {
+        const shared = canonical.get(manager.userId);
+        return {
+          rank: 0,
+          userId: manager.userId,
+          clubName: manager.clubName,
+          managerName: manager.managerName,
+          emblem: manager.emblem,
+          division: manager.division,
+          teamOvr: shared?.ovr ?? manager.ovr,
+          wins: shared?.wins ?? manager.wins,
+          draws: Math.max(0, shared?.draws ?? manager.draws),
+          losses: shared?.losses ?? manager.losses,
+          roundDiff: shared?.roundDiff ?? manager.roundDiff,
+          points: shared?.points ?? manager.points,
+        };
+      })
       .sort((a, b) => b.division - a.division
         || b.points - a.points
         || b.teamOvr - a.teamOvr
@@ -746,6 +790,54 @@ export const standingsService = {
         || a.clubName.localeCompare(b.clubName))
       .slice(0, limit)
       .map((row, index) => ({ ...row, rank: index + 1 }));
+
+    // Hand the registry list over before the division recompute: the modal shows
+    // every club immediately instead of waiting on `league_rounds` and
+    // `league_standings`.
+    try {
+      options.onRegistry?.(buildRows());
+    } catch (error) {
+      console.warn('[league_standings] Could not hand over the registered clubs.', error);
+    }
+
+    // 5. The canonical division tables. Each registered manager is read from the
+    // exact seeded, strictly paired 16-club schedule its Division Standings row
+    // uses, so a club's W/D/L cannot differ between the two views. Completed
+    // rounds come from the locked fixtures, never from today's ratings. A
+    // failure here only keeps the registry records above: it never empties or
+    // rejects the leaderboard that is already on screen.
+    try {
+      if (botsByDivision.length) {
+        const managers = await this.fetchManagers();
+        // Opening this leaderboard alone must also freeze the elapsed rounds, so
+        // the global view can never re-roll a past result for a manager who has
+        // not opened the Arena today.
+        const lock = await this.lockCompletedRounds({ botsByDivision, managers });
+        const lockedByDivision = groupLockedFixtures(lock.fixtures);
+        const managersByDivision = new Map<number, ManagerSeat[]>();
+        managers.forEach((manager) => {
+          const group = managersByDivision.get(manager.division);
+          if (group) group.push(manager); else managersByDivision.set(manager.division, [manager]);
+        });
+        const divisionsWithClubs = new Set([...registry.values()].map((manager) => clampDivision(manager.division)));
+        divisionsWithClubs.forEach((division) => {
+          const table = buildDivisionStandings({
+            division,
+            dayKey,
+            round,
+            bots: botsByDivision[division] ?? [],
+            managers: managersByDivision.get(division) ?? [],
+            own: null,
+            locked: fixtureLookup(lockedByDivision.get(division) ?? []),
+          });
+          table.forEach((row) => { if (row.userId) canonical.set(row.userId, row); });
+        });
+      }
+    } catch (error) {
+      report('[league_standings] Could not align the global leaderboard to the division tables.', error);
+    }
+
+    return buildRows();
   },
 
   /**
