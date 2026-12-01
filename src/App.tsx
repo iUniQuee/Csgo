@@ -7136,14 +7136,21 @@ function GlobalClubsBoard({ userId, managerTitle, onTrade, onClose, onChallenge 
     void standingsService.fetchGlobalClubs().then(async (result) => {
       if (!active) return;
       setRows(result);
-      // A stored OVR can predate the five-card + coach TACTICAL formula, so the
-      // clubs on screen are re-read from their published lineups.
-      const patched = await Promise.all(result.slice(0, 24).map(async (club) => {
-        const ovr = await resolveRemoteTeamOvr(club.userId);
-        return ovr > 0 ? { ...club, teamOvr: ovr } : club;
-      }));
-      if (!active) return;
-      setRows([...patched, ...result.slice(24)]);
+      // A stored OVR can predate the five-card + coach TACTICAL formula (the old
+      // 50 placeholder), so every listed club is re-read from the lineup it
+      // publishes. Small batches keep a full registry from firing every read at
+      // once, and the result is cached for 5 minutes per club.
+      const patched = [...result];
+      const batchSize = 6;
+      for (let index = 0; index < patched.length; index += batchSize) {
+        const batch = await Promise.all(patched.slice(index, index + batchSize).map(async (club) => {
+          const ovr = await resolveRemoteTeamOvr(club.userId);
+          return ovr > 0 ? { ...club, teamOvr: ovr } : club;
+        }));
+        if (!active) return;
+        patched.splice(index, batch.length, ...batch);
+        setRows([...patched]);
+      }
     });
     return () => { active = false; };
   }, []);

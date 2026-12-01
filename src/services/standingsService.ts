@@ -367,14 +367,125 @@ export const standingsService = {
   },
 
   /**
-   * Global Top Clubs, bound to the canonical Season 1 Division Standings so the
-   * leaderboard and the league table can never show different numbers. Only
-   * real managers are listed; the legacy per-profile stat columns are ignored
-   * so stale pre-Season 1 records (`11W 6L`, `0/0`) can never reappear.
+   * Global Top Clubs (`Дэлхийн шилдэг клубүүд`) listing **every registered real
+   * manager**, whatever their last login was.
+   *
+   * The old query read only today's `league_standings` rows, and RLS lets a
+   * manager write nothing but their own row, so a club appeared only after its
+   * owner opened the app today — every other club vanished even though its seat
+   * kept playing the :30 rounds. The club list therefore comes from the
+   * registry (`profiles` + `league_teams`, never filtered by any timestamp),
+   * while each record is resolved exactly like its Division Standings row:
+   *
+   *   • a row the manager's own client persisted today wins,
+   *   • otherwise the stored seat is aligned to the completed :30 rounds with the
+   *     very same division seed the league table uses, so the leaderboard and
+   *     the 16-club table always show identical W/D/L, RD and points.
+   *
+   * AI clubs are never listed. A missing `league_standings` table only costs the
+   * persisted half; every registered manager is still returned.
    */
   async fetchGlobalClubs(limit = 500, dayKey = leagueDayKey()): Promise<TopClubRow[]> {
     const client = getSupabase();
     if (!client) return [];
+    const round = leagueRoundsElapsed();
+
+    /** One registered club before its record is aligned to the season round. */
+    type Registry = {
+      userId: string; clubName: string; managerName: string; emblem: string;
+      division: number; ovr: number;
+      wins: number; losses: number; draws: number; roundDiff: number; points: number;
+    };
+    const registry = new Map<string, Registry>();
+    const mergeSeat = (patch: Partial<Registry> & { userId: string }): void => {
+      const known = registry.get(patch.userId);
+      registry.set(patch.userId, {
+        userId: patch.userId,
+        clubName: patch.clubName ?? known?.clubName ?? 'NEW CLUB',
+        managerName: patch.managerName ?? known?.managerName ?? 'MANAGER',
+        emblem: patch.emblem ?? known?.emblem ?? 'shield',
+        division: patch.division ?? known?.division ?? 0,
+        ovr: patch.ovr ?? known?.ovr ?? 50,
+        wins: patch.wins ?? known?.wins ?? 0,
+        losses: patch.losses ?? known?.losses ?? 0,
+        draws: patch.draws ?? known?.draws ?? 0,
+        roundDiff: patch.roundDiff ?? known?.roundDiff ?? 0,
+        points: patch.points ?? known?.points ?? 0,
+      });
+    };
+
+    // 1. The registry of every registered club: identity, crest and rating.
+    // Older installs without the leaderboard columns still list every club.
+    const registrySelects = [
+      'id, club_name, manager_name, division, emblem, team_ovr',
+      'id, club_name, manager_name, division, emblem',
+      'id, club_name, manager_name, division',
+    ];
+    for (const columns of registrySelects) {
+      try {
+        const { data, error } = await client
+          .from('profiles')
+          .select(columns)
+          .order('division', { ascending: false })
+          .limit(500);
+        if (error) throw error;
+        ((data ?? []) as Array<{
+          id?: string | null; club_name?: string | null; manager_name?: string | null;
+          division?: number | null; emblem?: string | null; team_ovr?: number | null;
+        }>).forEach((row) => {
+          const userId = text(row.id);
+          if (!userId) return;
+          mergeSeat({
+            userId,
+            clubName: text(row.club_name, 'NEW CLUB'),
+            managerName: text(row.manager_name, 'MANAGER'),
+            emblem: text(row.emblem, 'shield'),
+            division: clampDivision(row.division),
+            ovr: int(row.team_ovr, 50),
+          });
+        });
+        break;
+      } catch (error) {
+        report('[league_standings] Could not load the registered clubs. Is profiles readable?', error);
+      }
+    }
+
+    // 2. The live seat overrides the registry defaults: division, team OVR and
+    // the stored season record always come from `league_teams`.
+    for (const columns of [
+      'user_id, club_name, division, squad_ovr, wins, losses, round_diff, points, profiles(manager_name)',
+      'user_id, club_name, division, squad_ovr, wins, losses, round_diff, points',
+    ]) {
+      try {
+        const { data, error } = await client.from('league_teams').select(columns).limit(500);
+        if (error) throw error;
+        ((data ?? []) as LeagueSeatRow[]).forEach((raw) => {
+          const userId = text(raw.user_id);
+          if (!userId) return;
+          // Only a real embedded name may override the registry; the seat query
+          // without the profiles join has none.
+          const profile = Array.isArray(raw.profiles) ? raw.profiles[0] ?? null : raw.profiles ?? null;
+          const managerName = text(profile?.manager_name, '');
+          mergeSeat({
+            userId,
+            clubName: text(raw.club_name, 'NEW CLUB'),
+            managerName: managerName || undefined,
+            division: clampDivision(raw.division),
+            ovr: int(raw.squad_ovr, 50),
+            wins: int(raw.wins),
+            losses: int(raw.losses),
+            draws: drawsFromRecord(raw.points, raw.wins),
+            roundDiff: typeof raw.round_diff === 'number' ? Math.floor(raw.round_diff) : 0,
+            points: int(raw.points),
+          });
+        });
+        break;
+      } catch (error) {
+        report('[league_standings] Could not load the registered manager seats.', error);
+      }
+    }
+
+    // 3. A row the manager's own client wrote today is the most accurate record.
     try {
       const { data, error } = await client
         .from(TABLE)
@@ -382,46 +493,71 @@ export const standingsService = {
         .eq('season', SEASON_NUMBER)
         .eq('day_key', dayKey)
         .not('user_id', 'is', null)
-        .order('division', { ascending: false })
-        .order('points', { ascending: false })
-        .order('ovr', { ascending: false })
-        .limit(limit);
+        .limit(500);
       if (error) throw error;
-      const rows = ((data ?? []) as StandingDbRow[]).flatMap((raw) => {
+      ((data ?? []) as StandingDbRow[]).forEach((raw) => {
         const row = standingFromDb(raw);
-        return row && row.userId ? [row] : [];
+        if (!row?.userId) return;
+        mergeSeat({
+          userId: row.userId,
+          clubName: row.clubName,
+          managerName: row.managerName,
+          division: row.division,
+          ovr: row.ovr,
+          wins: row.wins,
+          losses: row.losses,
+          draws: row.draws,
+          roundDiff: row.roundDiff,
+          points: row.points,
+        });
       });
-      // Club emblems live on `profiles`; the numbers above still come only from
-      // the shared standings.
-      const emblems = new Map<string, string>();
-      const ids = rows.map((row) => row.userId as string);
-      if (ids.length) {
-        try {
-          const { data: profiles } = await client.from('profiles').select('id, emblem').in('id', ids.slice(0, 500));
-          ((profiles ?? []) as Array<{ id?: string | null; emblem?: string | null }>).forEach((profile) => {
-            const id = text(profile.id);
-            if (id) emblems.set(id, text(profile.emblem, 'shield'));
-          });
-        } catch { /* crests are cosmetic */ }
-      }
-      return rows.map((row, index) => ({
-        rank: index + 1,
-        userId: row.userId as string,
-        clubName: row.clubName,
-        managerName: row.managerName,
-        emblem: emblems.get(row.userId as string) ?? 'shield',
-        division: row.division,
-        teamOvr: row.ovr,
-        wins: row.wins,
-        draws: row.draws,
-        losses: row.losses,
-        roundDiff: row.roundDiff,
-        points: row.points,
-      }));
     } catch (error) {
-      report('[league_standings] Could not load the global club leaderboard. Did you run supabase/season-one-standings.sql?', error);
-      return [];
+      // The registry above already lists every club; only the freshest record is missing.
+      report('[league_standings] Could not load the persisted leaderboard rows.', error);
     }
+
+    const rows: TopClubRow[] = [...registry.values()].map((manager) => {
+      // Aligned with the exact seed `buildDivisionStandings` uses for a human
+      // seat, so this club's row is byte-identical to its Division Standings row.
+      const seat: LeagueTeam = {
+        id: `online-${manager.userId}`,
+        userId: manager.userId,
+        name: manager.clubName,
+        manager: manager.managerName,
+        kind: 'human',
+        ovr: manager.ovr,
+        played: 0,
+        wins: manager.wins,
+        losses: manager.losses,
+        draws: manager.draws,
+        roundDiff: manager.roundDiff,
+        points: manager.points,
+        form: [],
+      };
+      const aligned = alignTeamRecord(seat, round, `${dayKey}|d${manager.division + 1}|human`);
+      return {
+        rank: 0,
+        userId: manager.userId,
+        clubName: manager.clubName,
+        managerName: manager.managerName,
+        emblem: manager.emblem,
+        division: manager.division,
+        teamOvr: aligned.ovr,
+        wins: aligned.wins,
+        draws: Math.max(0, aligned.draws ?? 0),
+        losses: aligned.losses,
+        roundDiff: aligned.roundDiff,
+        points: aligned.points,
+      };
+    });
+    return rows
+      .sort((a, b) => b.division - a.division
+        || b.points - a.points
+        || b.teamOvr - a.teamOvr
+        || b.wins - a.wins
+        || a.clubName.localeCompare(b.clubName))
+      .slice(0, limit)
+      .map((row, index) => ({ ...row, rank: index + 1 }));
   },
 
   /**
