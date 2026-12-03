@@ -53,6 +53,14 @@ export const adrFromKills = (kills: number, rounds: number, role: SimRole, skill
   Math.max(25, Math.min(165, Math.round(42 + (kills / Math.max(1, rounds)) * 72 + (role === 'AWPer' ? 5 : 0) + (skill - 70) * 0.18)));
 
 /**
+ * ADR straight from the damage the radar actually recorded: 100 per kill and
+ * 40 per utility assist, over the rounds completed. The live Tab board uses
+ * this so its ADR column and the K/A columns come from one kill feed.
+ */
+export const adrFromDamage = (kills: number, assists: number, rounds: number): number =>
+  Math.max(0, Math.round((Math.max(0, kills) * 100 + Math.max(0, assists) * 40) / Math.max(1, rounds)));
+
+/**
  * HLTV Rating 2.1-style formula: KAST, KPR, DPR, impact and ADR. The radar has
  * no per-round KAST flag, so KAST is reconstructed from kill/assist
  * participation and the round count; every input still comes from the same

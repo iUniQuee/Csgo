@@ -6006,3 +6006,70 @@ html[lang="mn"] .coach-fut-card .card-stats.coach-fut-stats { font-size: 6px; le
   .view-error-actions { width: 100%; margin-left: 0; }
   .view-error-actions button { flex: 1 1 auto; justify-content: center; }
 }
+
+/* ── Live Tab scoreboard (K / D / A / ADR) ─────────────────────────── */
+.radar-tab-board {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  gap: .4rem;
+  border-top: 1px solid rgba(148, 163, 184, .14);
+  background: rgba(2, 6, 23, .62);
+  padding: .5rem .7rem .6rem;
+}
+.radar-tab-team { display: grid; gap: .05rem; }
+.radar-tab-team + .radar-tab-team {
+  border-top: 1px solid rgba(148, 163, 184, .1);
+  padding-top: .35rem;
+}
+.radar-tab-row {
+  display: grid;
+  grid-template-columns: 13px minmax(0, 1fr) repeat(4, minmax(18px, 26px));
+  align-items: center;
+  gap: .22rem;
+  border-radius: .28rem;
+  padding: .1rem .22rem;
+  font-variant-numeric: tabular-nums;
+}
+.radar-tab-row > *:nth-child(n+3) { text-align: right; }
+.radar-tab-head {
+  padding-bottom: .14rem;
+  font-size: .44rem;
+  font-weight: 900;
+  letter-spacing: .12em;
+  color: #64748b;
+}
+.radar-tab-head .radar-tab-name {
+  font-size: .44rem;
+  letter-spacing: .12em;
+  color: #64748b;
+}
+.radar-tab-name {
+  overflow: hidden;
+  font-size: .56rem;
+  font-weight: 800;
+  color: #e2e8f0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.radar-tab-row b {
+  font-size: .56rem;
+  font-weight: 900;
+  color: #cbd5e1;
+}
+.radar-tab-adr { color: #93c5fd; }
+.radar-tab-row.is-dead .radar-tab-name,
+.radar-tab-row.is-dead b { color: #475569; }
+.radar-tab-state {
+  font-size: .5rem;
+  line-height: 1;
+  text-align: center;
+}
+.radar-tab-state.is-alive { color: #34d399; text-shadow: 0 0 6px rgba(52, 211, 153, .7); }
+.radar-tab-state.is-down { color: #ef4444; opacity: .85; }
+.radar-tab-team.t .radar-tab-state.is-alive { color: #fb923c; text-shadow: 0 0 6px rgba(251, 146, 60, .7); }
+
+@media (max-width: 420px) {
+  .radar-tab-row { grid-template-columns: 12px minmax(0, 1fr) repeat(4, minmax(16px, 22px)); gap: .16rem; }
+  .radar-tab-name, .radar-tab-row b { font-size: .5rem; }
+}

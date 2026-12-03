@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Volume2, VolumeX } from 'lucide-react';
 import { isSoundMuted, setSoundMuted, subscribeSoundMuted } from '../utils/sound';
 import { mulberry32, type Rng, type SimRole } from '../matchEngine';
-import { roundMvp } from '../services/matchStats';
+import { adrFromDamage, roundMvp } from '../services/matchStats';
 import { agentPower, chanceFromPower } from '../utils/tacticalPower';
 import {
   playRadarAwpShot,
@@ -329,6 +329,8 @@ type Agent = {
   silent: boolean;
   forcedOutUntil: number;
   blindUntil: number;
+  /** Agent id of the enemy whose flash blinded this agent (for the assist). */
+  blindedBy: string;
   utilityThrown: boolean;
   /** The T carrying the bomb; only this agent can plant. */
   carrier: boolean;
@@ -338,7 +340,8 @@ type Marker = { id: string; x: number; y: number; side: Side; name: string };
 type Ring = { id: string; x: number; y: number; at: number; side: Side };
 type Weapon = 'AWP' | 'AK-47' | 'M4A1-S' | 'Desert Eagle' | 'USP-S' | 'Glock-18' | 'Knife';
 type Tracer = { id: string; from: Point; to: Point; side: Side; type: 'front' | 'flank' | 'angle'; miss?: boolean; at: number; weapon?: Weapon };
-type Kill = { id: string; killer: string; victim: string; killerSide: Side; victimSide: Side; weapon: Weapon; at: number };
+type Kill = { id: string; killer: string; victim: string; killerSide: Side; victimSide: Side; weapon: Weapon; at: number; assist?: { name: string; side: Side } };
+type TabStatLine = { kills: number; deaths: number; assists: number };
 export type RadarRoundResult = {
   round: number;
   ourSide: Side;
@@ -350,7 +353,7 @@ export type RadarRoundResult = {
   kills: Kill[];
 };
 type Smoke = { id: string; x: number; y: number; radius: number; at: number; until: number };
-type Fire = { id: string; x: number; y: number; radius: number; at: number; until: number };
+type Fire = { id: string; x: number; y: number; radius: number; at: number; until: number; owner: string };
 type Flash = { id: string; x: number; y: number; at: number; until: number };
 type Clutch = { side: Side; name: string; enemies: number } | null;
 type C4 = { x: number; y: number; site: 'A' | 'B'; at: number; plantedElapsed: number; retakeFlashed?: boolean } | null;
@@ -613,6 +616,7 @@ const createAgent = (player: RadarDuelist, side: Side, map: RadarMap, index: num
     silent: player.role === 'Lurker' || player.role === 'Rifler',
     forcedOutUntil: 0,
     blindUntil: 0,
+    blindedBy: '',
     utilityThrown: false,
     carrier: false,
   };
@@ -713,6 +717,38 @@ const backAlongRoute = (route: Point[], back: number): Point => {
     remaining -= length;
   }
   return route[0] ?? { x: 0, y: 0 };
+};
+
+/**
+ * The radar's real utility assist.
+ *
+ * An enemy who dies while burning inside our molotov, or while blinded by our
+ * flash, credits the teammate who threw it. The engine resolves every duel
+ * lethally, so this is the one assist source that exists without inventing
+ * damage: it is read from this round's own fire and blind state on the exact
+ * tick the player dies, which is why the live table and the match report can
+ * both trust it.
+ */
+const utilityAssist = (
+  agents: Agent[],
+  winner: Agent,
+  loser: Agent,
+  fires: Fire[],
+  clock: number,
+): { name: string; side: Side } | undefined => {
+  const mateOf = (ownerId: string | undefined): Agent | undefined => {
+    if (!ownerId) return undefined;
+    const owner = agents.find((agent) => agent.id === ownerId);
+    return owner && owner.id !== winner.id && owner.side === winner.side ? owner : undefined;
+  };
+  const burn = fires.find((fire) => distance(fire, loser) <= fire.radius);
+  const burned = mateOf(burn?.owner);
+  if (burned) return { name: burned.name, side: burned.side };
+  if (clock < loser.blindUntil) {
+    const flashed = mateOf(loser.blindedBy);
+    if (flashed) return { name: flashed.name, side: flashed.side };
+  }
+  return undefined;
 };
 
 const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], theirs: RadarDuelist[], economy: RadarEconomy, tactic: RadarTactic, swapSides = false, elapsedMs = 250, rng: Rng = Math.random): RadarState => {
@@ -904,7 +940,7 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
           return;
         }
         if (!used(`ct-${agent.lane}-fire`)) {
-          fires.push({ id: `ct-${agent.lane}-fire`, x: deep.x, y: deep.y, radius: 5.2 * quality, at: now, until: roundElapsed + 5500 + agent.sns * 30 });
+          fires.push({ id: `ct-${agent.lane}-fire`, x: deep.x, y: deep.y, radius: 5.2 * quality, at: now, until: roundElapsed + 5500 + agent.sns * 30, owner: agent.id });
           agent.utilityThrown = true;
           event = `CT ${agent.name} molotovs the ${agent.lane} approach · SNS ${agent.sns}.`;
         }
@@ -988,6 +1024,7 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
       agents.filter((agent) => agent.side === 't' && agent.alive).forEach((agent) => {
         if (distance(agent, bomb) < 26 && angleGap(agent.angle, angleTo(agent, bomb)) < 100) {
           agent.blindUntil = roundElapsed + Math.round(1400 * quality);
+          agent.blindedBy = tosser.id;
         }
       });
       c4 = { ...bomb, retakeFlashed: true };
@@ -1017,10 +1054,11 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
       thrower.utilityThrown = true;
       smokes.push({ id: `t-${site}-smoke`, x: seam.x, y: seam.y, radius: 4.8 * quality, at: now, until: roundElapsed + 8000 + thrower.sns * 25 });
       flashes.push({ id: `t-${site}-flash`, x: flashPoint.x, y: flashPoint.y, at: now, until: roundElapsed + 460 });
-      fires.push({ id: `t-${site}-fire`, x: holdPoint.x, y: holdPoint.y, radius: 5.6 * quality, at: now, until: roundElapsed + 6500 + thrower.sns * 25 });
+      fires.push({ id: `t-${site}-fire`, x: holdPoint.x, y: holdPoint.y, radius: 5.6 * quality, at: now, until: roundElapsed + 6500 + thrower.sns * 25, owner: thrower.id });
       agents.filter((agent) => agent.side === 'ct' && agent.alive).forEach((agent) => {
         if (distance(agent, flashPoint) < 24 && angleGap(agent.angle, angleTo(agent, flashPoint)) < 85) {
           agent.blindUntil = roundElapsed + Math.round(1200 + thrower.sns * 8);
+          agent.blindedBy = thrower.id;
         }
       });
       event = `T ${site} execute by ${thrower.name} · smoke + flash + molotov · SNS ${thrower.sns}.`;
@@ -1185,6 +1223,7 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
 
       loser.alive = false;
       markers.push({ id: `${now}-${loser.id}`, x: loser.x, y: loser.y, side: loser.side, name: loser.name });
+      const assist = utilityAssist(agents, winner, loser, fires, roundElapsed);
       kills = [{
         id: `${now}-${loser.id}-feed`,
         killer: winner.name,
@@ -1193,6 +1232,7 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
         victimSide: loser.side,
         weapon,
         at: now,
+        assist,
       }, ...kills];
 
       if (type === 'front') {
@@ -1338,6 +1378,38 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
     };
   }, [mapId, paused, speed, swapSides, round]);
 
+  // Live Tab scoreboard: K/D/A come from the radar's own kill feed, one kill =
+  // one K + one D, plus the utility assist carried by the kill event. Nothing
+  // here reads a clock or invents a number, so the table only ever moves when
+  // something actually happens on the map.
+  const tabStatsRef = useRef<Map<string, TabStatLine>>(new Map());
+  const seenKillsRef = useRef<Set<string>>(new Set());
+  const lastRoundRef = useRef(round);
+  useEffect(() => {
+    // A new map restarts at round 1; a roster update mid-match keeps the totals.
+    if (round < lastRoundRef.current) {
+      tabStatsRef.current = new Map();
+      seenKillsRef.current = new Set();
+    }
+    lastRoundRef.current = round;
+  }, [round]);
+  useEffect(() => {
+    const lines = tabStatsRef.current;
+    const bump = (side: Side, name: string, metric: keyof TabStatLine): void => {
+      const key = `${side}:${name}`;
+      const line = lines.get(key) ?? { kills: 0, deaths: 0, assists: 0 };
+      line[metric] += 1;
+      lines.set(key, line);
+    };
+    state.kills.forEach((kill) => {
+      if (seenKillsRef.current.has(kill.id)) return;
+      seenKillsRef.current.add(kill.id);
+      bump(kill.killerSide, kill.killer, 'kills');
+      bump(kill.victimSide, kill.victim, 'deaths');
+      if (kill.assist) bump(kill.assist.side, kill.assist.name, 'assists');
+    });
+  }, [state.kills]);
+
   // The scoreboard is driven by the radar, never by a separate match timer.
   const settledRound = useRef<number | null>(null);
   useEffect(() => {
@@ -1452,6 +1524,27 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
     }
     lastEvent.current = state.event;
   }, [state.event, paused]);
+
+  // ADR divides the damage the radar itself recorded (100 per kill, 40 per
+  // utility assist) by the rounds completed so far.
+  const roundsPlayed = Math.max(1, round - 1);
+  const boardSide: Side = swapSides ? 't' : 'ct';
+  const aliveBySide = new Map(state.agents.map((agent) => [`${agent.side}:${agent.name}`, agent.alive]));
+  const tabRows = (roster: RadarDuelist[], side: Side): Array<{ name: string; role: string; alive: boolean; line: TabStatLine; adr: number }> =>
+    padRoster(roster).map((player) => {
+      const line = tabStatsRef.current.get(`${side}:${player.name}`) ?? { kills: 0, deaths: 0, assists: 0 };
+      return {
+        name: player.name,
+        role: player.role,
+        alive: aliveBySide.get(`${side}:${player.name}`) ?? true,
+        line,
+        adr: adrFromDamage(line.kills, line.assists, roundsPlayed),
+      };
+    });
+  const tabTeams = [
+    { key: 'us', label: 'YOUR FIVE', side: boardSide, rows: tabRows(ourRoster, boardSide) },
+    { key: 'them', label: opponentName, side: (swapSides ? 'ct' : 't') as Side, rows: tabRows(theirRoster, swapSides ? 'ct' : 't') },
+  ];
 
   const now = Date.now();
   const roundRemaining = Math.max(0, ROUND_MS - state.roundElapsed);
@@ -1637,6 +1730,34 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
           <span><i className="legend-c4" /> C4</span>
         </div>
         <div className="radar-event">{state.event}</div>
+      </div>
+      <div className="radar-tab-board" aria-label="Live scoreboard">
+        {tabTeams.map((team) => (
+          <div className={`radar-tab-team ${team.side}`} key={team.key}>
+            <div className="radar-tab-row radar-tab-head">
+              <span className="radar-tab-state" aria-hidden="true" />
+              <span className="radar-tab-name">{team.label}</span>
+              <span>K</span>
+              <span>D</span>
+              <span>A</span>
+              <span>ADR</span>
+            </div>
+            {team.rows.map((row) => (
+              <div key={`${team.side}-${row.name}`} className={`radar-tab-row${row.alive ? '' : ' is-dead'}`}>
+                <span
+                  className={`radar-tab-state ${row.alive ? 'is-alive' : 'is-down'}`}
+                  title={row.alive ? 'Alive' : 'Eliminated'}
+                  aria-label={row.alive ? 'Alive' : 'Eliminated'}
+                >{row.alive ? '\u25CF' : '\u2620'}</span>
+                <span className="radar-tab-name" title={`${row.name} \u00B7 ${row.role}`}>{row.name}</span>
+                <b>{row.line.kills}</b>
+                <b>{row.line.deaths}</b>
+                <b>{row.line.assists}</b>
+                <b className="radar-tab-adr">{row.adr}</b>
+              </div>
+            ))}
+          </div>
+        ))}
       </div>
     </div>
   );
