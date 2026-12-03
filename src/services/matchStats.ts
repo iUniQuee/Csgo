@@ -53,6 +53,15 @@ export const adrFromKills = (kills: number, rounds: number, role: SimRole, skill
   Math.max(25, Math.min(165, Math.round(42 + (kills / Math.max(1, rounds)) * 72 + (role === 'AWPer' ? 5 : 0) + (skill - 70) * 0.18)));
 
 /**
+ * ADR from the damage the radar actually recorded: 100 per kill and 40 per
+ * utility assist, divided by the rounds played. The live Tab scoreboard and the
+ * post-match report call the same function, so a watched match shows the exact
+ * same ADR column in both places.
+ */
+export const adrFromDamage = (kills: number, assists: number, rounds: number): number =>
+  Math.max(0, Math.round((Math.max(0, kills) * 100 + Math.max(0, assists) * 40) / Math.max(1, rounds)));
+
+/**
  * HLTV Rating 2.1-style formula: KAST, KPR, DPR, impact and ADR. The radar has
  * no per-round KAST flag, so KAST is reconstructed from kill/assist
  * participation and the round count; every input still comes from the same
@@ -82,7 +91,7 @@ export const ratingFor = (stats: {
   return Number(clamp(rating, 0.3, 2).toFixed(2));
 };
 
-type Acc = { name: string; role: SimRole; skill: number; kills: number; deaths: number };
+type Acc = { name: string; role: SimRole; skill: number; kills: number; deaths: number; assists: number };
 
 const rand = (): number => Math.random();
 
@@ -121,7 +130,7 @@ const buildOurs = (squad: Duelist[]): Acc[] => {
   return SLOTS.map((role) => {
     let found = squad.findIndex((player, index) => !used.has(index) && player.role === role);
     if (found < 0) found = squad.findIndex((_, index) => !used.has(index));
-    if (found < 0) return { name: `Academy ${ROLE_LABEL[role]}`, role, skill: 55, kills: 0, deaths: 0 };
+    if (found < 0) return { name: `Academy ${ROLE_LABEL[role]}`, role, skill: 55, kills: 0, deaths: 0, assists: 0 };
     used.add(found);
     const duelist = squad[found];
     return {
@@ -130,6 +139,7 @@ const buildOurs = (squad: Duelist[]): Acc[] => {
       skill: duelist.ovr * 0.55 + duelist.aim * 0.3 + duelist.rfl * 0.15,
       kills: 0,
       deaths: 0,
+      assists: 0,
     };
   });
 };
@@ -149,6 +159,7 @@ const buildTheirs = (opponent: { name: string; ovr: number; roster?: ScoreboardP
       skill: ovr + jitter * 8,
       kills: 0,
       deaths: 0,
+      assists: 0,
     };
   });
 
@@ -221,7 +232,19 @@ export type RoundKillEvent = {
   victimSide: ScoreboardSide;
 };
 
-export type MatchRoundEvent = { usWon: boolean; kills: RoundKillEvent[] };
+/** A real utility assist the radar recorded in that round (flash / molotov). */
+export type RoundAssistEvent = { name: string; side: ScoreboardSide };
+
+export type MatchRoundEvent = {
+  usWon: boolean;
+  kills: RoundKillEvent[];
+  /**
+   * Utility assists from the radar's own round state. When a watched match
+   * supplies these, the report counts the real A column instead of estimating
+   * it from kills; a skipped match leaves it undefined and keeps the estimate.
+   */
+  assists?: RoundAssistEvent[];
+};
 
 /**
  * The single source of truth for the post-match report: kills, assists and
@@ -246,30 +269,67 @@ export function buildScoreboardFromRounds(
   // really does keep a clean death column, so the report matches what was
   // watched instead of inventing deaths for lost rounds.
 
+  /**
+   * Resolves the player a kill event belongs to.
+   *
+   * A radar round is created with whatever five that side had when the round
+   * began, so a rival's published roster that lands mid-match (or a lineup that
+   * was still padded with Stand-ins) leaves events named for players the report
+   * roster does not hold. Dropping those events was the bug behind a 13–8 board
+   * where the losing side showed 3 kills and 5 deaths: every one of their kills
+   * and every death we dealt was silently discarded. A kill is still a real
+   * kill, so an unknown name is credited to that side instead of thrown away —
+   * first to the same name on the other side (a swapped side label), then to the
+   * same side's least-credited player, which keeps both teams' totals coherent
+   * with the rounds they actually played.
+   */
+  const credit = (side: ScoreboardSide, name: string, metric: 'kills' | 'deaths' | 'assists'): Acc => {
+    const primary = side === 'us' ? ourRows : theirRows;
+    const known = primary.get(name) ?? (side === 'us' ? theirRows : ourRows).get(name);
+    if (known) return known;
+    const pool = side === 'us' ? ours : theirs;
+    // A roster that was still loading when the round began plays as
+    // `Stand-in N` — the radar names the padding by that side's slot order, so
+    // slot N is that five's player N.
+    const standIn = /^Stand-in (\d+)$/.exec(name.trim());
+    if (standIn) {
+      const slot = pool[Number(standIn[1]) - 1];
+      if (slot) return slot;
+    }
+    return pool.reduce((best, player) => (player[metric] < best[metric] ? player : best), pool[0]);
+  };
+
+  // A watched match carries its own assists; only then does the report use the
+  // real A column instead of the kills-based estimate.
+  let hasAssists = false;
   events.forEach((event) => {
+    const perSide = new Map<string, number>();
     event.kills.forEach((kill, killIndex) => {
-      const killer = kill.killerSide === 'us' ? ourRows.get(kill.killer) : theirRows.get(kill.killer);
-      const victim = kill.victimSide === 'us' ? ourRows.get(kill.victim) : theirRows.get(kill.victim);
-      if (killer) killer.kills += 1;
-      if (victim) victim.deaths += 1;
-      if (killIndex === 0 && killer) {
-        opening.set(killer.name, (opening.get(killer.name) ?? 0) + 1);
-      }
+      const killer = credit(kill.killerSide, kill.killer, 'kills');
+      const victim = credit(kill.victimSide, kill.victim, 'deaths');
+      killer.kills += 1;
+      victim.deaths += 1;
+      if (killIndex === 0) opening.set(killer.name, (opening.get(killer.name) ?? 0) + 1);
+      perSide.set(killer.name, (perSide.get(killer.name) ?? 0) + 1);
     });
     // A round won while one player collected at least two of the team's kills
     // is recorded as a clutch contribution on the board.
-    const perSide = new Map<string, number>();
-    event.kills.forEach((kill) => perSide.set(kill.killer, (perSide.get(kill.killer) ?? 0) + 1));
     const best = [...perSide.entries()].sort((a, b) => b[1] - a[1])[0];
     if (best && best[1] >= 2) clutches.set(best[0], (clutches.get(best[0]) ?? 0) + 1);
     perSide.forEach((count, name) => {
       if (count >= 2) multiKills.set(name, (multiKills.get(name) ?? 0) + 1);
     });
+    event.assists?.forEach((assist) => {
+      hasAssists = true;
+      credit(assist.side, assist.name, 'assists').assists += 1;
+    });
   });
 
   const toRow = (player: Acc, team: ScoreboardSide): ScoreboardRow => {
-    const adr = adrFromKills(player.kills, rounds, player.role, player.skill);
-    const assists = Math.max(0, Math.round(player.kills * 0.24));
+    // The real A column and the damage-based ADR when the radar supplied its
+    // assists (a watched match); the estimates otherwise (a skipped match).
+    const assists = hasAssists ? player.assists : Math.max(0, Math.round(player.kills * 0.24));
+    const adr = hasAssists ? adrFromDamage(player.kills, assists, rounds) : adrFromKills(player.kills, rounds, player.role, player.skill);
     const multi = multiKills.get(player.name) ?? 0;
     const deaths = Math.min(rounds, player.deaths);
     return {

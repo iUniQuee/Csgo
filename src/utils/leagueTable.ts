@@ -13,23 +13,26 @@
  * still read the same 16-club table.
  */
 import type { LeagueTeam } from './matchmakingEngine';
-import { chanceFromPower, LEAGUE_POWER_SCALE, teamPower } from './tacticalPower';
+import { LEAGUE_POWER_SCALE, lineupPower, teamPower } from './tacticalPower';
+import { radarRoundPlan, radarSeriesScore } from './radarSeries';
 
 export const SLOTS_PER_DAY = 24;
 export const SLOT_OFFSET_MIN = 30;
 /** The live broadcast window runs :30–:40, long enough to watch all 24 rounds. */
 export const SLOT_WINDOW_MIN = 10;
 /**
- * 12:12 draws happen at the same rate the live radar produces them (~1 in 10)
- * between evenly matched clubs; a wide Team OVR gap makes them far rarer.
+ * Draw rate used by the pre-season / offline AI day sims. A real league fixture
+ * no longer rolls this: `leagueFixtureScores` plays an MR12 series, so a 12:12
+ * is whatever the radar series produced (~1 in 6 between evenly matched clubs).
  */
 export const LEAGUE_DRAW_CHANCE = 0.1;
 /**
- * How many points of effective Team OVR move a fixture's win share by one
+ * How many points of effective Team OVR move a fixture's map win chance by one
  * logistic decade (see `chanceFromPower`). 14.5 keeps an 11-point gap at
- * roughly 86% and a 14-point gap at roughly 90% for the stronger club (so an
- * OVR 57 squad beats OVR 43–46 clubs reliably) while two clubs within a point
- * or two stay close to a coin flip with the occasional 12:12.
+ * roughly 86% for the stronger club, so an OVR 57 squad beats OVR 43–46 clubs
+ * reliably while two clubs within a point or two stay close to a coin flip.
+ * `radarSeries` compresses this map-scale chance onto the per-round rate a
+ * first-to-13 map needs (see `ROUND_COMPRESSION` there).
  */
 export const FIXTURE_WIN_SCALE = LEAGUE_POWER_SCALE;
 /** Lowest / highest effective strength fed into the fixture probabilities. */
@@ -38,8 +41,12 @@ export const MAX_TEAM_STRENGTH = 99;
 
 /** Season 1 opened at 00:00 on 2026-12-01 in the league's own +08:00 clock. */
 export const SEASON_ONE_START_MS = Date.parse('2026-12-01T00:00:00+08:00');
-/** The canonical season number stored with every shared standings row. */
-export const SEASON_NUMBER = 1;
+/**
+ * Opening season, used only as the fallback for a legacy row or a caller that
+ * carries no season at all. The live season is the manager's `league.season`,
+ * passed explicitly into every read, write and fixture seed.
+ */
+export const INITIAL_SEASON = 1;
 export const LEAGUE_UTC_OFFSET_MS = 8 * 60 * 60 * 1000;
 const DAY_MS = 86400000;
 
@@ -83,10 +90,6 @@ export const leagueRoundsElapsed = (now = Date.now()): number => {
   const completed = completedLeagueSlots(now);
   return leagueSlotHour(now) !== null ? Math.max(0, completed - 1) : completed;
 };
-
-/** Stable seed for one division's whole league day. */
-export const divisionSeed = (division: number, now = Date.now()): string =>
-  `${leagueDayKey(now)}|d${clampInt(division, 0, 14) + 1}`;
 
 /** Stable hash → PRNG, so every client derives the same AI records for the date. */
 export const hashSeed = (value: string): number => {
@@ -195,17 +198,30 @@ export const teamStrength = (team: LeagueTeam): number =>
   clampStrength(team.strength ?? team.ovr);
 
 /**
- * The one result function of the league. The score is OVR-weighted through the
- * same tactical power model the live radar uses: the win share comes from the
- * two clubs' effective Team OVR (cards + chemistry + coach), and the margin
- * follows the gap — close clubs finish 13–11 / 13–12 or draw 12:12, while a
- * real mismatch wins by a wider score.
+ * The effective match power of a seat. A club that publishes its five cards is
+ * measured slot by slot — four stats, role fit, chemistry and coach — through
+ * the same model the live radar duels use; a legacy or roster-less seat falls
+ * back to its published Team OVR on that same model.
+ */
+export const teamMatchPower = (team: LeagueTeam): number =>
+  team.lineup && team.lineup.length
+    ? lineupPower({ lineup: team.lineup, chemistry: team.chemistry, coachTactical: team.coachTactical }).average
+    : teamPower(teamStrength(team));
+
+/**
+ * The one result function of the league.
  *
- * The random roll is still seeded by Season + day + Division + Round + pair, so
- * a fixture is reproducible for the strengths it was played with. Because a
- * card upgrade changes `strength`, an already played round must never call this
- * again: the shared table keeps the first recorded score in `league_rounds` and
- * replays it forever.
+ * The score is not rolled as a win share with a made-up margin: the fixture
+ * plays an MR12 series through `radarSeries` — the same engine the live radar
+ * plan and the Skip button use — so the round winners, the 12:12 draws, the
+ * plant/detonation wins and the defused retakes are the ones the radar itself
+ * would produce for these two powers.
+ *
+ * The seed is Season + day + Division + Round + pair, so a fixture is
+ * reproducible for the powers it was played with. Because a card upgrade changes
+ * `strength`, an already played round must never call this again: the shared
+ * table keeps the first recorded score in `league_rounds` and replays it
+ * forever.
  */
 export function leagueFixtureScores(opts: {
   dayKey: string;
@@ -216,25 +232,24 @@ export function leagueFixtureScores(opts: {
   season?: number;
   homeStrength?: number;
   awayStrength?: number;
+  /** Effective match power of each seat (see `teamMatchPower`). */
+  homePower?: number;
+  awayPower?: number;
 }): FixtureScores {
-  const random = seededRandom(hashSeed(fixtureSeed(opts.season ?? SEASON_NUMBER, opts.dayKey, opts.division, opts.round, opts.homeId, opts.awayId)));
   const home = clampStrength(opts.homeStrength);
   const away = clampStrength(opts.awayStrength);
-  const gap = home - away;
-  // One logistic duel chance from the shared power model: equal clubs are a coin
-  // flip, +14 OVR is ~90% for the stronger side.
-  const homeWinShare = chanceFromPower(teamPower(home), teamPower(away), FIXTURE_WIN_SCALE);
-  // Evenly matched clubs draw ~1 in 10; every 18 points of separation divides
-  // that by up to ten, so a mismatch almost never ends 12:12.
-  const drawChance = LEAGUE_DRAW_CHANCE * Math.max(0.1, 1 - Math.abs(gap) / 18);
-  if (random() < drawChance) return { homeScore: 12, awayScore: 12 };
-  // Close clubs trade rounds (13:11, 13:12); a wide OVR gap ends 13:1–13:4.
-  const marginFloor = Math.max(1, Math.min(12, 11 - Math.round(Math.abs(gap) * 0.62)));
-  const marginSpread = 1 + Math.round(Math.abs(gap) / 7);
-  const loserScore = Math.max(1, Math.min(12, marginFloor - Math.floor(random() * marginSpread)));
-  return random() < homeWinShare
-    ? { homeScore: 13, awayScore: loserScore }
-    : { homeScore: loserScore, awayScore: 13 };
+  // One shared power curve: a seat's five cards, chemistry and coach decide the
+  // fixture, and a seat without a lineup is measured at its Team OVR.
+  const homePower = opts.homePower ?? teamPower(home);
+  const awayPower = opts.awayPower ?? teamPower(away);
+  // The exact engine of the live match plan: an MR12 series where every round
+  // is a site take plus a plant/retake race, not a single win-share roll.
+  const plan = radarRoundPlan({
+    homePower,
+    awayPower,
+    seed: hashSeed(fixtureSeed(opts.season ?? INITIAL_SEASON, opts.dayKey, opts.division, opts.round, opts.homeId, opts.awayId)),
+  });
+  return radarSeriesScore(plan);
 }
 
 /** One recorded fixture of a completed :30 round. */
@@ -262,7 +277,7 @@ export const fixtureLookup = (fixtures: Iterable<LeagueFixture>): FixtureLookup 
  * `league_rounds` before the round counts, so the values computed here become
  * the permanent record of that round.
  */
-export function leagueRoundFixtures(teams: LeagueTeam[], round: number, dayKey: string, division: number, season = SEASON_NUMBER): LeagueFixture[] {
+export function leagueRoundFixtures(teams: LeagueTeam[], round: number, dayKey: string, division: number, season = INITIAL_SEASON): LeagueFixture[] {
   const slot = clampInt(round, 0, SLOTS_PER_DAY - 1);
   const byId = new Map(teams.map((team) => [team.id, team]));
   const schedule = buildSchedule(teams.map((team) => team.id));
@@ -281,6 +296,8 @@ export function leagueRoundFixtures(teams: LeagueTeam[], round: number, dayKey: 
       awayId,
       homeStrength: teamStrength(home),
       awayStrength: teamStrength(away),
+      homePower: teamMatchPower(home),
+      awayPower: teamMatchPower(away),
     });
     return [{ round: slot, homeId, awayId, homeScore, awayScore }];
   });
@@ -312,7 +329,7 @@ const applyFixture = (home: LeagueTeam, away: LeagueTeam, homeScore: number, awa
  * was recorded, whatever the clubs' ratings are today; only rounds without a
  * locked record are scored from the OVR-weighted seed.
  */
-export function simulateLeagueTable(teams: LeagueTeam[], round: number, dayKey: string, division: number, season = SEASON_NUMBER, locked?: FixtureLookup): LeagueTeam[] {
+export function simulateLeagueTable(teams: LeagueTeam[], round: number, dayKey: string, division: number, season = INITIAL_SEASON, locked?: FixtureLookup): LeagueTeam[] {
   const table = teams.map(emptyTeamStats);
   const byId = new Map(table.map((team) => [team.id, team]));
   const schedule = buildSchedule(table.map((team) => team.id));
@@ -334,6 +351,8 @@ export function simulateLeagueTable(teams: LeagueTeam[], round: number, dayKey: 
         awayId,
         homeStrength: teamStrength(home),
         awayStrength: teamStrength(away),
+        homePower: teamMatchPower(home),
+        awayPower: teamMatchPower(away),
       });
       applyFixture(home, away, homeScore, awayScore);
     });
@@ -363,5 +382,5 @@ export const isBalancedDivisionTable = (teams: LeagueTeam[], round: number): boo
  * incomplete or unpaired one is rebuilt from the one seeded schedule, so no seat
  * is ever filled in on its own.
  */
-export const alignDivisionTable = (teams: LeagueTeam[], round: number, dayKey: string, division: number, season = SEASON_NUMBER, locked?: FixtureLookup): LeagueTeam[] =>
+export const alignDivisionTable = (teams: LeagueTeam[], round: number, dayKey: string, division: number, season = INITIAL_SEASON, locked?: FixtureLookup): LeagueTeam[] =>
   isBalancedDivisionTable(teams, round) ? teams : simulateLeagueTable(teams, round, dayKey, division, season, locked);

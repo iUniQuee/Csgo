@@ -150,6 +150,20 @@ create table if not exists public.market_listings (
   sold_at       timestamptz
 );
 
+-- Existing installs: `create table if not exists` keeps whatever table already
+-- exists, so an older market_listings missing `status` used to abort this whole
+-- script at the index below (ERROR 42703: column "status" does not exist).
+alter table public.market_listings add column if not exists seller_id     uuid references public.profiles (id) on delete cascade;
+alter table public.market_listings add column if not exists seller_club   text not null default 'CLUB';
+alter table public.market_listings add column if not exists card_id       text not null default '';
+alter table public.market_listings add column if not exists card_snapshot jsonb not null default '{}'::jsonb;
+alter table public.market_listings add column if not exists price         integer;
+alter table public.market_listings add column if not exists status        text not null default 'open';
+alter table public.market_listings add column if not exists buyer_id      uuid references public.profiles (id) on delete set null;
+alter table public.market_listings add column if not exists claimed       boolean not null default false;
+alter table public.market_listings add column if not exists created_at    timestamptz not null default now();
+alter table public.market_listings add column if not exists sold_at       timestamptz;
+
 create index if not exists market_listings_open_idx
   on public.market_listings (status, created_at desc);
 create index if not exists market_listings_seller_idx

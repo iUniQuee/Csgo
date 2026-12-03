@@ -1,9 +1,8 @@
--- Season 1 shared standings refresh (the write path behind Division Standings
--- and `Дэлхийн шилдэг клубүүд`) plus the one-time clean recompute of the
--- Season 1 opener (`2026-12-01`).
+-- Shared standings refresh (the write path behind Division Standings and
+-- `Дэлхийн шилдэг клубүүд`) plus the one-time clean recompute of a league day.
 --
--- Run this once in Supabase → SQL Editor. It is idempotent: re-running it only
--- replaces the same function and grants.
+-- Run this once in Supabase → SQL Editor. It is idempotent: re-running it drops
+-- and recreates the same two functions and grants.
 --
 -- Why this exists:
 --   * `league_standings` is a cache of today's 16-club tables. It is rebuilt
@@ -17,11 +16,21 @@
 --     overwrite today's rows with the live computed 16-club table, so opening
 --     the app rewrites stale W/D/L, RD and points instead of displaying them.
 --
+-- Seasons:
+--   * The season is a parameter, never a constant. The client passes the
+--     manager's live `league.season` (1 today, 2/3/... after a monthly rollover)
+--     so every read and write targets the season actually being played.
+--     Without this, a Season 2 write matched no row and the canonical table
+--     silently emptied.
+--   * Rows of another season are rejected, so one season can never overwrite
+--     another's history.
+--
 -- Safety:
 --   * Only rows of the *current* league day (00:00 UTC+8) are accepted, so no
 --     past or future table can be rewritten.
---   * Only Season 1 rows with a non-empty club id are accepted, and a payload
---     is capped at 512 rows (16 clubs × 15 divisions + room to spare).
+--   * Only rows of the season the caller names are accepted, they must carry a
+--     non-empty club id, and a payload is capped at 512 rows
+--     (16 clubs × 15 divisions + room to spare).
 --   * The authoritative history is `league_rounds`, which stays insert-only:
 --     this function cannot change a locked fixture, only the readable cache
 --     derived from it. A forged cache row is corrected by the next client that
@@ -32,15 +41,21 @@
 --     true Team OVR (five cards + coach TACTICAL + chemistry) could be read, so
 --     the cached table could show an OVR 42 club at `13/0/1` ahead of an OVR 57
 --     club. `reset_league_day` deletes only rows whose `engine` differs from the
---     current one, for the current league day (2026-12-01 on launch), and the
---     next client then re-locks every elapsed :30 with the true-strength engine
---     and rewrites the whole table (`sync_league_standings`).
+--     current one, for the current league day and the live season, and the next
+--     client then re-locks every elapsed :30 with the true-strength engine and
+--     rewrites the whole table (`sync_league_standings`).
 --   * It is idempotent: once the rows carry the current engine stamp it deletes
 --     nothing. It can never rewrite a round already played under that engine.
 --
 -- Nothing here touches cards, squads, portraits or `save_data`.
 
-create or replace function public.sync_league_standings(p_rows jsonb)
+-- The old single-argument signatures pinned the cache to season 1. Drop them so
+-- only the season-aware versions exist (and PostgREST cannot pick the wrong
+-- overload when a caller omits `p_season`).
+drop function if exists public.sync_league_standings(jsonb);
+drop function if exists public.reset_league_day(text, text);
+
+create or replace function public.sync_league_standings(p_rows jsonb, p_season integer default null)
 returns integer
 language plpgsql
 security definer
@@ -48,8 +63,15 @@ set search_path = public
 as $$
 declare
   -- The league clock is fixed to UTC+8, exactly like `leagueDayKey()`.
-  v_today text := to_char((now() at time zone 'UTC') + interval '8 hours', 'YYYY-MM-DD');
-  v_rows  integer := 0;
+  v_today  text := to_char((now() at time zone 'UTC') + interval '8 hours', 'YYYY-MM-DD');
+  -- The live season named by the caller, else the season carried by the first
+  -- row, else the opening season (legacy callers).
+  v_season integer := greatest(1, coalesce(
+    p_season,
+    nullif((p_rows -> 0) ->> 'season', '')::integer,
+    1
+  ));
+  v_rows   integer := 0;
 begin
   if auth.uid() is null then
     raise exception 'Sign in before syncing the shared standings.' using errcode = '42501';
@@ -68,7 +90,7 @@ begin
     ovr, played, wins, draws, losses, round_diff, points, form, updated_at
   )
   select
-    coalesce(nullif(row_data ->> 'season', '')::integer, 1),
+    v_season,
     row_data ->> 'day_key',
     least(14, greatest(0, coalesce(nullif(row_data ->> 'division', '')::integer, 0))),
     row_data ->> 'club_id',
@@ -93,7 +115,7 @@ begin
     coalesce(nullif(row_data ->> 'updated_at', '')::timestamptz, now())
   from jsonb_array_elements(p_rows) as row_data
   where row_data ->> 'day_key' = v_today
-    and coalesce(nullif(row_data ->> 'season', '')::integer, 1) = 1
+    and coalesce(nullif(row_data ->> 'season', '')::integer, v_season) = v_season
     and coalesce(row_data ->> 'club_id', '') <> ''
     -- A club whose account is gone must not fail the whole refresh on the FK.
     and (
@@ -126,20 +148,20 @@ begin
   -- leaderboards fall back to a local compute instead of the shared table.
   -- Sub-16 payloads are never pruned: a partial list cannot prove a club left.
   delete from public.league_standings ls
-  where ls.season = 1
+  where ls.season = v_season
     and ls.day_key = v_today
     and (
       select count(*)
       from jsonb_array_elements(p_rows) as r
       where r ->> 'day_key' = v_today
-        and coalesce(nullif(r ->> 'season', '')::integer, 1) = 1
+        and coalesce(nullif(r ->> 'season', '')::integer, v_season) = v_season
         and least(14, greatest(0, coalesce(nullif(r ->> 'division', '')::integer, 0))) = ls.division
     ) >= 16
     and not exists (
       select 1
       from jsonb_array_elements(p_rows) as r
       where r ->> 'day_key' = v_today
-        and coalesce(nullif(r ->> 'season', '')::integer, 1) = 1
+        and coalesce(nullif(r ->> 'season', '')::integer, v_season) = v_season
         and least(14, greatest(0, coalesce(nullif(r ->> 'division', '')::integer, 0))) = ls.division
         and r ->> 'club_id' = ls.club_id
     );
@@ -149,9 +171,14 @@ end;
 $$;
 
 -- One-time reset of a day's stale locks. Restricted to the current league day
--- (00:00 UTC+8) — the Season 1 opener on launch day — and to rounds stamped
--- with an older engine, so it can never rewrite this engine's history.
-create or replace function public.reset_league_day(p_day_key text, p_engine text default 'ovr-weighted-v3')
+-- (00:00 UTC+8) and to rounds stamped with an older engine, so it can never
+-- rewrite this engine's history. The season is explicit (or inferred from the
+-- day's own rounds) instead of being pinned to 1.
+create or replace function public.reset_league_day(
+  p_day_key text,
+  p_engine text default 'ovr-weighted-v3',
+  p_season integer default null
+)
 returns jsonb
 language plpgsql
 security definer
@@ -160,6 +187,7 @@ as $$
 declare
   v_today  text := to_char((now() at time zone 'UTC') + interval '8 hours', 'YYYY-MM-DD');
   v_engine text := coalesce(nullif(p_engine, ''), 'ovr-weighted-v3');
+  v_season integer;
   v_rounds integer := 0;
   v_rows   integer := 0;
 begin
@@ -170,11 +198,17 @@ begin
   -- Only the live league day can be rebuilt: the readable cache it clears is
   -- written back by `sync_league_standings`, which accepts today's rows only.
   if p_day_key is distinct from v_today then
-    return jsonb_build_object('cleared', false, 'rounds', 0, 'rows', 0);
+    return jsonb_build_object('season', null, 'cleared', false, 'rounds', 0, 'rows', 0);
   end if;
 
+  v_season := greatest(1, coalesce(
+    p_season,
+    (select max(season) from public.league_rounds where day_key = p_day_key),
+    1
+  ));
+
   delete from public.league_rounds
-  where season = 1
+  where season = v_season
     and day_key = p_day_key
     and engine is distinct from v_engine;
   get diagnostics v_rounds = row_count;
@@ -183,19 +217,19 @@ begin
   -- place until `sync_league_standings` rewrites it in the same load.
   if v_rounds > 0 then
     delete from public.league_standings
-    where season = 1
+    where season = v_season
       and day_key = p_day_key;
     get diagnostics v_rows = row_count;
   end if;
 
-  return jsonb_build_object('cleared', v_rounds > 0, 'rounds', v_rounds, 'rows', v_rows);
+  return jsonb_build_object('season', v_season, 'cleared', v_rounds > 0, 'rounds', v_rounds, 'rows', v_rows);
 end;
 $$;
 
-revoke all on function public.sync_league_standings(jsonb) from public;
-grant execute on function public.sync_league_standings(jsonb) to authenticated;
-grant all on function public.sync_league_standings(jsonb) to service_role;
+revoke all on function public.sync_league_standings(jsonb, integer) from public;
+grant execute on function public.sync_league_standings(jsonb, integer) to authenticated;
+grant all on function public.sync_league_standings(jsonb, integer) to service_role;
 
-revoke all on function public.reset_league_day(text, text) from public;
-grant execute on function public.reset_league_day(text, text) to authenticated;
-grant all on function public.reset_league_day(text, text) to service_role;
+revoke all on function public.reset_league_day(text, text, integer) from public;
+grant execute on function public.reset_league_day(text, text, integer) to authenticated;
+grant all on function public.reset_league_day(text, text, integer) to service_role;
