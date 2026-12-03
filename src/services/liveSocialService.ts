@@ -317,15 +317,6 @@ const scanProfileDrops = async (limit: number, accept: (card: ProfileCard) => bo
 };
 
 /**
- * Historic feed fallback: reads the rare cards already sitting in every manager's
- * `profiles` row, so the ticker has real server pulls on a fresh load even when
- * `live_drops` only contains today's inserts (or is still empty).
- */
-export async function fetchProfileRareDrops(limit = 20): Promise<LiveDrop[]> {
-  return scanProfileDrops(limit, (card) => isTickerRareDrop(card));
-}
-
-/**
  * LIVE DROPS SERVER FEED, hydrated when the shared table is thin: fewer than
  * `minimum` rows means the ticker is filled with every manager's 75+ OVR cards
  * from `save_data`, then sorted newest-first with the real server rows.

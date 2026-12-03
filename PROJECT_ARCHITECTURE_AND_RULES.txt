@@ -1,0 +1,34 @@
+PROJECT ARCHITECTURE & RULES
+
+1. ФАЙЛЫН БҮТЭЦ, БАЙРШИЛ
+- Төсөл: Vite + React 18 + TypeScript; Supabase JS (`@supabase/supabase-js`) ашиглана.
+- `src/App.tsx` — үндсэн апп, дэлгэцүүдийн холбоос, хадгалалт болон тоглоомын UI/state.
+- `src/components/` — UI компонентууд; `src/data/` — тоглогч, карт зэрэг өгөгдөл.
+- `src/services/` — Supabase болон домэйн үйлчилгээ; `src/utils/` — лиг, хүч, тоглолтын туслах логик.
+- `src/matchEngine.ts`, `src/ecosystem.ts`, `src/i18n.tsx` — тоглолтын engine, клуб/багийн ecosystem, орчуулга.
+- `supabase/` — SQL хүснэгт, RLS policy, RPC болон schema өөрчлөлтүүд.
+- `public/` — статик хөрөнгө. `package.json`-ийн үндсэн шалгалтууд: `npm run typecheck`, `npm run build`.
+
+2. ӨГӨГДЛИЙН САН БА ҮНДСЭН НЭРШИЛ
+- Supabase-ийн гол хүснэгтүүд: `profiles`, `league_teams`, `league_standings`, `league_rounds`.
+- `profiles`: `id`, `club_name`, `manager_name`, `division`, `emblem`, `team_ovr`, `save_data`; хадгалсан snapshot дотор `profile.teamName`, `profile.nickname`, `profile.emblem`, `league.division`, `league.teams` болон өөрийн багийн `id: 'user'`, `ovr` байна.
+- `league_teams`: `user_id`, `club_name`, `division`, `squad_ovr`, `wins`, `losses`, `round_diff`, `points`; холбогдсон профайлаас `manager_name` уншина.
+- `league_standings`-ийн canonical баганын нэрс: `season`, `day_key`, `division`, `club_id`, `user_id`, `club_name`, `manager_name`, `kind`, `ovr`, `played`, `wins`, `draws`, `losses`, `round_diff`, `points`, `form`, `updated_at`.
+- `league_rounds`: `season`, `day_key`, `division`, `round`, `home_id`, `away_id`, `home_score`, `away_score`, `engine`, `locked_at`. Анх түгжигдсэн fixture-ийн үр дүн өөрчлөгдөхгүй.
+- Каноник хүснэгтийн сервис: `src/services/standingsService.ts`; нэрлэсэн үндсэн API/state: `standingsService`, `registerClubRatings`, `syncSeasonOne`, `fetchDivision`, `fetchGlobalClubs`, `FIXTURE_ENGINE = 'ovr-weighted-v3'`.
+- Лигийн огноо/fixture-ийн эх сурвалж: `src/utils/leagueTable.ts`; Supabase хүснэгтийн болон RPC-ийн SQL: `supabase/`.
+
+3. ӨӨРЧИЛЖ БОЛОХГҮЙ ТОГЛООМЫН ҮНДСЭН ДҮРЭМ
+- Лиг 15 division-тэй; division бүр яг 16 клубтэй. Тоглогчийн хүч 40–99 хүрээнд байна. Тоглогчийн роль, картын утга болон баг бүрдүүлэх дүрмийг одоо байгаа каталог, тооцооллоос нь ав; өөр утга шинээр бүү зохио.
+- Нэг өдөр UTC+8 бүсээр тооцогдоно. `SLOTS_PER_DAY = 24`, `SLOT_OFFSET_MIN = 30`, `SLOT_WINDOW_MIN = 10`. Лигийн амжилтын оноо: хожил 3, тэнцээ 1, хожигдол 0; 12:12 тэнцээ, MR12 тоглолт 24 раундтай, 13 хожилд хүрэхэд дуусна.
+- Багийн OVR нь үндсэн бүрэлдэхүүний 5 картын OVR дундаж дээр дасгалжуулагчийн TACTICAL нэмэгдэл; chemistry нь fixture-ийн effective strength-д нөлөөлнө. Хадгалсан `squad_ovr = 50` зэрэг placeholder-ийг жинхэнэ OVR гэж бүү ашигла.
+- Бүх хэрэглэгчид ижил үр дүн харах ёстой: fixture/хүснэгтийг seed-тэй, deterministic `leagueTable` логикоор тооцно. Бүтэн division нэг удаад 16 багийг хамарна; тоглогдсон раундыг `league_rounds`-оос дахин ашиглаж, карт сайжруулсан ч түүхэн оноог reroll хийхгүй.
+- `Division Standings` ба `Дэлхийн шилдэг клубүүд` нэг canonical `league_standings` мэдээлэл, ижил W/D/L, RD, оноо болон жинхэнэ OVR харуулна. Хуучин localStorage хүснэгт canonical өгөгдлийг түрүүлж харуулах ёсгүй.
+- Картын pack, pity, serial, зах зээл, coach upgrade зэрэг тоо/дүрмийг одоо кодод буй тогтмолуудаас өөрчилж болохгүй: `PITY_LIMIT = 30`, `MYTHIC_SERIAL_TOTAL = 50`, `MARKET_TAX = 0.05`; pack үнэ, drop rate, coach шат/үнэ, Season 1 картын өгөгдөл өөрчлөхийг зөвшөөрөлгүйгээр бүү хий.
+- `LiveMatchRadar` / `TacticalRadar` хөдөлгөөн, тоглогчийн карт, OVR томьёо, `src/ecosystem.ts`, `src/utils/tacticalPower.ts`, `src/matchEngine.ts`, `src/services/matchStats.ts` болон Season 1 картын өгөгдөлд хүрэхгүй.
+
+4. КОД НЭМЭХДЭЭ ОДООГИЙН КОДЫГ ЭВДЭХГҮЙ БАЙХ ДҮРЭМ
+- Хамгийн бага өөрчлөлт хий; байгаа компонент, service, type, утгын эх сурвалжийг дахин ашигла. Хамааралгүй refactor, dependency, route, backend эсвэл UI бүү нэм.
+- DB-д өөрчлөлт хэрэгтэй бол `supabase/` дотор idempotent SQL, шаардлагатай RLS/grant/RPC-ийг хамтад нь хийж, frontend-ээс зөвхөн зөвшөөрөгдсөн Supabase API/RPC ашигла. Нууц түлхүүрийг source code-д бүү хадгал.
+- Тоглогчийн мэдээлэл, багийн рейтинг, лигийн үр дүнг нэг эх сурвалжтай байлга; OVR/strength-ийг дахин хэрэгжүүлж давхар тооцохгүй. Баталгаагүй local cache-аар canonical өгөгдлийг дарж болохгүй.
+- Өөрчлөлтийн дараа `npm run typecheck`, `npm run build`-ийг ажиллуул. Алдаа гарвал шалтгааныг зас; тест/шалгалтыг сулруулахгүй. Хэрэглэгч шууд хүсээгүй бол commit, push, deploy, live DB өөрчлөлт бүү хий.

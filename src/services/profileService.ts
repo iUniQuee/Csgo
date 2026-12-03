@@ -6,7 +6,7 @@
  * in on another device and continue. Every call is a no-op when Supabase keys are
  * not configured, which keeps local mode working.
  */
-import { getSupabase, isSupabaseConfigured } from './supabase';
+import { getSupabase } from './supabase';
 
 export type CloudProfile = {
   clubName: string;
@@ -194,5 +194,3 @@ export async function saveCloudProfile(userId: string, snapshot: CloudProfileSav
     return false;
   }
 }
-
-export const profileService = { isRemote: isSupabaseConfigured, load: loadCloudProfile, save: saveCloudProfile };

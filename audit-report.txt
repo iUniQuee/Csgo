@@ -1,0 +1,369 @@
+================================================================================
+CS MANAGER — ТӨСЛИЙН AUDIT ТАЙЛАН
+Огноо: 2026-12-01
+Хамрах хүрээ: csgo-site (Vite + React 18 + TypeScript + Supabase), зөвхөн уншиж шалгасан
+Арга: бүх эх файл, 12 SQL файл, package.json/tsconfig, .github workflow-г статикаар
+       уншиж, экспорт/импорт/дуудалтыг grep-ээр хөндлөн баталгаажуулсан.
+Кодод нэг ч мөр өөрчлөөгүй. Энэ файл л шинээр үүссэн.
+================================================================================
+
+ДҮГНЭЛТ (товч)
+1. Ашиглагдахгүй код бий — голчлон 1 бүхэл модуль (oneOfOneService.ts), 1 компонент
+   (LeagueRoadmap ~89 мөр), 10 орчим экспортлогдсон функц/тогтмол, 3 facade объект.
+   Эдгээр нь алдаа үүсгэхгүй ч "үхмэл жин" болж, хоёрдмол утга үүсгэж байна.
+2. league_teams ба league_standings нь өгөгдлийн 8 талбарыг давхар хадгалж, дээр нь
+   profiles гурав дахь хуулбарыг бичдэг. Хамгийн ноцтой нь: хоёр хүснэгтийн W/D/L,
+   оноо нь ӨӨР эх сурвалжаас тооцогддог тул нэг өдөрт зөрж болно.
+3. "Эхний 3 дэвшиж, сүүлийн 3 унах" логик БҮРЭН холбогдоогүй. Дүрмийн шийдвэр
+   (top3/bottom3) зөв бичигдсэн, UI ч зөв тэмдэглэдэг, 00:00-д ажилладаг — ГЭВЧ
+   (а) шийдвэр canonical хүснэгтээс биш локал өрөөнөөс гардаг,
+   (б) зөвхөн нэвтэрсэн менежерийн клуб хөдөлдөг, өрсөлдөгч/AI клубын шилжилт DB-д
+       бичигддэггүй,
+   (в) DB-ийн бүх standings зам `season = 1` дээр хатуу бичигдсэн тул 2-р улиралд
+       canonical хүснэгт хадгалагдахгүй,
+   (г) сарын "улирал" зам нь bottom-3 биш `rolloverDrop` (0/2/3) ашигладаг.
+   → Одоогийн байдлаар "хагас холбогдсон" гэж үнэлэв.
+
+================================================================================
+1. ДУУДАГДАЖ АШИГЛАГДАХГҮЙ ИЛҮҮДЭЛ КОД / ФАЙЛ
+================================================================================
+
+1.1 БҮХЭЛ МОДУЛЬ (хамгийн тодорхой)
+--------------------------------------------------------------------------------
+• src/services/oneOfOneService.ts  (бүхэл файл, 52 мөр)
+  - `claimOneOfOne()` (мөр 15) нь `src` дотор ХААНА Ч импортлогдоогүй, дуудагдаагүй.
+  - Түүний хүснэгт `public.one_of_one_claims` (supabase/one-of-one-claims.sql) мөн
+    клиентээс хэзээ ч уншигдахгүй/бичигдэхгүй.
+  - Анхаар: 1 OF 1-ийн бодит хязгаарлалт `card_serial_claims` (card-serials.sql) дээр
+    `serial = '1 OF 1'` гэсэн unique index-ээр аль хэдийн ажиллаж байна
+    (src/services/cardSerialService.ts:39, :87). Тэгэхээр oneOfOneService нь
+    хуучин, орлуулагдсан давхардал юм.
+  - SQL файл нь idempotent тул устгахгүй үлдээхэд хор хөнөөлгүй, гэхдээ "ажиллаж
+    байгаа 1 OF 1 хамгаалалт" гэж андуурах эрсдэлтэй.
+
+1.2 АШИГЛАГДАХГҮЙ КОМПОНЕНТ
+--------------------------------------------------------------------------------
+• App.tsx:7205–7293 `LeagueRoadmap`
+  - Файл дотор тодорхойлогдсон ч ХЭЗЭЭ Ч render хийгдэхгүй (`<LeagueRoadmap` 0 удаа).
+  - Түүнтэй хамт дараах туслахнууд зөвхөн түүнд л ажиллаж байгаа тул хамт үхмэл болно:
+      App.tsx:7189  `RankEmblem`   (зөвхөн 7273-д LeagueRoadmap дотор)
+      App.tsx:611   `roadmapPalettes`
+      App.tsx:629   `rankVars`
+      App.tsx:605–606 `RoadmapShape`, `RoadmapPalette`
+  - CSS дэх `.roadmap-*`, `.division-switch`, `.division-note` гэсэн хэсэг нь мөн
+    энэ компонент/хуучин modal-д зориулагдсан (index.css:223–224, 439–457, 513–516).
+  - Эрсдэл: `divisions` массивын 15 palette-ийг `roadmapPalettes`-тай гараар
+    синхрон байлгах шаардлага үүсгэдэг — устгавал нэг эх сурвалж бага болно.
+
+1.3 АШИГЛАГДАХГҮЙ ЭКСПОРТЛОГДСОН ФУНКЦ / ТОГТМОЛ
+--------------------------------------------------------------------------------
+Дараах нэрс `src` дотор ЯГ 1 удаа (зөвхөн тодорхойлолт) таарсан = дуудагддаггүй:
+
+  src/utils/matchmakingEngine.ts
+    :14  `BASE_SLOTS`            (:15 `MAX_ZONES` нь зөвхөн доорх үхмэл 2 функцэд)
+    :120 `rankInZone`
+    :263 `consolidateZones`      (MAX_ZONES-ийг зөвхөн энэ ашигладаг)
+    :204 `assignHumanToDivision` — App.tsx:5-д ИМПОРТ хийгдсэн ч дуудагдаагүй
+  src/utils/leagueTable.ts
+    :88  `divisionSeed`          (seed-ийг `fixtureSeed` шууд угсардаг)
+  src/ecosystem.ts
+    :340 `DIVISION_BANDS`
+    :478 `hasRealRoster`
+    :671 `resetEcoState`
+  src/services/supabase.ts
+    :20  `supabaseMode`
+  src/services/liveSocialService.ts
+    :324 `fetchProfileRareDrops`
+  src/services/leagueService.ts
+    :227 `fetchTopClubs` (бүхэл метод) — Global Top Clubs нь оронд нь
+         `standingsService.fetchGlobalClubs` (App.tsx:7315) ашигладаг.
+         `TopClubRow` типийг standingsService импортолдог тул тип нь амьд.
+
+1.4 FACADE ОБЪЕКТУУД (ашиглагдаагүй)
+--------------------------------------------------------------------------------
+`export const X = { ... }` хэлбэрийн нэгдсэн объектууд зөвхөн тодорхойлолт дээрээ
+таарсан; апп шууд функцийг импортолдог:
+  • src/services/marketService.ts:344  `marketService`
+  • src/services/tradeService.ts:334   `tradeService`
+  • src/services/profileService.ts:198 `profileService`
+Дээр нь `get isRemote()` getter-ууд: leagueService.ts:109, standingsService.ts:491
+(`authService.isRemote` нь App.tsx:4507-д ашиглагддаг тул амьд.)
+Эдгээрийг устгах нь зөвхөн гадаргуу цэвэрлэх ажиллагаа; логик хөндөхгүй.
+
+1.5 АШИГЛАГДАХГҮЙ ТОГТМОЛ / ТӨРӨЛ / ТАЛБАР
+--------------------------------------------------------------------------------
+  App.tsx:452  `clubAccent`
+  App.tsx:493  `type DropRow`
+  App.tsx:573  `IDLE_MIN_MS`
+  App.tsx:574  `IDLE_MAX_MS`
+  App.tsx:575  `idleHourlyRate`
+  App.tsx:636  `leagueMatchdays`      (оронд нь `SLOTS_PER_DAY` ашигладаг)
+  App.tsx:2227 `SECOND_PERK_LEVEL`
+  App.tsx:561  `type SeasonSummary` + App.tsx:564 `LeagueState.summary`
+       → `summary` талбар нь зөвхөн `null` гэж бичигддэг (App.tsx:889, :2308),
+         хэзээ ч уншигдахгүй. Улирлын дүгнэлт `dayResult`/`movementNotice`-оор
+         явагддаг тул энэ нь хуучин загварын үлдэгдэл.
+
+1.6 ХЯЗГААР
+--------------------------------------------------------------------------------
+Дээрх жагсаалт нь экспорт/импорт болон render дуудлагын статик шинжилгээгээр
+батлагдсан. Файл доторх жижиг (exportгүй) туслах функцүүдийн динамик
+ашиглагдаагүй байдлыг 100% бүрэн шалгаагүй — жишээ нь зөвхөн нэг салбарт
+дуудагдах туслахууд. `npm run typecheck` нь `noUnusedLocals: false` тул
+эдгээрийг барьж чадахгүй (tsconfig.app.json).
+
+================================================================================
+2. league_teams БА league_standings-ИЙН ДАВХЦАЛ
+================================================================================
+
+2.1 ХҮСНЭГТҮҮДИЙН ҮҮРЭГ (одоогийн кодоор)
+--------------------------------------------------------------------------------
+league_teams (supabase/schema.sql:52, PK = user_id)
+  Зорилго: "нэг менежер = нэг суудал" — division/zone, мөн тоглолтын бичлэг.
+  Баганууд: user_id, club_name, division, zone, squad_ovr, wins, losses,
+            round_diff, points, created_at, updated_at
+
+league_standings (supabase/season-one-standings.sql:21, PK = season+day_key+division+club_id)
+  Зорилго: тухайн лигийн өдрийн 16 клубын canonical хүснэгт.
+  Баганууд: season, day_key, division, club_id, user_id, club_name, manager_name,
+            kind, ovr, played, wins, draws, losses, round_diff, points, form, updated_at
+
+profiles (schema.sql:8)
+  Мөн адил: division, zone, team_ovr, wins, losses, round_diff, points
+
+2.2 ДАВХЦАЖ БУЙ ТАЛБАРУУД
+--------------------------------------------------------------------------------
+  Талбар          league_teams      league_standings      profiles
+  ---------------------------------------------------------------------------
+  club_name          ✔                  ✔                   ✔
+  division           ✔                  ✔                   ✔
+  user_id/id         ✔ (PK)             ✔ (FK)              ✔ (PK)
+  wins               ✔                  ✔                   ✔
+  losses             ✔                  ✔                   ✔
+  round_diff         ✔                  ✔                   ✔
+  points             ✔                  ✔                   ✔
+  updated_at         ✔                  ✔                   ✔
+  OVR                squad_ovr          ovr                 team_ovr
+  played             ✘ (wins+losses)    ✔                   ✘
+  draws              ✘ (points-аас)     ✔                   ✘
+  form               ✘                  ✔                   ✘
+  season / day_key   ✘                  ✔                   ✘
+  zone               ✔ (үргэлж 0)       ✘                   ✔ (үргэлж 0)
+  ---------------------------------------------------------------------------
+  → 8 талбар 3 хүснэгтэд давхардаж, 3 өөр код зам бичдэг.
+
+2.3 ХЭН БИЧИХ, ХЭН УНШИХ
+--------------------------------------------------------------------------------
+БИЧИХ:
+  • App.tsx:3593–3610 (1 секундын debounce cloud autosave)
+      → saveCloudProfile(): profiles дээр division, team_ovr, wins, losses,
+        round_diff, points-ийг ЛОКАЛ `league.teams`-ийн хэрэглэгчийн мөрөөс бичнэ
+      → leagueService.saveMyTeam(): league_teams дээр division, squad_ovr, wins,
+        losses, round_diff, points-ийг мөн адил локал мөрөөс бичнэ
+  • standingsService.syncSeasonOne() (:1061) → persistDivisionTable() (:692)
+      → `sync_league_standings` RPC-ээр league_standings-ийг бүхэлд бичнэ
+  • App.tsx:6538, 6592–6600 → canonical хүснэгтийг 60 секунд тутам дахин уншина
+  • SQL backfill (нэг удаагийн):
+      schema.sql:198, global-leaderboard.sql:16, season-one-standings.sql:88
+      → league_teams.division-ийг profiles.division руу хуулна
+
+УНШИХ:
+  • standingsService.fetchManagers() (:500)
+      → league_teams-ээс division + squad_ovr + W/L/RD/PTS уншина.
+        `squad_ovr`-ийг `registerClubRatings` (App.tsx:1857) жинхэнэ
+        OVR+chemistry+coach-оор дарж бичдэг тул OVR давхцал харьцангуй аюулгүй.
+        Харин W/L/RD/PTS-ийг хүснэгт барихад АШИГЛАДАГГҮЙ — `simulateLeagueTable`
+        нь `league_rounds` + schedule-ээс 0-ээс эхлэн тооцдог.
+  • leagueService.fetchDivision() (:119) → league_teams-ийн W/L/RD/PTS-ийг
+      ЛОКАЛ өрөөнд (App.tsx:3638, :6538) шууд харуулна.
+  • standingsService.fetchGlobalClubs() (:767) → profiles-оос identity/emblem,
+      league_teams-ээс division, league_standings-аас canonical бичлэг.
+  • leagueService.fetchTopClubs() → profiles-ийн W/L/PTS/team_ovr (ашиглагдахгүй).
+
+2.4 БОДИТ ЗӨРЧИЛ ҮҮСЭХ 4 ЦЭГ
+--------------------------------------------------------------------------------
+(1) Нэг өдрийн бичлэг хоёр өөр эх сурвалжтай
+    - league_standings: league_rounds-ийн түгжигдсэн fixture + deterministic
+      schedule (standingsService.ts:421, :610).
+    - league_teams: локал өрөөний `league.teams` (App.tsx:3599) — өрсөлдөгчийг
+      `mergeOnlineRivals`-аар 60 сек тутам холидог (App.tsx:3637–3655).
+    → Нэг клубын W/D/L нь Arena өрөөнд 9/1/4, canonical хүснэгтэд 12/0/1 байж
+      болно. Энэ бол өмнө нь зассан "stale table" асуудлын үлдэгдэл зам.
+
+(2) Division гурав дахин хадгалагдана
+    profiles.division ← league_teams.division (SQL backfill)
+    league_standings.division ← client-ийн бичсэн утга
+    → Дэвших/унах үед зөвхөн нэг клиент өөрийн 3 хуулбарыг дараалан шинэчилнэ.
+      Хоорондоо түр зөрөх цонх үүснэ (2.5-ыг үз).
+
+(3) season-ийн утга зөрдөг
+    - Локал: `league.season` (App.tsx:1099-д fixture seed-д орно)
+    - Canonical: standingsService.ts:243, :421, :544, :576, :657, :902 бүгд
+      `SEASON_NUMBER = 1` хатуу.
+    → Сар бүр `league.season` нэмэгдэхэд (App.tsx:3170–3174) локал fixture seed
+      өөрчлөгдөнө, canonical нь 1 дээр үүлддэг. Хоёр тооцоолол салаална.
+
+(4) squad_ovr / team_ovr гэсэн 3 OVR багана
+    league_teams.squad_ovr, profiles.team_ovr, league_standings.ovr
+    → Уншигч бүр өөр баганаас авна (standingsService :517, :832; leagueService
+      :262; profileService :140). Одоо resolver дарж байгаа тул UI-д алдаа гарахгүй,
+      гэхдээ шинэ код бичихэд буруу багана сонгох эрсдэл өндөр.
+
+2.5 САНАЛ (код өөрчлөхгүйгээр, зөвхөн чиглэл)
+--------------------------------------------------------------------------------
+• Эрх мэдлийг нэг мөр болгож тогтоох:
+    league_rounds  = тоглолтын цорын ганц бүртгэл (insert-only, аль хэдийн зөв)
+    league_standings = уншигдах canonical хүснэгт (cache)
+    league_teams   = зөвхөн "суудал/дивизион" бүртгэл — W/L/RD/PTS-ийг тэнд
+                     бичихээ болих эсвэл "cache, хэзээ ч харуулахгүй" гэж тэмдэглэх
+    profiles       = identity + save_data; W/L/PTS-ийг харуулахгүй (аль хэдийн
+                     харуулахгүй болсон)
+• `leagueService.fetchDivision`-ийг зөвхөн "хэн энэ дивизионд байгаа вэ" гэсэн
+  гишүүнчлэлд ашиглаж, W/L/PTS-ийг canonical-аас авах.
+• Талбарын нэрсийг нэг стандартад оруулах: `ovr` (харуулах) vs `strength` (тоглолт).
+
+================================================================================
+3. "ЭХНИЙ 3 ДЭВШИЖ, СҮҮЛИЙН 3 УНАХ" ЛОГИКИЙН ХОЛБОЛТ
+================================================================================
+
+3.1 ХОЛБОГДСОН ГИНЖИГ (одоо ажиллаж байгаа зам)
+--------------------------------------------------------------------------------
+Дүрэм:
+  src/utils/matchmakingEngine.ts:16–17   PROMOTION_SLOTS = 3, RELEGATION_SLOTS = 3
+  :236–239 promotionSlots() → zoneCount=1 үед 3
+  :241–248 divisionOutcome(): rank ≤ 3 → +1; rank > 16-3 (ө.х. 14–16) → -1;
+           division 0-д унахгүй, division 14-д дэвшихгүй.  ✔ дүрэм зөв.
+
+UI тэмдэглэгээ (бүгд зөв):
+  App.tsx:6377–6378  мөрөнд `promote = rank <= 3`, `relegate = division > 0 && rank >= 14`
+  App.tsx:6403–6404  "1–3 PROMOTE" / "14–16 RELEGATE" / "DIV 1 · NO RELEGATION"
+  App.tsx:7134       "SEASON PROGRESS … TOP 3", 6462 `promoteCount = promotionSlots(…,1)`
+  App.tsx:7498–7509  DivisionBrowser-ийн promotion/relegation zone-ууд
+  App.tsx:7565       roster foot "Relegate 14–16 when the table closes"
+  (Тэмдэглэл: App.tsx:7286–7287 дахь "1–3 PROMOTE" мөрүүд нь ашиглагдаагүй
+   LeagueRoadmap дотор байгаа тул амьд UI-д тооцохгүй — 1.2-ыг үз.)
+
+Шийдвэр + гүйцэтгэл:
+  App.tsx:1110–1147 `finalizeLeagueDay()`
+      → locale 16 өрөөг `sortLeague`-ээр эрэмбэлж rank гаргана (:1112–1113)
+      → `divisionOutcome(league.division, rank, 1)` (:1117)
+      → дэвшвэл `createLeagueTeams(nextDivision)`-ээр шинэ өрөө, унавал мөн адил
+      → бүх seat 0/0 болгож, `dayKey = dayKeyAfter(dayKey)` (:1130–1146)
+      → top-3 бол trophy нэмнэ (:1129), дэвшсэн бол `promotionCoins` (:1121)
+  Триггер:
+      App.tsx:1166–1181  өдөр солигдоход (00:00) шууд finalize (:1174–1177)
+      App.tsx:1192–1202  advanceLeague-ийн while (1182–1208) дотор өдөр солигдоход finalize
+      App.tsx:3162–3180  settleLeagueClock → 15 сек тутам advanceLeague
+  AI шат:
+      src/ecosystem.ts:606–661 `advanceEcoState()` — өдөр бүр AI top-3/bottom-3-ыг
+      зэрэг хөдөлгөж, дэвшсэн клубын бичлэгийг 0 болгоно (:651–661).
+
+3.2 БҮРЭН ХОЛБОГДООГҮЙ 6 ЦЭГ (ноцтойн дарааллаар)
+--------------------------------------------------------------------------------
+[A] Шийдвэр canonical хүснэгтээс биш локал өрөөнөөс гардаг — HIGH
+    `finalizeLeagueDay` нь `league.teams` (локал) дээр `sortLeague` хийнэ.
+    `league_standings`/`league_rounds`-ийг огт уншдаггүй. Локал өрөө нь
+    `mergeOnlineRivals`-аар 60 сек тутам өөрчлөгддөг (App.tsx:3637–3655) тул
+    нэг дивизионы хоёр менежер өөр rank → өөр дэвшил гаргаж болно.
+    Мөн canonical хүснэгтэд 16 клуб байхад локал өрөөнд AI seat солигдсон
+    байж болно.
+
+[B] Зөвхөн нэвтэрсэн менежерийн клуб хөдөлдөг — HIGH
+    `finalizeLeagueDay` нь зөвхөн `league.division`-ыг (тухайн хэрэглэгч) өөрчилнө.
+    Бусад 15 клубын (real manager, AI) дэвших/унахыг DB-д бичих код байхгүй:
+    SQL дотор promotion/relegation RPC, trigger, cron аль нь ч байхгүй
+    (supabase/ дотор зөвхөн backfill `update public.profiles` л байна:
+     schema.sql:198, global-leaderboard.sql:16, season-one-standings.sql:88).
+    → AI клубууд зөвхөн ecosystem-ийн тусдаа шатаар хөдөлнө; canonical
+      16 клубын дивизион дахь байрлал өөрчлөгдөхгүй.
+
+[C] DB-ийн бүх standings зам `season = 1` дээр хатуу — HIGH
+    standingsService.ts:243 (:421, :544, :576, :657, :902) нь `SEASON_NUMBER = 1`.
+    supabase/league-standings-sync.sql:96, :129, :135, :177, :186 нь
+    "season = 1" эсвэл `coalesce(season,1) = 1` гэж шүүнэ.
+    → `league.season` 2 болмогц (сарын rollover, App.tsx:3170–3174):
+        • canonical бичилт бүхэлдээ шүүгдэж унана (0 мөр),
+        • `sync_league_standings` ч, `reset_league_day` ч Season 2-т ажиллахгүй,
+        • `fetchDivision` 0 мөр буцааж, UI локал fallback руу шилжинэ.
+      Ө.х. улирлын шилжилт canonical давхаргад ОГТ тусгагдахгүй.
+
+[D] Сарын "улирал" зам bottom-3 биш `rolloverDrop` ашигладаг — MEDIUM
+    App.tsx:576 `rolloverDrop = (i) => i<=2 ? 0 : i<=8 ? 2 : 3`
+    App.tsx:2881–2882 (restore) болон settleLeagueClock-ийн сарын зам:
+      `if (movement.promoted) +1; else if (!promotionZone) -rolloverDrop(division)`
+    → 4–16-р байр бүгд 2 эсвэл 3 дивизион унана; "сүүлийн 3 л унана" дүрэм
+      энэ замд ХҮЧИНГҮЙ. `relegated` флаг ч тавигдахгүй, Trophy/notice ялгаатай.
+    Мөн `divisionOutcome`-ийн `zoneCount` параметр хаа сайгүй `1`-ээр
+    дуудагдаж байна (App.tsx:1117, :2870) — олон zone-той үеийн 2-slot дүрэм
+    (`promotionSlots` :238) бодит амьдралд хэзээ ч хэрэгжихгүй.
+
+[E] 0 раунд тоглосон өдөр шийдвэр гарахгүй — MEDIUM
+    App.tsx:1174–1179 ба :1193–1198: `if ((state.slot ?? 0) > 0)` бол finalize,
+    үгүй бол зүгээр 0/0 болгож reset хийнэ.
+    → Тухайн өдөр 00:30-аас өмнө (эсвэл огт) нээгээгүй клуб rank-гүй тул
+      унах ёстой байсан ч унахгүй. Мөн `processed < 720` хязгаар (:1182)
+      олон хоног офлайн байсан save дээр зарим өдрийг алгасаж болно.
+
+[F] Хоёр өөр "улирал" цикл зэрэг явдаг — MEDIUM (дизайны зөрчил)
+    • Өдрийн цикл: 24 slot, 00:00-д шилжилт + хүснэгт 0/0 (дээрх бүх логик).
+    • Сарын цикл: `seasonCountdown` = сарын сүүл (App.tsx:572, monthEndAt),
+      `monthsBetween` → `createSeason` (App.tsx:3170–3174, :2862–2884).
+    • Ecosystem: өдөр бүр AI шилжилт (ecosystem.ts:606).
+    UI дээр бүгдийг "SEASON"/"SEASON PROGRESS"/"when the table closes" гэж
+    нэрлэдэг (App.tsx:7134, :6403–6404, :7509) тул хэрэглэгч аль нь улирал,
+    аль нь өдөр болохыг ялгах боломжгүй. "14–16 relegate at 00:00" гэсэн
+    текст нь өдөр бүр унана гэсэн утгатай болж, сарын улиралтай зөрчилдөнө.
+
+3.3 ХЭСЭГЧЛЭН АЖИЛЛАЖ БАЙГАА ЗҮЙЛС (баталгаажсан)
+--------------------------------------------------------------------------------
+✔ Дүрмийн тоо (3/3) зөв, division 0 ба 14-ийн хязгаар зөв.
+✔ UI-ийн promotion/relegation бүс нь ижил 3/3 дүрмийг харуулна.
+✔ 00:00-ийн шилжилт live match-тай мөргөлдөхгүй байх `liveOwnsSlot` хамгаалалт бий
+  (App.tsx:1171).
+✔ Дэвшсэн/унсан үр дүн `save_data`-д хадгалагдаж, дараагийн нээлтэд recap харуулна
+  (App.tsx:3245–3252).
+✔ AI шат нь өдөр бүр тогтвортой, deterministic байдлаар хөдөлдөг.
+
+3.4 ДҮГНЭЛТ
+--------------------------------------------------------------------------------
+"Эхний 3 дэвшиж, сүүлийн 3 унах" логик нь ЗӨВӨӨР ТӨЛӨВЛӨГДСӨН боловч
+END-TO-END БҮРЭН ХОЛБОГДООГҮЙ. Холбогдсон хэсэг: дүрэм → локал шийдвэр → 00:00
+триггер → тухайн менежерийн клуб + save. Холбогдоогүй хэсэг: canonical DB
+(league_standings / league_rounds) ба улирлын хязгаар (season > 1), бусад 15
+клубын шилжилт, сарын зам ба bottom-3 дүрмийн зөрчил. Одоогийн хэрэглэгчид
+харагдах эрсдэл: (1) хоёр менежер өөр дэвшил харж болно, (2) Season 2-т canonical
+хүснэгт хоосорно, (3) сарын шилжилтэд 4–16-р байр бүгд 2–3 дивизион унана.
+
+================================================================================
+4. ШАЛГАЛТЫН АРГА, ХЯЗГААР
+================================================================================
+• Уншсан: src бүх .ts/.tsx (38 файл), supabase/*.sql (12), package.json,
+  tsconfig.app.json, .github/workflows/monthly-roster-sync.yml, public/*.
+• Хөндлөн баталгаажуулалт: экспорт бүрийн `src` доторх лавлагааны тоо,
+  компонентын `<Component` render тоо, App.tsx-ийн top-level нэрийн давтамж.
+• ХИЙГЭЭГҮЙ: typecheck/build/апп ажиллуулах, Supabase-тай холбогдох, DB-ийн
+  бодит мөр шалгах, browser дээр UI харах. Энэ орчинд VITE_SUPABASE_* түлхүүр,
+  browser, psql байхгүй. Тиймээс 2.4(1) ба 3.2[A] дахь "зөрж болно" гэсэн
+  дүгнэлт нь кодын замаас гарсан дүгнэлт — бодит DB дээр хэмжигдээгүй.
+• Хуучин `PROJECT_ARCHITECTURE_AND_RULES.txt` файлд дурдсан "top 3 promote,
+  bottom 3 relegate" дүрэм нь 3.2[D] болон 3.2[F]-ийн улмаас бүрэн биелэхгүй
+  байгааг энэ тайлан тэмдэглэж байна.
+
+================================================================================
+5. ДАРААГИЙН АЛХАМЫН САНАЛ (хэрэгжүүлээгүй, зөвхөн эрэмбэ)
+================================================================================
+1) [HIGH] Улирлын шилжилтийг server-side RPC болгох: өдрийн хаалтын
+   `league_standings` мөрүүдээс 15 дивизионы top-3/bottom-3-ыг нэг transaction-д
+   тодорхойлж, `league_teams.division` + `profiles.division`-ыг шинэчлэх.
+   (Одоо зөвхөн нэвтэрсэн клуб хөдөлдөг.)
+2) [HIGH] `SEASON_NUMBER = 1` хатууг арилгаж, `league.season`-оос дамжуулах;
+   SQL-ийн `season = 1` шүүлтийг параметр болгох. Үгүй бол Season 2 хоосон.
+3) [MEDIUM] `finalizeLeagueDay`-ийг локал `league.teams` биш тухайн өдрийн
+   canonical хүснэгтээр эрэмбэлэх.
+4) [MEDIUM] Сарын `rolloverDrop`-ийг хасаж, нэг л "улирал" цикл (сарын) болгож
+   нэгтгэх; өдрийн 00:00-д зөвхөн хүснэгт reset хийх.
+5) [LOW] 1.1–1.5-ын үхмэл кодыг устгах (эхлээд `oneOfOneService.ts`,
+   `LeagueRoadmap`, 3 facade объект, `assignHumanToDivision` импорт).
+   Энэ нь `noUnusedLocals`-ийг асаахад саад болж байгаа шалтгааныг багасгана.
+================================================================================
+Төгсгөл.

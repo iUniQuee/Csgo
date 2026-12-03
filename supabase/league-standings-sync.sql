@@ -36,16 +36,15 @@
 --     derived from it. A forged cache row is corrected by the next client that
 --     recomputes the same division from those locked rounds.
 --
--- One-time clean recompute:
---   * Rounds locked by the older 50/50 engine were recorded before every club's
---     true Team OVR (five cards + coach TACTICAL + chemistry) could be read, so
---     the cached table could show an OVR 42 club at `13/0/1` ahead of an OVR 57
---     club. `reset_league_day` deletes only rows whose `engine` differs from the
---     current one, for the current league day and the live season, and the next
---     client then re-locks every elapsed :30 with the true-strength engine and
---     rewrites the whole table (`sync_league_standings`).
---   * It is idempotent: once the rows carry the current engine stamp it deletes
---     nothing. It can never rewrite a round already played under that engine.
+-- Played days are permanent:
+--   * A completed :30 is history the managers already saw. `reset_league_day`
+--     used to delete today's rounds stamped with an older engine so the day
+--     could be "rebuilt", which re-simulated every played round with the
+--     ratings of that moment and made the 16-club table jump mid-day, while two
+--     clients on different builds kept rewriting each other's day.
+--   * It now deletes nothing. A new engine applies only to rounds that have not
+--     been locked yet; `sync_league_standings` still refreshes the readable
+--     table from the same insert-only `league_rounds` record.
 --
 -- Nothing here touches cards, squads, portraits or `save_data`.
 
@@ -170,10 +169,20 @@ begin
 end;
 $$;
 
--- One-time reset of a day's stale locks. Restricted to the current league day
--- (00:00 UTC+8) and to rounds stamped with an older engine, so it can never
--- rewrite this engine's history. The season is explicit (or inferred from the
--- day's own rounds) instead of being pinned to 1.
+-- A played league day is permanent.
+--
+-- This function used to delete the current day's rounds stamped with an older
+-- engine and clear its cached table so the next client could "rebuild" the day.
+-- Because the rebuild re-simulated every completed :30 with the ratings of that
+-- moment, the 16-club table jumped in the middle of the day — a club at 16/0/5
+-- read 10/2/13 fourteen minutes later while only one round had passed — and two
+-- clients on different builds kept deleting and rewriting each other's day.
+--
+-- It therefore deletes nothing now: `league_rounds` is insert-only history, a
+-- new engine only applies to rounds that have not been played yet, and the
+-- readable table is refreshed from those same locks by
+-- `sync_league_standings`. The signature stays so older clients still call it
+-- safely; it only reports what it was asked about.
 create or replace function public.reset_league_day(
   p_day_key text,
   p_engine text default 'ovr-weighted-v3',
@@ -189,15 +198,12 @@ declare
   v_engine text := coalesce(nullif(p_engine, ''), 'ovr-weighted-v3');
   v_season integer;
   v_rounds integer := 0;
-  v_rows   integer := 0;
 begin
   if auth.uid() is null then
     raise exception 'Sign in before resetting the shared standings.' using errcode = '42501';
   end if;
 
-  -- Only the live league day can be rebuilt: the readable cache it clears is
-  -- written back by `sync_league_standings`, which accepts today's rows only.
-  if p_day_key is distinct from v_today then
+  if p_day_key is null or length(p_day_key) = 0 then
     return jsonb_build_object('season', null, 'cleared', false, 'rounds', 0, 'rows', 0);
   end if;
 
@@ -207,22 +213,18 @@ begin
     1
   ));
 
-  delete from public.league_rounds
+  -- Report only. A locked round is never deleted, so the day's table the
+  -- managers already saw cannot change under them.
+  select count(*) into v_rounds
+  from public.league_rounds
   where season = v_season
-    and day_key = p_day_key
-    and engine is distinct from v_engine;
-  get diagnostics v_rounds = row_count;
+    and day_key = p_day_key;
 
-  -- Only a real migration clears the readable cache; a normal visit leaves it in
-  -- place until `sync_league_standings` rewrites it in the same load.
-  if v_rounds > 0 then
-    delete from public.league_standings
-    where season = v_season
-      and day_key = p_day_key;
-    get diagnostics v_rows = row_count;
-  end if;
-
-  return jsonb_build_object('season', v_season, 'cleared', v_rounds > 0, 'rounds', v_rounds, 'rows', v_rows);
+  return jsonb_build_object(
+    'season', v_season, 'cleared', false,
+    'rounds', v_rounds, 'rows', 0,
+    'engine', v_engine, 'kept', true
+  );
 end;
 $$;
 

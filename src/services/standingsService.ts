@@ -1,6 +1,6 @@
 /**
- * Shared Season 1 league standings — the single canonical table every manager
- * reads.
+ * Shared league standings — the single canonical table every manager reads,
+ * for whichever season is live.
  *
  * The old client only persisted each manager's own row, so the 15 AI clubs were
  * re-simulated (with `Math.random`) inside every browser: two managers in the
@@ -41,14 +41,16 @@ import {
   leagueDayKey,
   leagueRoundFixtures,
   leagueRoundsElapsed,
-  SEASON_NUMBER,
+  INITIAL_SEASON,
   simulateLeagueTable,
+  SLOTS_PER_DAY,
   type FixtureLookup,
   type LeagueFixture,
 } from '../utils/leagueTable';
 import type { LeagueTeam, TeamKind } from '../utils/matchmakingEngine';
+import type { PowerPlayer } from '../utils/tacticalPower';
 
-/** One persisted club row of the canonical Season 1 table. */
+/** One persisted club row of the canonical standings table. */
 export type SharedStanding = {
   season: number;
   dayKey: string;
@@ -78,6 +80,12 @@ export type ManagerSeat = {
   squadOvr: number;
   /** Effective match strength (OVR + chemistry + coach), defaults to `squadOvr`. */
   strength?: number;
+  /** The manager's published five, in slot order. */
+  lineup?: PowerPlayer[];
+  /** 0–100 chemistry the club plays with. */
+  chemistry?: number;
+  /** Equipped head coach's TACTICAL stat. */
+  coachTactical?: number;
   wins: number;
   losses: number;
   draws: number;
@@ -85,7 +93,15 @@ export type ManagerSeat = {
   points: number;
 };
 
-export type BotSeat = { id: string; name: string; ovr: number; strength?: number };
+export type BotSeat = {
+  id: string;
+  name: string;
+  ovr: number;
+  strength?: number;
+  lineup?: PowerPlayer[];
+  chemistry?: number;
+  coachTactical?: number;
+};
 
 type StandingDbRow = {
   season?: number | null;
@@ -122,6 +138,14 @@ type LeagueSeatRow = {
 /** A locked fixture together with the division it belongs to. */
 export type LockedFixture = LeagueFixture & { division: number };
 
+type ClubDivisionRow = { club_id?: string | null; division?: number | null; day_key?: string | null };
+
+/** Canonical club destinations and the closed day that produced them. */
+export type ClubDivisionSnapshot = { dayKey: string; divisions: Record<string, number> };
+
+/** Result of one server-side end-of-day promotion/relegation pass. */
+export type FinalizeDayResult = { ok: boolean; season: number; divisions: number; moved: number; clubs: number };
+
 /** One row of the immutable `league_rounds` fixture lock. */
 type RoundDbRow = {
   season?: number | null;
@@ -140,20 +164,49 @@ const COLUMNS = 'season, day_key, division, club_id, user_id, club_name, manager
 const ROUND_TABLE = 'league_rounds';
 const ROUND_COLUMNS = 'season, day_key, division, round, home_id, away_id, home_score, away_score';
 /**
- * Stamped on every lock so a strength-weighted fixture is identifiable. v3 is
- * the true-Team-OVR engine: every seat, real managers included, is weighted by
- * its five-card average + coach TACTICAL + chemistry instead of a stored
- * placeholder. 
+ * Stamped on every lock so a fixture's engine is identifiable. v4 is the radar
+ * series engine (`utils/radarSeries.ts`): every seat, real managers included, is
+ * measured by its five cards + coach TACTICAL + chemistry, and the fixture is
+ * played as an MR12 series of site takes and plant/retake rounds instead of a
+ * single win-share roll. The stamp only labels which engine produced a lock: a
+ * round that has already been played is replayed as recorded, whatever stamp a
+ * newer build carries, so a build change can never re-roll today's table.
  */
-const FIXTURE_ENGINE = 'ovr-weighted-v3';
+const FIXTURE_ENGINE = 'radar-series-v4';
 
 /** Refreshes today's shared standings cache (see supabase/league-standings-sync.sql). */
 const SYNC_FUNCTION = 'sync_league_standings';
-/** One-time clean recompute of today's table (supabase/league-standings-sync.sql). */
-const RESET_FUNCTION = 'reset_league_day';
+/** Canonical destination of every club, AI included (supabase/league-day-finalize.sql). */
+const CLUB_DIVISION_TABLE = 'league_club_divisions';
+/** Ranks a closed day's canonical rows and moves every club (supabase/league-day-finalize.sql). */
+const FINALIZE_FUNCTION = 'finalize_league_day';
 
-/** A rival club's true Team OVR and the strength its fixtures are weighted by. */
-export type ClubRating = { ovr: number; strength: number };
+/**
+ * No shared read or write may keep a view spinning forever.
+ *
+ * The Supabase client has no request timeout of its own: a dropped connection, a
+ * paused project or a statement waiting on a lock leaves the promise pending, and
+ * Division Standings then stayed on "Syncing the canonical league table…" with
+ * no rows and no error. Every call on this path is bounded, and a timeout is
+ * handled exactly like a failed call (its own fallback).
+ */
+const NETWORK_DEADLINE_MS = 10000;
+const TIMEOUT_ERROR = { message: 'The shared league table did not answer in time.' };
+const deadlined = <T>(task: PromiseLike<T>, fallback: T, ms = NETWORK_DEADLINE_MS): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<T>((resolve) => { timer = setTimeout(() => resolve(fallback), ms); });
+  return Promise.race([Promise.resolve(task).catch(() => fallback), timeout])
+    .finally(() => { if (timer !== undefined) clearTimeout(timer); });
+};
+
+/** A rival club's true Team OVR and the power its fixtures are weighted by. */
+export type ClubRating = {
+  ovr: number;
+  strength: number;
+  lineup?: PowerPlayer[];
+  chemistry?: number;
+  coachTactical?: number;
+};
 type ClubRatingResolver = (userId: string) => Promise<ClubRating | null>;
 
 let rateClub: ClubRatingResolver | null = null;
@@ -174,7 +227,8 @@ const withClubRatings = async (seats: ManagerSeat[]): Promise<ManagerSeat[]> => 
   for (let index = 0; index < rated.length; index += RATING_BATCH) {
     const batch = rated.slice(index, index + RATING_BATCH);
     const ratings = await Promise.all(batch.map(async (seat) => {
-      try { return await resolve(seat.userId); } catch { return null; }
+      // A slow club preview must not hold the whole division table back.
+      try { return await deadlined(Promise.resolve(resolve(seat.userId)), null, 6000); } catch { return null; }
     }));
     ratings.forEach((rating, offset) => {
       if (!rating || rating.ovr <= 0) return;
@@ -183,6 +237,9 @@ const withClubRatings = async (seats: ManagerSeat[]): Promise<ManagerSeat[]> => 
         ...seat,
         squadOvr: Math.max(1, Math.min(99, Math.round(rating.ovr))),
         strength: Math.max(1, Math.min(99, Math.round(rating.strength || rating.ovr))),
+        lineup: rating.lineup ?? seat.lineup,
+        chemistry: rating.chemistry ?? seat.chemistry,
+        coachTactical: rating.coachTactical ?? seat.coachTactical,
       };
     });
   }
@@ -193,6 +250,14 @@ const int = (value: unknown, fallback = 0): number =>
   typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.floor(value)) : fallback;
 const text = (value: unknown, fallback = ''): string => (typeof value === 'string' && value.trim() ? value.trim() : fallback);
 const clampDivision = (value: unknown): number => Math.max(0, Math.min(14, Math.floor(Number(value) || 0)));
+/**
+ * The live season a manager plays in. A missing/zero value is a legacy row of
+ * the opening season, so every caller can pass `league.season` straight in.
+ */
+const clampSeason = (value: unknown): number => {
+  const season = Math.floor(Number(value) || 0);
+  return season >= 1 ? Math.min(99, season) : INITIAL_SEASON;
+};
 
 let reported = false;
 const report = (message: string, error: unknown): void => {
@@ -200,9 +265,6 @@ const report = (message: string, error: unknown): void => {
   reported = true;
   console.warn(message, error);
 };
-
-/** League day whose one-time clean recompute already ran in this session. */
-let dayResetKey = '';
 
 /** Same once-per-session logging, kept apart from the read warnings. */
 let syncReported = false;
@@ -228,6 +290,9 @@ const emptySeat = (seat: BotSeat, division: number, index: number, kind: TeamKin
     name: seat.name,
     ovr,
     strength: Math.max(1, Math.min(99, Math.round(Number(seat.strength) || ovr))),
+    lineup: seat.lineup,
+    chemistry: seat.chemistry,
+    coachTactical: seat.coachTactical,
     kind,
     played: 0,
     wins: 0,
@@ -239,8 +304,8 @@ const emptySeat = (seat: BotSeat, division: number, index: number, kind: TeamKin
   };
 };
 
-const rowFromTeam = (team: LeagueTeam, division: number, dayKey: string, managerName: string): SharedStanding => ({
-  season: SEASON_NUMBER,
+const rowFromTeam = (team: LeagueTeam, division: number, dayKey: string, managerName: string, season: number): SharedStanding => ({
+  season,
   dayKey,
   division,
   clubId: team.id,
@@ -289,7 +354,7 @@ const standingFromDb = (raw: StandingDbRow): SharedStanding | null => {
   const points = int(raw.points);
   const kind = raw.kind === 'player' || raw.kind === 'human' ? raw.kind : 'bot';
   return {
-    season: int(raw.season, SEASON_NUMBER) || SEASON_NUMBER,
+    season: clampSeason(raw.season),
     dayKey: text(raw.day_key),
     division: clampDivision(raw.division),
     clubId,
@@ -316,6 +381,10 @@ export type OwnSeat = {
   division?: number;
   /** Effective strength (OVR + chemistry + coach) the fixture engine weights by. */
   strength?: number;
+  /** Published five, chemistry and coach: the exact inputs the radar plays with. */
+  lineup?: PowerPlayer[];
+  chemistry?: number;
+  coachTactical?: number;
   wins: number; losses: number; roundDiff: number; points: number; draws?: number;
 };
 
@@ -325,15 +394,51 @@ export type OwnSeat = {
  * Only this division's seats are ever used, so Div 1 clubs never face Div 2
  * clubs.
  */
+/** Logged once: a division only ranks 16 clubs, so extra managers sit out. */
+let seatOverflowReported = false;
+const reportSeatOverflow = (division: number, managers: number): void => {
+  if (seatOverflowReported) return;
+  seatOverflowReported = true;
+  console.warn(`[league_standings] Division ${division + 1} has ${managers} real managers for 16 seats; the extra clubs sit out until a seat frees up. Divisional zones are needed past 16 per division.`);
+};
+
+/**
+ * A club of the day's persisted 16-club table, seated from its cached row.
+ *
+ * Only the clubs of `league_standings` for `(season, day_key, division)` play a
+ * league day. The roster is therefore read from that one record instead of
+ * being re-picked from each device's own AI ladder, so every manager sees the
+ * same 16 clubs from the first :30 to the last. Stats are never taken from here;
+ * the row only supplies the identity (and rating) of a club this device's pool
+ * happens not to hold.
+ */
+const rosterSeat = (row: SharedStanding): LeagueTeam => ({
+  id: row.userId ? `online-${row.userId}` : row.clubId,
+  userId: row.userId ?? undefined,
+  name: row.clubName,
+  manager: row.managerName,
+  kind: row.userId ? 'human' : 'bot',
+  ovr: Math.max(1, Math.min(99, Math.round(row.ovr) || 50)),
+  played: 0, wins: 0, losses: 0, draws: 0, roundDiff: 0, points: 0, form: [],
+});
+
 export function divisionSeats(opts: {
   division: number;
   bots: BotSeat[];
   managers: ManagerSeat[];
   own?: OwnSeat | null;
+  /**
+   * The division's 16 clubs as persisted for this league day. When it holds a
+   * complete table, exactly these clubs play — a club that joined, was
+   * promoted, or moved in this device's AI ladder later in the day cannot
+   * change the roster, the fixture list or the records every manager sees.
+   */
+  roster?: SharedStanding[] | null;
 }): LeagueTeam[] {
   const division = clampDivision(opts.division);
   const humanIds = new Set<string>();
   const seats: LeagueTeam[] = [];
+  if (opts.managers.length > 16) reportSeatOverflow(division, opts.managers.length);
   // Humans first, sorted by user id: identical seat list on every client.
   [...opts.managers]
     .sort((a, b) => a.userId.localeCompare(b.userId))
@@ -349,6 +454,9 @@ export function divisionSeats(opts: {
         kind: 'human',
         ovr,
         strength: Math.max(1, Math.min(99, Math.round(manager.strength ?? ovr) || ovr)),
+        lineup: manager.lineup,
+        chemistry: manager.chemistry,
+        coachTactical: manager.coachTactical,
         played: 0, wins: 0, losses: 0, draws: 0, roundDiff: 0, points: 0, form: [],
       });
     });
@@ -364,6 +472,9 @@ export function divisionSeats(opts: {
       kind: 'player',
       ovr,
       strength: Math.max(1, Math.min(99, Math.round(own.strength ?? ovr) || ovr)),
+      lineup: own.lineup,
+      chemistry: own.chemistry,
+      coachTactical: own.coachTactical,
       played: 0, wins: 0, losses: 0, draws: 0, roundDiff: 0, points: 0, form: [],
     });
   }
@@ -375,6 +486,46 @@ export function divisionSeats(opts: {
     used.add(seat.id);
     seats.push(seat);
   });
+  // The day's cached table is the roster: seat its clubs, in its order, and let
+  // this device's pool only fill in the seat data (cards, chemistry, coach) of a
+  // club it already knows. A club without a row in the day's table sits out.
+  const roster = opts.roster && opts.roster.length >= 16 ? [...opts.roster] : null;
+  if (roster) {
+    const byId = new Map(seats.map((seat) => [seat.id, seat]));
+    const pinned: LeagueTeam[] = [];
+    const seated = new Set<string>();
+    // Humans keep their seat first: a division that fell out of sync must never
+    // drop a real manager because its cached table holds a stale extra bot.
+    roster
+      .sort((a, b) => Number(Boolean(b.userId)) - Number(Boolean(a.userId)) || a.clubId.localeCompare(b.clubId))
+      .forEach((row) => {
+        if (pinned.length >= 16 || seated.has(row.clubId)) return;
+        seated.add(row.clubId);
+        pinned.push(byId.get(row.clubId) ?? rosterSeat(row));
+      });
+    // A manager who joined after the table was cached still plays today: the
+    // club takes the last bot seat rather than losing a day of league rounds.
+    const ownSeat = opts.own ? byId.get(`online-${opts.own.userId}`) : undefined;
+    if (ownSeat && !seated.has(ownSeat.id)) {
+      const lastBot = pinned.map((seat) => seat.kind === 'bot').lastIndexOf(true);
+      if (pinned.length >= 16 && lastBot >= 0) {
+        seated.delete(pinned[lastBot].id);
+        pinned.splice(lastBot, 1);
+      }
+      seated.add(ownSeat.id);
+      pinned.push(ownSeat);
+    }
+    // A cached table that is still short a seat is completed from this device's
+    // pool; the next sync writes the full 16 back to the shared record.
+    if (pinned.length < 16) {
+      seats.forEach((seat) => {
+        if (pinned.length >= 16 || seated.has(seat.id)) return;
+        seated.add(seat.id);
+        pinned.push(seat);
+      });
+    }
+    return pinned.slice(0, 16);
+  }
   return seats.slice(0, 16);
 }
 
@@ -408,19 +559,35 @@ export function buildDivisionStandings(opts: {
   bots: BotSeat[];
   managers: ManagerSeat[];
   own?: OwnSeat | null;
+  /** Season the rows belong to (the manager's live `league.season`). */
+  season?: number;
   /** Results Supabase already locked for this division. */
   locked?: FixtureLookup;
+  /** The division's persisted 16 clubs for this league day (see `divisionSeats`). */
+  roster?: SharedStanding[] | null;
+  /**
+   * The exact 16 seats the rounds of this day were locked with. When supplied
+   * they are reused instead of re-picking the roster, so the table can never
+   * rank a different 16 clubs than the fixtures it is replayed from.
+   */
+  seats?: LeagueTeam[] | null;
 }): SharedStanding[] {
   const division = clampDivision(opts.division);
-  const seats = divisionSeats(opts);
+  const season = clampSeason(opts.season);
+  const seats = opts.seats && opts.seats.length ? opts.seats : divisionSeats(opts);
   const managerNames = seatManagerName(opts);
+  // Every seat publishes the manager name it was seated with, including a club
+  // seated straight from the day's cached row.
+  seats.forEach((seat) => {
+    if (seat.manager) managerNames.set(seat.id, seat.manager);
+  });
   // One seeded, strictly paired schedule for the whole division. Every round
   // pairs all 16 seats exactly once, so total wins equal total losses and every
   // 12:12 draw is shared by the two opposing clubs. Stored per-seat records are
   // never patched in: a filled-in seat used to re-roll and unbalance the table.
-  const table = simulateLeagueTable(seats, opts.round, opts.dayKey, division, SEASON_NUMBER, opts.locked);
+  const table = simulateLeagueTable(seats, opts.round, opts.dayKey, division, season, opts.locked);
   return table
-    .map((team) => rowFromTeam(team, division, opts.dayKey, managerNames.get(team.id) ?? (team.userId ? '' : 'AI MANAGER')))
+    .map((team) => rowFromTeam(team, division, opts.dayKey, managerNames.get(team.id) ?? (team.userId ? '' : 'AI MANAGER'), season))
     .map((row) => (row.managerName ? row : { ...row, managerName: 'MANAGER' }));
 }
 
@@ -484,10 +651,12 @@ export type GlobalClubsOptions = {
   } | null;
   /** Handed every registered club as soon as the registry reads finish. */
   onRegistry?: (rows: TopClubRow[]) => void;
+  /** Live season whose canonical rows are read (defaults to the opener). */
+  season?: number;
 };
 
 export const standingsService = {
-  /** True when the shared Season 1 table is in use. */
+  /** True when the shared standings table is in use. */
   get isRemote(): boolean { return isSupabaseConfigured; },
 
   /**
@@ -506,7 +675,11 @@ export const standingsService = {
     ];
     for (const columns of selects) {
       try {
-        const { data, error } = await client.from('league_teams').select(columns).limit(500);
+        const { data, error } = await deadlined(
+          client.from('league_teams').select(columns).limit(500)
+            .then((response) => response as { data: LeagueSeatRow[] | null; error: unknown }),
+          { data: null, error: TIMEOUT_ERROR },
+        );
         if (error) throw error;
         const seats = ((data ?? []) as LeagueSeatRow[])
           .flatMap((raw) => {
@@ -534,20 +707,26 @@ export const standingsService = {
   },
 
   /** The canonical table of one division for the current league day. */
-  async fetchDivision(division: number, dayKey = leagueDayKey()): Promise<SharedStanding[]> {
+  async fetchDivision(division: number, opts: { season?: number; dayKey?: string } = {}): Promise<SharedStanding[]> {
     const client = getSupabase();
     if (!client) return [];
+    const season = clampSeason(opts.season);
+    const dayKey = opts.dayKey ?? leagueDayKey();
     try {
-      const { data, error } = await client
-        .from(TABLE)
-        .select(COLUMNS)
-        .eq('season', SEASON_NUMBER)
-        .eq('day_key', dayKey)
-        .eq('division', clampDivision(division))
-        .order('points', { ascending: false })
-        .order('round_diff', { ascending: false })
-        .order('wins', { ascending: false })
-        .limit(32);
+      const { data, error } = await deadlined(
+        client
+          .from(TABLE)
+          .select(COLUMNS)
+          .eq('season', season)
+          .eq('day_key', dayKey)
+          .eq('division', clampDivision(division))
+          .order('points', { ascending: false })
+          .order('round_diff', { ascending: false })
+          .order('wins', { ascending: false })
+          .limit(32)
+          .then((response) => response as { data: StandingDbRow[] | null; error: unknown }),
+        { data: null, error: TIMEOUT_ERROR },
+      );
       if (error) throw error;
       return ((data ?? []) as StandingDbRow[]).flatMap((raw) => {
         const row = standingFromDb(raw);
@@ -560,23 +739,68 @@ export const standingsService = {
   },
 
   /**
+   * Every cached 16-club table of one league day, grouped by division.
+   *
+   * This is the day's one roster record: whichever client synced the division
+   * first wrote its 16 clubs, and `sync_league_standings` keeps exactly those
+   * rows (a complete payload replaces a division's cached table wholesale).
+   * Reading it before any recompute is what lets every manager watch the same
+   * 16 clubs for the whole day instead of each device's own AI ladder.
+   */
+  async fetchDayTables(dayKey = leagueDayKey(), season = INITIAL_SEASON): Promise<Map<number, SharedStanding[]>> {
+    const client = getSupabase();
+    const tables = new Map<number, SharedStanding[]>();
+    if (!client) return tables;
+    try {
+      const { data, error } = await deadlined(
+        client
+          .from(TABLE)
+          .select(COLUMNS)
+          .eq('season', clampSeason(season))
+          .eq('day_key', dayKey)
+          .order('division', { ascending: true })
+          .order('points', { ascending: false })
+          .order('round_diff', { ascending: false })
+          .order('wins', { ascending: false })
+          .limit(600)
+          .then((response) => response as { data: StandingDbRow[] | null; error: unknown }),
+        { data: null, error: TIMEOUT_ERROR },
+      );
+      if (error) throw error;
+      ((data ?? []) as StandingDbRow[]).forEach((raw) => {
+        const row = standingFromDb(raw);
+        if (!row) return;
+        const group = tables.get(row.division);
+        if (group) group.push(row); else tables.set(row.division, [row]);
+      });
+    } catch (error) {
+      report('[league_standings] Could not read today’s 16-club rosters.', error);
+    }
+    return tables;
+  },
+
+  /**
    * The completed :30 fixtures Supabase already locked for a league day.
    *
    * A locked fixture is the permanent record of that round: it is replayed
    * exactly as stored, so a later card upgrade can never rewrite a played round.
    * Pass a division to read just that table, or read the whole day at once.
    */
-  async fetchLockedFixtures(dayKey = leagueDayKey(), division?: number): Promise<LockedFixture[]> {
+  async fetchLockedFixtures(dayKey = leagueDayKey(), division?: number, season = INITIAL_SEASON): Promise<LockedFixture[]> {
     const client = getSupabase();
     if (!client) return [];
     try {
       let query = client
         .from(ROUND_TABLE)
         .select(ROUND_COLUMNS)
-        .eq('season', SEASON_NUMBER)
+        .eq('season', clampSeason(season))
         .eq('day_key', dayKey);
       if (division !== undefined) query = query.eq('division', clampDivision(division));
-      const { data, error } = await query.order('round', { ascending: true }).limit(4000);
+      const { data, error } = await deadlined(
+        query.order('round', { ascending: true }).limit(4000)
+          .then((response) => response as { data: RoundDbRow[] | null; error: unknown }),
+        { data: null, error: TIMEOUT_ERROR },
+      );
       if (error) throw error;
       return ((data ?? []) as RoundDbRow[]).flatMap((raw) => {
         const homeId = text(raw.home_id);
@@ -612,37 +836,75 @@ export const standingsService = {
     own?: OwnSeat | null;
     managers?: ManagerSeat[];
     now?: number;
-  }): Promise<{ ok: boolean; fixtures: LockedFixture[]; added: number }> {
+    /** Season the completed rounds belong to. */
+    season?: number;
+  }): Promise<{ ok: boolean; fixtures: LockedFixture[]; added: number; seats: Map<number, LeagueTeam[]> }> {
     const client = getSupabase();
     const now = opts.now ?? Date.now();
     const dayKey = leagueDayKey(now);
-    if (!client) return { ok: false, fixtures: [], added: 0 };
+    if (!client) return { ok: false, fixtures: [], added: 0, seats: new Map() };
+    const season = clampSeason(opts.season);
     const round = leagueRoundsElapsed(now);
     const managers = opts.managers ?? await this.fetchManagers();
-    const lockedByDivision = groupLockedFixtures(await this.fetchLockedFixtures(dayKey));
+    const lockedByDivision = groupLockedFixtures(await this.fetchLockedFixtures(dayKey, undefined, season));
+    // This day's 16 clubs per division, read once. Both the fixture lock below
+    // and the caller's table rebuild seat exactly these clubs, so a round is
+    // never computed against a roster another manager does not see.
+    const rosters = await this.fetchDayTables(dayKey, season);
     const ownDivision = opts.own ? clampDivision(opts.own.division) : -1;
+    // A day with no recorded 16-club table yet is the day the closed day's
+    // promotion/relegation takes effect: ranks 1–3 climb, 14–16 drop, everyone
+    // else stays. Seat the AI clubs where the server's `finalize_league_day`
+    // put them, so the first client to write tomorrow's record writes the same
+    // three-up / three-down 16 clubs every manager then reads — never whatever
+    // its own local AI ladder happened to roll overnight.
+    const flatBots = opts.botsByDivision.flat();
+    const needsRoster = Array.from({ length: 15 }, (_, division) => division)
+      .some((division) => (rosters.get(division)?.length ?? 0) < 16);
+    const canonical = needsRoster && flatBots.length ? await this.fetchClubDivisions(season) : null;
+    // An old registry must never undo the current AI ladder, exactly like App.tsx.
+    const canonicalBots = canonical && Object.keys(canonical.divisions).length
+      && canonical.dayKey >= leagueDayKey(Date.now() - 86400000)
+      ? canonical.divisions
+      : null;
+    const botsFor = (division: number): BotSeat[] => {
+      const local = opts.botsByDivision[division] ?? [];
+      if (!canonicalBots) return local;
+      const byId = new Map<string, BotSeat>();
+      flatBots.forEach((bot) => { if (canonicalBots[bot.id] === division) byId.set(bot.id, bot); });
+      // A club the registry does not place today keeps the seat it has locally,
+      // so an install without the finalize pass is never short of 16 clubs.
+      local.forEach((bot) => { if (canonicalBots[bot.id] === undefined) byId.set(bot.id, bot); });
+      return byId.size ? [...byId.values()] : local;
+    };
+    const seatsByDivision = new Map<number, LeagueTeam[]>();
     const added: LockedFixture[] = [];
     let ok = true;
-    for (let division = 0; division < 15 && round > 0; division += 1) {
+    for (let division = 0; division < 15; division += 1) {
       const seats = divisionSeats({
         division,
-        bots: opts.botsByDivision[division] ?? [],
+        bots: botsFor(division),
         managers: managers.filter((manager) => manager.division === division && manager.userId !== opts.own?.userId),
         own: opts.own && ownDivision === division ? opts.own : null,
+        roster: rosters.get(division) ?? null,
       });
+      // The seats of every division are handed back so the caller builds its
+      // table from exactly the clubs these rounds are locked with.
+      seatsByDivision.set(division, seats);
+      if (round <= 0) continue;
       const alreadyLocked = fixtureLookup(lockedByDivision.get(division) ?? []);
       const missing: LockedFixture[] = [];
       for (let slot = 0; slot < round; slot += 1) {
-        leagueRoundFixtures(seats, slot, dayKey, division).forEach((fixture) => {
+        leagueRoundFixtures(seats, slot, dayKey, division, season).forEach((fixture) => {
           if (alreadyLocked(fixture.round, fixture.homeId, fixture.awayId)) return;
           missing.push({ ...fixture, division });
         });
       }
       if (!missing.length) continue;
       added.push(...missing);
-      if (!(await this.lockFixtures(missing, dayKey))) ok = false;
+      if (!(await this.lockFixtures(missing, dayKey, season))) ok = false;
     }
-    return { ok, fixtures: [...[...lockedByDivision.values()].flat(), ...added], added: added.length };
+    return { ok, fixtures: [...[...lockedByDivision.values()].flat(), ...added], added: added.length, seats: seatsByDivision };
   },
 
   /**
@@ -650,11 +912,11 @@ export const standingsService = {
    * nothing`): whichever client writes a round first owns it, and no client can
    * overwrite or delete a round afterwards — RLS has no update/delete policy.
    */
-  async lockFixtures(rows: LockedFixture[], dayKey = leagueDayKey()): Promise<boolean> {
+  async lockFixtures(rows: LockedFixture[], dayKey = leagueDayKey(), season = INITIAL_SEASON): Promise<boolean> {
     const client = getSupabase();
     if (!client || !rows.length) return false;
     const payload = rows.map((row) => ({
-      season: SEASON_NUMBER,
+      season: clampSeason(season),
       day_key: dayKey,
       division: clampDivision(row.division),
       round: row.round,
@@ -666,15 +928,59 @@ export const standingsService = {
       locked_at: new Date().toISOString(),
     }));
     try {
-      const { error } = await client
-        .from(ROUND_TABLE)
-        .upsert(payload, { onConflict: 'season,day_key,division,round,home_id,away_id', ignoreDuplicates: true });
+      const { error } = await deadlined(
+        client
+          .from(ROUND_TABLE)
+          .upsert(payload, { onConflict: 'season,day_key,division,round,home_id,away_id', ignoreDuplicates: true })
+          .then((response) => response as { error: unknown }),
+        { error: TIMEOUT_ERROR },
+        20000,
+      );
       if (error) throw error;
       return true;
     } catch (error) {
       report('[league_rounds] Could not lock the completed rounds. Did you run supabase/league-round-lock.sql?', error);
       return false;
     }
+  },
+
+  /**
+   * Freezes the score a manager actually played in the live arena for this :30.
+   *
+   * `league_rounds` is insert-only and first writer wins, and the hourly pass
+   * locks every elapsed round from the deterministic engine. Without this call
+   * the engine's score won the race, so a manager could watch a 13–9 win and
+   * still be recorded as 9–13 — their own row (and the rival's) disagreed with
+   * the match they just played. Writing the played score first makes the live
+   * result the canonical one for both clubs.
+   */
+  async lockPlayedFixture(opts: {
+    season?: number;
+    dayKey?: string;
+    division: number;
+    round: number;
+    /** Canonical `league_standings.club_id` of the home club. */
+    homeId: string;
+    awayId: string;
+    homeScore: number;
+    awayScore: number;
+  }): Promise<boolean> {
+    if (!opts.homeId || !opts.awayId || opts.homeId === opts.awayId) return false;
+    const round = Math.max(0, Math.min(SLOTS_PER_DAY - 1, Math.floor(Number(opts.round) || 0)));
+    const homeScore = Math.max(0, Math.min(13, Math.floor(Number(opts.homeScore) || 0)));
+    const awayScore = Math.max(0, Math.min(13, Math.floor(Number(opts.awayScore) || 0)));
+    // Only a finished MR12 map is a legal lock (13:x or a 12:12 draw), exactly
+    // like the `league_rounds_score_shape` constraint in the SQL.
+    const legal = (homeScore === 12 && awayScore === 12) || ((homeScore === 13 || awayScore === 13) && homeScore !== awayScore);
+    if (!legal) return false;
+    return this.lockFixtures([{
+      round,
+      division: clampDivision(opts.division),
+      homeId: opts.homeId,
+      awayId: opts.awayId,
+      homeScore,
+      awayScore,
+    }], opts.dayKey ?? leagueDayKey(), opts.season);
   },
 
   /**
@@ -689,9 +995,10 @@ export const standingsService = {
    * function is installed the write falls back to the AI rows and the caller's
    * own row — everything the client could always persist.
    */
-  async persistDivisionTable(rows: SharedStanding[], ownUserId?: string | null): Promise<boolean> {
+  async persistDivisionTable(rows: SharedStanding[], ownUserId?: string | null, season?: number): Promise<boolean> {
     const client = getSupabase();
     if (!client || !rows.length) return false;
+    const seasonNumber = clampSeason(season ?? rows[0]?.season);
     // One row per cache key: a batch that named the same club twice would make
     // the upsert touch the same row in a single statement, which Postgres rejects.
     const unique = new Map<string, SharedStanding>();
@@ -699,7 +1006,12 @@ export const standingsService = {
     const payload = [...unique.values()].map(dbPayload);
     let serverError: unknown = null;
     try {
-      const { error } = await client.rpc(SYNC_FUNCTION, { p_rows: payload });
+      const { error } = await deadlined(
+        client.rpc(SYNC_FUNCTION, { p_rows: payload, p_season: seasonNumber })
+          .then((response) => response as { error: unknown }),
+        { error: TIMEOUT_ERROR },
+        20000,
+      );
       if (!error) return true;
       serverError = error;
     } catch (error) {
@@ -711,7 +1023,12 @@ export const standingsService = {
     const writable = payload.filter((row) => row.user_id === null || (Boolean(ownUserId) && row.user_id === ownUserId));
     if (!writable.length) return false;
     try {
-      const { error } = await client.from(TABLE).upsert(writable, { onConflict: 'season,day_key,division,club_id' });
+      const { error } = await deadlined(
+        client.from(TABLE).upsert(writable, { onConflict: 'season,day_key,division,club_id' })
+          .then((response) => response as { error: unknown }),
+        { error: TIMEOUT_ERROR },
+        20000,
+      );
       if (error) throw error;
       return true;
     } catch (error) {
@@ -721,26 +1038,75 @@ export const standingsService = {
   },
 
   /**
-   * One-time clean recompute of a league day: deletes today's locked fixtures
-   * that an older engine produced, plus today's cached table, so the next
-   * `syncSeasonOne` re-locks every elapsed :30 with the true-Team-OVR engine and
-   * rewrites `league_standings` (see supabase/league-standings-sync.sql).
+   * The canonical division of every club of a season, AI clubs included.
    *
-   * The server only accepts the current league day and only rows whose `engine`
-   * differs from the current one, so this can never rewrite history that was
-   * already played under this engine. Afterwards it is a no-op.
+   * `finalize_league_day` writes this registry at 00:00, so the client can seat
+   * an AI club exactly where the shared table promoted/relegated it instead of
+   * letting each browser's local AI walk decide.
    */
-  async resetLeagueDay(dayKey = leagueDayKey()): Promise<{ ok: boolean; cleared: boolean; rounds: number; rows: number }> {
+  async fetchClubDivisions(season?: number): Promise<ClubDivisionSnapshot> {
     const client = getSupabase();
-    if (!client) return { ok: false, cleared: false, rounds: 0, rows: 0 };
+    if (!client) return { dayKey: '', divisions: {} };
     try {
-      const { data, error } = await client.rpc(RESET_FUNCTION, { p_day_key: dayKey, p_engine: FIXTURE_ENGINE });
+      const { data, error } = await deadlined(
+        client
+          .from(CLUB_DIVISION_TABLE)
+          .select('club_id, division, day_key')
+          .eq('season', clampSeason(season))
+          .limit(1000)
+          .then((response) => response as { data: ClubDivisionRow[] | null; error: unknown }),
+        { data: null, error: TIMEOUT_ERROR },
+      );
       if (error) throw error;
-      const row = (Array.isArray(data) ? data[0] : data) as { rounds?: number; rows?: number; cleared?: boolean } | null;
-      return { ok: true, cleared: Boolean(row?.cleared), rounds: int(row?.rounds), rows: int(row?.rows) };
+      const divisions: Record<string, number> = {};
+      let dayKey = '';
+      ((data ?? []) as ClubDivisionRow[]).forEach((raw) => {
+        const clubId = text(raw.club_id);
+        const closedDay = text(raw.day_key);
+        if (closedDay > dayKey) dayKey = closedDay;
+        if (clubId) divisions[clubId] = clampDivision(raw.division);
+      });
+      return { dayKey, divisions };
     } catch (error) {
-      reportSync('[league_standings] Could not reset today\'s locked rounds. Did you run supabase/league-standings-sync.sql?', error);
-      return { ok: false, cleared: false, rounds: 0, rows: 0 };
+      report('[league_standings] Could not load the canonical club divisions. Did you run supabase/league-day-finalize.sql?', error);
+      return { dayKey: '', divisions: {} };
+    }
+  },
+
+  /**
+   * Moves every club of a closed league day once, server-side.
+   *
+   * The RPC ranks each division's canonical `league_standings` rows (points →
+   * round difference → wins → OVR), promotes ranks 1–3, relegates 14–16 and
+   * writes the result to `league_teams` + `profiles` for real managers and to
+   * `league_club_divisions` for every club, AI included. Targets are absolute,
+   * so replaying the same day never moves a club twice.
+   */
+  async finalizeLeagueDay(opts: { season?: number; dayKey: string }): Promise<FinalizeDayResult> {
+    const season = clampSeason(opts.season);
+    const client = getSupabase();
+    if (!client) return { ok: false, season, divisions: 0, moved: 0, clubs: 0 };
+    try {
+      const { data, error } = await deadlined(
+        client.rpc(FINALIZE_FUNCTION, {
+          p_season: season,
+          p_day_key: opts.dayKey,
+        }).then((response) => response as { data: unknown; error: unknown }),
+        { data: null, error: TIMEOUT_ERROR },
+        15000,
+      );
+      if (error) throw error;
+      const row = (Array.isArray(data) ? data[0] : data) as { ok?: boolean; divisions?: number; moved?: number; clubs?: number } | null;
+      return {
+        ok: row?.ok !== false,
+        season,
+        divisions: int(row?.divisions),
+        moved: int(row?.moved),
+        clubs: int(row?.clubs),
+      };
+    } catch (error) {
+      reportSync('[league_standings] Could not finalize the closed day. Did you run supabase/league-day-finalize.sql?', error);
+      return { ok: false, season, divisions: 0, moved: 0, clubs: 0 };
     }
   },
 
@@ -772,6 +1138,7 @@ export const standingsService = {
   ): Promise<TopClubRow[]> {
     const client = getSupabase();
     if (!client) return [];
+    const season = clampSeason(options.season);
     const round = leagueRoundsElapsed();
 
     /** One registered club before its record is aligned to the season round. */
@@ -798,6 +1165,53 @@ export const standingsService = {
       });
     };
 
+    /**
+     * The canonical Division Standings rows (filled by step 3 below).
+     *
+     * These are the exact same rows Division Standings reads back from
+     * `league_standings` (`fetchDivision`), so a club can never show a different
+     * Див / Я-Т-Х / РД / Оноо in the two views. A recompute below only fills in
+     * clubs that have no persisted row at all.
+     */
+    const canonical = new Map<string, SharedStanding>();
+
+    /**
+     * The registry rows, ranked division → points → team OVR. Every registered
+     * club is listed from the registry alone, so this is a complete leaderboard
+     * even when the canonical division tables cannot be read or recomputed.
+     */
+    const buildRows = (): TopClubRow[] => [...registry.values()]
+      .map((manager) => {
+        const shared = canonical.get(manager.userId);
+        return {
+          rank: 0,
+          userId: manager.userId,
+          clubName: manager.clubName,
+          managerName: manager.managerName,
+          emblem: manager.emblem,
+          // Division, W/D/L, RD and PTS come from the canonical Division
+          // Standings row. The team OVR is the club's own published rating
+          // (five cards + coach TACTICAL), never a cached placeholder column.
+          division: shared?.division ?? manager.division,
+          teamOvr: manager.ovr,
+          wins: shared?.wins ?? manager.wins,
+          draws: Math.max(0, shared?.draws ?? manager.draws),
+          losses: shared?.losses ?? manager.losses,
+          roundDiff: shared?.roundDiff ?? manager.roundDiff,
+          points: shared?.points ?? manager.points,
+        };
+      })
+      // Inside a division this is the exact Division Standings order:
+      // points → round difference → wins → team OVR (`sortLeague`).
+      .sort((a, b) => b.division - a.division
+        || b.points - a.points
+        || b.roundDiff - a.roundDiff
+        || b.wins - a.wins
+        || b.teamOvr - a.teamOvr
+        || a.clubName.localeCompare(b.clubName))
+      .slice(0, limit)
+      .map((row, index) => ({ ...row, rank: index + 1 }));
+
     // 1. The registry of every registered club: identity, crest and rating.
     // Older installs without the leaderboard columns still list every club.
     const registrySelects = [
@@ -808,11 +1222,18 @@ export const standingsService = {
     ];
     for (const columns of registrySelects) {
       try {
-        const { data, error } = await client
-          .from('profiles')
-          .select(columns)
-          .order('division', { ascending: false })
-          .limit(500);
+        // Bounded like every other read on this path: a paused project or a
+        // dropped connection must not leave the window on "Loading the global
+        // leaderboard…" with no clubs and no error.
+        const { data, error } = await deadlined(
+          client
+            .from('profiles')
+            .select(columns)
+            .order('division', { ascending: false })
+            .limit(500)
+            .then((response) => response as { data: unknown[] | null; error: unknown }),
+          { data: null, error: TIMEOUT_ERROR },
+        );
         if (error) throw error;
         ((data ?? []) as Array<{
           id?: string | null; club_name?: string | null; manager_name?: string | null;
@@ -837,6 +1258,20 @@ export const standingsService = {
       } catch (error) {
         report('[league_standings] Could not load the registered clubs. Is profiles readable?', error);
       }
+    }
+
+    // The signed-in club is always on the board, even when its own profile row
+    // is not readable yet (a fresh sign-up) or has not been saved today.
+    if (options.self) mergeSeat({ ...options.self });
+
+    // 1b. The registered clubs are handed over the moment that one read answers.
+    // The seat records, canonical rows and true OVRs below only refine the same
+    // list, so the window never waits on the league recompute (round locking +
+    // 15-division write-back) to show its first club.
+    try {
+      options.onRegistry?.(buildRows());
+    } catch (error) {
+      console.warn('[league_standings] Could not hand over the registered clubs.', error);
     }
 
     // 2. The live seat overrides the registry defaults: division, team OVR and
@@ -875,7 +1310,8 @@ export const standingsService = {
       for (let index = 0; index < clubs.length; index += RATING_BATCH) {
         const batch = clubs.slice(index, index + RATING_BATCH);
         const ratings = await Promise.all(batch.map(async (club) => {
-          try { return await rate(club.userId); } catch { return null; }
+          // A slow club preview must not hold the whole leaderboard back.
+          try { return await deadlined(Promise.resolve(rate(club.userId)), null, 6000); } catch { return null; }
         }));
         ratings.forEach((rating, offset) => {
           if (!rating || rating.ovr <= 0) return;
@@ -884,25 +1320,19 @@ export const standingsService = {
       }
     }
 
-    /**
-     * The canonical Season 1 Division Standings rows.
-     *
-     * These are the exact same rows Division Standings reads back from
-     * `league_standings` (`fetchDivision`), so a club can never show a different
-     * Див / Я-Т-Х / РД / Оноо in the two views. A recompute below only fills in
-     * clubs that have no persisted row at all.
-     */
-    const canonical = new Map<string, SharedStanding>();
-
     // 3. A row the manager's own client wrote today is the most accurate record.
     try {
-      const { data, error } = await client
-        .from(TABLE)
-        .select(COLUMNS)
-        .eq('season', SEASON_NUMBER)
-        .eq('day_key', dayKey)
-        .not('user_id', 'is', null)
-        .limit(500);
+      const { data, error } = await deadlined(
+        client
+          .from(TABLE)
+          .select(COLUMNS)
+          .eq('season', season)
+          .eq('day_key', dayKey)
+          .not('user_id', 'is', null)
+          .limit(500)
+          .then((response) => response as { data: StandingDbRow[] | null; error: unknown }),
+        { data: null, error: TIMEOUT_ERROR },
+      );
       if (error) throw error;
       ((data ?? []) as StandingDbRow[]).forEach((raw) => {
         const row = standingFromDb(raw);
@@ -926,47 +1356,6 @@ export const standingsService = {
       report('[league_standings] Could not load the persisted leaderboard rows.', error);
     }
 
-    // 4. The signed-in club is always on the board, even when its own profile
-    // row is not readable yet (a fresh sign-up) or has not been saved today.
-    if (options.self) mergeSeat({ ...options.self });
-
-    /**
-     * The registry rows, ranked division → points → team OVR. Every registered
-     * club is listed from the registry alone, so this is a complete leaderboard
-     * even when the canonical division tables cannot be read or recomputed.
-     */
-    const buildRows = (): TopClubRow[] => [...registry.values()]
-      .map((manager) => {
-        const shared = canonical.get(manager.userId);
-        return {
-          rank: 0,
-          userId: manager.userId,
-          clubName: manager.clubName,
-          managerName: manager.managerName,
-          emblem: manager.emblem,
-          // Division, W/D/L, RD and PTS come from the canonical Season 1 Division
-          // Standings row. The team OVR is the club's own published rating
-          // (five cards + coach TACTICAL), never a cached placeholder column.
-          division: shared?.division ?? manager.division,
-          teamOvr: manager.ovr,
-          wins: shared?.wins ?? manager.wins,
-          draws: Math.max(0, shared?.draws ?? manager.draws),
-          losses: shared?.losses ?? manager.losses,
-          roundDiff: shared?.roundDiff ?? manager.roundDiff,
-          points: shared?.points ?? manager.points,
-        };
-      })
-      // Inside a division this is the exact Division Standings order:
-      // points → round difference → wins → team OVR (`sortLeague`).
-      .sort((a, b) => b.division - a.division
-        || b.points - a.points
-        || b.roundDiff - a.roundDiff
-        || b.wins - a.wins
-        || b.teamOvr - a.teamOvr
-        || a.clubName.localeCompare(b.clubName))
-      .slice(0, limit)
-      .map((row, index) => ({ ...row, rank: index + 1 }));
-
     // 5. The canonical division tables. Each registered manager is read from the
     // exact seeded, strictly paired 16-club schedule its Division Standings row
     // uses, so a club's W/D/L cannot differ between the two views. Completed
@@ -980,7 +1369,7 @@ export const standingsService = {
         // Opening this leaderboard alone must also freeze the elapsed rounds, so
         // the global view can never re-roll a past result for a manager who has
         // not opened the Arena today.
-        const lock = await this.lockCompletedRounds({ botsByDivision, managers });
+        const lock = await this.lockCompletedRounds({ botsByDivision, managers, season });
         const lockedByDivision = groupLockedFixtures(lock.fixtures);
         const managersByDivision = new Map<number, ManagerSeat[]>();
         managers.forEach((manager) => {
@@ -998,10 +1387,12 @@ export const standingsService = {
             division,
             dayKey,
             round,
+            season,
             bots: botsByDivision[division] ?? [],
             // The signed-in club is built from its live seat — the same
             // effective strength its Division Standings row uses — instead of
             // its stored `league_teams` OVR.
+            seats: lock.seats.get(division) ?? null,
             managers: (managersByDivision.get(division) ?? []).filter((manager) => manager.userId !== self?.userId),
             own: self && selfDivision === division ? {
               userId: self.userId,
@@ -1026,7 +1417,7 @@ export const standingsService = {
             if (row.userId) canonical.set(row.userId, row);
           });
         });
-        if (live.length) await this.persistDivisionTable(live, self?.userId);
+        if (live.length) await this.persistDivisionTable(live, self?.userId, season);
       }
     } catch (error) {
       report('[league_standings] Could not align the global leaderboard to the division tables.', error);
@@ -1052,11 +1443,11 @@ export const standingsService = {
    * `league_rounds` with the OVR-weighted engine of that moment. From then on
    * the round is replayed from that locked record, so upgrading a card later
    * changes only the rounds that have not been played yet. Rows are therefore
-   * recomputed once (for the elapsed Season 1 rounds and for each new :30) and
-   * never re-rolled with new ratings. The whole 16-club table is then refreshed
-   * in `league_standings` (`persistDivisionTable`), so a manager who has not
-   * opened the Arena today cannot leave a stale row behind for the two
-   * leaderboards to read.
+   * recomputed once (for the elapsed rounds of the live season and for each
+   * new :30) and never re-rolled with new ratings. The whole 16-club table is
+   * then refreshed in `league_standings` (`persistDivisionTable`), so a manager
+   * who has not opened the Arena today cannot leave a stale row behind for the
+   * two leaderboards to read.
    */
   async syncSeasonOne(opts: {
     botsByDivision: BotSeat[][];
@@ -1067,28 +1458,26 @@ export const standingsService = {
       wins: number; losses: number; roundDiff: number; points: number; draws?: number;
     } | null;
     now?: number;
+    /** The manager's live `league.season`; every row and lock is stamped with it. */
+    season?: number;
   }): Promise<{ ok: boolean; divisions: number; bots: number; own: boolean; locked: number }> {
     const client = getSupabase();
     const now = opts.now ?? Date.now();
     const dayKey = leagueDayKey(now);
     if (!client) return { ok: false, divisions: 0, bots: 0, own: false, locked: 0 };
+    const season = clampSeason(opts.season);
     const round = leagueRoundsElapsed(now);
-    // The one-time clean recompute: rounds recorded by an older engine are
-    // dropped once per league day so the refreeze below weights every elapsed
-    // :30 by the true Team OVR of the clubs that played it. Installed through
-    // supabase/league-standings-sync.sql; without it the call is a no-op and the
-    // stored rounds stay authoritative.
-    if (dayResetKey !== dayKey) {
-      dayResetKey = dayKey;
-      const reset = await this.resetLeagueDay(dayKey);
-      if (reset.cleared) {
-        console.info(`[league_standings] Rebuilt today with true Team OVR · ${reset.rounds} rounds re-locked.`);
-      }
-    }
+    // A round that has already been played today is never re-locked or dropped,
+    // even when the engine stamp changed: deleting today's locks to "rebuild"
+    // the day re-simulated every completed :30 with the ratings of that moment,
+    // so the 16-club table jumped mid-day (a 16/0/5 club became 10/2/13 while
+    // one round passed) and two clients on different builds overwrote each
+    // other's day. `league_rounds` stays the permanent record; a new engine only
+    // applies to rounds that have not been played yet.
     const managers = await this.fetchManagers();
     // Freeze every elapsed round that has no record yet, then build the table
     // strictly from those locked fixtures.
-    const lock = await this.lockCompletedRounds({ botsByDivision: opts.botsByDivision, own: opts.own, managers, now });
+    const lock = await this.lockCompletedRounds({ botsByDivision: opts.botsByDivision, own: opts.own, managers, now, season });
     const lockedByDivision = groupLockedFixtures(lock.fixtures);
     const ownDivision = opts.own ? clampDivision(opts.own.division) : -1;
     const botRows: SharedStanding[] = [];
@@ -1117,10 +1506,14 @@ export const standingsService = {
         division,
         dayKey,
         round,
+        season,
         bots: opts.botsByDivision[division] ?? [],
         managers: divisionManagers,
         own,
         locked: fixtureLookup(lockedByDivision.get(division) ?? []),
+        // Exactly the clubs the locked fixtures were computed with: the day's
+        // persisted 16, so every table ranks the same clubs all day.
+        seats: lock.seats.get(division) ?? null,
       });
       rows.forEach((row) => {
         tableRows.push(row);
@@ -1132,7 +1525,7 @@ export const standingsService = {
     // rewritten either way, and with `sync_league_standings` installed the stale
     // rows of managers who have not opened the Arena today are corrected too, so
     // Division Standings and `Дэлхийн шилдэг клубүүд` read the same live records.
-    if (tableRows.length && !(await this.persistDivisionTable(tableRows, opts.own?.userId))) ok = false;
+    if (tableRows.length && !(await this.persistDivisionTable(tableRows, opts.own?.userId, season))) ok = false;
     return { ok, divisions: 15, bots: botRows.length, own: ownRows.length > 0, locked: lockedCount };
   },
 };

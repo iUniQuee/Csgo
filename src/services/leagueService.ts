@@ -51,25 +51,6 @@ export type TopClubRow = {
   points: number;
 };
 
-type TopClubProfile = { manager_name?: string | null; emblem?: string | null };
-
-type TopClubRaw = {
-  id?: string | null;
-  user_id?: string | null;
-  club_name?: string | null;
-  manager_name?: string | null;
-  avatar?: string | null;
-  division?: number | null;
-  squad_ovr?: number | null;
-  team_ovr?: number | null;
-  wins?: number | null;
-  losses?: number | null;
-  round_diff?: number | null;
-  points?: number | null;
-  emblem?: string | null;
-  profiles?: TopClubProfile | TopClubProfile[] | null;
-};
-
 type ProfileEmbed = { manager_name?: string | null; avatar?: string | null } | null;
 
 type TeamRow = {
@@ -217,92 +198,22 @@ export const leagueService = {
       .slice(0, 16);
   },
 
-  /**
-   * Global club leaderboard: highest division first, then points, then team
-   * rating (team OVR). Reads the public `profiles` rows directly so a club is
-   * included even before its first league_teams seat is written. The legacy
-   * fallback merges `profiles` with `league_teams` when the additive leaderboard
-   * columns have not been migrated yet.
-   */
-  async fetchTopClubs(limit = 500): Promise<TopClubRow[]> {
+  /** The signed-in manager's own seat, so a save can adopt a server-side move. */
+  async fetchMyTeam(userId: string): Promise<{ division: number } | null> {
     const client = getSupabase();
-    if (!client) return [];
-    const toRow = (raw: TopClubRaw, index: number): TopClubRow | null => {
-      const userId = text(raw.user_id ?? raw.id);
-      if (!userId) return null;
-      const profile = Array.isArray(raw.profiles) ? raw.profiles[0] ?? null : raw.profiles ?? null;
-      return {
-        rank: index + 1,
-        userId,
-        clubName: text(raw.club_name, 'NEW CLUB'),
-        managerName: text(raw.manager_name ?? profile?.manager_name, 'MANAGER'),
-        emblem: text(raw.emblem ?? profile?.emblem, 'shield'),
-        division: number(raw.division),
-        teamOvr: number(raw.team_ovr ?? raw.squad_ovr, 50),
-        wins: number(raw.wins),
-        draws: Math.max(0, number(raw.points) - number(raw.wins) * 3),
-        losses: number(raw.losses),
-        roundDiff: number(raw.round_diff),
-        points: number(raw.points),
-      };
-    };
-
+    if (!client || !userId) return null;
     try {
-      // Primary path: public.profiles is the registry of every club. These
-      // columns are added by supabase/global-leaderboard.sql.
       const { data, error } = await client
-        .from('profiles')
-        .select('id, club_name, manager_name, avatar, division, emblem, team_ovr, wins, losses, round_diff, points')
-        .order('division', { ascending: false })
-        .order('points', { ascending: false })
-        .order('team_ovr', { ascending: false })
-        .limit(limit);
+        .from('league_teams')
+        .select('division')
+        .eq('user_id', userId)
+        .maybeSingle();
       if (error) throw error;
-      return (data ?? []).flatMap((raw, index) => {
-        const row = toRow(raw as TopClubRaw, index);
-        return row ? [row] : [];
-      });
-    } catch (primaryError) {
-      // Older installs: profiles still gives us every registered club, while
-      // league_teams fills in the live W/L/RD/PTS and team OVR. The merged
-      // result is sorted with the exact same division → points → OVR order.
-      try {
-        let profileRows: TopClubRaw[] = [];
-        for (const columns of [
-          'id, club_name, manager_name, avatar, division, emblem, updated_at',
-          'id, club_name, manager_name, avatar, division, updated_at',
-        ]) {
-          const result = await client.from('profiles').select(columns).order('division', { ascending: false }).limit(500);
-          if (!result.error) { profileRows = (result.data ?? []) as TopClubRaw[]; break; }
-        }
-        const seats = await client
-          .from('league_teams')
-          .select('user_id, club_name, division, squad_ovr, wins, losses, round_diff, points, updated_at')
-          .limit(500);
-        if (seats.error) throw seats.error;
-        const seatByUser = new Map<string, TopClubRaw>();
-        ((seats.data ?? []) as TopClubRaw[]).forEach((seat) => { const id = text(seat.user_id); if (id) seatByUser.set(id, seat); });
-        const merged = new Map<string, TopClubRow>();
-        profileRows.forEach((row, index) => {
-          const id = text(row.id);
-          if (!id) return;
-          const seat = seatByUser.get(id);
-          const combined = toRow({ ...row, ...(seat ?? {}), user_id: id, emblem: row.emblem ?? seat?.emblem }, index);
-          if (combined) merged.set(id, combined);
-        });
-        seatByUser.forEach((seat, id) => {
-          if (merged.has(id)) return;
-          const combined = toRow(seat, merged.size);
-          if (combined) merged.set(id, combined);
-        });
-        return [...merged.values()]
-          .sort((a, b) => b.division - a.division || b.points - a.points || b.teamOvr - a.teamOvr || b.wins - a.wins)
-          .slice(0, limit)
-          .map((row, index) => ({ ...row, rank: index + 1 }));
-      } catch (fallbackError) {
-        report('[profiles] Could not load the global club leaderboard. Did you run the SQL script?', fallbackError ?? primaryError);
-        return [];
-      }
+      if (!data) return null;
+      return { division: Math.max(0, Math.floor(Number((data as { division?: number | null }).division) || 0)) };
+    } catch (error) {
+      report('[league_teams] Could not read your league seat.', error);
+      return null;
     }
   },
 

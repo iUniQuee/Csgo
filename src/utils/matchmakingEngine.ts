@@ -1,3 +1,5 @@
+import type { PowerPlayer } from './tacticalPower';
+
 /**
  * Dynamic 240-slot multiplayer matchmaking engine.
  *
@@ -11,8 +13,6 @@
 
 export const DIVISION_COUNT = 15;
 export const ZONE_SIZE = 16;
-export const BASE_SLOTS = DIVISION_COUNT * ZONE_SIZE; // 240
-export const MAX_ZONES = 8; // hard safety cap per division
 export const PROMOTION_SLOTS = 3;
 export const RELEGATION_SLOTS = 3;
 
@@ -38,6 +38,12 @@ export type LeagueTeam = {
    * `ovr` for AI clubs, whose `ovr` already includes their coach power.
    */
   strength?: number;
+  /** The club's published five, in slot order — the league's power source. */
+  lineup?: PowerPlayer[];
+  /** 0–100 chemistry the club plays with. */
+  chemistry?: number;
+  /** Equipped head coach's TACTICAL stat. */
+  coachTactical?: number;
   played: number;
   wins: number;
   losses: number;
@@ -60,7 +66,7 @@ export type LeagueTeam = {
   joinedAt?: number;
 };
 
-export type BotSeed = { id: string; name: string; ovr: number };
+export type BotSeed = { id: string; name: string; ovr: number; lineup?: PowerPlayer[]; chemistry?: number; coachTactical?: number };
 
 export type HumanSeed = {
   id: string;
@@ -72,20 +78,12 @@ export type HumanSeed = {
   perk2?: string;
   squad?: SquadCard[];
   ovr?: number;
+  lineup?: PowerPlayer[];
+  chemistry?: number;
+  coachTactical?: number;
 };
 
 export type ZoneTable = LeagueTeam[];
-
-export type JoinResult = {
-  zones: ZoneTable[];
-  /** Index of the zone the human landed in (0 = Zone A). -1 when there was no seat. */
-  zone: number;
-  zoneCount: number;
-  /** Id of the bot that lost its seat, when a bot was removed. */
-  replacedBot: string | null;
-  /** True when every room was full of humans and the division has no new zone. */
-  overflow: boolean;
-};
 
 export type Movement = {
   promoted: boolean;
@@ -98,8 +96,6 @@ const LEVEL_BONUS: Record<number, number> = { 1: 0, 2: 1, 3: 2, 4: 3, 5: 5 };
 export const zoneLabel = (index: number): string => `Zone ${String.fromCharCode(65 + Math.max(0, Math.min(25, index)))}`;
 
 export const teamKind = (team: LeagueTeam): TeamKind => team.kind ?? 'bot';
-
-export const isHumanTeam = (team: LeagueTeam): boolean => teamKind(team) !== 'bot';
 
 export const cardPower = (card: SquadCard): number => Math.min(99, card.ovr + (LEVEL_BONUS[Math.min(5, Math.max(1, card.level))] ?? 0));
 
@@ -117,11 +113,6 @@ export function compareTeams(a: LeagueTeam, b: LeagueTeam): number {
 
 export const sortZone = (teams: ZoneTable): ZoneTable => [...teams].sort(compareTeams);
 
-export function rankInZone(teams: ZoneTable, teamId: string): number {
-  const index = sortZone(teams).findIndex((team) => team.id === teamId);
-  return index < 0 ? teams.length : index + 1;
-}
-
 /** The last bot in league order: Rank 16 first, then 15, 14, ... */
 export function lowestRankedBot(teams: ZoneTable): LeagueTeam | null {
   const bots = sortZone(teams).filter((team) => teamKind(team) === 'bot');
@@ -136,6 +127,9 @@ export function createBotTeam(bot: BotSeed, division: number, zone: number): Lea
     id: `${bot.id}-d${division + 1}-z${zone + 1}`,
     name: bot.name,
     ovr: bot.ovr,
+    lineup: bot.lineup,
+    chemistry: bot.chemistry,
+    coachTactical: bot.coachTactical,
     kind: 'bot',
   };
 }
@@ -148,6 +142,9 @@ export function createHumanTeam(seed: HumanSeed): LeagueTeam {
     id: seed.id,
     name: seed.name,
     ovr: seed.ovr ?? squadOvr(squad),
+    lineup: seed.lineup,
+    chemistry: seed.chemistry,
+    coachTactical: seed.coachTactical,
     kind: seed.kind ?? 'human',
     manager: seed.manager,
     avatar: seed.avatar,
@@ -195,39 +192,6 @@ export function joinZone(teams: ZoneTable, human: LeagueTeam): { teams: ZoneTabl
 }
 
 /**
- * Assign a human to a division.
- *
- * - Existing zones are filled first (bot replacement, lowest rank first).
- * - Divisions 1-14 open Zone B, Zone C, ... once every room is 16 real humans.
- * - Division 15 never opens a second zone: 16 seats, World Elite only.
- */
-export function assignHumanToDivision(
-  zones: ZoneTable[],
-  human: LeagueTeam,
-  opts: { division: number; botFactory: (zone: number) => BotSeed[] },
-): JoinResult {
-  const next = zones.map((zone) => zone.map((team) => ({ ...team })));
-  for (let index = 0; index < next.length; index += 1) {
-    const seated = joinZone(next[index], human);
-    if (seated) {
-      next[index] = seated.teams;
-      return { zones: next, zone: index, zoneCount: next.length, replacedBot: seated.replacedBot, overflow: false };
-    }
-  }
-  const lastDivision = opts.division >= DIVISION_COUNT - 1;
-  if (!lastDivision && next.length < MAX_ZONES) {
-    const zoneIndex = next.length;
-    const room = createZone({ division: opts.division, zone: zoneIndex, bots: opts.botFactory(zoneIndex) });
-    const seated = joinZone(room, human);
-    if (seated) {
-      next.push(seated.teams);
-      return { zones: next, zone: zoneIndex, zoneCount: next.length, replacedBot: seated.replacedBot, overflow: false };
-    }
-  }
-  return { zones: next, zone: 0, zoneCount: next.length, replacedBot: null, overflow: true };
-}
-
-/**
  * Promotion seats for a division table.
  * The Global Elite room (Div 15) always takes exactly the 3 highest scorers from Div 14,
  * no matter how many zones Div 14 has. Every other division gives 3 seats to a single
@@ -248,34 +212,3 @@ export function divisionOutcome(division: number, rank: number, zoneCount = 1): 
   };
 }
 
-export type ConsolidationResult = {
-  zones: ZoneTable[];
-  zoneCount: number;
-  /** Div 15 safety valve: humans that could not fit into the 16 World Elite seats. */
-  overflow: LeagueTeam[];
-};
-
-/**
- * 00:00 consolidation: pack every human upward into Zone A first, then Zone B, ...
- * and fill the remaining empty seats with AI pro teams for the new day.
- * Div 15 is never split; any extra humans beyond 16 are returned as overflow.
- */
-export function consolidateZones(
-  zones: ZoneTable[],
-  opts: { division: number; botFactory: (zone: number) => BotSeed[] },
-): ConsolidationResult {
-  const humans = zones
-    .flat()
-    .filter(isHumanTeam)
-    .sort(compareTeams);
-  const lastDivision = opts.division >= DIVISION_COUNT - 1;
-  const seated = lastDivision ? humans.slice(0, ZONE_SIZE) : humans.slice(0, ZONE_SIZE * MAX_ZONES);
-  const overflow = lastDivision ? humans.slice(ZONE_SIZE) : [];
-  const zoneCount = Math.max(1, Math.ceil(seated.length / ZONE_SIZE));
-  const nextZones: ZoneTable[] = [];
-  for (let index = 0; index < zoneCount; index += 1) {
-    const roomHumans = seated.slice(index * ZONE_SIZE, (index + 1) * ZONE_SIZE);
-    nextZones.push(createZone({ division: opts.division, zone: index, bots: opts.botFactory(index), humans: roomHumans }));
-  }
-  return { zones: nextZones, zoneCount, overflow };
-}
