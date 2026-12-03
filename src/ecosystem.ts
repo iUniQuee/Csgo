@@ -1,3 +1,11 @@
+import {
+  chanceFromPower,
+  LEAGUE_POWER_SCALE,
+  lineupFromRoster,
+  lineupPower,
+  type PowerPlayer,
+} from './utils/tacticalPower';
+
 /**
  * 240-team CS2 ranking ecosystem: 15 divisions x 16 clubs.
  * Everything is local, deterministic and seeded — no external APIs.
@@ -477,6 +485,34 @@ export const teamAvgOvr = (team: EcoTeam): number => {
 
 export const hasRealRoster = (name: string): boolean => Boolean(REAL_DB[name]);
 
+/** Chemistry an AI club fields: settled lineups, but not a perfect 100. */
+export const ECO_CHEMISTRY = 60;
+
+/** The head coach an AI club plays with, derived from its five-man average. */
+export const ecoCoachTactical = (team: EcoTeam): number =>
+  Math.min(6, Math.max(1, Math.round((teamAvgOvr(team) - 50) / 8)));
+
+/** An AI club's five in slot order — the league's power inputs. */
+export const ecoLineup = (team: EcoTeam): PowerPlayer[] => lineupFromRoster(teamRoster(team).map((player) => ({
+  name: player.name,
+  role: player.role,
+  ovr: player.ovr,
+  aim: player.aim,
+  rfl: player.rfl,
+  sns: player.sns,
+  clt: player.clt,
+})));
+
+/**
+ * The AI club's match power, from the same `lineupPower` model the radar and
+ * the league fixtures use: four stats, role fit, chemistry and coach.
+ */
+export const ecoMatchPower = (team: EcoTeam): number => lineupPower({
+  lineup: ecoLineup(team),
+  chemistry: ECO_CHEMISTRY,
+  coachTactical: ecoCoachTactical(team),
+}).average;
+
 /* ------------------------------------------------------------------ */
 /* Creation, persistence                                               */
 /* ------------------------------------------------------------------ */
@@ -568,7 +604,9 @@ const simulateDivisionDay = (group: EcoTeam[], day: string): EcoTeam[] => {
       const first = shuffled[index];
       const second = shuffled[index + 1];
       const rand = rngOf(hashOf(`${day}:${round}:${first.id}:${second.id}`));
-      const chance = 1 / (1 + 10 ** ((second.ovr - first.ovr) / 6));
+      // The very same power curve as a live :30 fixture: both clubs are measured
+      // by their five cards, chemistry and coach, not by a bare OVR number.
+      const chance = chanceFromPower(ecoMatchPower(first), ecoMatchPower(second), LEAGUE_POWER_SCALE);
       const firstWon = rand() < chance;
       const margin = 4 + Math.floor(rand() * 10);
       const winner = firstWon ? results.get(first.id) : results.get(second.id);

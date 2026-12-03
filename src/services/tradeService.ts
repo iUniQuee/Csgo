@@ -330,12 +330,3 @@ export function subscribeTrades(onEvent: (event: TradeEvent) => void): () => voi
     }
   };
 }
-
-export const tradeService = {
-  isRemote: true,
-  create: createTrade,
-  respond: respondTrade,
-  applied: markTradeApplied,
-  list: fetchTrades,
-  inventory: fetchRivalInventory,
-};

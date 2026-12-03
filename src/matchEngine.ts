@@ -1,10 +1,19 @@
-import { chanceFromPower } from './utils/tacticalPower';
+import {
+  chanceFromPower,
+  chemistryPower,
+  coachPower,
+  DUEL_POWER_SCALE,
+  slotPower,
+  stanceWinEdge,
+} from './utils/tacticalPower';
 
 export type SimRole = 'Entry' | 'AWPer' | 'IGL' | 'Rifler' | 'Lurker';
 
 export type Duelist = {
   name: string;
   role: SimRole;
+  /** Slot the card actually occupies on the board; defaults to its own role. */
+  slot?: SimRole;
   ovr: number;
   aim: number;
   rfl: number;
@@ -86,57 +95,36 @@ export const matchSeed = (matchId: string, season: number, round: number, lineup
 export const MR12_REGULATION_ROUNDS = 24;
 
 /**
- * Deterministic MR12 series from the home side's perspective.
- * `true` means the home team won that round; the list ends at 13 rounds won or
- * after 24 rounds, which leaves a 12:12 draw.
+ * A player's duel rating, taken from the shared power model: all four stats,
+ * OVR, the role they actually play and the AWPer's long-angle edge.
  */
-export function seededSeries(homeOvr: number, awayOvr: number, seed: number, homeBonus = 0): boolean[] {
-  const rng = mulberry32(seed);
-  // The same logistic chance the radar duels use, calibrated per round.
-  const homeChance = clamp(chanceFromPower(homeOvr || 60, awayOvr || 60, 6) + homeBonus, 0.08, 0.92);
-  const plan: boolean[] = [];
-  let home = 0;
-  let away = 0;
-  while (home < 13 && away < 13 && plan.length < MR12_REGULATION_ROUNDS) {
-    const homeWon = rng() < homeChance;
-    plan.push(homeWon);
-    if (homeWon) home += 1; else away += 1;
-  }
-  return plan;
-}
+export const duelRating = (player: Duelist, bonus = 0): number =>
+  clamp(slotPower(player, player.slot ?? player.role) + bonus, 0, 140);
 
-/** Weighted duel rating: aim dominates, reflexes support it. */
-export const duelRating = (player: Duelist, bonus = 0): number => clamp(player.aim * 0.62 + player.rfl * 0.38 + bonus, 0, 120);
-
-/** Logistic duel odds — a 10-14 rating edge is roughly a 74-82% duel win chance. */
+/** Logistic duel odds from the same curve the radar duel uses. */
 export const duelWinChance = (attacker: Duelist, defender: Duelist, attackerBonus = 0, defenderBonus = 0): number =>
-  clamp(chanceFromPower(duelRating(attacker, attackerBonus), duelRating(defender, defenderBonus), 22), 0.05, 0.95);
+  clamp(chanceFromPower(duelRating(attacker, attackerBonus), duelRating(defender, defenderBonus), DUEL_POWER_SCALE), 0.05, 0.95);
 
 /** Clutch boost once a player is the last one standing (1vN). */
 const clutchBonus = (player: Duelist): number => clamp(3 + (player.clt - 80) * 0.4, 2, 9);
 
-const TEAM_CHEM_SCALE = 25;
-const SUPPORT_ROLES: SimRole[] = ['IGL', 'Lurker'];
-
 /**
- * Absolute duel-win percentage added by the selected stance. Aggressive pushes
- * entry/aim duels but gives up 2% when last alive; Defensive buys back 1vX
- * clutches and support duels. The head coach adds 1.5% per TACT point to all of
- * it, so a +2 TACT coach is +3% tactical effectiveness in every round.
+ * Absolute duel-win percentage added by the selected stance, taken from the one
+ * stance model the radar also reads. The head coach is no longer folded in
+ * here: coach power is part of the club's match power (see `teamBonus`).
  */
-const tacticWinEdge = (input: RoundInput, role: SimRole, clutch: boolean): number => {
-  const coachEdge = clamp(Number(input.coachTactical) || 0, 0, 20) * 0.015;
-  if (input.tactic === 'Aggressive') return coachEdge + (clutch ? -0.02 : 0.04);
-  if (input.tactic === 'Defensive') return coachEdge + (clutch ? 0.04 : 0) + (SUPPORT_ROLES.includes(role) ? 0.04 : 0);
-  return coachEdge;
-};
+const tacticWinEdge = (input: RoundInput, role: SimRole, clutch: boolean): number =>
+  stanceWinEdge(input.tactic ?? 'Balanced', role, clutch);
 
 type Alive = { unit: Duelist; bonus: number };
 
 const buildSquad = (input: RoundInput, teamBonus: number): Alive[] => {
   const base = clamp(input.teamRating > 0 ? input.teamRating : 70, 50, 99);
   return ROLES.map((role) => {
-    const found = input.squad.find((player) => player.role === role);
+    // A card plays the slot it was placed in, not the role printed on it, so an
+    // out-of-position lineup loses power exactly like it does on the radar.
+    const found = input.squad.find((player) => (player.slot ?? player.role) === role)
+      ?? input.squad.find((player) => player.role === role);
     const unit: Duelist = found ?? { name: `Academy ${role}`, role, ovr: base, aim: base, rfl: base, sns: base, clt: base };
     return { unit, bonus: teamBonus };
   });
@@ -148,6 +136,7 @@ const buildOpponent = (input: RoundInput): Alive[] =>
     const unit: Duelist = {
       name: `${input.opponentName} #${index + 1}`,
       role,
+      slot: role,
       ovr,
       aim: clamp(ovr + (role === 'Entry' ? 2 : 1), 0, 99),
       rfl: clamp(ovr, 0, 99),
@@ -160,7 +149,10 @@ const buildOpponent = (input: RoundInput): Alive[] =>
 export function simulateRound(input: RoundInput, rng: Rng = Math.random): RoundSim {
   const round = input.round;
   const perks = input.perks;
-  const teamBonus = clamp(input.chemistry / TEAM_CHEM_SCALE, 0, 4) + (perks.includes('Aim Coach') ? 2 : 0) + (perks.includes('Tactical Genius') ? 1 : 0);
+  const teamBonus = chemistryPower(input.chemistry)
+    + coachPower(input.coachTactical ?? 0)
+    + (perks.includes('Aim Coach') ? 2 : 0)
+    + (perks.includes('Tactical Genius') ? 1 : 0);
   const us = buildSquad(input, teamBonus);
   const them = buildOpponent(input);
 

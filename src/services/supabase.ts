@@ -16,9 +16,6 @@ export const SUPABASE_ANON_KEY = readEnv(import.meta.env.VITE_SUPABASE_ANON_KEY)
 /** True when both environment variables are present. */
 export const isSupabaseConfigured = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
 
-/** 'cloud' when Supabase is wired up, 'local' when the app is running offline. */
-export const supabaseMode: 'cloud' | 'local' = isSupabaseConfigured ? 'cloud' : 'local';
-
 let client: SupabaseClient | null = null;
 let broken = false;
 

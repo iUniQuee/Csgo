@@ -8,92 +8,88 @@
  * the A/B sites and the mid hold, which lets the runtime Dijkstra re-path
  * rotations, post-plant retakes and molotov retreats without cutting a wall.
  *
- * Requested anchors (kept exactly in the map config): Mirage T (88,36),
- * CT (11,74), A (78,74), B (46,22); Ancient T (48,88), CT (50,14), A (31,25),
- * B (75,44); Anubis T (48,91), CT (41,22), A (74,25), B (31,52). Mirage's CT
- * anchor falls outside this radar crop's floor, so its routes start at the
- * nearest walkable point on the CT-spawn lane (23.5,73.0).
+ * Anchors are the CS2 overview coordinates of each map, matched to the yellow
+ * bomb-zone and green spawn-zone centres drawn on the radar artwork: Mirage
+ * T (87.7,36.4), CT (28.8,70.5), A (54.3,76.3), B (22.9,28.2); Ancient T
+ * (48,88), CT (50,14), A (30.2,26.0), B (74.8,41.0); Anubis T (48,91), CT
+ * (41,22), A (75.3,25.0), B (32.8,49.2).
  */
 
 export type RadarPoint = [number, number];
 
-// Mirage: CT holds A, B and mid; T attacks A, B and the mid route.
-// A site is the bottom-right site (entered from T Spawn via A Ramp / Palace),
-// B site is the top site (entered from B Apartments), matching the map art.
+// Mirage: CT holds A, B and the Sniper's Nest window; T attacks A (T Ramp),
+// B (Apartments) and A again through Mid → Connector. The yellow bomb zones
+// on the artwork are the A and B sites, and the green zones are the spawns.
 export const MIRAGE_CT_A: RadarPoint[] = [
-  [23.5, 73.0],
-  [33.9, 73.2],
-  [35.2, 77.3],
-  [38.7, 77.9],
-  [46.6, 78.1],
-  [63.2, 75.1],
-  [65.6, 78.9],
-  [68.9, 78.3],
-  [71.0, 74.0],
-  [78.1, 74.0],
+  [28.8, 70.5],
+  [35.5, 77.1],
+  [45.1, 77.7],
+  [48.8, 77.3],
+  [54.3, 76.3],
 ];
 
 export const MIRAGE_CT_B: RadarPoint[] = [
-  [23.5, 73.0],
-  [30.1, 65.9],
-  [31.3, 47.2],
-  [26.0, 41.3],
-  [25.4, 38.4],
-  [32.9, 19.4],
-  [34.2, 18.8],
-  [40.5, 20.0],
-  [45.0, 21.7],
-  [46.0, 21.9],
+  [28.8, 70.5],
+  [29.5, 65.6],
+  [31.1, 47.1],
+  [30.5, 46.7],
+  [18.0, 42.4],
+  [17.6, 41.2],
+  [17.6, 38.1],
+  [21.3, 32.2],
+  [22.9, 28.2],
 ];
 
 export const MIRAGE_CT_MID: RadarPoint[] = [
-  [23.5, 73.0],
-  [30.1, 65.9],
-  [35.4, 50.7],
-  [37.2, 52.4],
-  [39.1, 51.3],
-  [40.3, 49.1],
-  [40.9, 46.8],
-  [50.1, 45.0],
+  [28.8, 70.5],
+  [33.6, 56.1],
+  [36.5, 52.7],
+  [37.3, 52.9],
+  [38.7, 54.7],
 ];
 
 export const MIRAGE_T_A: RadarPoint[] = [
-  [88.1, 36.0],
-  [88.8, 60.5],
-  [84.9, 62.0],
-  [83.2, 62.0],
-  [82.4, 64.0],
-  [81.6, 71.6],
-  [78.1, 74.0],
+  [87.7, 36.4],
+  [84.8, 52.7],
+  [74.6, 62.1],
+  [73.6, 64.1],
+  [73.0, 65.0],
+  [67.6, 64.3],
+  [66.6, 64.3],
+  [54.3, 76.3],
 ];
 
 export const MIRAGE_T_B: RadarPoint[] = [
-  [88.1, 36.0],
-  [85.1, 27.8],
-  [81.4, 23.9],
-  [74.8, 19.2],
-  [74.6, 18.2],
-  [68.7, 17.2],
-  [60.7, 17.4],
-  [52.4, 21.7],
-  [46.0, 21.9],
+  [87.7, 36.4],
+  [84.0, 24.0],
+  [74.8, 19.5],
+  [74.0, 18.0],
+  [64.5, 17.4],
+  [56.4, 18.2],
+  [53.3, 21.1],
+  [41.2, 21.1],
+  [39.8, 19.9],
+  [33.2, 19.1],
+  [23.6, 18.6],
+  [22.9, 28.2],
 ];
 
 export const MIRAGE_T_MID: RadarPoint[] = [
-  [88.1, 36.0],
-  [85.1, 27.8],
-  [81.4, 23.9],
-  [73.0, 24.3],
-  [70.5, 27.0],
-  [64.8, 44.0],
-  [51.1, 48.7],
-  [50.3, 50.7],
-  [50.7, 58.7],
-  [53.8, 64.0],
-  [65.8, 78.9],
-  [68.9, 78.3],
-  [70.8, 74.6],
-  [78.1, 74.0],
+  [87.7, 36.4],
+  [84.6, 27.1],
+  [82.2, 24.6],
+  [81.8, 24.4],
+  [72.7, 24.4],
+  [71.1, 26.0],
+  [70.7, 26.6],
+  [70.9, 48.0],
+  [72.3, 51.0],
+  [59.8, 50.8],
+  [55.3, 48.6],
+  [51.0, 48.6],
+  [50.8, 49.6],
+  [49.8, 57.2],
+  [54.3, 76.3],
 ];
 
 
@@ -103,7 +99,7 @@ export const ANCIENT_CT_A: RadarPoint[] = [
   [43.8, 20.7],
   [36.8, 21.7],
   [34.2, 24.1],
-  [30.9, 25.0],
+  [30.2, 26.0],
 ];
 
 export const ANCIENT_CT_B: RadarPoint[] = [
@@ -114,7 +110,7 @@ export const ANCIENT_CT_B: RadarPoint[] = [
   [69.5, 26.4],
   [70.3, 28.4],
   [71.6, 42.1],
-  [75.0, 44.0],
+  [74.8, 41.0],
 ];
 
 export const ANCIENT_CT_MID: RadarPoint[] = [
@@ -138,7 +134,7 @@ export const ANCIENT_T_A: RadarPoint[] = [
   [41.7, 46.0],
   [34.8, 44.4],
   [31.3, 40.7],
-  [30.9, 25.0],
+  [30.2, 26.0],
 ];
 
 export const ANCIENT_T_B: RadarPoint[] = [
@@ -149,7 +145,7 @@ export const ANCIENT_T_B: RadarPoint[] = [
   [76.7, 65.8],
   [81.4, 52.8],
   [81.0, 47.6],
-  [75.0, 44.0],
+  [74.8, 41.0],
 ];
 
 export const ANCIENT_T_MID: RadarPoint[] = [
@@ -166,7 +162,7 @@ export const ANCIENT_T_MID: RadarPoint[] = [
   [69.7, 26.6],
   [70.3, 29.9],
   [71.6, 42.1],
-  [75.0, 44.0],
+  [74.8, 41.0],
 ];
 
 

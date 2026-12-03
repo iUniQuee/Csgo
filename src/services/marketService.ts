@@ -340,15 +340,3 @@ export function subscribeMarket(onEvent: (event: MarketEvent) => void): () => vo
     }
   };
 }
-
-export const marketService = {
-  isRemote: true,
-  local: makeLocalListing,
-  savedFeed: fetchSavedListings,
-  open: fetchOpenListings,
-  mine: fetchMyListings,
-  create: createListing,
-  cancel: cancelListing,
-  buy: buyListing,
-  claim: claimSale,
-};
