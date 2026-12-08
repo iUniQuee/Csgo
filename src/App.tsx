@@ -541,7 +541,7 @@ const normalizeMatchReport = (value?: Partial<SavedMatchReport> | null): SavedMa
   };
 };
 
-type SaveData = { profile: Profile; coins: number; owned: OwnedCard[]; squad: Record<Role, string>; albumLocks?: AlbumLocks; albumBonusClubs?: string[]; albumCoachBonusClubs?: string[]; albumMilestoneClaims?: number[]; freePacks?: PackId[]; coachCard?: string; ownedCoaches?: string[]; coachStars?: Record<string, number>; coachWins?: Record<string, number>; tactic?: Tactic; page: Page; newCardIds: string[]; managerXp: number; league?: LeagueState; dailyClaimAt?: number; rewardedLevel?: number; lastActiveAt?: number; quests?: QuestState; dailyQuiz?: QuizState; claimedClubs?: string[]; career?: CareerStats; myProCard?: OwnedCard | null; seasonZero?: boolean; /** 1 once the save belongs to Season 1 (the launch wipe already ran). */ seasonEpoch?: number; streak?: StreakState; achievements?: AchievementState; marketListings?: MarketListing[]; /** Last completed league/challenge report, replayed verbatim on other devices. */ lastMatchReport?: SavedMatchReport | null; savedAt?: number };
+type SaveData = { profile: Profile; coins: number; owned: OwnedCard[]; squad: Record<Role, string>; albumLocks?: AlbumLocks; albumBonusClubs?: string[]; albumCoachBonusClubs?: string[]; albumMilestoneClaims?: number[]; freePacks?: PackId[]; coachCard?: string; ownedCoaches?: string[]; coachStars?: Record<string, number>; coachWins?: Record<string, number>; tactic?: Tactic; page: Page; newCardIds: string[]; managerXp: number; league?: LeagueState; dailyClaimAt?: number; rewardedLevel?: number; lastActiveAt?: number; quests?: QuestState; dailyQuiz?: QuizState; claimedClubs?: string[]; career?: CareerStats; myProCard?: OwnedCard | null; seasonZero?: boolean; /** 1 once the save belongs to Season 1 (the launch wipe already ran). */ seasonEpoch?: number; streak?: StreakState; achievements?: AchievementState; marketListings?: MarketListing[]; /** Last completed league/challenge report, replayed verbatim on other devices. */ lastMatchReport?: SavedMatchReport | null; /** Who obtained each coach and when, for the coach card back. */ coachPulls?: Record<string, { by: string; at: number }>; savedAt?: number };
 type PackCard = OwnedCard & { revealed?: boolean };
 type SavedMatchReport = {
   id: string;
@@ -1604,7 +1604,15 @@ const bestSeedByName = new Map<string, PlayerCard>();
   if (!current || card.ovr > current.ovr) bestSeedByName.set(key, card);
 });
 
-const database: PlayerCard[] = [...seededDatabase, ...extraPros].map((card, index) => {
+/** Nicknames the catalog reached under more than one spelling. */
+const PLAYER_NAME_ALIASES: Record<string, string> = { techno: 'techno4k' };
+/** Identity of a real player, so two spellings cannot make two cards. */
+const playerNameKey = (name: string): string => {
+  const key = name.trim().toLowerCase();
+  return PLAYER_NAME_ALIASES[key] ?? key;
+};
+
+const seedCards: PlayerCard[] = [...seededDatabase, ...extraPros].map((card, index) => {
   const override = proOverrideFor(card.name);
   const isLeadCard = bestSeedByName.get(card.name.trim().toLowerCase())?.id === card.id;
   const ovr = override && isLeadCard ? override.ovr : scaleLegacyOvr(card.ovr);
@@ -1629,6 +1637,26 @@ const database: PlayerCard[] = [...seededDatabase, ...extraPros].map((card, inde
     serial: undefined,
   };
 });
+
+/**
+ * One card per real player.
+ *
+ * The ecosystem seeds a few stars into more than one club (a legacy lineup was
+ * reused to fill a lower division), so a pack could hand out a second, weaker
+ * card of the same player carrying the wrong club — ropz at a 68 OVR "Team
+ * BLVK" next to his real Team Vitality card. The catalog, every pack pool, the
+ * market and the album all read `database`, so only the strongest row per
+ * player survives: the player exists once, on the club that owns him.
+ */
+const leadCardByName = new Map<string, PlayerCard>();
+seedCards.forEach((card) => {
+  const key = playerNameKey(card.name);
+  const current = leadCardByName.get(key);
+  if (!current || card.ovr > current.ovr) leadCardByName.set(key, card);
+});
+const database: PlayerCard[] = seedCards.filter((card) => leadCardByName.get(playerNameKey(card.name)) === card);
+/** The card of a player that survived the dedupe, by any known spelling. */
+const canonicalCardFor = (name: string): PlayerCard | undefined => leadCardByName.get(playerNameKey(name));
 
 const emptySquad: Record<Role, string> = { Entry: '', AWPer: '', IGL: '', Rifler: '', Lurker: '' };
 
@@ -1671,8 +1699,15 @@ type AlbumLocks = Record<string, string>;
 const sanitizeAlbumLocks = (value: unknown, cards: OwnedCard[]): AlbumLocks => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
   const held = new Set(cards.map((card) => card.instanceId));
-  return Object.fromEntries(Object.entries(value as Record<string, unknown>)
-    .filter((entry): entry is [string, string] => typeof entry[1] === 'string' && Boolean(entry[1]) && held.has(entry[1])));
+  const nameByInstance = new Map(cards.map((card) => [card.instanceId, card.name]));
+  const lockIds = new Set(database.map((card) => card.id));
+  return Object.fromEntries(Object.entries(value as Record<string, unknown>).flatMap(([baseId, instanceId]) => {
+    if (typeof instanceId !== 'string' || !instanceId || !held.has(instanceId)) return [];
+    // A slot locked on a duplicate that the catalog deduped moves to the one
+    // remaining card of that same player, so album progress is never lost.
+    const canonicalId = lockIds.has(baseId) ? baseId : canonicalCardFor(nameByInstance.get(instanceId) ?? '')?.id ?? baseId;
+    return [[canonicalId, instanceId] as [string, string]];
+  }));
 };
 const sanitizeSquad = (value: unknown, locks: AlbumLocks): Record<Role, string> => {
   const locked = new Set(Object.values(locks));
@@ -1878,7 +1913,8 @@ const COACH_SEEDS: Array<Omit<CoachCard, 'tier' | 'chemBonus' | 'tacticalBonus'>
   { id: 'coach-xirreth', name: 'Xirreth', team: 'Astralis', country: 'PL', ovr: 77, specialty: 'Utility-heavy protocols' },
 ];
 const COACHES: CoachCard[] = COACH_SEEDS.map((coach) => ({ ...coach, tier: tierFromOvr(coach.ovr), ...coachBonusesFor(coach.ovr) }));
-const STARTER_COACH = COACHES[0];
+/** Who obtained each coach and when — read by the coach card back. */
+const coachPullRegistry: Record<string, { by: string; at: number }> = {};const STARTER_COACH = COACHES[0];
 const ELITE_COACHES = COACHES.filter((coach) => !coach.starter);
 const coachFor = (id: string): CoachCard | undefined => COACHES.find((coach) => coach.id === id);
 const COACH_MAX_STARS = 5;
@@ -1895,16 +1931,17 @@ const coachWithStars = (coach: CoachCard, stars?: number): CoachCard => {
   return { ...coach, stars: level, ovr, chemBonus: coach.chemBonus + extra, tacticalBonus: coach.tacticalBonus + extra, tier: tierFromOvr(ovr) };
 };
 /**
- * The real-manager Team OVR shown on the League Standings and the rival
- * inspect header: the true rounded average of the five displayed cards (level
- * bonus included) plus only the equipped coach's actual TACTICAL stat.
- * Chemistry is a match bonus, not part of this rating, and a club is never
- * forced to a hardcoded 50 OVR.
+ * The canonical Team OVR shown on the League Standings and the rival inspect
+ * header: the true rounded average of the five displayed cards (level bonus
+ * included) plus the chemistry bonus (+1 per 25 chemistry) and the equipped
+ * coach's actual TACTICAL stat. It is the same full power the live duel plays
+ * with, and a club is never forced to a hardcoded 50 OVR.
  */
-const squadTeamOvr = (players: Array<Pick<ClubPreviewPlayer, 'ovr' | 'aim' | 'rfl' | 'sns' | 'clt' | 'level'>>, coachTactical = 0): number => {
+const squadTeamOvr = (players: Array<Pick<ClubPreviewPlayer, 'ovr' | 'aim' | 'rfl' | 'sns' | 'clt' | 'level'>>, coachTactical = 0, chemistry = 0): number => {
   if (!players.length) return 0;
   const average = players.reduce((sum, player) => sum + cardPower(player).ovr, 0) / players.length;
-  return Math.min(99, Math.round(average) + Math.max(0, Math.floor(Number(coachTactical) || 0)));
+  const chemBonus = Math.round(Math.max(0, Math.min(100, Number(chemistry) || 0)) / 25);
+  return Math.min(99, Math.round(average) + Math.max(0, Math.floor(Number(coachTactical) || 0)) + chemBonus);
 };
 /** The equipped coach with its earned stars, resolved from a remote save. */
 const remoteCoachFor = (coachId: string, stars?: Record<string, number>): CoachCard =>
@@ -1926,9 +1963,10 @@ const REMOTE_OVR_TTL = 5 * 60000;
  * standings nor `Дэлхийн шилдэг клубүүд` ever trusts a stale `squad_ovr` /
  * `team_ovr` column (the old 50 placeholder).
  *
- * `ovr` is the published Team OVR (five-card average + coach TACTICAL) and
- * `strength` adds the chemistry bonus, exactly like the signed-in club's own
- * seat — so the fixture engine weights every real manager by the same rule.
+ * `ovr` is the canonical Team OVR (five-card average + coach TACTICAL +
+ * chemistry bonus) and `strength` is that same number, exactly like the
+ * signed-in club's own value — so the standings, the leaderboard and the duel
+ * all show and use one rule.
  */
 const resolveRemoteClubRating = async (targetUserId: string): Promise<ClubRating | null> => {
   const cached = remoteOvrCache.get(targetUserId);
@@ -1944,14 +1982,16 @@ const resolveRemoteClubRating = async (targetUserId: string): Promise<ClubRating
   const preview = await fetchClubPreview(targetUserId);
   if (!preview || !preview.players.length) return null;
   const coach = remoteCoachFor(preview.coachId, preview.coachStars);
-  const ovr = squadTeamOvr(preview.players, coach.tacticalBonus);
-  if (ovr <= 0) return null;
+  const baseOvr = squadTeamOvr(preview.players, coach.tacticalBonus);
+  if (baseOvr <= 0) return null;
   const cards = preview.players.flatMap((player) => {
     const card = cardFromSnapshot({ ...player, id: player.instanceId }, 'rating');
     return card ? [card] : [];
   });
   const chemistry = Math.min(100, calculateChemistry(cards, []) + coach.chemBonus);
-  const strength = Math.min(99, ovr + Math.round(chemistry / 25));
+  // One canonical number: Team OVR already carries the chemistry bonus.
+  const ovr = Math.min(99, baseOvr + Math.round(chemistry / 25));
+  const strength = ovr;
   // The rival's published five, chemistry and coach travel with the rating so
   // their league fixtures are weighted by the same lineup model the radar uses.
   const lineup: PowerPlayer[] = preview.players.slice(0, 5).map((player) => ({
@@ -2082,7 +2122,7 @@ const CLUB_GROUPS: Array<{ name: string; players: PlayerCard[] }> = (() => {
 const CLUB_COMPLETION_TARGET = 5;
 /** 6/6 pays once per club; the extra pack and coins never change competitive OVR. */
 const ALBUM_COACH_COIN_BONUS = 1_000;
-const ALBUM_TOTAL_CARDS = 1_217;
+const ALBUM_TOTAL_CARDS = database.length;
 const ALBUM_MILESTONES: Array<{ target: number; coins: number; pack?: PackId; title?: boolean }> = [
   { target: 100, coins: 5_000, pack: 'prime' },
   { target: 300, coins: 10_000, pack: 'prime' },
@@ -2118,7 +2158,14 @@ function applyMonthlyRoster(roster: MonthlyRoster): number {
   let applied = 0;
 
   for (const entry of roster.players) {
-    const card = (entry.id ? byId.get(entry.id) : undefined) ?? byName.get(entry.name.trim().toLowerCase());
+    // Card ids are positional, so a snapshot row may only touch the player who
+    // still holds that seat. A row left over from an older roster (a deduped
+    // duplicate or a replaced club member) is stale and must never write its
+    // rating, team or stats onto whoever sits in that seat today.
+    const byIdCard = entry.id ? byId.get(entry.id) : undefined;
+    const name = entry.name.trim().toLowerCase();
+    if (entry.id && byIdCard?.name.trim().toLowerCase() !== name) continue;
+    const card = byIdCard ?? byName.get(name);
     if (!card) continue;
     const ovr = clampStat(Number(entry.ovr));
     if (!Number.isFinite(ovr)) continue;
@@ -2191,7 +2238,9 @@ const withMyProCards = (cards: OwnedCard[], saved?: OwnedCard | null): OwnedCard
 const refreshOwnedCard = (card: OwnedCard): OwnedCard => {
   // MY PRO is user-created and starter cards carry a deliberate low OVR.
   if (card.myPro || card.starter || isSpecialTier(card.tier)) return card;
-  const base = database.find((item) => item.id === card.id);
+  // A duplicate that the catalog deduped no longer has its own row; follow the
+  // player to the one real card of him instead of leaving a wrong club on it.
+  const base = database.find((item) => item.id === card.id) ?? canonicalCardFor(card.name);
   if (!base) return card;
   // A claimed serial is permanent: only fill one in when the card has none.
   // Legacy Legendary /100 stamps are retired, so those cards load clean.
@@ -2795,6 +2844,14 @@ function App() {
   const [tradeUpReveal, setTradeUpReveal] = useState<{ cards: OwnedCard[]; reward: PackCard } | null>(null);
   const [coachCard, setCoachCard] = useState(STARTER_COACH_ID);
   const [ownedCoaches, setOwnedCoaches] = useState<string[]>([STARTER_COACH_ID]);
+  const [coachPulls, setCoachPulls] = useState<Record<string, { by: string; at: number }>>({});
+  /** Records the manager and moment a coach joined, so its card back is not blank. */
+  const rememberCoachPull = (id: string): void => setCoachPulls((current) => {
+    if (current[id]) return current;
+    const entry = { by: profile?.nickname || 'Manager', at: Date.now() };
+    coachPullRegistry[id] = entry;
+    return { ...current, [id]: entry };
+  });
   // Coach collectibles grow separately from the catalog: stars and the wins
   // earned while that coach was equipped are both persisted per coach id.
   const [coachStars, setCoachStars] = useState<Record<string, number>>({});
@@ -3037,6 +3094,8 @@ function App() {
     questsRef.current = loadedQuests;
     setQuests(loadedQuests);
     const savedCoaches = normalizeOwnedCoaches(data.ownedCoaches);
+    setCoachPulls(data.coachPulls && typeof data.coachPulls === 'object' ? data.coachPulls : {});
+    Object.assign(coachPullRegistry, data.coachPulls && typeof data.coachPulls === 'object' ? data.coachPulls : {});
     setOwnedCoaches(savedCoaches);
     setCoachStars(normalizeCoachCounter(data.coachStars, COACH_MAX_STARS));
     setCoachWins(normalizeCoachCounter(data.coachWins));
@@ -3059,9 +3118,9 @@ function App() {
 
   useEffect(() => {
     if (!hydrated || showCreation || !session) return;
-    const data: SaveData = { profile, coins, owned, squad, albumLocks, albumBonusClubs, albumCoachBonusClubs, albumMilestoneClaims, freePacks, coachCard, ownedCoaches, coachStars, coachWins, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, lastActiveAt, quests, dailyQuiz: quiz, claimedClubs, career, myProCard: owned.find((card) => card.myPro) ?? null, seasonZero: true, seasonEpoch, streak, achievements, marketListings: savedMarketListings, lastMatchReport, savedAt: Date.now() };
+    const data: SaveData = { profile, coins, owned, squad, albumLocks, albumBonusClubs, albumCoachBonusClubs, albumMilestoneClaims, freePacks, coachCard, ownedCoaches, coachPulls, coachStars, coachWins, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, lastActiveAt, quests, dailyQuiz: quiz, claimedClubs, career, myProCard: owned.find((card) => card.myPro) ?? null, seasonZero: true, seasonEpoch, streak, achievements, marketListings: savedMarketListings, lastMatchReport, savedAt: Date.now() };
     localStorage.setItem(`${SAVE_KEY}:${session.userId}`, JSON.stringify(data));
-  }, [hydrated, showCreation, session?.userId, profile, coins, owned, squad, albumLocks, albumBonusClubs, albumCoachBonusClubs, albumMilestoneClaims, freePacks, coachCard, ownedCoaches, coachStars, coachWins, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, quests, quiz, claimedClubs, career, streak, achievements, savedMarketListings, lastMatchReport, seasonEpoch]);
+  }, [hydrated, showCreation, session?.userId, profile, coins, owned, squad, albumLocks, albumBonusClubs, albumCoachBonusClubs, albumMilestoneClaims, freePacks, coachCard, ownedCoaches, coachPulls, coachStars, coachWins, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, quests, quiz, claimedClubs, career, streak, achievements, savedMarketListings, lastMatchReport, seasonEpoch]);
 
   // The orange NEW ribbon is a short-lived cue: it disappears after 60 seconds
   // instead of covering card badges and MY PRO stamps indefinitely.
@@ -3159,6 +3218,8 @@ function App() {
         setFreePacks(Array.isArray(snapshot.freePacks) ? snapshot.freePacks.filter((id): id is PackId => packCatalog.some((item) => item.id === id)) : []);
         setSquad(restoredSquad);
         const restoredCoaches = normalizeOwnedCoaches(snapshot.ownedCoaches);
+        setCoachPulls(snapshot.coachPulls && typeof snapshot.coachPulls === 'object' ? snapshot.coachPulls : {});
+        Object.assign(coachPullRegistry, snapshot.coachPulls && typeof snapshot.coachPulls === 'object' ? snapshot.coachPulls : {});
         setOwnedCoaches(restoredCoaches);
         setCoachStars(normalizeCoachCounter(snapshot.coachStars, COACH_MAX_STARS));
         setCoachWins(normalizeCoachCounter(snapshot.coachWins));
@@ -3827,16 +3888,15 @@ function App() {
     && squadCards.some((card) => card.instanceId === myProCard.instanceId)
     && myProTraitsFor(myProCard).includes('Tactical Genius') ? MY_PRO_TRAIT_BONUS['Tactical Genius'].chem : 0;
   const chemistry = calculateChemistry(squadCards, perks, perkValues.chemistry, coachChemistryBonus, myProChemistryBonus);
-  // Match strength = exact average of the 5 active cards + chemistry and coach tactical bonuses.
+  // Canonical Team OVR = exact average of the 5 active cards + chemistry and
+  // coach tactical bonuses. This is the one number shown on every screen and
+  // written to the league row, so a club never reads 67 in the table and 71 on
+  // its own squad page.
   const chemBonus = squadCards.length ? Math.round(chemistry / 25) : 0;
   const teamRating = squadCards.length
     ? Math.min(99, Math.round(squadCards.reduce((sum, card) => sum + cardPower(card).ovr, 0) / squadCards.length) + chemBonus + coachTacticalBonus)
     : 0;
-  // Published Team OVR = average of the five active cards + ONLY the equipped
-  // coach's TACTICAL stat (chemistry is a live match bonus, not club rating).
-  const displayTeamOvr = squadCards.length
-    ? Math.min(99, Math.round(squadCards.reduce((sum, card) => sum + cardPower(card).ovr, 0) / squadCards.length) + coachTacticalBonus)
-    : 0;
+  const displayTeamOvr = teamRating;
   teamRatingRef.current = teamRating;
 
   // Cloud save: debounce the live club into the `profiles` row, and mirror the seat
@@ -3845,7 +3905,7 @@ function App() {
     if (!hydrated || showCreation || !cloudUserId || cloudReadyFor !== cloudUserId) return;
     const userId = cloudUserId;
     const userRow = league.teams.find((team) => team.id === 'user');
-    const saveData: SaveData = { profile, coins, owned, squad, albumLocks, albumBonusClubs, albumCoachBonusClubs, albumMilestoneClaims, freePacks, coachCard, ownedCoaches, coachStars, coachWins, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, lastActiveAt, quests, dailyQuiz: quiz, claimedClubs, career, myProCard: owned.find((card) => card.myPro) ?? null, seasonZero: true, seasonEpoch, streak, achievements, marketListings: savedMarketListings, lastMatchReport, savedAt: Date.now() };
+    const saveData: SaveData = { profile, coins, owned, squad, albumLocks, albumBonusClubs, albumCoachBonusClubs, albumMilestoneClaims, freePacks, coachCard, ownedCoaches, coachPulls, coachStars, coachWins, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, lastActiveAt, quests, dailyQuiz: quiz, claimedClubs, career, myProCard: owned.find((card) => card.myPro) ?? null, seasonZero: true, seasonEpoch, streak, achievements, marketListings: savedMarketListings, lastMatchReport, savedAt: Date.now() };
     const snapshot = {
       clubName: clubLabel(profile.teamName),
       managerName: profile.nickname || 'NEW MANAGER',
@@ -3892,7 +3952,7 @@ function App() {
       })();
     }, 1000);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [hydrated, showCreation, cloudUserId, cloudReadyFor, profile, managerXp, perks, coins, level, teamRating, league, page, newCardIds, dailyClaimAt, rewardedLevel, owned, squad, albumLocks, albumBonusClubs, albumCoachBonusClubs, albumMilestoneClaims, freePacks, coachCard, ownedCoaches, coachStars, coachWins, tactic, quests, quiz, claimedClubs, career, streak, achievements, savedMarketListings, lastMatchReport]);
+  }, [hydrated, showCreation, cloudUserId, cloudReadyFor, profile, managerXp, perks, coins, level, teamRating, league, page, newCardIds, dailyClaimAt, rewardedLevel, owned, squad, albumLocks, albumBonusClubs, albumCoachBonusClubs, albumMilestoneClaims, freePacks, coachCard, ownedCoaches, coachPulls, coachStars, coachWins, tactic, quests, quiz, claimedClubs, career, streak, achievements, savedMarketListings, lastMatchReport]);
 
   // Live division: every real manager registered in this division shares one
   // 16-seat table (PLAYER rows) and only the remaining seats are AI clubs.
@@ -4307,7 +4367,7 @@ function App() {
     if (coach) {
       if (ownedCoaches.includes(coach.id)) { setToast(`${coach.name} ${t('is already in your club.')}`); return false; }
       if (listing.sellerId.startsWith('bot:')) {
-        setOwnedCoaches((current) => normalizeOwnedCoaches([...current, coach.id]));
+        setOwnedCoaches((current) => normalizeOwnedCoaches([...current, coach.id])); rememberCoachPull(coach.id);
         setCoins((current) => current - listing.price);
         setToast(`${coach.name} ${t('joined your club as head coach')} · ${listing.price.toLocaleString()} ${t('coins spent')}`);
         return true;
@@ -4320,7 +4380,7 @@ function App() {
         if (!coachOk) { setToast(t('That listing is no longer available.')); return false; }
       }
       void broadcastMarketEvent({ type: 'sold', listing: { ...listing, status: 'sold', buyerId: cloudUserId } });
-      setOwnedCoaches((current) => normalizeOwnedCoaches([...current, coach.id]));
+      setOwnedCoaches((current) => normalizeOwnedCoaches([...current, coach.id])); rememberCoachPull(coach.id);
       setCoins((current) => current - listing.price);
       setToast(`${coach.name} ${t('joined your club as head coach')} · ${listing.price.toLocaleString()} ${t('coins spent')}`);
       return true;
@@ -4360,7 +4420,7 @@ function App() {
     if (restored && !owned.some((card) => card.instanceId === restored.instanceId)) setOwned((current) => [...current, restored]);
     else {
       const coach = coachFromSnapshot(listing.card);
-      if (coach && !ownedCoaches.includes(coach.id)) setOwnedCoaches((current) => normalizeOwnedCoaches([...current, coach.id]));
+      if (coach && !ownedCoaches.includes(coach.id)) { setOwnedCoaches((current) => normalizeOwnedCoaches([...current, coach.id])); rememberCoachPull(coach.id); rememberCoachPull(coach.id); }
     }
     setToast(`${restored?.name ?? coachFromSnapshot(listing.card)?.name ?? t('Card')} ${t('returned to your club.')}`);
     return true;
@@ -4560,7 +4620,7 @@ function App() {
       <Header profile={profile} coins={coins} cloud={cloudSync} quests={quests} tradeCount={incomingTradeCount} onOpenTrades={() => { if (!cloudUserId) setToast(t('Sign in with Supabase to trade with real managers.')); else setTradeInboxOpen(true); }} onOpenQuests={() => setQuestsOpen(true)} quizDone={quizDone} onOpenQuiz={() => setQuizOpen(true)} onLogout={handleLogout} />
       <LiveDropsTicker ownDrops={liveDropFeed} onInspect={(snapshot) => { setLiveInspectOnly(true); setLiveInspect(toInspectCard(snapshot)); }} onServerAlert={setServerAlert} />
       <div className="ultimate-content">
-        {page === 'squad' && <SquadPage owned={inventory} squad={squad} setSquad={updateSquad} coachCard={coachCard} setCoachCard={setCoachCard} ownedCoaches={ownedCoachCards} coins={coins} coachStars={coachStars} coachWins={coachWins} onEvolveCoach={evolveCoachCard} tactic={tactic} setTactic={setTactic} teamRating={teamRating} chemistry={chemistry} perks={perks} tactChemBonus={perkValues.chemistry} profile={profile} onGoClub={() => setPage('club')} rosterSync={rosterSync} myPro={myProCard} managerLevel={level} onCreateMyPro={() => setMyProOpen(true)} onInspectMyPro={() => { if (myProCard) { setLiveInspectOnly(false); setLiveInspect(myProCard); } }} onAbsorbMyPro={() => setMyProAbsorbOpen(true)} onMyProPhotoChange={updateMyProPhoto} />}
+        {page === 'squad' && <SquadPage owned={inventory} squad={squad} setSquad={updateSquad} coachCard={coachCard} setCoachCard={setCoachCard} ownedCoaches={ownedCoachCards} coins={coins} coachStars={coachStars} coachWins={coachWins} onEvolveCoach={evolveCoachCard} tactic={tactic} setTactic={setTactic} teamRating={displayTeamOvr} chemistry={chemistry} perks={perks} tactChemBonus={perkValues.chemistry} profile={profile} onGoClub={() => setPage('club')} rosterSync={rosterSync} myPro={myProCard} managerLevel={level} onCreateMyPro={() => setMyProOpen(true)} onInspectMyPro={() => { if (myProCard) { setLiveInspectOnly(false); setLiveInspect(myProCard); } }} onAbsorbMyPro={() => setMyProAbsorbOpen(true)} onMyProPhotoChange={updateMyProPhoto} />}
         {page === 'store' && <StorePage coins={coins} level={level} dailyReadyAt={dailyReadyAt} onBuyPack={purchasePack} rosterSync={rosterSync} streak={streak} onClaimStreak={claimDailyStreak} />}
         {page === 'club' && <ClubPage coins={coins} owned={owned} albumLocks={albumLocks} albumBonusClubs={albumBonusClubs} onToggleAlbumLock={toggleAlbumLock} squad={squad} coachCard={coachCard} ownedCoaches={ownedCoachCards} coachStars={coachStars} coachWins={coachWins} onEvolveCoach={evolveCoachCard} onEquipCoach={setCoachCard} setSquad={updateSquad} newCardIds={newCardIds} badge={profile.badge} albumCoachBonusClubs={albumCoachBonusClubs} albumMilestoneClaims={albumMilestoneClaims} onClaimAlbumMilestone={claimAlbumMilestone} onEquipBadge={equipClubBadge} onSell={quickSell} onSellCoach={quickSellCoach} onUpgrade={upgradeCard} onTradeUp={tradeUpCards} />}
         {page === 'market' && <MarketPage userId={cloudUserId} coins={coins} owned={inventory} ownedCoaches={ownedCoaches} coachCard={coachCard} squad={squad} saved={savedMarketListings} quickSellPct={perkValues.quickSellPct} onList={listOnMarket} onListCoach={listCoachOnMarket} onBuy={buyMarketCard} onCancel={cancelMarketListing} onClaim={claimMarketSale} />}
@@ -5072,10 +5132,11 @@ function CoachCollectibleCard({ coach, compact = false, onClick }: { coach: Coac
 
 type CoachEvolutionAccess = { stars: number; wins: number; coins: number; coaches: CoachCard[]; onEvolve: (coach: CoachCard, fodder: CoachCard[]) => void };
 
-function CoachInspectModal({ coach, onClose, action, evolution }: { coach: CoachCard; onClose: () => void; action?: { label: string; onClick: () => void }; evolution?: CoachEvolutionAccess }) {
+function CoachInspectModal({ coach, onClose, action, evolution, pull }: { coach: CoachCard; onClose: () => void; action?: { label: string; onClick: () => void }; evolution?: CoachEvolutionAccess; pull?: { by: string; at: number } }) {
   const { t } = useI18n();
   const [evolveOpen, setEvolveOpen] = useState(false);
   const stars = coachStarCount(evolution?.stars ?? coach.stars);
+  const pullRecord = pull ?? coachPullRegistry[coach.id];
   const next = coachNextStar(stars);
   const wins = evolution?.wins ?? 0;
   const ready = Boolean(next) && wins >= (next?.wins ?? 0) && (evolution?.coins ?? 0) >= (next?.coins ?? 0);
@@ -5100,8 +5161,8 @@ function CoachInspectModal({ coach, onClose, action, evolution }: { coach: Coach
               { label: 'CHEM', value: `+${coach.chemBonus}` },
             ]}
             rows={[
-              { label: 'FIRST PULLED BY', value: coach.starter ? t('STARTER') : t('Unknown manager') },
-              { label: 'PULLED DATE', value: '—' },
+              { label: 'FIRST PULLED BY', value: coach.starter ? t('STARTER') : (pullRecord?.by || t('Unknown manager')) },
+              { label: 'PULLED DATE', value: pullRecord ? new Date(pullRecord.at).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—' },
               { label: 'PACK SOURCE', value: t('Coach') },
             ]}
             note={`${t('Head Coach')} · ${coach.specialty}`}
@@ -6941,7 +7002,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, teamRating, 
         points: row.points,
       }));
       // Never show the old 50 OVR placeholder for a real manager: read their
-      // actual five cards + coach TACTICAL for the browsed division.
+      // actual five cards + coach TACTICAL + chemistry for the browsed division.
       await Promise.all(seats.map(async (seat) => {
         if (!seat.userId) return;
         const ovr = await resolveRemoteTeamOvr(seat.userId);
@@ -6965,11 +7026,11 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, teamRating, 
       division: league.division,
       clubName: clubLabel(teamName),
       managerName: managerName || 'MANAGER',
-      // Published rating is the five-card average + coach TACTICAL, not the
-      // chemistry-boosted match strength the live room simulates with.
+      // Canonical Team OVR: five-card average + coach TACTICAL + chemistry, the
+      // same number the Division Standings row shows.
       ovr: displayOvr && displayOvr > 0 ? displayOvr : ownTeam.ovr,
-      // Effective strength weights the OVR-driven fixtures: cards + chemistry +
-      // coach. Only upcoming :30 rounds use it; played rounds stay locked.
+      // The same value the fixtures weight by when this seat publishes no five.
+      // Only upcoming :30 rounds use it; played rounds stay locked.
       strength: teamRating > 0 ? teamRating : displayOvr && displayOvr > 0 ? displayOvr : ownTeam.ovr,
       // The exact five, chemistry and coach the live radar plays with, so the
       // hourly table weights this club by its cards and not by a scalar.
@@ -7491,7 +7552,15 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, teamRating, 
   const findChallengers = (term: string): void => {
     if (!userId) { setChallengeResults([]); return; }
     setChallengeBusy(true);
-    void challengeService.search(term, userId).then((results) => { setChallengeResults(results); setChallengeBusy(false); });
+    void challengeService.search(term, userId).then(async (results) => {
+      // The search row lists the same canonical Team OVR as the standings
+      // (cards + coach + chemistry), and the friendly series plays that value.
+      const rated = await Promise.all(results.map(async (manager) => {
+        const rating = await resolveRemoteClubRating(manager.userId);
+        return rating ? { ...manager, ovr: rating.ovr } : manager;
+      }));
+      setChallengeResults(rated); setChallengeBusy(false);
+    });
   };
   const openChallenge = (): void => {
     setChallengeOpen(true); setChallengeRulesOpen(false); setChallengeSeries(null); setChallengeTerm(''); setChallengeResults(null); findChallengers('');
@@ -7520,7 +7589,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, teamRating, 
       <div className="eyebrow orange">{t('FRIEND CHALLENGE · BEST OF 3')}</div>
       <h2>{challengeSeries.us > challengeSeries.them ? t('You won the series.') : t('Your friend took the series.')}</h2>
       {challengeSeries.practice && <div className="challenge-practice-note">🛡 {t('Daily Scrim Limit Reached')} · {t('Practice match — 0 Coins · 0 Manager XP · 0 MY PRO XP')} · {t('Practice only · rewards resume after the daily reset')}</div>}
-      <div className="challenge-scoreline"><div className="challenge-side"><span className="team-emblem"><ClubCrest seed={teamName} size={28} /></span><strong>{clubLabel(teamName)}</strong><small>OVR {teamRating || '--'}</small></div><b className="challenge-series-score">{challengeSeries.us} <i>:</i> {challengeSeries.them}</b><div className="challenge-side"><span className="team-emblem"><ClubCrest seed={challengeSeries.opponent.clubName} size={28} /></span><strong>{challengeSeries.opponent.clubName}</strong><small>{challengeSeries.opponent.managerName} · OVR {challengeSeries.opponent.ovr}</small></div></div>
+      <div className="challenge-scoreline"><div className="challenge-side"><span className="team-emblem"><ClubCrest seed={teamName} size={28} /></span><strong>{clubLabel(teamName)}</strong><small>OVR {displayOvr && displayOvr > 0 ? displayOvr : teamRating || '--'}</small></div><b className="challenge-series-score">{challengeSeries.us} <i>:</i> {challengeSeries.them}</b><div className="challenge-side"><span className="team-emblem"><ClubCrest seed={challengeSeries.opponent.clubName} size={28} /></span><strong>{challengeSeries.opponent.clubName}</strong><small>{challengeSeries.opponent.managerName} · OVR {challengeSeries.opponent.ovr}</small></div></div>
       <div className="challenge-rounds">{challengeSeries.rounds.map((item) => <div key={item.round} className={`challenge-round ${item.usWon ? 'won' : 'lost'}`}><span>{t('MAP')} {item.round}</span><strong>{item.usWon ? t('ROUND WON') : t('ROUND LOST')}</strong><small>{t('survivors')} {item.usAlive}—{item.themAlive} · MVP {item.mvp}</small></div>)}</div>
       {challengeSeries.opponent.roster.length > 0 && <div className="challenge-opponent-roster"><span>{t('THEIR ACTIVE FIVE')}</span><div>{challengeSeries.opponent.roster.map((spot) => <span key={`${spot.name}-${spot.role}`}><b>{spot.name}</b><small>{t(roleLabel(spot.role))} · {spot.ovr}</small></span>)}</div></div>}
       <div className="confirm-actions"><button className="league-ghost" onClick={() => { setChallengeSeries(null); findChallengers(challengeTerm); }}>{t('Challenge another club')}</button><button className="primary-button" onClick={closeChallenge}>{t('Close')}</button></div>
@@ -7555,7 +7624,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, teamRating, 
     <div className="eyebrow orange">{t('ARENA MATCHMAKING · FRIENDLY')}</div>
     <h2>{scrimLimitReached ? t('Daily scrim limit reached.') : t('Choose your opponent.')}</h2>
     <p className="challenge-sub">{t('Your active five, chemistry and manager perks shape every round. Each friendly consumes one of your')} {SCRIM_DAILY_LIMIT} {t('daily scrims, win or loss — the counter resets with the daily quests.')}</p>
-    <div className="arena-stat-line"><span><small>{t('TEAM OVR')}</small><strong>{teamRating || '--'}</strong></span><span><small>{t('CHEMISTRY')}</small><strong>{chemistry}</strong></span><span><small>{t('Daily Scrims').toUpperCase()}</small><strong>{scrimsToday}/{SCRIM_DAILY_LIMIT}</strong></span></div>
+    <div className="arena-stat-line"><span><small>{t('TEAM OVR')}</small><strong>{displayOvr && displayOvr > 0 ? displayOvr : teamRating || '--'}</strong></span><span><small>{t('CHEMISTRY')}</small><strong>{chemistry}</strong></span><span><small>{t('Daily Scrims').toUpperCase()}</small><strong>{scrimsToday}/{SCRIM_DAILY_LIMIT}</strong></span></div>
     <div className="opponent-list">{quickOpponents.map((item) => <button key={item.id} className={`opponent-option ${opponentId === item.id ? 'selected' : ''}`} onClick={() => setOpponentId(item.id)}><span className={`opponent-tier ${item.color}`}>{item.ovr}</span><span><strong>{t(item.name)}</strong><small>{item.ovr} OVR {t('AI opponent')}</small></span><b><Coins size={13} /> +{item.reward.toLocaleString()}</b></button>)}</div>
     {scrimLimitReached && <div className="auth-message error" role="status">{scrimLimitLabel}</div>}
     <div className="confirm-actions"><button className="league-ghost" onClick={() => setScrimOpen(false)}>{t('Cancel')}</button><button className="primary-button" disabled={scrimLimitReached} onClick={startScrim}><Play size={15} fill="currentColor" /> {scrimLimitReached ? `${t('LIMIT REACHED')} (${SCRIM_DAILY_LIMIT}/${SCRIM_DAILY_LIMIT})` : `${t('START MATCH ·')} ${scrimsToday}/${SCRIM_DAILY_LIMIT} ${t('SCRIMS USED')}`}</button></div>
@@ -7732,8 +7801,9 @@ function ClubSquadPreviewModal({ club, userId, onTrade, onClose, onChallenge }: 
   const coach = preview ? remoteCoachFor(preview.coachId, preview.coachStars) : undefined;
   const baseChemistry = calculateChemistry(owned, []);
   const chemistry = Math.min(100, baseChemistry + (coach?.chemBonus ?? 0));
-  // Team OVR is the five-player average + coach TACTICAL only, never a stale 50.
-  const teamOvr = preview?.players.length ? squadTeamOvr(preview.players, coach?.tacticalBonus ?? 0) : club.teamOvr;
+  // Team OVR is the five-player average + coach TACTICAL + chemistry, never a
+  // stale 50, and it is the same value the standings row lists.
+  const teamOvr = preview?.players.length ? squadTeamOvr(preview.players, coach?.tacticalBonus ?? 0, chemistry) : club.teamOvr;
   const divisionInfo = divisions[Math.max(0, Math.min(divisions.length - 1, preview?.division ?? club.division))];
   const isSelf = Boolean(userId && club.userId === userId);
   const manager: ChallengeManager = {
@@ -7871,8 +7941,16 @@ function ManagerRosterModal({ team, division, zone, userId, onTrade, onClose }: 
     ? coachWithStars(equippedCoach, preview?.coachStars?.[equippedCoach.id])
     : coachForClub(team.name, team.ovr);
   const remotePlayers = preview?.players ?? [];
-  // Header Team OVR: true average of the five active cards + coach TACTICAL.
-  const squadOvr = remotePlayers.length ? squadTeamOvr(remotePlayers, coach.tacticalBonus) : team.ovr;
+  // Header Team OVR: true average of the five active cards + coach TACTICAL +
+  // chemistry, the one number every other club screen shows.
+  const previewOwned = useMemo(() => (preview?.players ?? []).flatMap((player) => {
+    const card = cardFromSnapshot({ ...player, id: player.instanceId }, 'rating');
+    return card ? [card] : [];
+  }), [preview]);
+  const previewChemistry = previewOwned.length
+    ? Math.min(100, calculateChemistry(previewOwned, []) + coach.chemBonus)
+    : 0;
+  const squadOvr = remotePlayers.length ? squadTeamOvr(remotePlayers, coach.tacticalBonus, previewChemistry) : team.ovr;
   return <div className="league-overlay roster-overlay" onClick={onClose}><div className="roster-modal manager-modal" onClick={(event) => event.stopPropagation()}>
     <button className="overlay-close" onClick={onClose}><X size={18} /></button>
     <div className="roster-head">
@@ -7893,7 +7971,7 @@ function ManagerRosterModal({ team, division, zone, userId, onTrade, onClose }: 
       <span>{t('HEAD COACH · 6TH CARD')}</span>
       <small>+{coach.chemBonus} {t('CHEM')} · +{coach.tacticalBonus} {t('TAC')}</small>
     </div>
-    <div className="division-note"><span className="promotion">{t('Promote')} 1–{promotionSlots(division, 1)} {t('after')} {SLOTS_PER_DAY} {t('matches')}</span>{division > 0 && <span className="relegation">{t('Relegate')} 14–16 {t('when the table closes')}</span>}{division === 0 && <span>{t('Division 1 is the floor — no relegation')}</span>}<span>{t('Team OVR = average of the 5 active cards')}</span>{onTrade && remoteUserId && remoteUserId !== userId && <button type="button" className="league-ghost trade-open-button" onClick={() => { onTrade({ userId: remoteUserId, managerName: preview?.managerName ?? team.manager ?? t('Manager'), clubName: preview?.clubName ?? team.name }); onClose(); }}>🤝 {t('Offer Trade')}</button>}</div>
+    <div className="division-note"><span className="promotion">{t('Promote')} 1–{promotionSlots(division, 1)} {t('after')} {SLOTS_PER_DAY} {t('matches')}</span>{division > 0 && <span className="relegation">{t('Relegate')} 14–16 {t('when the table closes')}</span>}{division === 0 && <span>{t('Division 1 is the floor — no relegation')}</span>}<span>{t('Team OVR = 5-player average + coach power + chemistry')}</span>{onTrade && remoteUserId && remoteUserId !== userId && <button type="button" className="league-ghost trade-open-button" onClick={() => { onTrade({ userId: remoteUserId, managerName: preview?.managerName ?? team.manager ?? t('Manager'), clubName: preview?.clubName ?? team.name }); onClose(); }}>🤝 {t('Offer Trade')}</button>}</div>
   </div></div>;
 }
 
