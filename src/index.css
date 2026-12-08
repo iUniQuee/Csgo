@@ -21,7 +21,6 @@
   .catalog-status.owned { @apply text-emerald-400; }
   .catalog-status.album { @apply text-amber-300; }
   .catalog-item { position: relative; }
-  .catalog-album-badge { position: absolute; top: .4rem; left: 50%; z-index: 3; transform: translateX(-50%); border: 1px solid rgba(251, 191, 36, .8); border-radius: 9999px; background: linear-gradient(100deg, #fbbf24, #f59e0b); padding: .12rem .5rem; color: #1c1917; font-size: 8px; font-weight: 900; letter-spacing: .08em; white-space: nowrap; box-shadow: 0 6px 18px rgba(251, 191, 36, .4); }
   .fut-card.locked { @apply border-slate-600 bg-slate-700 text-slate-400 grayscale; filter: grayscale(.9); opacity: .68; }
   .fut-card.locked:hover { @apply opacity-90; }
   .fut-card.locked::after { display: none; }
@@ -3949,12 +3948,10 @@ body { -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
 .coach-catalog-stats span { font-size: 8px; font-weight: 900; letter-spacing: .09em; color: #94a3b8; }
 .coach-catalog-stats strong { font-size: 1.35rem; font-weight: 900; line-height: 1; color: #f8fafc; }
 .coach-catalog-stats small { font-size: 8px; font-weight: 700; color: #64748b; }
-.coach-missing-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: .6rem; margin-top: .9rem; }
-.coach-missing-tile { display: flex; flex-direction: column; align-items: center; gap: .3rem; border: 1px dashed rgba(148, 163, 184, .28); border-radius: .8rem; background: rgba(15, 23, 42, .5); padding: .7rem .5rem .6rem; text-align: center; }
-.coach-missing-lock { display: inline-flex; align-items: center; gap: .2rem; font-size: 7px; font-weight: 900; letter-spacing: .1em; color: #64748b; }
-.coach-missing-face { display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 50%; background: rgba(148, 163, 184, .14); color: #475569; }
-.coach-missing-tile strong { font-size: .72rem; font-weight: 800; color: #cbd5e1; }
-.coach-missing-tile small { display: inline-flex; align-items: center; gap: .25rem; font-size: .6rem; font-weight: 700; color: #64748b; }
+.coach-missing-grid { margin-top: .9rem; }
+.coach-missing-caption { margin-top: .45rem; display: flex; flex-direction: column; align-items: center; gap: .1rem; text-align: center; }
+.coach-missing-caption strong { font-size: .72rem; font-weight: 800; color: #cbd5e1; }
+.coach-missing-caption small { display: inline-flex; align-items: center; gap: .25rem; font-size: .6rem; font-weight: 700; color: #64748b; }
 .slot-label-button { background: none; border: 0; padding: 0; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; }
 .slot-label-button:hover { color: #fdba74; }
 .empty-slot.coach-empty-slot { aspect-ratio: .72; width: 100%; }
