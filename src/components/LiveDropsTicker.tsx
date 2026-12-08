@@ -115,7 +115,8 @@ function DropThumb({ drop }: { drop: LiveDrop }) {
 
 export function LiveDropsTicker({ ownDrops = [], onInspect, onServerAlert }: {
   ownDrops?: LiveDrop[];
-  onInspect: (card: Record<string, unknown>) => void;
+  /** The drop travels with the card so the inspector knows whose pull it is. */
+  onInspect: (card: Record<string, unknown>, drop: LiveDrop) => void;
   onServerAlert: (drop: LiveDrop) => void;
 }) {
   const [remoteDrops, setRemoteDrops] = useState<LiveDrop[]>(() => readCachedDrops());
@@ -173,7 +174,7 @@ export function LiveDropsTicker({ ownDrops = [], onInspect, onServerAlert }: {
             type="button"
             className={`live-drop-pill ${rarityClass(drop)}`}
             key={dropKey(drop)}
-            onClick={() => onInspect(drop.card)}
+            onClick={() => onInspect(drop.card, drop)}
             title={`${drop.puller} pulled ${drop.playerName} ${drop.serial}`}
           >
             <DropThumb drop={drop} />

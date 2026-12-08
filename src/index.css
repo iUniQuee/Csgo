@@ -3944,6 +3944,17 @@ body { -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
 .card-inspect-stats.coach-inspect-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .coach-club-heading { margin-top: 2rem; }
 .coach-club-grid { margin-top: 1rem; }
+.coach-catalog-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; margin: .9rem 0; }
+.coach-catalog-stats > div { display: flex; flex-direction: column; gap: .15rem; border: 1px solid rgba(148, 163, 184, .18); border-radius: .75rem; background: rgba(15, 23, 42, .55); padding: .6rem .7rem; }
+.coach-catalog-stats span { font-size: 8px; font-weight: 900; letter-spacing: .09em; color: #94a3b8; }
+.coach-catalog-stats strong { font-size: 1.35rem; font-weight: 900; line-height: 1; color: #f8fafc; }
+.coach-catalog-stats small { font-size: 8px; font-weight: 700; color: #64748b; }
+.coach-missing-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: .6rem; margin-top: .9rem; }
+.coach-missing-tile { display: flex; flex-direction: column; align-items: center; gap: .3rem; border: 1px dashed rgba(148, 163, 184, .28); border-radius: .8rem; background: rgba(15, 23, 42, .5); padding: .7rem .5rem .6rem; text-align: center; }
+.coach-missing-lock { display: inline-flex; align-items: center; gap: .2rem; font-size: 7px; font-weight: 900; letter-spacing: .1em; color: #64748b; }
+.coach-missing-face { display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 50%; background: rgba(148, 163, 184, .14); color: #475569; }
+.coach-missing-tile strong { font-size: .72rem; font-weight: 800; color: #cbd5e1; }
+.coach-missing-tile small { display: inline-flex; align-items: center; gap: .25rem; font-size: .6rem; font-weight: 700; color: #64748b; }
 .slot-label-button { background: none; border: 0; padding: 0; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; }
 .slot-label-button:hover { color: #fdba74; }
 .empty-slot.coach-empty-slot { aspect-ratio: .72; width: 100%; }
