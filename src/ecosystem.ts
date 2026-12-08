@@ -46,7 +46,7 @@ export type EcoState = {
 export type OvrRange = { min: number; max: number };
 
 export const ECO_STORAGE_KEY = 'cs2-ecosystem';
-const ECO_STATE_VERSION = 20;
+const ECO_STATE_VERSION = 21;
 export const ECO_DIVISIONS = 15;
 export const ECO_TEAMS_PER_DIVISION = 16;
 
@@ -159,7 +159,7 @@ export const SILVER_DB: Record<string, WorldEntry[]> = {
   Enterprise: [['bajmi', 'AWPer', 73, 'PL'], ['MoriiSko', 'IGL', 71, 'CZ'], ['Pechyn', 'Rifler', 72, 'CZ'], ['zur1s', 'Entry', 73, 'CZ'], ['system', 'Support', 72, 'SK']],
   'ALTERNATE aTTaX': [['kzy', 'IGL', 71, 'DE'], ['PerX', 'AWPer', 73, 'DE'], ['awzek', 'Rifler', 72, 'DE'], ['FreeZe', 'Entry', 73, 'DE'], ['PANIX', 'Support', 72, 'DE']],
   MASONIC: [['b0RUP', 'IGL', 71, 'DK'], ['Botman', 'AWPer', 73, 'DK'], ['Bukhavez', 'Rifler', 72, 'DK'], ['kralle', 'Entry', 73, 'DK'], ['Slexa', 'Support', 72, 'DK']],
-  KOI: [['mopoz', 'IGL', 70, 'ES'], ['dav1g', 'AWPer', 72, 'ES'], ['alex', 'Rifler', 71, 'ES'], ['sausol', 'Entry', 72, 'ES'], ['Ag1l', 'Support', 71, 'PT']],
+  'GenOne': [['bL4SEZ', 'IGL', 70, 'FR'], ['Brooxsy', 'AWPer', 72, 'FR'], ['Djoko', 'Rifler', 71, 'FR'], ['Keoz', 'Entry', 72, 'BE'], ['SIXER', 'Support', 71, 'FR']],
   'Case Esports': [['yepz', 'IGL', 70, 'BR'], ['urban0', 'AWPer', 72, 'BR'], ['honda', 'Rifler', 71, 'BR'], ['f4stzin', 'Entry', 72, 'BR'], ['souz4h', 'Support', 71, 'BR']],
   'Rebels Gaming': [['stadodo', 'IGL', 70, 'PT'], ['Icarus', 'AWPer', 72, 'PT'], ['Shr', 'Rifler', 71, 'PT'], ['arrozdoce', 'Entry', 72, 'PT'], ['aragornN', 'Support', 71, 'PT']],
   Bravos: [['Renato', 'IGL', 70, 'PT'], ['snapy', 'AWPer', 72, 'PT'], ['PIZITUH', 'Rifler', 71, 'PT'], ['MT', 'Entry', 72, 'PT'], ['Titin', 'Support', 71, 'PT']],
@@ -203,7 +203,7 @@ export const SILVER_DB: Record<string, WorldEntry[]> = {
   Fraternitas: [['pashaBiceps', 'IGL', 67, 'PL'], ['Loord', 'AWPer', 69, 'PL'], ['kuben', 'Rifler', 68, 'PL'], ['innocent', 'Entry', 69, 'PL'], ['TaZ', 'Support', 68, 'PL']],
   'Budapest Five': [['koloRR', 'IGL', 67, 'HU'], ['flasi', 'AWPer', 69, 'HU'], ['tibor', 'Rifler', 68, 'HU'], ['gabor', 'Entry', 69, 'HU'], ['zsolt', 'Support', 68, 'HU']],
   BLVKHVND: [['Frazehh', 'IGL', 67, 'GB'], ['JAUSTERE', 'AWPer', 69, 'GB'], ['Zulu', 'Rifler', 68, 'GB'], ['Extinct', 'Entry', 68, 'IE'], ['Tadpole', 'Support', 67, 'GB']],
-  'Team Solid': [['yekindar', 'IGL', 67, 'LV'], ['broky', 'AWPer', 69, 'LV'], ['Jame', 'Rifler', 68, 'RU'], ['electroNic', 'Entry', 69, 'RU'], ['Perfecto', 'Support', 68, 'RU']],
+  'Honvéd': [['esor', 'IGL', 67, 'HU'], ['excien', 'AWPer', 69, 'HU'], ['marTineZ', 'Rifler', 68, 'HU'], ['noleN', 'Entry', 69, 'HU'], ['zs0lt1', 'Support', 68, 'HU']],
   Nordavind: [['mirbit', 'IGL', 67, 'DE'], ['supra', 'AWPer', 69, 'EE'], ['tenzki', 'Rifler', 68, 'DK'], ['mertz', 'Entry', 69, 'DK'], ['HS', 'Support', 68, 'EE']],
   Heimo: [['arvid', 'IGL', 66, 'FI'], ['oopee', 'AWPer', 68, 'FI'], ['Welho', 'Rifler', 67, 'FI'], ['japE', 'Entry', 68, 'FI'], ['ykis', 'Support', 67, 'FI']],
   GODSENT: [['PALM1', 'IGL', 66, 'SE'], ['mogv', 'AWPer', 68, 'SE'], ['Brillo', 'Rifler', 67, 'SE'], ['Twinkey', 'Entry', 68, 'SE'], ['Rezst', 'Support', 67, 'NL']],
@@ -236,15 +236,15 @@ export const BRONZE_DB: Record<string, WorldEntry[]> = {
   'Young Ninjas': [['BluePho3nix', 'IGL', 65, 'SE'], ['znajder', 'AWPer', 67, 'SE'], ['tein', 'Rifler', 66, 'SE'], ['n0te', 'Entry', 67, 'SE'], ['Mann3n', 'Support', 66, 'SE']],
   'Vitality Academy': [['Reqqen', 'IGL', 65, 'FR'], ['Yoghi', 'AWPer', 67, 'FR'], ['Katkame', 'Rifler', 66, 'FR'], ['lucaZ', 'Entry', 67, 'FR'], ['patrenzo', 'Support', 66, 'FR']],
   'ENCE Academy': [['Juhob', 'IGL', 65, 'FI'], ['Twista', 'AWPer', 67, 'FI'], ['SlaavaR', 'Rifler', 66, 'FI'], ['sergej', 'Entry', 67, 'FI'], ['p4nu', 'Support', 66, 'FI']],
-  'HEROIC Academy': [['susp', 'IGL', 65, 'SE'], ['nilo', 'AWPer', 67, 'SE'], ['Chr1zN', 'Rifler', 66, 'DK'], ['Brollan', 'Entry', 67, 'SE'], ['MartinezSa', 'Support', 66, 'ES']],
+  'IC Academy': [['3ippoch', 'IGL', 65, 'UA'], ['NaYz', 'AWPer', 67, 'UA'], ['L1seYoung', 'Rifler', 66, 'UA'], ['n0rths', 'Entry', 67, 'UA'], ['tamefear', 'Support', 66, 'UA']],
   'Complexity Academy': [['tarik', 'IGL', 64, 'US'], ['ShahZaM', 'AWPer', 66, 'US'], ['daps', 'Rifler', 65, 'US'], ['NaToSaphiX', 'Entry', 66, 'DK'], ['JUGi', 'Support', 65, 'DK']],
   'TYLOO Academy': [['virgo', 'IGL', 64, 'CN'], ['Rita', 'AWPer', 66, 'CN'], ['prom1se', 'Rifler', 65, 'CN'], ['xiaoe', 'Entry', 66, 'CN'], ['zy', 'Support', 65, 'CN']],
   'Eternal Fire Academy': [['Hydro2K', 'IGL', 64, 'TR'], ['GAYEW', 'AWPer', 66, 'TR'], ['Swexsy', 'Rifler', 65, 'TR'], ['Y4G1Z', 'Entry', 66, 'TR'], ['Aura', 'Support', 65, 'TR']],
   'Aurora Academy': [['sh1geo', 'IGL', 64, 'RU'], ['Easy', 'AWPer', 66, 'RU'], ['malinov', 'Rifler', 65, 'RU'], ['Hayato', 'Entry', 66, 'RU'], ['Sa1nTy', 'Support', 65, 'RU']],
-  'BetBoom Academy': [['Magnojez', 'IGL', 64, 'RU'], ['zorte', 'AWPer', 66, 'RU'], ['S1ren', 'Rifler', 65, 'RU'], ['d1Ledez', 'Entry', 66, 'RU'], ['Boombl4', 'Support', 65, 'RU']],
+  '6yuBoJlbl': [['ICY', 'IGL', 64, 'RU'], ['neaLaN', 'AWPer', 66, 'KZ'], ['Pump', 'Rifler', 65, 'RU'], ['stratefly', 'Entry', 66, 'RU'], ['tasman', 'Support', 65, 'RU']],
   '9z Academy': [['Perpetuo', 'IGL', 64, 'AR'], ['daker', 'AWPer', 66, 'BR'], ['Nhr666', 'Rifler', 65, 'BR'], ['zzzokkz', 'Entry', 66, 'BR'], ['BigCriss', 'Support', 65, 'BR']],
   'Fluxo Academy': [['Lucaozy', 'IGL', 64, 'BR'], ['mlhzin', 'AWPer', 66, 'BR'], ['jnt', 'Rifler', 65, 'BR'], ['toky', 'Entry', 66, 'BR'], ['lukz', 'Support', 65, 'BR']],
-  'Monte Gen': [['Gizmy', 'IGL', 63, 'GB'], ['fnl', 'AWPer', 65, 'RO'], ['ryu', 'Rifler', 64, 'LT'], ['leen', 'Entry', 65, 'UA'], ['shield', 'Support', 64, 'LV']],
+  'brazylijski luz': [['aimy', 'IGL', 63, 'PL'], ['chudy', 'AWPer', 65, 'PL'], ['elem', 'Rifler', 64, 'PL'], ['Nami', 'Entry', 65, 'PL'], ['next1me', 'Support', 64, 'PL']],
   'SINNERS Academy': [['BORO', 'IGL', 63, 'SK'], ['OUTEX', 'AWPer', 65, 'SK'], ['dreez', 'Rifler', 64, 'CZ'], ['DALIEN', 'Entry', 65, 'SK'], ['Pepo', 'Support', 64, 'SK']],
   '9INE Academy': [['Myzunic', 'IGL', 63, 'FR'], ['z_nan', 'AWPer', 65, 'DK'], ['zub1', 'Rifler', 64, 'RO'], ['Caelus', 'Entry', 65, 'TR'], ['straz', 'Support', 64, 'EE']],
   'GamerLegion Academy': [['leaf', 'IGL', 63, 'GB'], ['Tree', 'AWPer', 65, 'GB'], ['Goody', 'Rifler', 64, 'RU'], ['Darber', 'Entry', 65, 'CZ'], ['rud', 'Support', 64, 'LV']],
@@ -264,14 +264,14 @@ export const BRONZE_DB: Record<string, WorldEntry[]> = {
   Abyssal: [['dangeR', 'IGL', 61, 'AU'], ['dpr', 'AWPer', 63, 'AU'], ['Forleks', 'Rifler', 62, 'AU'], ['vinhy', 'Entry', 63, 'AU'], ['blood', 'Support', 62, 'AU']],
   Villainous: [['DYLAN', 'IGL', 61, 'CA'], ['Sunk', 'AWPer', 63, 'US'], ['bright', 'Rifler', 62, 'US'], ['Burglar', 'Entry', 63, 'CA'], ['Jolts', 'Support', 62, 'US']],
   Marsborne: [['freshie', 'IGL', 61, 'CA'], ['nicx', 'AWPer', 63, 'US'], ['Grizz', 'Rifler', 62, 'US'], ['WUMBO', 'Entry', 63, 'US'], ['ogwizard', 'Support', 62, 'US']],
-  'Chicken Coop': [['Crisp', 'IGL', 61, 'US'], ['Drop', 'AWPer', 63, 'CA'], ['jared', 'Rifler', 62, 'US'], ['Wolffe', 'Entry', 63, 'US'], ['Fruitcupx', 'Support', 62, 'US']],
+  'Chicken Coop': [['Crisp', 'IGL', 61, 'US'], ['REKMEISTER', 'AWPer', 63, 'US'], ['jared', 'Rifler', 62, 'US'], ['Wolffe', 'Entry', 63, 'US'], ['Fruitcupx', 'Support', 62, 'US']],
   'Beyond Limits': [['doltn', 'IGL', 61, 'US'], ['Beastman', 'AWPer', 63, 'US'], ['flixxy', 'Rifler', 62, 'US'], ['Pr0mise', 'Entry', 63, 'US'], ['denz', 'Support', 62, 'CA']],
-  'Nouns Esports': [['RUSH', 'IGL', 60, 'US'], ['junior', 'AWPer', 62, 'US'], ['cJ-dA-K1nG', 'Rifler', 61, 'US'], ['CLASIA', 'Entry', 62, 'US'], ['stamina', 'Support', 61, 'US']],
+  'Iowa Stormboar': [['aelor', 'IGL', 60, 'US'], ['jsfeltner', 'AWPer', 62, 'US'], ['Scorchyy', 'Rifler', 61, 'US'], ['TyRa', 'Entry', 62, 'US'], ['Valter0k', 'Support', 61, 'US']],
   'Party Astronauts': [['ben1337', 'IGL', 60, 'US'], ['sacrifice', 'AWPer', 62, 'US'], ['Austin', 'Rifler', 61, 'US'], ['kmrn', 'Entry', 62, 'US'], ['viz', 'Support', 61, 'US']],
-  BOSS: [['SLIGHT', 'IGL', 60, 'US'], ['Bwills', 'AWPer', 62, 'US'], ['stanislaw', 'Rifler', 61, 'CA'], ['marekiew', 'Entry', 62, 'US'], ['d4rty', 'Support', 61, 'US']],
+  'benched gods': [['facer', 'IGL', 60, 'US'], ['K014NZ', 'AWPer', 62, 'US'], ['norescue', 'Rifler', 61, 'US'], ['Wign', 'Entry', 62, 'US'], ['yoyoS2', 'Support', 61, 'US']],
   'Take Flyte': [['Panic', 'IGL', 60, 'CA'], ['Louie', 'AWPer', 62, 'US'], ['huncho', 'Rifler', 61, 'US'], ['Grave', 'Entry', 62, 'US'], ['cbass', 'Support', 61, 'UY']],
   MIGHT: [['BiNoX', 'IGL', 60, 'CA'], ['djay', 'AWPer', 62, 'CA'], ['Seb', 'Rifler', 61, 'US'], ['Snakes', 'Entry', 62, 'US'], ['Nifty', 'Support', 61, 'US']],
-  Vagrants: [['mason', 'IGL', 60, 'US'], ['Sandman', 'AWPer', 62, 'US'], ['brett', 'Rifler', 61, 'US'], ['consti', 'Entry', 62, 'US'], ['Cryptic', 'Support', 61, 'US']],
+  'Zomblers': [['CAJUN', 'IGL', 60, 'US'], ['CoolComs', 'AWPer', 62, 'US'], ['Pose1doNN', 'Rifler', 61, 'US'], ['sml', 'Entry', 62, 'US'], ['twigs', 'Support', 61, 'US']],
   'FLUFFY AIMERS': [['jason', 'IGL', 60, 'US'], ['slump', 'AWPer', 62, 'US'], ['nooz', 'Rifler', 61, 'VE'], ['LEARSI', 'Entry', 62, 'BR'], ['PNDLM', 'Support', 61, 'CA']],
   timbermen: [['aleph', 'IGL', 59, 'US'], ['dea', 'AWPer', 61, 'RU'], ['nero', 'Rifler', 60, 'US'], ['KEL', 'Entry', 61, 'US'], ['rayxts', 'Support', 60, 'CA']],
   ATK: [['b0denmaster', 'IGL', 59, 'SE'], ['Fadey', 'AWPer', 61, 'ZA'], ['wilj', 'Rifler', 60, 'ZA'], ['bLazE', 'Entry', 61, 'ZA'], ['Doru', 'Support', 60, 'ZA']],
@@ -303,7 +303,7 @@ export const BRONZE_DB: Record<string, WorldEntry[]> = {
   'Meta Gaming': [['peqexino', 'IGL', 56, 'PY'], ['laser', 'AWPer', 58, 'PY'], ['LEEROY', 'Rifler', 57, 'PY'], ['fara', 'Entry', 58, 'PY'], ['jotti', 'Support', 57, 'PY']],
   'Boca Juniors Gaming': [['lenci', 'IGL', 56, 'AR'], ['BK1', 'AWPer', 58, 'AR'], ['atarax1a', 'Rifler', 57, 'AR'], ['pavv', 'Entry', 58, 'AR'], ['relentless', 'Support', 57, 'AR']],
   'Corinthians Esports': [['desh', 'IGL', 55, 'BR'], ['MITHPUTTINI', 'AWPer', 57, 'BR'], ['Lich', 'Rifler', 56, 'BR'], ['legy', 'Entry', 57, 'BR'], ['zock9', 'Support', 56, 'BR']],
-  'Fuscão': [['DANVIET', 'IGL', 55, 'BR'], ['roz', 'AWPer', 57, 'BR'], ['Nolkz', 'Rifler', 56, 'BR'], ['Lcm', 'Entry', 57, 'BR'], ['gbb', 'Support', 56, 'BR']],
+  'Mansão Maromba': [['extazzy', 'IGL', 55, 'BR'], ['fraga', 'AWPer', 57, 'BR'], ['guizo', 'Rifler', 56, 'BR'], ['neskk', 'Entry', 57, 'BR'], ['shrr', 'Support', 56, 'BR']],
   'Flamengo Esports': [['delboNi', 'IGL', 55, 'BR'], ['Danoco', 'AWPer', 57, 'BR'], ['KAOS', 'Rifler', 56, 'BR'], ['zqkS', 'Entry', 57, 'BR'], ['vLa', 'Support', 56, 'BR']],
   'INTZ': [['vsm', 'IGL', 55, 'BR'], ['ryot', 'AWPer', 57, 'BR'], ['pley', 'Rifler', 56, 'BR'], ['xand', 'Entry', 57, 'BR'], ['brn', 'Support', 56, 'BR']],
 };
