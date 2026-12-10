@@ -2198,9 +2198,17 @@ function applyMonthlyRoster(roster: MonthlyRoster): number {
   return applied;
 }
 
+/** The manager's own created card was made as ENTRY; he asked for IGL instead. */
+const MY_PRO_ROLE_FIX = { name: 'iunique', from: 'Entry' as Role, to: 'IGL' as Role };
+/** Applies the fix above to that one card only; every other card keeps its role. */
+const myProRoleFor = (card: OwnedCard): Role => {
+  const role: Role = roles.includes(card.role) ? card.role : 'Rifler';
+  const key = card.name.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+  return key === MY_PRO_ROLE_FIX.name && role === MY_PRO_ROLE_FIX.from ? MY_PRO_ROLE_FIX.to : role;
+};
 /** Keeps owned base cards on the latest synced ratings and team; editions keep their boosts. */
 const normalizeMyProCard = (card: OwnedCard): OwnedCard => {
-  const role: Role = roles.includes(card.role) ? card.role : 'Rifler';
+  const role = myProRoleFor(card);
   const xp = Math.max(0, Math.floor(Number(card.myProXp ?? card.xp) || 0));
   const rank = myProRankForXp(xp);
   const counters = {
@@ -2341,9 +2349,19 @@ const fillMissingSquad = (squad: Record<Role, string>, cards: OwnedCard[], locks
   const locked = new Set(Object.values(locks));
   const held = new Set(cards.map((card) => card.instanceId));
   const next = { ...squad };
+  // A card whose role changed leaves the slot it no longer fills, but only when
+  // its own slot is still free: no other starter moves or loses his role.
+  roles.forEach((slot) => {
+    const card = cards.find((item) => item.instanceId === next[slot]);
+    if (!card || card.role === slot || next[card.role]) return;
+    next[card.role] = card.instanceId;
+    next[slot] = '';
+  });
   roles.forEach((role) => {
     if (next[role] && held.has(next[role]) && !locked.has(next[role])) return;
-    const pool = cards.filter((card) => card.role === role && !locked.has(card.instanceId));
+    // A card already starting in another slot never fills a second slot.
+    const taken = new Set(Object.values(next).filter(Boolean));
+    const pool = cards.filter((card) => card.role === role && !locked.has(card.instanceId) && !taken.has(card.instanceId));
     if (!pool.length) { next[role] = ''; return; }
     next[role] = pool.reduce((best, card) => cardPower(card).ovr > cardPower(best).ovr ? card : best, pool[0]).instanceId;
   });
