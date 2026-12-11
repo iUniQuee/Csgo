@@ -264,6 +264,10 @@ const MN: Record<string, string> = {
 
 /** Page-level strings that were added after the original navigation dictionary. */
 const MN_EXTRA: Record<string, string> = {
+  'MATCH HISTORY': 'ТОГЛОЛТЫН ТҮҮХ',
+  'LAST 20 MATCHES': 'СҮҮЛИЙН 20 ТОГЛОЛТ',
+  'No finished match yet.': 'Дууссан тоглолт байхгүй.',
+  'Scrimmage': 'Бэлтгэл тоглолт',
   'Collection': 'Цуглуулга',
   'OWNED CARDS': 'ЭЗЭМШСЭН КАРТУУД',
   'ENDS IN': 'ДУУСАХ',
