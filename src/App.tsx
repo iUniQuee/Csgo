@@ -2252,37 +2252,7 @@ const withMyProCards = (cards: OwnedCard[], saved?: OwnedCard | null): OwnedCard
   const regular = cards.filter((card) => !card.myPro);
   return source?.myPro ? [...regular, normalizeMyProCard(source)] : regular;
 };
-/**
- * Cloud merge: when this device wins the timestamp check, cards pulled on another
- * device must not disappear. Union them by certificate and keep the higher level.
- */
-const mergeOwnedCards = (local: OwnedCard[], cloud: OwnedCard[]): OwnedCard[] => {
-  const byId = new Map(local.map((card) => [card.instanceId, card]));
-  for (const incoming of cloud) {
-    const existing = byId.get(incoming.instanceId);
-    if (!existing) { byId.set(incoming.instanceId, { ...incoming, level: cardLevel(incoming.level) }); continue; }
-    if (cardLevel(incoming.level) > cardLevel(existing.level)) byId.set(incoming.instanceId, { ...existing, level: cardLevel(incoming.level) });
-  }
-  return [...byId.values()];
-};
-/**
- * Season 1 collection: every card pulled from the launch instant on.
- *
- * The launch wipe keeps a club's collection, so a Season 1 save can still hold
- * Season 0 cards. They are dropped once here, while the club-made MY PRO and
- * the Bronze starters stay so all five roles remain playable.
- */
-const seasonOneCards = (cards: OwnedCard[]): OwnedCard[] => {
-  // Before the launch instant the Beta collection is the live collection.
-  if (!seasonOneIsLive()) return cards;
-  return cards.filter((card) => {
-    if (card.myPro || card.starter) return true;
-    const pulledAt = Number(card.pulledAt) || 0;
-    // An undated card cannot be placed in the beta and may be a Season 1 market
-    // or trade card, so only a dated Season 0 pull is removed.
-    return pulledAt === 0 || pulledAt >= SEASON_1_LAUNCH_AT;
-  });
-};
+
 const refreshOwnedCard = (card: OwnedCard): OwnedCard => {
   // MY PRO is user-created and starter cards carry a deliberate low OVR.
   if (card.myPro || card.starter || isSpecialTier(card.tier)) return card;
@@ -3089,7 +3059,7 @@ function App() {
     let nextCoins = data.coins ?? 2500;
     let nextXp = savedXp;
     // Saved cards are restored untouched; only a role with no owned card gets a starter.
-    let nextOwned = withStarterRoles(withMyProCards(seasonOneCards((data.owned ?? []).map((card) => refreshOwnedCard({ ...card, level: cardLevel(card.level) }))), data.myProCard));
+    let nextOwned = withStarterRoles(withMyProCards((data.owned ?? []).map((card) => refreshOwnedCard({ ...card, level: cardLevel(card.level) })), data.myProCard));
     // Existing cards pulled before the certificate existed get a clean origin.
     nextOwned = backfillCardOrigins(nextOwned, data.profile?.nickname || 'Manager', Number(data.lastActiveAt) || now);
     // The orange NEW ribbon is a session-only cue: a saved card is never "new".
@@ -3241,28 +3211,6 @@ function App() {
       // autosave below push them back up instead of clobbering the local club.
       const localSavedAt = localSaveAtRef.current;
       if (localSavedAt > 0 && localSavedAt >= remote.updatedAt) {
-        // This device owns the newer club, but the cloud copy can still hold a
-        // card pulled on another device. Merge those cards in; coins and XP are
-        // not merged, because the newer save already shows how they were spent.
-        const cloudSnapshot = remote.saveData && typeof remote.saveData === 'object' && !Array.isArray(remote.saveData)
-          ? remote.saveData as Partial<SaveData>
-          : null;
-        const cloudOwned = Array.isArray(cloudSnapshot?.owned)
-          ? cloudSnapshot.owned.filter((card): card is OwnedCard => Boolean(card) && typeof (card as OwnedCard).instanceId === 'string')
-          : [];
-        // Only a card pulled in the live season may cross the merge. A beta
-        // snapshot still holds the Season 0 collection; merging it would put
-        // those cards back into a club that started Season 1 clean.
-        const seasonOwned = seasonOneIsLive()
-          ? cloudOwned.filter((card) => (Number(card.pulledAt) || 0) >= SEASON_1_LAUNCH_AT)
-          : cloudOwned;
-        if (seasonOwned.length) {
-          const cloudCards = withStarterRoles(withMyProCards(
-            seasonOwned.map((card) => refreshOwnedCard({ ...card, level: cardLevel(card.level) })),
-            cloudSnapshot?.myProCard,
-          ));
-          setOwned((current) => mergeOwnedCards(seasonOneCards(current), cloudCards));
-        }
         setCloudSync('synced');
         setCloudReadyFor(userId);
         return;
@@ -3282,9 +3230,9 @@ function App() {
         const avatar = (Object.keys(avatarDetails) as Avatar[]).includes(savedProfile.avatar) ? savedProfile.avatar : 'falcon';
         const restoredEmblem = EMBLEMS.find((item) => item.id === savedProfile.emblem)?.id ?? 'shield';
         const cards = backfillCardOrigins(withStarterRoles(withMyProCards(
-          seasonOneCards(snapshot.owned
+          snapshot.owned
             .filter((card): card is OwnedCard => Boolean(card) && typeof (card as OwnedCard).instanceId === 'string')
-            .map((card) => refreshOwnedCard({ ...card, level: cardLevel(card.level) }))),
+            .map((card) => refreshOwnedCard({ ...card, level: cardLevel(card.level) })),
           snapshot.myProCard,
         )), savedProfile.nickname || remote.managerName || 'Manager', now);
         const restoredLocks = sanitizeAlbumLocks(snapshot.albumLocks, cards);
