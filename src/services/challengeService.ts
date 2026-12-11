@@ -44,6 +44,9 @@ type CardLike = {
   serial?: string;
   rarity?: string;
   oneOfOne?: boolean;
+  myPro?: boolean;
+  myProXp?: number;
+  myProClub?: string;
 };
 
 type ManagerRow = {
@@ -84,6 +87,10 @@ export type ClubPreviewPlayer = {
   serial?: string;
   rarity?: string;
   oneOfOne?: boolean;
+  /** True for the club-crafted MY PRO card, so a preview never paints it Gold. */
+  myPro?: boolean;
+  myProXp?: number;
+  myProClub?: string;
 };
 
 /** Everything the world leaderboard needs to preview a club before challenging it. */
@@ -253,9 +260,11 @@ export async function fetchClubPreview(userId: string): Promise<ClubPreview | nu
     Array.isArray(saveData?.ownedCards) ? saveData.ownedCards as CardLike[] : [],
     Array.isArray(saveData?.cards) ? saveData.cards as CardLike[] : [],
   ].flat();
+  // The dedicated MY PRO slot is the newest copy of that card, so it wins first.
+  const myProSlot = asRecord(saveData?.myProCard);
   const allCards: CardLike[] = [];
   const cardByKey = new Map<string, CardLike>();
-  [...columnCards, ...snapshotCards].forEach((card) => {
+  [...(myProSlot ? [myProSlot as CardLike] : []), ...columnCards, ...snapshotCards].forEach((card) => {
     if (!card || typeof card !== 'object') return;
     const keys = cardKeys(card);
     if (keys.some((key) => cardByKey.get(key)?.instanceId === card.instanceId && cardByKey.has(key))) return;
@@ -302,6 +311,9 @@ export async function fetchClubPreview(userId: string): Promise<ClubPreview | nu
       serial: typeof card.serial === 'string' ? card.serial : undefined,
       rarity: typeof card.rarity === 'string' ? card.rarity : undefined,
       oneOfOne: Boolean(card.oneOfOne),
+      myPro: Boolean(card.myPro),
+      myProXp: Math.max(0, Math.floor(Number(card.myProXp) || 0)),
+      myProClub: typeof card.myProClub === 'string' ? card.myProClub : undefined,
     });
   };
   entries.forEach((entry) => {

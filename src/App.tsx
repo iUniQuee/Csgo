@@ -8309,29 +8309,37 @@ const rosterVisualCard = (input: {
   serial?: string;
   rarity?: string;
   oneOfOne?: boolean;
-}, fallbackTeam: string, seed: number): PlayerCard => {
+  myPro?: boolean;
+  myProXp?: number;
+  myProClub?: string;
+}, fallbackTeam: string, seed: number): PlayerCard & { myPro?: boolean; myProXp?: number; myProClub?: string } => {
   const base = database.find((card) => card.name.trim().toLowerCase() === input.name.trim().toLowerCase());
   const ovr = Math.max(40, Math.min(99, Math.round(input.ovr) || 60));
   const role = (['AWPer', 'Entry', 'IGL', 'Rifler', 'Lurker'] as Role[]).includes(input.role as Role)
     ? input.role as Role
     : base?.role ?? 'Rifler';
   const stats = roleSubStats(ovr, role, seed);
+  const isMyPro = Boolean(input.myPro);
   return {
     id: base?.id ?? `roster-${input.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
     name: input.name,
     team: input.team || base?.team || fallbackTeam,
     country: input.country || base?.country || '',
     role,
-    tier: tierFromOvr(ovr),
+    // A club-crafted MY PRO keeps its own frame instead of a Gold player tier.
+    tier: isMyPro ? 'Gold' : tierFromOvr(ovr),
     ovr,
     aim: Math.max(1, Math.min(99, Math.round(input.aim ?? stats.aim))),
     rfl: Math.max(1, Math.min(99, Math.round(input.rfl ?? stats.rfl))),
     sns: Math.max(1, Math.min(99, Math.round(input.sns ?? stats.sns))),
     clt: Math.max(1, Math.min(99, Math.round(input.clt ?? stats.clt))),
     portrait: input.portrait || base?.portrait || proPortraitFor(input.name),
-    serial: input.serial ?? base?.serial,
-    rarity: (input.rarity as RarityBand | undefined) ?? rarityForOvr(ovr),
-    oneOfOne: Boolean(input.oneOfOne) || ovr >= 95,
+    serial: isMyPro ? 'MY PRO' : input.serial ?? base?.serial,
+    rarity: isMyPro ? 'Legendary' : (input.rarity as RarityBand | undefined) ?? rarityForOvr(ovr),
+    oneOfOne: isMyPro ? false : Boolean(input.oneOfOne) || ovr >= 95,
+    myPro: isMyPro,
+    myProXp: Math.max(0, Math.floor(Number(input.myProXp) || 0)),
+    myProClub: input.myProClub,
   };
 };
 /** Every scouted club fields a head coach; use the club's real coach when known. */
