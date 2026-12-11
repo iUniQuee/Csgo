@@ -49,6 +49,9 @@ const mergeDrops = (incoming: LiveDrop[], current: LiveDrop[]): LiveDrop[] => {
   const seen = new Set<string>();
   return [...incoming, ...current]
     .filter(isSeasonOneDrop)
+    // A club-made MY PRO card is never a pack pull: keep it out of the feed and
+    // out of the cache that older builds already wrote.
+    .filter((drop) => String(drop.serial ?? '').toUpperCase() !== 'MY PRO' && !drop.card?.myPro)
     .filter((drop) => {
       const key = dropKey(drop);
       if (seen.has(key)) return false;

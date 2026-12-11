@@ -2406,6 +2406,25 @@ const withRestoredPulls = (cards: OwnedCard[], clubName?: string, puller?: strin
   return restored.length ? [...cards, ...restored] : cards;
 };
 /**
+ * Real pull dates of the seven restored cards. The feed keeps the newest on the
+ * left, so the rightmost card is the oldest: Dec 1, 4, 6, then four on Dec 10.
+ * Only cards that carry the restore certificate are touched.
+ */
+const RESTORE_PULLED_AT: Record<string, number> = {
+  cypher: Date.parse('2026-12-01T20:00:00+08:00'),
+  shock: Date.parse('2026-12-04T20:00:00+08:00'),
+  jottaaa: Date.parse('2026-12-06T20:00:00+08:00'),
+  ropz: Date.parse('2026-12-10T20:00:00+08:00'),
+  susp: Date.parse('2026-12-10T21:00:00+08:00'),
+  b1st: Date.parse('2026-12-10T22:00:00+08:00'),
+  nafany: Date.parse('2026-12-10T23:00:00+08:00'),
+};
+const withRestoredPullDates = (cards: OwnedCard[]): OwnedCard[] => cards.map((card) => {
+  if (card.packSource !== 'Season 1 restore') return card;
+  const at = RESTORE_PULLED_AT[playerNameKey(card.name)];
+  return at && card.pulledAt !== at ? { ...card, pulledAt: at } : card;
+});
+/**
  * One-time Season 1 make-good for the manager's own club: put the club back in
  * Division 5 with a clean table, keep every trophy, and leave the rest of the
  * save untouched. The save marks it done, so the move happens once.
@@ -3121,6 +3140,7 @@ function App() {
     nextOwned = backfillCardOrigins(nextOwned, data.profile?.nickname || 'Manager', Number(data.lastActiveAt) || now);
     // One-time pull restore: only the club's own lost list, and only until the save marks it done.
     if (!data.pullsRestored) nextOwned = withRestoredPulls(nextOwned, data.profile?.teamName, data.profile?.nickname);
+    nextOwned = withRestoredPullDates(nextOwned);
     setPullsRestored(Boolean(data.pullsRestored) || playerNameKey(data.profile?.teamName ?? '') === RESTORE_CLUB_KEY);
     // One-time progress restore: LV 15, MY PRO at 60 OVR and the coolio coach.
     const progressRestore = !data.progressRestored && playerNameKey(data.profile?.teamName ?? '') === RESTORE_CLUB_KEY;
@@ -3307,6 +3327,7 @@ function App() {
           snapshot.myProCard,
         )), savedProfile.nickname || remote.managerName || 'Manager', now);
         let cards = snapshot.pullsRestored ? restoredCards : withRestoredPulls(restoredCards, savedProfile.teamName || remote.clubName, savedProfile.nickname || remote.managerName);
+        cards = withRestoredPullDates(cards);
         // One-time progress restore: LV 15, MY PRO at 60 OVR and the coolio coach.
         const progressRestore = !snapshot.progressRestored && playerNameKey(savedProfile.teamName || remote.clubName || '') === RESTORE_CLUB_KEY;
         if (progressRestore) cards = withRestoredProgress(cards);
@@ -3424,6 +3445,7 @@ function App() {
         .filter((card): card is OwnedCard => Boolean(card) && typeof (card as OwnedCard).instanceId === 'string')
         .map((card) => refreshOwnedCard({ ...card, level: cardLevel(card.level) })));
       let cards = seasonOneIsLive() ? withRestoredPulls(restoredCards, remote.clubName, remote.managerName) : restoredCards;
+      cards = withRestoredPullDates(cards);
       // One-time progress restore for a row without save_data: LV 15, MY PRO 60, coolio.
       const progressRestore = playerNameKey(remote.clubName || '') === RESTORE_CLUB_KEY;
       if (progressRestore) cards = withRestoredProgress(cards);
@@ -4035,7 +4057,8 @@ function App() {
   const ownedRareDrops = useMemo<LiveDrop[]>(() => {
     if (!hydrated) return [];
     return owned
-      .filter((card) => isTickerRareDrop(card))
+      // A club-made MY PRO card is not a pack pull, so it never joins the feed.
+      .filter((card) => !card.myPro && isTickerRareDrop(card))
       .map((card) => ({
         id: `owned-${card.instanceId}`,
         playerName: card.name,
