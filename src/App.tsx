@@ -2407,17 +2407,17 @@ const withRestoredPulls = (cards: OwnedCard[], clubName?: string, puller?: strin
 };
 /**
  * Real pull dates of the seven restored cards. The feed keeps the newest on the
- * left, so the rightmost card is the oldest: Dec 1, 4, 6, then four on Dec 10.
+ * left, so the rightmost card is the oldest: Dec 1, 4, 6, then the rest on Dec 10.
  * Only cards that carry the restore certificate are touched.
  */
 const RESTORE_PULLED_AT: Record<string, number> = {
   cypher: Date.parse('2026-12-01T20:00:00+08:00'),
   shock: Date.parse('2026-12-04T20:00:00+08:00'),
   jottaaa: Date.parse('2026-12-06T20:00:00+08:00'),
-  ropz: Date.parse('2026-12-10T20:00:00+08:00'),
-  susp: Date.parse('2026-12-10T21:00:00+08:00'),
-  b1st: Date.parse('2026-12-10T22:00:00+08:00'),
-  nafany: Date.parse('2026-12-10T23:00:00+08:00'),
+  ropz: Date.parse('2026-12-06T20:00:00+08:00'),
+  susp: Date.parse('2026-12-10T22:50:00+08:00'),
+  b1st: Date.parse('2026-12-10T22:50:00+08:00'),
+  nafany: Date.parse('2026-12-10T22:50:00+08:00'),
 };
 const withRestoredPullDates = (cards: OwnedCard[]): OwnedCard[] => cards.map((card) => {
   if (card.packSource !== 'Season 1 restore') return card;
