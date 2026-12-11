@@ -547,7 +547,9 @@ const normalizeMatchReport = (value?: Partial<SavedMatchReport> | null): SavedMa
 type SaveData = { profile: Profile; coins: number; owned: OwnedCard[]; squad: Record<Role, string>; albumLocks?: AlbumLocks; albumBonusClubs?: string[]; albumCoachBonusClubs?: string[]; albumMilestoneClaims?: number[]; freePacks?: PackId[]; coachCard?: string; ownedCoaches?: string[]; coachStars?: Record<string, number>; coachWins?: Record<string, number>; tactic?: Tactic; page: Page; newCardIds: string[]; managerXp: number; league?: LeagueState; dailyClaimAt?: number; rewardedLevel?: number; lastActiveAt?: number; quests?: QuestState; dailyQuiz?: QuizState; claimedClubs?: string[]; career?: CareerStats; myProCard?: OwnedCard | null; seasonZero?: boolean; /** 1 once the save belongs to Season 1 (the launch wipe already ran). */ seasonEpoch?: number;   /** 1 once the club's one-time Season 1 pull restore has run. */
   pullsRestored?: boolean;
   /** 1 once the club's one-time Division 5 restore has run. */
-  divisionRestored?: boolean; streak?: StreakState; achievements?: AchievementState; marketListings?: MarketListing[]; /** Last completed league/challenge report, replayed verbatim on other devices. */   lastMatchReport?: SavedMatchReport | null; /** Newest 20 finished matches, for the Profile history. */ matchHistory?: SavedMatchReport[];   /** Who obtained each coach and when, for the coach card back. */ coachPulls?: Record<string, { by: string; at: number }>; /** Coaches kept safe: hidden from quick sell and coach evolution fodder. */ savedCoaches?: string[]; savedAt?: number };
+  divisionRestored?: boolean;
+  /** 1 once the club's one-time LV 15 / MY PRO / coach restore has run. */
+  progressRestored?: boolean; streak?: StreakState; achievements?: AchievementState; marketListings?: MarketListing[]; /** Last completed league/challenge report, replayed verbatim on other devices. */   lastMatchReport?: SavedMatchReport | null; /** Newest 20 finished matches, for the Profile history. */ matchHistory?: SavedMatchReport[];   /** Who obtained each coach and when, for the coach card back. */ coachPulls?: Record<string, { by: string; at: number }>; /** Coaches kept safe: hidden from quick sell and coach evolution fodder. */ savedCoaches?: string[]; savedAt?: number };
 type PackCard = OwnedCard & { revealed?: boolean };
 type SavedMatchReport = {
   id: string;
@@ -2637,6 +2639,21 @@ const levelProgress = (xp: number): number => {
 };
 const levelXpInto = (xp: number): number => Math.max(0, Math.max(0, xp) - levelFloorXp(managerLevel(xp)));
 const levelXpNeeded = (xp: number): number => levelUpCost(managerLevel(xp));
+/**
+ * One-time Season 1 make-good for the manager's own club. The launch reset took
+ * the manager level, the MY PRO rank and the coach. Raise the manager back to
+ * LV 15, put the club's MY PRO card at rank 10 (60 OVR) and give coolio back as
+ * the active coach. A value that is already higher is never lowered.
+ */
+const RESTORE_COACH_ID = 'coach-coolio';
+const RESTORE_MANAGER_LEVEL = 15;
+const RESTORE_MANAGER_XP = levelFloorXp(RESTORE_MANAGER_LEVEL);
+const RESTORE_MY_PRO_RANK = 10;
+const RESTORE_MY_PRO_XP = Array.from({ length: RESTORE_MY_PRO_RANK }, (_, index) => myProRankCost(index + 1)).reduce((sum, cost) => sum + cost, 0);
+const withRestoredProgress = (cards: OwnedCard[]): OwnedCard[] => cards.map((card) => {
+  if (!card.myPro || myProRankForXp(card.myProXp ?? card.xp) >= RESTORE_MY_PRO_RANK) return card;
+  return normalizeMyProCard({ ...card, myProXp: RESTORE_MY_PRO_XP });
+});
 const countdownLabel = (ms: number): string => {
   const total = Math.max(0, Math.ceil(ms / 1000));
   const hours = Math.floor(total / 3600);
@@ -2962,6 +2979,7 @@ function App() {
   const [seasonEpoch, setSeasonEpoch] = useState(0);
   const [pullsRestored, setPullsRestored] = useState(false);
   const [divisionRestored, setDivisionRestored] = useState(false);
+  const [progressRestored, setProgressRestored] = useState(false);
   // Market listings mirrored into save_data: they survive a missing
   // `market_listings` table and are restored with the rest of the club.
   const [savedMarketListings, setSavedMarketListings] = useState<MarketListing[]>([]);
@@ -3104,6 +3122,13 @@ function App() {
     // One-time pull restore: only the club's own lost list, and only until the save marks it done.
     if (!data.pullsRestored) nextOwned = withRestoredPulls(nextOwned, data.profile?.teamName, data.profile?.nickname);
     setPullsRestored(Boolean(data.pullsRestored) || playerNameKey(data.profile?.teamName ?? '') === RESTORE_CLUB_KEY);
+    // One-time progress restore: LV 15, MY PRO at 60 OVR and the coolio coach.
+    const progressRestore = !data.progressRestored && playerNameKey(data.profile?.teamName ?? '') === RESTORE_CLUB_KEY;
+    if (progressRestore) {
+      nextXp = Math.max(nextXp, RESTORE_MANAGER_XP);
+      nextOwned = withRestoredProgress(nextOwned);
+    }
+    setProgressRestored(Boolean(data.progressRestored) || playerNameKey(data.profile?.teamName ?? '') === RESTORE_CLUB_KEY);
     // The orange NEW ribbon is a session-only cue: a saved card is never "new".
     const freshIds: string[] = [];
     let nextLeague: LeagueState;
@@ -3184,14 +3209,15 @@ function App() {
     leagueRef.current = nextLeague;
     questsRef.current = loadedQuests;
     setQuests(loadedQuests);
-    const savedCoaches = normalizeOwnedCoaches(data.ownedCoaches);
+    let savedCoaches = normalizeOwnedCoaches(data.ownedCoaches);
+    if (progressRestore) savedCoaches = normalizeOwnedCoaches([...savedCoaches, RESTORE_COACH_ID]);
     setCoachPulls(data.coachPulls && typeof data.coachPulls === 'object' ? data.coachPulls : {});
     Object.assign(coachPullRegistry, data.coachPulls && typeof data.coachPulls === 'object' ? data.coachPulls : {});
     setOwnedCoaches(savedCoaches);
     setSavedCoaches(Array.isArray(data.savedCoaches) ? data.savedCoaches.filter((id): id is string => typeof id === 'string' && savedCoaches.includes(id)) : []);
     setCoachStars(normalizeCoachCounter(data.coachStars, COACH_MAX_STARS));
     setCoachWins(normalizeCoachCounter(data.coachWins));
-    setCoachCard(typeof data.coachCard === 'string' && savedCoaches.includes(data.coachCard) ? data.coachCard : STARTER_COACH_ID);
+    setCoachCard(progressRestore ? RESTORE_COACH_ID : typeof data.coachCard === 'string' && savedCoaches.includes(data.coachCard) ? data.coachCard : STARTER_COACH_ID);
     setTactic(isTactic(data.tactic) ? data.tactic : 'Balanced');
     setQuiz(restoreQuizState(data.dailyQuiz, today));
     const userRow = nextLeague.teams.find((team) => team.id === 'user');
@@ -3204,15 +3230,15 @@ function App() {
       ...data.profile,
       perk: SLOT1_PERKS.includes(data.profile.perk) ? data.profile.perk : 'Tactical Genius',
       perk2: data.profile.perk2 && SLOT2_PERKS.includes(data.profile.perk2) ? data.profile.perk2 : undefined,
-    }); setCoins(nextCoins); setOwned(nextOwned); setAlbumLocks(nextLocks); setAlbumBonusClubs(Array.isArray(data.albumBonusClubs) ? data.albumBonusClubs.filter((club): club is string => typeof club === 'string') : []); setAlbumCoachBonusClubs(Array.isArray(data.albumCoachBonusClubs) ? data.albumCoachBonusClubs.filter((club): club is string => typeof club === 'string') : []); setAlbumMilestoneClaims(normalizeAlbumMilestoneClaims(data.albumMilestoneClaims)); setFreePacks(Array.isArray(data.freePacks) ? data.freePacks.filter((id): id is PackId => packCatalog.some((item) => item.id === id)) : []); setSquad(fillMissingSquad(sanitizeSquad(data.squad, nextLocks), nextOwned, nextLocks)); setPage(data.page); setNewCardIds(freshIds); setManagerXp(nextXp); setRewardedLevel(data.rewardedLevel ?? managerLevel(savedXp)); setDailyClaimAt(data.dailyClaimAt ?? 0); setLeague(nextLeague); setClaimedClubs(Array.isArray(data.claimedClubs) ? data.claimedClubs : []);     setCareer(nextCareer); setStreak(normalizeStreak(data.streak)); setAchievements(normalizeAchievements(data.achievements)); setSavedMarketListings(normalizeSavedListings(data.marketListings)); setLastMatchReport(normalizeMatchReport(data.lastMatchReport)); setMatchHistory(normalizeMatchHistory(data.matchHistory)); setLastActiveAt(now);
+    }); setCoins(nextCoins); setOwned(nextOwned); setAlbumLocks(nextLocks); setAlbumBonusClubs(Array.isArray(data.albumBonusClubs) ? data.albumBonusClubs.filter((club): club is string => typeof club === 'string') : []); setAlbumCoachBonusClubs(Array.isArray(data.albumCoachBonusClubs) ? data.albumCoachBonusClubs.filter((club): club is string => typeof club === 'string') : []); setAlbumMilestoneClaims(normalizeAlbumMilestoneClaims(data.albumMilestoneClaims)); setFreePacks(Array.isArray(data.freePacks) ? data.freePacks.filter((id): id is PackId => packCatalog.some((item) => item.id === id)) : []); setSquad(fillMissingSquad(sanitizeSquad(data.squad, nextLocks), nextOwned, nextLocks)); setPage(data.page); setNewCardIds(freshIds); setManagerXp(nextXp); setRewardedLevel(progressRestore ? Math.max(managerLevel(nextXp), Math.floor(Number(data.rewardedLevel) || 1)) : (data.rewardedLevel ?? managerLevel(savedXp))); setDailyClaimAt(data.dailyClaimAt ?? 0); setLeague(nextLeague); setClaimedClubs(Array.isArray(data.claimedClubs) ? data.claimedClubs : []);     setCareer(nextCareer); setStreak(normalizeStreak(data.streak)); setAchievements(normalizeAchievements(data.achievements)); setSavedMarketListings(normalizeSavedListings(data.marketListings)); setLastMatchReport(normalizeMatchReport(data.lastMatchReport)); setMatchHistory(normalizeMatchHistory(data.matchHistory)); setLastActiveAt(now);
     setHydrated(true);
   }, [session?.userId]);
 
   useEffect(() => {
     if (!hydrated || showCreation || !session) return;
-    const data: SaveData = { profile, coins, owned, squad, albumLocks, albumBonusClubs, albumCoachBonusClubs, albumMilestoneClaims, freePacks, coachCard, ownedCoaches, savedCoaches, coachPulls, coachStars, coachWins, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, lastActiveAt, quests, dailyQuiz: quiz, claimedClubs, career, myProCard: owned.find((card) => card.myPro) ?? null, seasonZero: true, seasonEpoch, pullsRestored, divisionRestored, streak, achievements, marketListings: savedMarketListings, lastMatchReport, matchHistory, savedAt: Date.now() };
+    const data: SaveData = { profile, coins, owned, squad, albumLocks, albumBonusClubs, albumCoachBonusClubs, albumMilestoneClaims, freePacks, coachCard, ownedCoaches, savedCoaches, coachPulls, coachStars, coachWins, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, lastActiveAt, quests, dailyQuiz: quiz, claimedClubs, career, myProCard: owned.find((card) => card.myPro) ?? null, seasonZero: true, seasonEpoch, pullsRestored, divisionRestored, progressRestored, streak, achievements, marketListings: savedMarketListings, lastMatchReport, matchHistory, savedAt: Date.now() };
     localStorage.setItem(`${SAVE_KEY}:${session.userId}`, JSON.stringify(data));
-  }, [hydrated, showCreation, session?.userId, profile, coins, owned, squad, albumLocks, albumBonusClubs, albumCoachBonusClubs, albumMilestoneClaims, freePacks, coachCard, ownedCoaches, savedCoaches, coachPulls, coachStars, coachWins, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, quests, quiz, claimedClubs, career, streak, achievements, savedMarketListings, lastMatchReport, matchHistory, seasonEpoch, pullsRestored, divisionRestored]);
+  }, [hydrated, showCreation, session?.userId, profile, coins, owned, squad, albumLocks, albumBonusClubs, albumCoachBonusClubs, albumMilestoneClaims, freePacks, coachCard, ownedCoaches, savedCoaches, coachPulls, coachStars, coachWins, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, quests, quiz, claimedClubs, career, streak, achievements, savedMarketListings, lastMatchReport, matchHistory, seasonEpoch, pullsRestored, divisionRestored, progressRestored]);
 
   // The orange NEW ribbon is a short-lived cue: it disappears after 60 seconds
   // instead of covering card badges and MY PRO stamps indefinitely.
@@ -3280,7 +3306,10 @@ function App() {
             .map((card) => refreshOwnedCard({ ...card, level: cardLevel(card.level) })),
           snapshot.myProCard,
         )), savedProfile.nickname || remote.managerName || 'Manager', now);
-        const cards = snapshot.pullsRestored ? restoredCards : withRestoredPulls(restoredCards, savedProfile.teamName || remote.clubName, savedProfile.nickname || remote.managerName);
+        let cards = snapshot.pullsRestored ? restoredCards : withRestoredPulls(restoredCards, savedProfile.teamName || remote.clubName, savedProfile.nickname || remote.managerName);
+        // One-time progress restore: LV 15, MY PRO at 60 OVR and the coolio coach.
+        const progressRestore = !snapshot.progressRestored && playerNameKey(savedProfile.teamName || remote.clubName || '') === RESTORE_CLUB_KEY;
+        if (progressRestore) cards = withRestoredProgress(cards);
         const restoredLocks = sanitizeAlbumLocks(snapshot.albumLocks, cards);
         const restoredSquad = fillMissingSquad(sanitizeSquad(snapshot.squad, restoredLocks), cards, restoredLocks);
         const savedQuests = snapshot.quests;
@@ -3309,7 +3338,8 @@ function App() {
         // one-time rebuild decided at boot.
         if (leagueCacheStaleRef.current) restoredLeague = rebuildLeagueCache(restoredLeague, now);
         const restoredCareer = snapshot.career ? normalizeCareer(snapshot.career) : createCareer();
-        const xp = Math.max(0, Math.floor(Number(snapshot.managerXp ?? remote.xp) || 0));
+        let xp = Math.max(0, Math.floor(Number(snapshot.managerXp ?? remote.xp) || 0));
+        if (progressRestore) xp = Math.max(xp, RESTORE_MANAGER_XP);
         leagueRef.current = restoredLeague;
         questsRef.current = restoredQuests;
         setProfile({
@@ -3327,26 +3357,28 @@ function App() {
         setOwned(cards);
         setPullsRestored(Boolean(snapshot.pullsRestored) || playerNameKey(savedProfile.teamName || remote.clubName || '') === RESTORE_CLUB_KEY);
         setDivisionRestored(Boolean(snapshot.divisionRestored) || playerNameKey(savedProfile.teamName || remote.clubName || '') === RESTORE_CLUB_KEY);
+        setProgressRestored(Boolean(snapshot.progressRestored) || playerNameKey(savedProfile.teamName || remote.clubName || '') === RESTORE_CLUB_KEY);
         setAlbumLocks(restoredLocks);
         setAlbumBonusClubs(Array.isArray(snapshot.albumBonusClubs) ? snapshot.albumBonusClubs.filter((club): club is string => typeof club === 'string') : []);
         setAlbumCoachBonusClubs(Array.isArray(snapshot.albumCoachBonusClubs) ? snapshot.albumCoachBonusClubs.filter((club): club is string => typeof club === 'string') : []);
         setAlbumMilestoneClaims(normalizeAlbumMilestoneClaims(snapshot.albumMilestoneClaims));
         setFreePacks(Array.isArray(snapshot.freePacks) ? snapshot.freePacks.filter((id): id is PackId => packCatalog.some((item) => item.id === id)) : []);
         setSquad(restoredSquad);
-        const restoredCoaches = normalizeOwnedCoaches(snapshot.ownedCoaches);
+        let restoredCoaches = normalizeOwnedCoaches(snapshot.ownedCoaches);
+        if (progressRestore) restoredCoaches = normalizeOwnedCoaches([...restoredCoaches, RESTORE_COACH_ID]);
         setCoachPulls(snapshot.coachPulls && typeof snapshot.coachPulls === 'object' ? snapshot.coachPulls : {});
         Object.assign(coachPullRegistry, snapshot.coachPulls && typeof snapshot.coachPulls === 'object' ? snapshot.coachPulls : {});
         setOwnedCoaches(restoredCoaches);
         setSavedCoaches(Array.isArray(snapshot.savedCoaches) ? snapshot.savedCoaches.filter((id): id is string => typeof id === 'string' && restoredCoaches.includes(id)) : []);
         setCoachStars(normalizeCoachCounter(snapshot.coachStars, COACH_MAX_STARS));
         setCoachWins(normalizeCoachCounter(snapshot.coachWins));
-        setCoachCard(typeof snapshot.coachCard === 'string' && restoredCoaches.includes(snapshot.coachCard) ? snapshot.coachCard : STARTER_COACH_ID);
+        setCoachCard(progressRestore ? RESTORE_COACH_ID : typeof snapshot.coachCard === 'string' && restoredCoaches.includes(snapshot.coachCard) ? snapshot.coachCard : STARTER_COACH_ID);
         setTactic(isTactic(snapshot.tactic) ? snapshot.tactic : 'Balanced');
         setQuiz(restoreQuizState(snapshot.dailyQuiz, today));
         setPage(snapshot.page ?? 'squad');
         setNewCardIds([]);
         setManagerXp(xp);
-        setRewardedLevel(Math.max(1, Math.floor(Number(snapshot.rewardedLevel) || managerLevel(xp))));
+        setRewardedLevel(progressRestore ? Math.max(managerLevel(xp), Math.floor(Number(snapshot.rewardedLevel) || 1)) : Math.max(1, Math.floor(Number(snapshot.rewardedLevel) || managerLevel(xp))));
         setDailyClaimAt(Math.max(0, Number(snapshot.dailyClaimAt) || 0));
         setQuests(restoredQuests);
         setClaimedClubs(Array.isArray(snapshot.claimedClubs) ? snapshot.claimedClubs : remote.claimedClubs);
@@ -3391,7 +3423,11 @@ function App() {
       const restoredCards = withStarterRoles((Array.isArray(remote.ownedCards) ? remote.ownedCards : [])
         .filter((card): card is OwnedCard => Boolean(card) && typeof (card as OwnedCard).instanceId === 'string')
         .map((card) => refreshOwnedCard({ ...card, level: cardLevel(card.level) })));
-      const cards = seasonOneIsLive() ? withRestoredPulls(restoredCards, remote.clubName, remote.managerName) : restoredCards;
+      let cards = seasonOneIsLive() ? withRestoredPulls(restoredCards, remote.clubName, remote.managerName) : restoredCards;
+      // One-time progress restore for a row without save_data: LV 15, MY PRO 60, coolio.
+      const progressRestore = playerNameKey(remote.clubName || '') === RESTORE_CLUB_KEY;
+      if (progressRestore) cards = withRestoredProgress(cards);
+      const restoredXp = progressRestore ? Math.max(Math.max(0, Math.floor(remote.xp)), RESTORE_MANAGER_XP) : Math.max(0, Math.floor(remote.xp));
       const restoredSquad = fillMissingSquad(sanitizeSquad(remote.activeSquad, {}), cards, {});
       leagueRef.current = restoredLeague;
       questsRef.current = restoredQuests;
@@ -3402,16 +3438,17 @@ function App() {
       setOwned(cards);
       setPullsRestored(playerNameKey(remote.clubName || '') === RESTORE_CLUB_KEY);
       setDivisionRestored(playerNameKey(remote.clubName || '') === RESTORE_CLUB_KEY);
+      setProgressRestored(progressRestore);
       setSquad(restoredSquad);
-      setOwnedCoaches([STARTER_COACH_ID]);
+      setOwnedCoaches(progressRestore ? normalizeOwnedCoaches([STARTER_COACH_ID, RESTORE_COACH_ID]) : [STARTER_COACH_ID]);
       setSavedCoaches([]);
       setCoachStars({});
       setCoachWins({});
-      setCoachCard(STARTER_COACH_ID);
+      setCoachCard(progressRestore ? RESTORE_COACH_ID : STARTER_COACH_ID);
       setTactic('Balanced');
       setQuiz(createQuizState(today));
-      setManagerXp(Math.max(0, Math.floor(remote.xp)));
-      setRewardedLevel(managerLevel(remote.xp));
+      setManagerXp(restoredXp);
+      setRewardedLevel(managerLevel(restoredXp));
       setDailyClaimAt(0);
       setQuests(restoredQuests);
       setCareer(restoredCareer);
@@ -4062,7 +4099,7 @@ function App() {
     const record = seat
       ? { wins: seat.wins, losses: seat.losses + seat.draws, roundDiff: seat.roundDiff, points: seat.points }
       : { wins: localWins, losses: localLosses, roundDiff: userRow?.roundDiff ?? 0, points: userRow?.points ?? 0 };
-    const saveData: SaveData = { profile, coins, owned, squad, albumLocks, albumBonusClubs, albumCoachBonusClubs, albumMilestoneClaims, freePacks, coachCard, ownedCoaches, savedCoaches, coachPulls, coachStars, coachWins, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, lastActiveAt, quests, dailyQuiz: quiz, claimedClubs, career, myProCard: owned.find((card) => card.myPro) ?? null, seasonZero: true, seasonEpoch, pullsRestored, divisionRestored,
+    const saveData: SaveData = { profile, coins, owned, squad, albumLocks, albumBonusClubs, albumCoachBonusClubs, albumMilestoneClaims, freePacks, coachCard, ownedCoaches, savedCoaches, coachPulls, coachStars, coachWins, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, lastActiveAt, quests, dailyQuiz: quiz, claimedClubs, career, myProCard: owned.find((card) => card.myPro) ?? null, seasonZero: true, seasonEpoch, pullsRestored, divisionRestored, progressRestored,
 streak, achievements, marketListings: savedMarketListings, lastMatchReport, matchHistory, savedAt: Date.now() };
     const snapshot = {
       clubName: clubLabel(profile.teamName),
@@ -4110,7 +4147,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
       })();
     }, 1000);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [hydrated, showCreation, cloudUserId, cloudReadyFor, canonicalSeat, profile, managerXp, perks, coins, level, teamRating, league, page, newCardIds, dailyClaimAt, rewardedLevel, owned, squad, albumLocks, albumBonusClubs, albumCoachBonusClubs, albumMilestoneClaims, freePacks, coachCard, ownedCoaches, savedCoaches, coachPulls, coachStars, coachWins, tactic, quests, quiz, claimedClubs, career, streak, achievements, savedMarketListings, lastMatchReport, matchHistory, pullsRestored, divisionRestored]);
+  }, [hydrated, showCreation, cloudUserId, cloudReadyFor, canonicalSeat, profile, managerXp, perks, coins, level, teamRating, league, page, newCardIds, dailyClaimAt, rewardedLevel, owned, squad, albumLocks, albumBonusClubs, albumCoachBonusClubs, albumMilestoneClaims, freePacks, coachCard, ownedCoaches, savedCoaches, coachPulls, coachStars, coachWins, tactic, quests, quiz, claimedClubs, career, streak, achievements, savedMarketListings, lastMatchReport, matchHistory, pullsRestored, divisionRestored, progressRestored]);
 
   // Live division: every real manager registered in this division shares one
   // 16-seat table (PLAYER rows) and only the remaining seats are AI clubs.
@@ -4208,7 +4245,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     const freshQuests = createQuestState();
     leagueRef.current = freshLeague;
     questsRef.current = freshQuests;
-    setProfile(createProfile()); setClaimedClubs([]); setSeasonEpoch(0); setPullsRestored(false); setDivisionRestored(false); setCoins(startingCoins()); setStreak(createStreak()); setAchievements(createAchievements()); setSavedMarketListings([]); setOwned([]); setAlbumLocks({}); setAlbumBonusClubs([]); setAlbumCoachBonusClubs([]); setAlbumMilestoneClaims([]); setFreePacks([]); setSquad(emptySquad); setCoachCard(STARTER_COACH_ID); setOwnedCoaches([STARTER_COACH_ID]); setSavedCoaches([]); setCoachStars({}); setCoachWins({}); setTactic('Balanced'); setPage('squad'); setShowCreation(false); setNewCardIds([]); setManagerXp(0); setRewardedLevel(managerLevel(0)); setDailyClaimAt(0); setLevelUp(null); setLeague(freshLeague); setQuests(freshQuests); setQuiz(createQuizState(dayKeyOf(Date.now()))); setQuizOpen(false); setPack(null); setPackCoaches([]); setRecap(null); setSeasonNotice(null); setCareer(createCareer()); setLastActiveAt(Date.now());
+    setProfile(createProfile()); setClaimedClubs([]); setSeasonEpoch(0); setPullsRestored(false); setDivisionRestored(false); setProgressRestored(false); setCoins(startingCoins()); setStreak(createStreak()); setAchievements(createAchievements()); setSavedMarketListings([]); setOwned([]); setAlbumLocks({}); setAlbumBonusClubs([]); setAlbumCoachBonusClubs([]); setAlbumMilestoneClaims([]); setFreePacks([]); setSquad(emptySquad); setCoachCard(STARTER_COACH_ID); setOwnedCoaches([STARTER_COACH_ID]); setSavedCoaches([]); setCoachStars({}); setCoachWins({}); setTactic('Balanced'); setPage('squad'); setShowCreation(false); setNewCardIds([]); setManagerXp(0); setRewardedLevel(managerLevel(0)); setDailyClaimAt(0); setLevelUp(null); setLeague(freshLeague); setQuests(freshQuests); setQuiz(createQuizState(dayKeyOf(Date.now()))); setQuizOpen(false); setPack(null); setPackCoaches([]); setRecap(null); setSeasonNotice(null); setCareer(createCareer()); setLastActiveAt(Date.now());
   }
   const handleLogout = (): void => {
     setSession(null);
