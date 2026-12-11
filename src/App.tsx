@@ -3157,6 +3157,25 @@ function App() {
 
   // Only Supabase-backed sessions own cloud rows; local fallback accounts stay device-only.
   const cloudUserId = session && session.provider !== 'local' && isSupabaseConfigured ? session.userId : null;
+  /** The signed-in club's canonical row for today — the one record every table shows. */
+  const [canonicalSeat, setCanonicalSeat] = useState<SharedStanding | null>(null);
+  // The canonical table is the only record for a club. Read this club's row every
+  // minute so the profile and league_teams mirror writes can use it.
+  useEffect(() => {
+    if (!hydrated || showCreation || !cloudUserId) return;
+    let active = true;
+    const read = (): void => {
+      void standingsService.fetchDivision(league.division, { season: league.season, dayKey: league.dayKey || undefined })
+        .then((rows) => {
+          if (!active) return;
+          setCanonicalSeat(rows.find((row) => row.userId === cloudUserId) ?? null);
+        })
+        .catch(() => { /* the local room stays authoritative until the table answers */ });
+    };
+    read();
+    const timer = window.setInterval(read, 60000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [hydrated, showCreation, cloudUserId, league.division, league.season, league.dayKey]);
 
   // Cloud restore: hydrate the newest full snapshot on sign-in or a new device.
   useEffect(() => {
@@ -3932,6 +3951,19 @@ function App() {
     if (!hydrated || showCreation || !cloudUserId || cloudReadyFor !== cloudUserId) return;
     const userId = cloudUserId;
     const userRow = league.teams.find((team) => team.id === 'user');
+    // One record per club: when the canonical row has caught up with this device,
+    // mirror it; otherwise keep the local room so a lagging read never lowers a
+    // record. `league_teams` has no draws column, so draws fold into its losses.
+    const localWins = userRow?.wins ?? 0;
+    const localLosses = userRow?.losses ?? 0;
+    const localDraws = userRow ? teamDraws(userRow) : 0;
+    const seat = canonicalSeat && canonicalSeat.division === league.division
+      && canonicalSeat.played >= localWins + localLosses + localDraws
+      ? canonicalSeat
+      : null;
+    const record = seat
+      ? { wins: seat.wins, losses: seat.losses + seat.draws, roundDiff: seat.roundDiff, points: seat.points }
+      : { wins: localWins, losses: localLosses, roundDiff: userRow?.roundDiff ?? 0, points: userRow?.points ?? 0 };
     const saveData: SaveData = { profile, coins, owned, squad, albumLocks, albumBonusClubs, albumCoachBonusClubs, albumMilestoneClaims, freePacks, coachCard, ownedCoaches, savedCoaches, coachPulls, coachStars, coachWins, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, lastActiveAt, quests, dailyQuiz: quiz, claimedClubs, career, myProCard: owned.find((card) => card.myPro) ?? null, seasonZero: true, seasonEpoch, streak, achievements, marketListings: savedMarketListings, lastMatchReport, savedAt: Date.now() };
     const snapshot = {
       clubName: clubLabel(profile.teamName),
@@ -3951,10 +3983,10 @@ function App() {
       accent: profile.accent || DEFAULT_ACCENT,
       claimedClubs,
       teamOvr: displayTeamOvr || Math.max(1, userRow?.ovr ?? 0),
-      wins: userRow?.wins ?? 0,
-      losses: userRow?.losses ?? 0,
-      roundDiff: userRow?.roundDiff ?? 0,
-      points: userRow?.points ?? 0,
+      wins: record.wins,
+      losses: record.losses,
+      roundDiff: record.roundDiff,
+      points: record.points,
       saveData,
     };
     let cancelled = false;
@@ -3971,15 +4003,15 @@ function App() {
           division: snapshot.division,
           zone: snapshot.zone,
           squadOvr: displayTeamOvr || Math.max(1, userRow?.ovr ?? 0),
-          wins: userRow?.wins ?? 0,
-          losses: userRow?.losses ?? 0,
-          roundDiff: userRow?.roundDiff ?? 0,
-          points: userRow?.points ?? 0,
+          wins: record.wins,
+          losses: record.losses,
+          roundDiff: record.roundDiff,
+          points: record.points,
         });
       })();
     }, 1000);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [hydrated, showCreation, cloudUserId, cloudReadyFor, profile, managerXp, perks, coins, level, teamRating, league, page, newCardIds, dailyClaimAt, rewardedLevel, owned, squad, albumLocks, albumBonusClubs, albumCoachBonusClubs, albumMilestoneClaims, freePacks, coachCard, ownedCoaches, savedCoaches, coachPulls, coachStars, coachWins, tactic, quests, quiz, claimedClubs, career, streak, achievements, savedMarketListings, lastMatchReport]);
+  }, [hydrated, showCreation, cloudUserId, cloudReadyFor, canonicalSeat, profile, managerXp, perks, coins, level, teamRating, league, page, newCardIds, dailyClaimAt, rewardedLevel, owned, squad, albumLocks, albumBonusClubs, albumCoachBonusClubs, albumMilestoneClaims, freePacks, coachCard, ownedCoaches, savedCoaches, coachPulls, coachStars, coachWins, tactic, quests, quiz, claimedClubs, career, streak, achievements, savedMarketListings, lastMatchReport]);
 
   // Live division: every real manager registered in this division shares one
   // 16-seat table (PLAYER rows) and only the remaining seats are AI clubs.
@@ -7510,6 +7542,15 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, teamRating, 
       const played = liveFixtureRef.current;
       if (start !== null && userId && played) {
         const round = Math.max(0, Math.min(SLOTS_PER_DAY - 1, completedSlotsToday(start) - 1));
+        // A map never ends level: an overtime final (16:14, 19:16, …) is locked in
+        // its regulation shape with the same round difference (13:11, 13:10, …),
+        // so `league_rounds` keeps its 13:x shape and the table math is unchanged.
+        const homeRaw = played.weAreHome ? finalScore.us : finalScore.them;
+        const awayRaw = played.weAreHome ? finalScore.them : finalScore.us;
+        const margin = Math.abs(homeRaw - awayRaw);
+        const overtime = Math.max(homeRaw, awayRaw) > 13;
+        const homeScore = overtime ? (homeRaw > awayRaw ? 13 : Math.max(0, 13 - margin)) : homeRaw;
+        const awayScore = overtime ? (awayRaw > homeRaw ? 13 : Math.max(0, 13 - margin)) : awayRaw;
         void standingsService.lockPlayedFixture({
           season: league.season,
           dayKey: league.dayKey ?? leagueDayKey(),
@@ -7517,8 +7558,8 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, teamRating, 
           round,
           homeId: played.weAreHome ? played.ownClubId : played.rivalClubId,
           awayId: played.weAreHome ? played.rivalClubId : played.ownClubId,
-          homeScore: played.weAreHome ? finalScore.us : finalScore.them,
-          awayScore: played.weAreHome ? finalScore.them : finalScore.us,
+          homeScore,
+          awayScore,
         });
       }
       if (settled && settled.league !== league) {
@@ -7628,9 +7669,12 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, teamRating, 
     setFeed((current) => [summary, ...(radarLine ? [radarLine] : []), ...(halftime ? [halftime] : []), ...current].slice(0, 14));
     setScore(nextScore); setRound(roundNumber + 1);
     setRoundLog((current) => [...current, { round: roundNumber, usWon: sim.usWon, us: nextScore.us, them: nextScore.them }]);
-    // MR12: first to 13 wins; 12:12 after all 24 rounds is an official draw.
-    if (nextScore.us >= 13 || nextScore.them >= 13) finishRef.current(nextScore.us >= 13 ? 'win' : 'loss', nextScore);
-    else if (roundNumber >= 24) finishRef.current('draw', nextScore);
+    // MR12: first to 13 wins in regulation. A 12:12 series goes to overtime,
+    // where the shared plan finishes 16:14 or later — a map never ends level.
+    const decided = nextScore.us + nextScore.them <= 24
+      ? nextScore.us >= 13 || nextScore.them >= 13
+      : Math.max(nextScore.us, nextScore.them) >= 16 && Math.abs(nextScore.us - nextScore.them) >= 2;
+    if (decided) finishRef.current(nextScore.us > nextScore.them ? 'win' : 'loss', nextScore);
   }, [live, paused, result, simForRound, opponent.name, showHighlight]);
 
   /** Fast-forward the rest of the MR12 map without skipping the result calculation. */
@@ -7642,7 +7686,10 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, teamRating, 
     const log: Array<{ round: number; usWon: boolean; us: number; them: number }> = [];
     let alive = { us: 5, them: 5 };
     let guard = 60;
-    while (state.score.us < 13 && state.score.them < 13 && state.round <= 24 && guard-- > 0) {
+    const isDecided = (score: { us: number; them: number }): boolean => (score.us + score.them <= 24
+      ? score.us >= 13 || score.them >= 13
+      : Math.max(score.us, score.them) >= 16 && Math.abs(score.us - score.them) >= 2);
+    while (!isDecided(state.score) && guard-- > 0) {
       const { sim, roundEconomy, nextScore } = simForRound(state.round, state.score);
       summaries.push({ tag: 'ROUND', text: `${t('R')}${state.round} [${t(roundEconomy.ours)}] ${sim.usWon ? t('ROUND WON') : t('ROUND LOST')} · ${nextScore.us}:${nextScore.them} · MVP ${sim.mvp}` });
       log.push({ round: state.round, usWon: sim.usWon, us: nextScore.us, them: nextScore.them });
@@ -7655,7 +7702,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, teamRating, 
     setRoundLog((current) => [...current, ...log]);
     setFeed((current) => [...summaries.slice(-8).reverse(), ...current].slice(0, 14));
     playSound('click');
-    finishRef.current(state.score.us === state.score.them ? 'draw' : state.score.us > state.score.them ? 'win' : 'loss', state.score);
+    finishRef.current(state.score.us > state.score.them ? 'win' : 'loss', state.score);
   }, [live, result, simForRound]);
 
   // Rival-side sync: adopt the other manager's settled rounds for the same
@@ -7675,8 +7722,10 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, teamRating, 
       setScore(next);
       setRound(event.round + 1);
       setAlive({ us: 5, them: 5 });
-      if (next.us >= 13 || next.them >= 13) finishRef.current(next.us >= 13 ? 'win' : 'loss', next);
-      else if (next.us === 12 && next.them === 12 && event.round >= 23) finishRef.current('draw', next);
+      const settled = next.us + next.them <= 24
+        ? next.us >= 13 || next.them >= 13
+        : Math.max(next.us, next.them) >= 16 && Math.abs(next.us - next.them) >= 2;
+      if (settled) finishRef.current(next.us > next.them ? 'win' : 'loss', next);
     });
   }, [userId, matchPlan, leagueLive, challengeLive]);
 

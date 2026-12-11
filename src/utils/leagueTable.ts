@@ -21,11 +21,11 @@ export const SLOT_OFFSET_MIN = 30;
 /** The live broadcast window runs :30–:40, long enough to watch all 24 rounds. */
 export const SLOT_WINDOW_MIN = 10;
 /**
- * Draw rate used by the pre-season / offline AI day sims. A real league fixture
- * no longer rolls this: `leagueFixtureScores` plays an MR12 series, so a 12:12
- * is whatever the radar series produced (~1 in 6 between evenly matched clubs).
+ * Draw rate used by the pre-season / offline AI day sims. The league has no
+ * draws: an MR12 series that reaches 12:12 plays overtime, so one club always
+ * wins. Kept as a constant for the legacy day sims that still read it.
  */
-export const LEAGUE_DRAW_CHANCE = 0.1;
+export const LEAGUE_DRAW_CHANCE = 0;
 /**
  * How many points of effective Team OVR move a fixture's map win chance by one
  * logistic decade (see `chanceFromPower`). 14.5 keeps an 11-point gap at
@@ -299,7 +299,16 @@ export function leagueRoundFixtures(teams: LeagueTeam[], round: number, dayKey: 
       homePower: teamMatchPower(home),
       awayPower: teamMatchPower(away),
     });
-    return [{ round: slot, homeId, awayId, homeScore, awayScore }];
+    // `league_rounds` keeps a finished MR12 shape: an overtime final (16:14,
+    // 19:16, …) is stored as 13:11, 13:10 — the same winner and the same round
+    // difference, so the shared table can never disagree with the played map.
+    const margin = Math.abs(homeScore - awayScore);
+    const stored = Math.max(homeScore, awayScore) > 13
+      ? (homeScore > awayScore
+        ? { homeScore: 13, awayScore: Math.max(0, 13 - margin) }
+        : { homeScore: Math.max(0, 13 - margin), awayScore: 13 })
+      : { homeScore, awayScore };
+    return [{ round: slot, homeId, awayId, homeScore: stored.homeScore, awayScore: stored.awayScore }];
   });
 }
 

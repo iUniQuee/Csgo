@@ -116,10 +116,26 @@ export function radarRoundPlan(opts: {
   const plan: RadarSeriesPlan = [];
   let home = 0;
   let away = 0;
-  for (let round = 1; home < 13 && away < 13 && plan.length < MR12_REGULATION_ROUNDS; round += 1) {
+  let round = 1;
+  const playRound = (): void => {
     const result = resolveRound(opts.homePower, opts.awayPower, opts.homeEdge ?? 0, round, rng);
     plan.push(result);
+    round += 1;
     if (result.homeWon) home += 1; else away += 1;
+  };
+  while (home < 13 && away < 13 && plan.length < MR12_REGULATION_ROUNDS) playRound();
+  // No draws: a 12:12 regulation series goes to overtime. Overtime plays MR3
+  // blocks of six rounds; the first club to four rounds in a block takes the
+  // map 16:14, 19:16 and so on. Every series therefore has one winner.
+  while (home === away) {
+    let otHome = 0;
+    let otAway = 0;
+    // One MR3 block is six rounds: first to four takes the block, 3:3 plays on.
+    for (let i = 0; i < 6 && otHome < 4 && otAway < 4; i += 1) {
+      const before = home;
+      playRound();
+      if (home > before) otHome += 1; else otAway += 1;
+    }
   }
   return plan;
 }
