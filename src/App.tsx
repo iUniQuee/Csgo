@@ -5174,16 +5174,21 @@ function ChemistryLinks({ owned, squad, coach }: { owned: OwnedCard[]; squad: Re
  */
 const CHEM_ROLE_POINTS = 24;
 /** Printed link values: a shared pro team is the strongest link. */
-const CHEM_LINK_POINTS = { team: 8, country: 5, region: 2 } as const;
+const CHEM_LINK_POINTS = { team: 8, country: 5, region: 2, myPro: 5 } as const;
 const chemistryLink = (a: OwnedCard, b: OwnedCard): { key: 'team' | 'country' | 'region' | 'icon' | 'mvp' | 'none'; points: number } => {
   const mvp = a.tier === 'Major MVP' || b.tier === 'Major MVP';
   const universal = isUniversalIcon(a) || isUniversalIcon(b);
-  const team = a.myPro || b.myPro || a.team === b.team;
+  const myPro = Boolean(a.myPro || b.myPro);
+  const team = a.team === b.team;
   const country = Boolean(a.country && a.country === b.country);
   const region = Boolean(chemistryRegion(a.country) && chemistryRegion(a.country) === chemistryRegion(b.country));
-  const base = universal ? CHEM_LINK_POINTS.team : team ? CHEM_LINK_POINTS.team : country ? CHEM_LINK_POINTS.country : region ? CHEM_LINK_POINTS.region : 0;
+  const base = universal ? CHEM_LINK_POINTS.team : team ? CHEM_LINK_POINTS.team : country ? CHEM_LINK_POINTS.country : region ? CHEM_LINK_POINTS.region : myPro ? CHEM_LINK_POINTS.myPro : 0;
   if (!base) return { key: 'none', points: 0 };
-  return { key: mvp ? 'mvp' : universal ? 'icon' : team ? 'team' : country ? 'country' : 'region', points: mvp ? base * 2 : base };
+  // A Major MVP links at full team strength with every teammate, but it never
+  // doubles the link. One MVP card used to add half a squad's chemistry on its
+  // own; now one card, however good, cannot carry the bar to 100.
+  if (mvp) return { key: 'mvp', points: CHEM_LINK_POINTS.team };
+  return { key: universal ? 'icon' : team || myPro ? 'team' : country ? 'country' : 'region', points: base };
 };
 
 function chemistrySources(cards: OwnedCard[], perks: Perk[], tactChemBonus = 0, coachChemBonus = 0, myProChemBonus = 0): { key: string; label: string; points: number }[] {
@@ -5201,7 +5206,7 @@ function chemistrySources(cards: OwnedCard[], perks: Perk[], tactChemBonus = 0, 
     { key: 'country', label: 'Same Nationality', points: counts.country },
     { key: 'region', label: 'Shared Region', points: counts.region },
     { key: 'icon', label: 'Mythic / 1 OF 1 Links', points: counts.icon },
-    { key: 'mvp', label: 'Major MVP ×2 Links', points: counts.mvp },
+    { key: 'mvp', label: 'Major MVP Links', points: counts.mvp },
     { key: 'tactics', label: 'Tactical Genius', points: tactical },
     { key: 'coach', label: 'Head Coach', points: coachChemBonus },
     { key: 'mypro', label: 'MY PRO Tactical Genius', points: myProChemBonus },
@@ -5236,15 +5241,15 @@ function TeamChemistryBar({ cards, perks, chemistry, tactChemBonus = 0, coach, m
     {guideOpen && <div className="chem-guide-popover" role="note">
       <strong>{t('CHEMISTRY GUIDE')}</strong>
       <div className="chem-guide-list">
-        <span><i className="chem-dot green" />{t('🟢 Same pro team')}</span>
-        <span><i className="chem-dot orange" />{t('🟠 Same country')}</span>
-        <span><i className="chem-dot yellow" />{t('🟡 Same region')}</span>
+        <span><i className="chem-dot team" />{t('🟢 Same pro team')}</span>
+        <span><i className="chem-dot country" />{t('🟠 Same country')}</span>
+        <span><i className="chem-dot region" />{t('🟡 Same region')}</span>
         {hasNoLink && <span><i className="chem-dot red" />{t('🔴 No link')}</span>}
-        <span><i className="chem-dot mythic" />{t('👑 90+ Mythic / 1 OF 1 links green with everyone')}</span>
-        <span><i className="chem-dot mvp" />{t('🏆 Major MVP doubles the link score')}</span>
+        <span><i className="chem-dot icon" />{t('👑 90+ Mythic / 1 OF 1 links green with everyone')}</span>
+        <span><i className="chem-dot mvp" />{t('🏆 Major MVP links +8 with every teammate')}</span>
         <span><i className="chem-dot mypro" />{t('⭐ MY PRO links directly with your club')}</span>
         <span><i className="chem-dot coach" />{t('🎧 Head coach adds chemistry and tactical OVR')}{coach ? ` · +${coach.chemBonus} ${t('CHEM')} / +${coach.tacticalBonus} ${t('TACTICAL')}` : ''}</span>
-        <span>{t('Link values: same team +8 · same country +5 · same region +2 · Major MVP doubles it. A full five starts at 24.')}</span>
+        <span>{t('Link values: same team +8 · same country +5 · same region +2 · MY PRO +5 · Major MVP +8 with every teammate. A full five starts at 24.')}</span>
       </div>
       <span>{t('Chemistry fills to 100/100 and locks at MAX with a gold badge.')}</span>
     </div>}
@@ -5625,14 +5630,14 @@ function SquadPage({ owned, squad, setSquad, coachCard, setCoachCard, ownedCoach
     </div>
     <TeamChemistryBar cards={roles.map((role) => owned.find((card) => card.instanceId === squad[role])).filter((card): card is OwnedCard => Boolean(card))} perks={perks} chemistry={chemistry} tactChemBonus={tactChemBonus} coach={equippedCoach} myProChemBonus={myProChemBonus} />
     <div className="chem-legend">
-      <span className="chem-key team"><i />🟢 {t('SAME PRO TEAM')}</span>
-      <span className="chem-key country"><i />🟠 {t('SAME COUNTRY')}</span>
-      <span className="chem-key region"><i />🟡 {t('SAME REGION')}</span>
-      <span className="chem-key red"><i />🔴 {t('No link')}</span>
-      <span className="chem-key mythic"><i />👑 {t('90+ Mythic / 1 OF 1')}</span>
-      <span className="chem-key mvp"><i />🏆 {t('Major MVP ×2')}</span>
-      <span className="chem-key mypro"><i />⭐ {t('MY PRO')}</span>
-      <span className="chem-key coach"><i />🎧 {t('Head Coach')}</span>
+      <span className="chem-key team"><i />{t('SAME PRO TEAM')}</span>
+      <span className="chem-key country"><i />{t('SAME COUNTRY')}</span>
+      <span className="chem-key region"><i />{t('SAME REGION')}</span>
+      <span className="chem-key red"><i />{t('No link')}</span>
+      <span className="chem-key icon"><i />{t('90+ Mythic / 1 OF 1')}</span>
+      <span className="chem-key mvp"><i />{t('Major MVP +8')}</span>
+      <span className="chem-key mypro"><i />{t('MY PRO')}</span>
+      <span className="chem-key coach"><i />{t('Head Coach')}</span>
     </div>
     <ChemistryLinks owned={owned} squad={squad} coach={equippedCoach} />
     <div className="squad-grid coach-grid">{roles.map((role) => <SquadSlot key={role} role={role} card={owned.find((item) => item.instanceId === squad[role])} onOpenPicker={() => { setPickerMode('add'); setPickerRole(role); }} onInspect={() => { const equipped = owned.find((item) => item.instanceId === squad[role]); if (equipped) setInspect(equipped); }} />)}<CoachSquadSlot coach={equippedCoach} onOpen={() => setCoachOpen(true)} onInspect={setCoachInspect} /></div>

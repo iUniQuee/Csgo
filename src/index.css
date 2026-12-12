@@ -899,15 +899,8 @@
 .chem-legend{ display:flex; flex-wrap:wrap; gap:.4rem .75rem; margin-top:.85rem; font-size:8px; font-weight:800; letter-spacing:.1em; color:#94a3b8; }
 .chem-key{ display:inline-flex; align-items:center; gap:.35rem; }
 .chem-key i{ display:block; width:.5rem; height:.5rem; border-radius:2px; flex:none; }
-.chem-key.team i{ background:#34d399; box-shadow:0 0 8px rgba(52,211,153,.5); }
-.chem-key.country i{ background:#fb923c; box-shadow:0 0 8px rgba(251,146,60,.4); }
-.chem-key.region i{ background:#facc15; box-shadow:0 0 8px rgba(250,204,21,.38); }
-.chem-key.red i{ background:#fb7185; box-shadow:0 0 8px rgba(251,113,133,.4); }
-.chem-key.icon i{ background:linear-gradient(135deg,#ffe9a8,#1e3a8a); box-shadow:0 0 8px rgba(212,175,55,.45); }
-.chem-key.mythic i{ background:linear-gradient(135deg,#ffe9a8,#a855f7); box-shadow:0 0 8px rgba(212,175,55,.55); }
-.chem-key.mvp i{ background:linear-gradient(135deg,#f43f5e,#fbbf24); box-shadow:0 0 8px rgba(244,63,94,.45); }
-.chem-key.mypro i{ background:linear-gradient(135deg,#34d399,#a7f3d0); box-shadow:0 0 8px rgba(52,211,153,.55); }
-.chem-key.coach i{ background:linear-gradient(135deg,#fbbf24,#38bdf8); box-shadow:0 0 8px rgba(251,191,36,.45); }
+/* Key colours live in the shared chemistry palette (see "One colour per
+   chemistry source"). */
 
 /* ==== Catalog pagination ==== */
 .catalog-progress{ margin-top:.9rem; }
@@ -1709,8 +1702,8 @@
 .chem-link i { position: absolute; right: -1px; top: 50%; width: 6px; height: 6px; border-radius: 999px; background: inherit; transform: translateY(-50%); }
 .chem-link.green { background: #34d399; box-shadow: 0 0 8px rgba(52, 211, 153, .45); }
 .chem-link.orange { background: #fb923c; box-shadow: 0 0 8px rgba(251, 146, 60, .4); }
-.chem-link.yellow { background: #fbbf24; box-shadow: 0 0 8px rgba(251, 191, 36, .4); }
-.chem-link.red { background: #fb7185; box-shadow: 0 0 8px rgba(251, 113, 133, .35); }
+.chem-link.yellow { background: #facc15; box-shadow: 0 0 8px rgba(250, 204, 21, .4); }
+.chem-link.red { background: #f87171; box-shadow: 0 0 8px rgba(248, 113, 113, .35); }
 .chem-link.empty { background: #334155; }
 .squad-stat-row small { font-size: .7rem; font-weight: 800; color: #64748b; margin-left: .1rem; }
 .squad-stat-row em { font-style: normal; font-size: 8px; font-weight: 900; letter-spacing: .08em; color: #34d399; }
@@ -1732,7 +1725,11 @@
 @media (min-width: 640px) { .career-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 .match-history-card { margin-bottom: 1.5rem; padding: 1.15rem; border-radius: .85rem; border: 1px solid rgba(148, 163, 184, .16); background: rgba(2, 6, 23, .42); }
 .match-history-empty { margin: .8rem 0 0; font-size: 11px; color: #94a3b8; }
-.match-history-list { display: flex; flex-direction: column; gap: .35rem; margin: .8rem 0 0; padding: 0; list-style: none; }
+/* Keep all 20 reports, but scroll inside the card so the profile page stays short. */
+.match-history-list { display: flex; flex-direction: column; gap: .35rem; margin: .8rem 0 0; padding: 0 0 .1rem; list-style: none; max-height: 22rem; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(148, 163, 184, .35) transparent; overscroll-behavior: contain; }
+.match-history-list::-webkit-scrollbar { width: 6px; }
+.match-history-list::-webkit-scrollbar-thumb { border-radius: 999px; background: rgba(148, 163, 184, .35); }
+.match-history-list::-webkit-scrollbar-track { background: transparent; }
 .match-history-list li { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; align-items: center; gap: .6rem; padding: .45rem .55rem; border-radius: .5rem; background: rgba(15, 23, 42, .7); border: 1px solid rgba(148, 163, 184, .1); }
 .match-history-result { display: grid; place-items: center; width: 26px; height: 26px; border-radius: .4rem; font-size: 10px; font-weight: 900; color: #0f172a; background: #94a3b8; }
 .match-history-list li.win .match-history-result { background: #34d399; }
@@ -1822,15 +1819,19 @@
 .chem-breakdown-bonus span.on { border-color: rgba(52, 211, 153, .35); background: rgba(52, 211, 153, .1); color: #6ee7b7; }
 .chem-breakdown-bar { display: flex; gap: 2px; height: 10px; margin-top: .75rem; overflow: hidden; border-radius: 999px; background: #1e293b; }
 .chem-breakdown-bar i { display: block; height: 100%; transition: width .35s ease; }
-.chem-seg.roles, .chem-chip.roles i { background: #64748b; }
-.chem-seg.team, .chem-chip.team i { background: #34d399; }
-.chem-seg.country, .chem-chip.country i { background: #fb923c; }
-.chem-seg.region, .chem-chip.region i { background: #facc15; }
-.chem-seg.icon, .chem-chip.icon i { background: #c084fc; }
-.chem-seg.mvp, .chem-chip.mvp i { background: linear-gradient(90deg, #fbbf24, #fde68a); }
-.chem-seg.tactics, .chem-chip.tactics i { background: #38bdf8; }
-.chem-seg.coach, .chem-chip.coach i { background: #2dd4bf; }
-.chem-seg.mypro, .chem-chip.mypro i { background: linear-gradient(90deg, #34d399, #a7f3d0); }
+/* One colour per chemistry source. The bar segment, the chip dot, the guide
+   dot and the legend key read the same value, so no two sources share a hue.
+   Red belongs to "No link" only. */
+.chem-seg.roles, .chem-chip.roles i, .chem-dot.roles, .chem-key.roles i { background: #94a3b8; }
+.chem-seg.team, .chem-chip.team i, .chem-dot.team, .chem-key.team i { background: #34d399; }
+.chem-seg.country, .chem-chip.country i, .chem-dot.country, .chem-key.country i { background: #fb923c; }
+.chem-seg.region, .chem-chip.region i, .chem-dot.region, .chem-key.region i { background: #facc15; }
+.chem-seg.icon, .chem-chip.icon i, .chem-dot.icon, .chem-key.icon i { background: #a855f7; }
+.chem-seg.mvp, .chem-chip.mvp i, .chem-dot.mvp, .chem-key.mvp i { background: #f472b6; }
+.chem-seg.tactics, .chem-chip.tactics i, .chem-dot.tactics, .chem-key.tactics i { background: #38bdf8; }
+.chem-seg.coach, .chem-chip.coach i, .chem-dot.coach, .chem-key.coach i { background: #2dd4bf; }
+.chem-seg.mypro, .chem-chip.mypro i, .chem-dot.mypro, .chem-key.mypro i { background: #f8fafc; }
+.chem-dot.red, .chem-key.red i { background: #f87171; }
 .chem-breakdown-list { display: flex; flex-wrap: wrap; gap: .4rem .85rem; margin-top: .7rem; }
 .chem-chip { display: inline-flex; align-items: center; gap: .35rem; font-size: 10px; font-weight: 700; letter-spacing: .04em; color: #94a3b8; }
 .chem-chip i { width: 8px; height: 8px; border-radius: 2px; }
@@ -3601,11 +3602,10 @@ body { -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
   line-height: 1.45;
 }
 .chem-link.tactical {
-  background: linear-gradient(90deg, #34d399 0%, #fbbf24 55%, #a78bfa 100%);
-  box-shadow: 0 0 12px rgba(251, 191, 36, .55), 0 0 4px rgba(52, 211, 153, .7);
+  background: #2dd4bf;
+  box-shadow: 0 0 12px rgba(45, 212, 191, .45);
 }
-.chem-link.tactical i { background: #fbbf24; box-shadow: 0 0 8px rgba(251, 191, 36, .8); }
-.chem-link.tactical.yellow { background: linear-gradient(90deg, #fbbf24, #a78bfa); }
+.chem-link.tactical i { background: #2dd4bf; box-shadow: 0 0 8px rgba(45, 212, 191, .8); }
 .chem-coach-unit { flex: 0 0 auto; }
 .chem-coach-node {
   min-width: 112px;
@@ -5950,14 +5950,8 @@ html[lang="mn"] .coach-fut-card .card-stats.coach-fut-stats { font-size: 6px; le
   margin-top: .28rem;
   border-radius: 999px;
 }
-.chem-dot.green { background: #34d399; box-shadow: 0 0 7px rgba(52, 211, 153, .7); }
-.chem-dot.orange { background: #fb923c; box-shadow: 0 0 7px rgba(251, 146, 60, .7); }
-.chem-dot.yellow { background: #facc15; box-shadow: 0 0 7px rgba(250, 204, 21, .7); }
-.chem-dot.red { background: #fb7185; box-shadow: 0 0 7px rgba(251, 113, 133, .7); }
-.chem-dot.mythic { background: linear-gradient(135deg, #ffe9a8, #a855f7); box-shadow: 0 0 8px rgba(212, 175, 55, .6); }
-.chem-dot.mvp { background: linear-gradient(135deg, #fbbf24, #fde68a); box-shadow: 0 0 8px rgba(251, 191, 36, .55); }
-.chem-dot.mypro { background: linear-gradient(135deg, #34d399, #a7f3d0); box-shadow: 0 0 8px rgba(52, 211, 153, .65); }
-.chem-dot.coach { background: linear-gradient(135deg, #2dd4bf, #38bdf8); box-shadow: 0 0 8px rgba(45, 212, 191, .55); }
+/* Dot colours live in the shared chemistry palette (see "One colour per
+   chemistry source"). */
 .chem-max-badge {
   display: inline-flex;
   align-items: center;
