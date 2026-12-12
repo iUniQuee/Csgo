@@ -11,6 +11,7 @@
 --   3. league-round-lock.sql
 --   4. league-standings-sync.sql   (season-aware 2-arg version)
 --   5. league-day-finalize.sql     (server promotion/relegation + AI registry)
+--   5b. league-monthly-relegation.sql (monthly human-only relegation)
 --   6. card-serials.sql / live-drops.sql / live-social.sql / global-chat.sql /
 --      global-leaderboard.sql / p2p-trades.sql   (independent features)
 -- ============================================================================
@@ -22,6 +23,7 @@ with required_tables(name, note) as (values
   ('league_rounds',             'locked :30 fixtures (insert-only history)'),
   ('league_club_divisions',     'AI + human division registry (finalize output)'),
   ('league_finalized_days',     'finalize receipt per closed day'),
+  ('league_monthly_relegation', 'monthly human relegation receipt'),
   ('market_listings',           'transfer market'),
   ('p2p_trades',                'manager-to-manager trades'),
   ('card_serial_claims',        'serial / 1-of-1 claims'),
@@ -51,6 +53,10 @@ from (values
    'one-time clean recompute of a league day (league-standings-sync.sql)'),
   ('finalize_league_day(integer,text)',
    'server promotion/relegation + AI registry (league-day-finalize.sql)'),
+  ('apply_monthly_human_relegation(text)',
+   'monthly human-only relegation (league-monthly-relegation.sql)'),
+  ('monthly_drop_places(integer)',
+   'monthly drop size by division tier (league-monthly-relegation.sql)'),
   ('keep_server_league_division()',
    'trigger function that stops a stale autosave undoing a server move (league-day-finalize.sql)'),
   ('handle_new_user()',

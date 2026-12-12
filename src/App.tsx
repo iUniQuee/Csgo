@@ -584,20 +584,10 @@ type QuestState = { day: string; packs: number; scrim: number; train: number; cl
 const monthKeyOf = (timestamp: number): string => { const date = new Date(timestamp); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`; };
 const monthEndAt = (timestamp: number): number => { const date = new Date(timestamp); return new Date(date.getFullYear(), date.getMonth() + 1, 1).getTime(); };
 const monthIndex = (key: string): number => { const [year, month] = key.split('-').map(Number); return Number.isFinite(year) && Number.isFinite(month) ? year * 12 + month - 1 : Number.NaN; };
+/** The `YYYY-MM` key of a month index from `monthIndex`. */
+const monthKeyOfIndex = (index: number): string => (Number.isFinite(index) ? `${Math.floor(index / 12)}-${String((index % 12) + 1).padStart(2, '0')}` : '');
 const monthsBetween = (from: string, to: string): number => { const diff = monthIndex(to) - monthIndex(from); return Number.isFinite(diff) ? Math.min(12, Math.max(0, diff)) : 0; };
 const seasonCountdown = (now: number): string => { const remaining = Math.max(0, monthEndAt(now) - now); const days = Math.floor(remaining / 86400000); const hours = Math.floor((remaining % 86400000) / 3600000); return document.documentElement.lang === 'mn' ? `${days}ө ${hours}ц` : `${days}d ${hours}h`; };
-/**
- * Soft reset applied when a new monthly season opens. The ladder settles from
- * the top: Div 1–5 slide 4 places, Div 6–10 slide 3, Div 11–12 slide 2, and the
- * bottom Div 13–15 stay where they are. Nobody can ever be pushed past Div 15.
- */
-const rolloverDrop = (divisionIndex: number): number => {
-  const index = Math.max(0, Math.min(divisions.length - 1, Math.floor(divisionIndex)));
-  if (index <= 4) return 4;
-  if (index <= 9) return 3;
-  if (index <= 11) return 2;
-  return 0;
-};
 
 const divisionMeta: { name: string; reward: number }[] = [
   { name: 'Bronze', reward: 1500 },
@@ -3048,6 +3038,9 @@ function App() {
   const sessionRef = useRef<string | null>(null);
   // Canonical AI destinations written by `finalize_league_day` (club id → Div).
   const aiDivisionsRef = useRef<Record<string, number>>({});
+  // The closed month whose human-only relegation this session already asked
+  // the server for, so the 15-second clock does not call the RPC again.
+  const monthlyDropMonthRef = useRef('');
   // One league-clock pass at a time: the closing-day read is async.
   const settleBusyRef = useRef(false);
   sessionRef.current = session?.userId ?? null;
@@ -3181,10 +3174,9 @@ function App() {
         for (let month = 0; month < elapsedMonths; month += 1) {
           const table = sortLeague(working.teams);
           const place = Math.max(1, table.findIndex((team) => team.id === 'user') + 1);
-          const movement = divisionOutcome(division, place, working.zoneCount ?? 1);
-          const promotionZone = place <= promotionSlots(division, working.zoneCount ?? 1);
-          // Season close pays the division's placement prize, then the top promotion
-          // seats move up. Only clubs outside the promotion seats take the soft reset.
+          // Season close pays the division's placement prize. The division itself
+          // does not move here: `finalize_league_day` is the only mover (top 3 up,
+          // bottom 3 down), so a client cannot invent a second ladder.
           coinsEarned += seasonPayout(divisions[division].reward, place);
           // End-of-season rewards are Top-3 only: 4th–16th keep their match coins.
           // Season rewards are granted offline, so they never mint an exclusive
@@ -3192,8 +3184,6 @@ function App() {
           if (place <= 3) bonusCards.push(...generatePack('legend').map((card) => (card.oneOfOne
             ? { ...specialCard('Major MVP'), instanceId: card.instanceId }
             : { ...card, serial: undefined })));
-          if (movement.promoted) division = Math.min(divisions.length - 1, division + 1);
-          else if (!promotionZone) division = Math.max(0, division - rolloverDrop(division));
           season += 1;
           working = createSeason(division, season, working.trophies);
         }
@@ -3520,7 +3510,19 @@ function App() {
     const advanced = advanceEcoState(before, now, ecoRanges);
     // The server's canonical destination wins over the local AI walk, so an AI
     // club promoted by `finalize_league_day` is seated there on every client.
-    const after = { ...advanced, teams: normalizeEcoTeams(overlayAiDivisions(advanced.teams, aiDivisionsRef.current), now) };
+    // Once the registry is loaded, a club without a destination keeps the
+    // division it already had: only the server may move an AI club.
+    const serverSeats = aiDivisionsRef.current;
+    const serverOwned = Object.keys(serverSeats).length > 0;
+    const overlaid = overlayAiDivisions(advanced.teams, serverSeats);
+    const seated = serverOwned
+      ? overlaid.map((team) => {
+          if (serverSeats[team.id] !== undefined) return team;
+          const previous = before.teams.find((entry) => entry.id === team.id)?.division;
+          return previous === undefined || previous === team.division ? team : { ...team, division: previous };
+        })
+      : overlaid;
+    const after = { ...advanced, teams: normalizeEcoTeams(seated, now) };
     const changed = after.teams.some((team, index) => {
       const previous = before.teams[index];
       return !previous
@@ -3559,9 +3561,11 @@ function App() {
    */
   const adoptServerDivision = useCallback((division: number): void => {
     const local = leagueRef.current;
-    // Only a one-step daily move is adopted: a monthly soft reset is 2–4
-    // divisions and is already applied locally.
-    if (division === local.division || Math.abs(division - local.division) !== 1) return;
+    // The server is the only owner of a club's division (both seats reject
+    // client writes), so the local room follows it exactly — even a repair of
+    // several divisions. Otherwise a stale save stays in a division no one
+    // else can see.
+    if (division === local.division) return;
     const next: LeagueState = { ...local, division, zone: 0, zoneCount: 1, teams: createLeagueTeams(division) };
     leagueRef.current = next;
     setLeague(next);
@@ -3574,10 +3578,10 @@ function App() {
     let active = true;
     void standingsService.fetchClubDivisions(season)
       .then((snapshot) => {
-        // Only the movement from the most recent midnight is applied; an older
-        // registry must never undo the local AI ladder.
-        const yesterday = leagueDayKey(Date.now() - 86400000);
-        if (!active || snapshot.dayKey < yesterday || !Object.keys(snapshot.divisions).length) return;
+        // The registry holds each club's latest server destination, so every
+        // client seats the same AI clubs even when the last finalize is older
+        // than one day.
+        if (!active || !Object.keys(snapshot.divisions).length) return;
         aiDivisionsRef.current = snapshot.divisions;
         syncEcosystem(Date.now());
       })
@@ -3645,13 +3649,10 @@ function App() {
     const elapsedMonths = monthsBetween(next.monthKey ?? monthKeyOf(now), monthKeyOf(now));
     if (elapsedMonths > 0) {
       const season = Math.max(1, Number(next.season) || 0) + elapsedMonths;
-      const from = next.division;
-      // A new month opens with the soft ladder reset: the top ten divisions
-      // slide 3–4 places, Div 11–12 slip 2, and Div 13–15 stay put, so no club
-      // is ever pushed past Division 15.
-      const division = Math.max(0, Math.min(divisions.length - 1, next.division - rolloverDrop(next.division)));
-      next = createSeason(division, season, next.trophies);
-      setSeasonNotice({ season, from, to: division, coins: 0, packs: 0 });
+      // The division does not slide on a new month: the server's daily
+      // promotion/relegation pass owns it, and the room only resets its records.
+      next = createSeason(next.division, season, next.trophies);
+      setSeasonNotice({ season, from: next.division, to: next.division, coins: 0, packs: 0 });
     }
     // Seat the new day's promoted/relegated AI clubs in the live room.
     next = reconcileLeagueTeams(next, ecoRef.current.teams);
@@ -3738,8 +3739,8 @@ function App() {
     // canonical 16 clubs and moves all of them once — real managers in
     // `league_teams` + `profiles`, AI clubs in `league_club_divisions`.
     const closedSeason = Math.max(1, Math.floor(Number(opening.season) || 1));
-    [...new Set(result.closedDays)].forEach((dayKey) => {
-      void standingsService.finalizeLeagueDay({ season: closedSeason, dayKey })
+    const finalizeTasks = [...new Set(result.closedDays)].map((dayKey) =>
+      standingsService.finalizeLeagueDay({ season: closedSeason, dayKey })
         .then((done) => {
           if (!done.ok) return undefined;
           return standingsService.fetchClubDivisions(closedSeason).then((snapshot) => {
@@ -3755,7 +3756,26 @@ function App() {
             if (seat) adoptServerDivision(seat.division);
           });
         })
-        .catch((error) => console.warn('[league_standings] Could not finalize the closed day.', error));
+        .catch((error) => console.warn('[league_standings] Could not finalize the closed day.', error)),
+    );
+    // Monthly reset: every real manager drops by the month's tier (Div 1–5 → 4,
+    // 6–10 → 3, 11–12 → 2, 13–15 → 0), whatever their rank; AI clubs do not.
+    // It runs after the closed day's pass, so a daily move and the month drop
+    // stack in that order and every browser adopts the same seat.
+    const closedMonth = monthKeyOfIndex(monthIndex(monthKeyOf(now)) - 1);
+    const applyMonthly = Boolean(sessionRef.current) && monthlyDropMonthRef.current !== closedMonth;
+    if (applyMonthly) monthlyDropMonthRef.current = closedMonth;
+    void Promise.allSettled(finalizeTasks).then(async () => {
+      if (!applyMonthly || !sessionRef.current) return;
+      const done = await leagueService.applyMonthlyHumanRelegation(closedMonth);
+      if (!done.ok) return;
+      const snapshot = await standingsService.fetchClubDivisions(closedSeason);
+      if (Object.keys(snapshot.divisions).length) {
+        aiDivisionsRef.current = snapshot.divisions;
+        syncEcosystem(Date.now());
+      }
+      const seat = await leagueService.fetchMyTeam(sessionRef.current);
+      if (seat) adoptServerDivision(seat.division);
     });
   }, [syncEcosystem, adoptServerDivision]);
   /** Serializes the async league-clock pass so a slow read cannot double-advance. */
@@ -5192,6 +5212,8 @@ function TeamChemistryBar({ cards, perks, chemistry, tactChemBonus = 0, coach, m
   const { t } = useI18n();
   const [guideOpen, setGuideOpen] = useState(false);
   const sources = chemistrySources(cards, perks, tactChemBonus, coach?.chemBonus ?? 0, myProChemBonus);
+  // The guide only lists a link colour the squad can actually show.
+  const hasNoLink = cards.some((card, index) => cards.slice(index + 1).some((other) => chemistryLink(card, other).key === 'none'));
   const rawTotal = sources.reduce((sum, row) => sum + row.points, 0);
   const rows = sources.map((row) => ({ ...row, pct: rawTotal > 0 ? Math.round((row.points / rawTotal) * chemistry) : 0 }));
   const drift = chemistry - rows.reduce((sum, row) => sum + row.pct, 0);
@@ -5217,7 +5239,7 @@ function TeamChemistryBar({ cards, perks, chemistry, tactChemBonus = 0, coach, m
         <span><i className="chem-dot green" />{t('🟢 Same pro team')}</span>
         <span><i className="chem-dot orange" />{t('🟠 Same country')}</span>
         <span><i className="chem-dot yellow" />{t('🟡 Same region')}</span>
-        <span><i className="chem-dot red" />{t('🔴 No link')}</span>
+        {hasNoLink && <span><i className="chem-dot red" />{t('🔴 No link')}</span>}
         <span><i className="chem-dot mythic" />{t('👑 90+ Mythic / 1 OF 1 links green with everyone')}</span>
         <span><i className="chem-dot mvp" />{t('🏆 Major MVP doubles the link score')}</span>
         <span><i className="chem-dot mypro" />{t('⭐ MY PRO links directly with your club')}</span>
@@ -7170,6 +7192,9 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, teamRating, 
   // a clock that advances while the map is on screen must not swap the fixture
   // whose score is about to be locked.
   const liveFixtureRef = useRef<{ ownClubId: string; rivalClubId: string; weAreHome: boolean } | null>(null);
+  // A friend series started after the daily friendly cap: the match is practice,
+  // so its finish must not pay coins, Manager XP, card XP or MY PRO XP.
+  const challengePracticeRef = useRef(false);
   const zoneIndex = league.zone ?? 0;
   const zoneCount = league.zoneCount ?? 1;
   // Every 16-club division promotes exactly its top three clubs.
@@ -7547,7 +7572,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, teamRating, 
     matchLockRef.current = true;
     setLeagueLive(kind === 'league');
     setScrimLive(kind === 'scrim');
-    if (kind !== 'challenge') { setChallengeLive(false); setChallengeOpponent(null); }
+    if (kind !== 'challenge') { setChallengeLive(false); setChallengeOpponent(null); challengePracticeRef.current = false; }
     if (kind === 'scrim') {
       setScrimOpponent({ id: quickOpponent.id, name: quickOpponent.name, ovr: quickOpponent.ovr, reward: SCRIM_WIN_COINS, color: quickOpponent.color, ecoName: quickOpponent.ecoName });
     }
@@ -7621,6 +7646,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, teamRating, 
 
   /** Club Squad Preview → CHALLENGE plays the full live radar match. */
   const beginChallenge = (manager: ChallengeManager): void => {
+    challengePracticeRef.current = scrimLimitReached;
     setChallengeOpponent(manager);
     setChallengeLive(true);
     setChallengeOpen(false);
@@ -7687,7 +7713,10 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, teamRating, 
       draw: drew,
       board,
     });
-    onCareerMatch(won, radarMap, finalScore, opponent.name, board, scrimLive, drew);
+    // A practice friend series (daily friendly cap reached) pays nothing, so
+    // the career record and the card XP it grants are skipped with it.
+    const practiceChallenge = challengeLive && challengePracticeRef.current;
+    if (!practiceChallenge) onCareerMatch(won, radarMap, finalScore, opponent.name, board, scrimLive, drew);
     setScoreboard(board);
     if (board.mvp.team === 'us') onMvpBonus(board.bonus);
     if (leagueLive) {
@@ -7746,7 +7775,11 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, teamRating, 
       return;
     }
     if (challengeLive) {
-      onScrimmage(won, false);
+      if (practiceChallenge) {
+        setResultNote(`${t('Daily Scrim Limit Reached')} · ${t('Practice match — 0 Coins · 0 Manager XP · 0 MY PRO XP')}`);
+        return;
+      }
+      onScrimmage(won, true);
       setResultNote(drew
         ? `${t('Friendly challenge drawn 12–12 vs')} ${opponent.name} · +${MANAGER_XP.scrimLoss} ${t('Manager XP')}`
         : won
@@ -7919,7 +7952,9 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, teamRating, 
     const practice = scrimLimitReached;
     setChallengeSeries({ opponent, rounds, us, them, practice });
     if (!practice) {
-      onScrimmage(us > them, false);
+      // A friend series is a friendly: it uses one of the five daily scrims, so
+      // the cap covers it exactly like an AI scrimmage.
+      onScrimmage(us > them, true);
       onCareerMatch(us > them, radarMap, { us, them }, opponent.clubName);
     }
     if (us > them) playSound('win');

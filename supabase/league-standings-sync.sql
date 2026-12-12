@@ -165,6 +165,22 @@ begin
         and r ->> 'club_id' = ls.club_id
     );
 
+  -- One row per club per day. A club that changed division mid-day (a server
+  -- promotion, a restored seat, or a corrected table) used to keep the row of
+  -- the division it left, so the same club sat in two tables. The row the
+  -- caller just wrote is the live one; the copies elsewhere go.
+  delete from public.league_standings ls
+  where ls.season = v_season
+    and ls.day_key = v_today
+    and exists (
+      select 1
+      from jsonb_array_elements(p_rows) as r
+      where r ->> 'day_key' = v_today
+        and coalesce(nullif(r ->> 'season', '')::integer, v_season) = v_season
+        and r ->> 'club_id' = ls.club_id
+        and least(14, greatest(0, coalesce(nullif(r ->> 'division', '')::integer, 0))) <> ls.division
+    );
+
   return v_rows;
 end;
 $$;

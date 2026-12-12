@@ -217,6 +217,31 @@ export const leagueService = {
     }
   },
 
+  /**
+   * Monthly season reset: every real manager drops by their division's tier
+   * (Div 1–5 → 4, 6–10 → 3, 11–12 → 2, 13–15 → 0), whatever their rank.
+   *
+   * `apply_monthly_human_relegation` runs on the server so every browser reads
+   * the same seat. It is keyed by the closed month, so replaying it moves
+   * nobody; AI clubs keep their division and Division 1 is the floor.
+   */
+  async applyMonthlyHumanRelegation(monthKey: string): Promise<{ ok: boolean; moved: number }> {
+    const client = getSupabase();
+    if (!client || !monthKey) return { ok: false, moved: 0 };
+    try {
+      const { data, error } = await client.rpc('apply_monthly_human_relegation', { p_month_key: monthKey });
+      if (error) throw error;
+      const row = (Array.isArray(data) ? data[0] : data) as { ok?: boolean; moved?: number } | null;
+      return {
+        ok: row?.ok !== false,
+        moved: Math.max(0, Math.floor(Number(row?.moved) || 0)),
+      };
+    } catch (error) {
+      report('[league_teams] Could not apply the monthly relegation. Did you run supabase/league-monthly-relegation.sql?', error);
+      return { ok: false, moved: 0 };
+    }
+  },
+
   /** Upsert the signed-in manager's seat after every result / zone change. */
   async saveMyTeam(row: MyTeamRow): Promise<boolean> {
     const client = getSupabase();

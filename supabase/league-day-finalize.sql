@@ -70,6 +70,14 @@ create policy "club divisions are public"
   on public.league_club_divisions for select
   using (true);
 
+-- A policy alone is not enough: the client also needs the table privilege, or
+-- PostgREST answers `permission denied` and every browser silently falls back
+-- to its own AI ladder (each device then shows different divisions).
+grant select on table public.league_club_divisions to anon, authenticated;
+grant select on table public.league_finalized_days to anon, authenticated;
+grant all on table public.league_club_divisions to service_role;
+grant all on table public.league_finalized_days to service_role;
+
 -- No write policy on either table on purpose: only `finalize_league_day` writes.
 
 create or replace function public.finalize_league_day(p_season integer, p_day_key text)
@@ -85,6 +93,9 @@ declare
   v_divisions integer := 0;
   v_moved     integer := 0;
   v_clubs     integer := 0;
+  -- A month's last day also carries the monthly human relegation.
+  v_month       text;
+  v_month_done  boolean := false;
 begin
   if auth.uid() is null then
     raise exception 'Sign in before finalizing a league day.' using errcode = '42501';
@@ -98,30 +109,80 @@ begin
     );
   end if;
 
+  -- The last day of a month is also the month's close: every real manager
+  -- drops one division (the monthly rule). The receipt is reserved up front so
+  -- a concurrent `apply_monthly_human_relegation` cannot apply the same month
+  -- twice; the guard tolerates the monthly SQL not being installed yet, in
+  -- which case the standalone RPC still applies the drop later.
+  if to_regclass('public.league_monthly_relegation') is not null
+     and to_regprocedure('public.monthly_drop_places(integer)') is not null
+     and p_day_key::date = (date_trunc('month', p_day_key::date) + interval '1 month' - interval '1 day')::date then
+    v_month := left(p_day_key, 7);
+    select exists (
+      select 1 from public.league_monthly_relegation r where r.month_key = v_month
+    ) into v_month_done;
+    insert into public.league_monthly_relegation (month_key, moved, applied_at)
+    values (v_month, 0, now())
+    on conflict (month_key) do nothing;
+  end if;
+
   drop table if exists pg_temp.league_day_dest;
 
   -- Every division's canonical table, ordered exactly like the client's
   -- `sortLeague`: points → round difference → wins → OVR. Only complete 16-club
   -- divisions are included, and the bounds keep every club inside Div 1–15.
+  --
+  -- A club may carry a stale row in a division it already left (a seat moved
+  -- during the day). Those rows used to rank the club several times, and the
+  -- lowest copy decided its destination. The club now ranks once, from the row
+  -- that matches its current seat, so one club makes exactly one move.
   create temporary table league_day_dest on commit drop as
-  with ranked as (
+  with club_rows as (
     select
       ls.division as from_division,
       ls.club_id,
       ls.user_id,
       ls.club_name,
       ls.kind,
-      row_number() over (
-        partition by ls.division
-        order by ls.points desc, ls.round_diff desc, ls.wins desc, ls.ovr desc,
-                 ls.club_name asc, ls.club_id asc
-      ) as rank,
-      count(*) over (partition by ls.division) as total
+      ls.points,
+      ls.round_diff,
+      ls.wins,
+      ls.ovr,
+      ls.updated_at,
+      coalesce(p.division, cd.division, ls.division) as seat_division
     from public.league_standings ls
+    left join public.profiles p on p.id = ls.user_id
+    left join public.league_club_divisions cd
+      on cd.season = ls.season and cd.club_id = ls.club_id
     where ls.season = v_season
       and ls.day_key = p_day_key
+  ),
+  one_per_club as (
+    select distinct on (club_id)
+      from_division, club_id, user_id, club_name, kind,
+      points, round_diff, wins, ovr
+    from club_rows
+    order by club_id,
+      case when from_division = seat_division then 0 else 1 end,
+      updated_at desc nulls last,
+      from_division asc
+  ),
+  ranked as (
+    select
+      from_division,
+      club_id,
+      user_id,
+      club_name,
+      kind,
+      row_number() over (
+        partition by from_division
+        order by points desc, round_diff desc, wins desc, ovr desc,
+                 club_name asc, club_id asc
+      ) as rank,
+      count(*) over (partition by from_division) as total
+    from one_per_club
   )
-  select distinct on (club_id)
+  select
     from_division,
     club_id,
     user_id,
@@ -137,8 +198,6 @@ begin
   from ranked
   where total >= 16
     and rank <= 16
-  -- A stale duplicate row for one club would otherwise hit the same upsert key
-  -- twice; keep one deterministic destination.
   order by club_id, from_division;
 
   select
@@ -193,6 +252,64 @@ begin
     day_key    = excluded.day_key,
     updated_at = excluded.updated_at;
 
+  -- Monthly human relegation, applied after the day's absolute moves. When the
+  -- receipt already existed (another client applied the month first, or this
+  -- pass is a replay), only the clubs whose seat the day pass just rewrote are
+  -- dropped again — the others already carry the month's drop. When the
+  -- receipt is new, every real manager drops one division here.
+  if v_month is not null then
+    if v_month_done then
+      update public.profiles p
+      set division = greatest(0, coalesce(p.division, 0) - public.monthly_drop_places(p.division)), zone = 0, updated_at = now()
+      from league_day_dest d
+      where d.user_id is not null
+        and p.id = d.user_id
+        and public.monthly_drop_places(p.division) > 0;
+
+      update public.league_teams lt
+      set division = greatest(0, coalesce(lt.division, 0) - public.monthly_drop_places(lt.division)), zone = 0, updated_at = now()
+      from league_day_dest d
+      where d.user_id is not null
+        and lt.user_id = d.user_id
+        and public.monthly_drop_places(lt.division) > 0;
+
+      update public.league_club_divisions cd
+      set division = greatest(0, cd.division - public.monthly_drop_places(cd.division)), updated_at = now()
+      from league_day_dest d
+      where d.user_id is not null
+        and cd.season = v_season
+        and cd.user_id = d.user_id
+        and cd.kind in ('human', 'player')
+        and public.monthly_drop_places(cd.division) > 0;
+    else
+      update public.profiles p
+      set division = greatest(0, coalesce(p.division, 0) - public.monthly_drop_places(p.division)), zone = 0, updated_at = now()
+      where greatest(0, coalesce(p.division, 0)) > 0
+        and public.monthly_drop_places(p.division) > 0;
+
+      update public.league_teams lt
+      set division = greatest(0, coalesce(lt.division, 0) - public.monthly_drop_places(lt.division)), zone = 0, updated_at = now()
+      where greatest(0, coalesce(lt.division, 0)) > 0
+        and public.monthly_drop_places(lt.division) > 0;
+
+      update public.league_club_divisions cd
+      set division = greatest(0, cd.division - public.monthly_drop_places(cd.division)), updated_at = now()
+      where cd.kind in ('human', 'player')
+        and cd.division > 0
+        and public.monthly_drop_places(cd.division) > 0;
+    end if;
+  end if;
+
+  -- One row per club per closed day: the copies the club left in another
+  -- division are removed, so League Standings can never list the same club in
+  -- two tables and rank it twice.
+  delete from public.league_standings ls
+  using league_day_dest d
+  where ls.season = v_season
+    and ls.day_key = p_day_key
+    and ls.club_id = d.club_id
+    and ls.division <> d.from_division;
+
   -- Receipt only: a later run recomputes the same absolute targets.
   insert into public.league_finalized_days (season, day_key, divisions, moved, clubs, finalized_at)
   values (v_season, p_day_key, v_divisions, v_moved, v_clubs, now())
@@ -204,7 +321,8 @@ begin
 
   return jsonb_build_object(
     'ok', true, 'season', v_season, 'day_key', p_day_key,
-    'divisions', v_divisions, 'moved', v_moved, 'clubs', v_clubs
+    'divisions', v_divisions, 'moved', v_moved, 'clubs', v_clubs,
+    'monthly', v_month
   );
 end;
 $$;

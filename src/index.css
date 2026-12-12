@@ -1827,9 +1827,9 @@
 .chem-seg.country, .chem-chip.country i { background: #fb923c; }
 .chem-seg.region, .chem-chip.region i { background: #facc15; }
 .chem-seg.icon, .chem-chip.icon i { background: #c084fc; }
-.chem-seg.mvp, .chem-chip.mvp i { background: #f43f5e; }
+.chem-seg.mvp, .chem-chip.mvp i { background: linear-gradient(90deg, #fbbf24, #fde68a); }
 .chem-seg.tactics, .chem-chip.tactics i { background: #38bdf8; }
-.chem-seg.coach, .chem-chip.coach i { background: #fbbf24; }
+.chem-seg.coach, .chem-chip.coach i { background: #2dd4bf; }
 .chem-seg.mypro, .chem-chip.mypro i { background: linear-gradient(90deg, #34d399, #a7f3d0); }
 .chem-breakdown-list { display: flex; flex-wrap: wrap; gap: .4rem .85rem; margin-top: .7rem; }
 .chem-chip { display: inline-flex; align-items: center; gap: .35rem; font-size: 10px; font-weight: 700; letter-spacing: .04em; color: #94a3b8; }
@@ -5955,9 +5955,9 @@ html[lang="mn"] .coach-fut-card .card-stats.coach-fut-stats { font-size: 6px; le
 .chem-dot.yellow { background: #facc15; box-shadow: 0 0 7px rgba(250, 204, 21, .7); }
 .chem-dot.red { background: #fb7185; box-shadow: 0 0 7px rgba(251, 113, 133, .7); }
 .chem-dot.mythic { background: linear-gradient(135deg, #ffe9a8, #a855f7); box-shadow: 0 0 8px rgba(212, 175, 55, .6); }
-.chem-dot.mvp { background: linear-gradient(135deg, #f43f5e, #fbbf24); box-shadow: 0 0 8px rgba(244, 63, 94, .55); }
+.chem-dot.mvp { background: linear-gradient(135deg, #fbbf24, #fde68a); box-shadow: 0 0 8px rgba(251, 191, 36, .55); }
 .chem-dot.mypro { background: linear-gradient(135deg, #34d399, #a7f3d0); box-shadow: 0 0 8px rgba(52, 211, 153, .65); }
-.chem-dot.coach { background: linear-gradient(135deg, #fbbf24, #38bdf8); box-shadow: 0 0 8px rgba(251, 191, 36, .55); }
+.chem-dot.coach { background: linear-gradient(135deg, #2dd4bf, #38bdf8); box-shadow: 0 0 8px rgba(45, 212, 191, .55); }
 .chem-max-badge {
   display: inline-flex;
   align-items: center;
