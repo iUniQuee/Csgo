@@ -3,10 +3,9 @@
 -- Run this once in Supabase → SQL Editor after `league-day-finalize.sql`.
 -- It is idempotent: re-running only replaces the same objects.
 --
--- The rule (the season ladder reset, unchanged in size):
---   * When a calendar month closes, every real manager drops by the tier of
---     the division they are in: Div 1–5 → 4 divisions, Div 6–10 → 3,
---     Div 11–12 → 2, Div 13–15 → 0.
+-- The rule:
+--   * When a calendar month closes, every real manager drops 4 divisions, in
+--     every division. Division 15 → 11, Division 5 → 1.
 --   * Rank does not matter: a manager in the top 3 also takes the drop. Only
 --     the daily pass exempted promotion seats; the monthly rule does not.
 --   * AI clubs do not drop. They keep their seat and still follow the daily
@@ -49,19 +48,14 @@ grant all on table public.league_monthly_relegation to service_role;
 
 -- No write policy on purpose: only the security-definer RPC writes here.
 
--- How far one division sinks when a month closes. The size is the season
--- reset size the client used before this rule moved to the server.
+-- How far one seat sinks when a month closes: always 4 divisions, whatever
+-- the division. Index 0 (Division 1) is the floor, so it has nothing to drop.
 create or replace function public.monthly_drop_places(p_division integer)
 returns integer
 language sql
 immutable
 as $$
-  select case
-    when greatest(0, coalesce(p_division, 0)) <= 4 then 4
-    when greatest(0, coalesce(p_division, 0)) <= 9 then 3
-    when greatest(0, coalesce(p_division, 0)) <= 11 then 2
-    else 0
-  end;
+  select case when coalesce(p_division, 0) > 0 then 4 else 0 end;
 $$;
 
 grant execute on function public.monthly_drop_places(integer) to authenticated, anon;

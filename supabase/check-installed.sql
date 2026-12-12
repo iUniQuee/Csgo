@@ -56,7 +56,7 @@ from (values
   ('apply_monthly_human_relegation(text)',
    'monthly human-only relegation (league-monthly-relegation.sql)'),
   ('monthly_drop_places(integer)',
-   'monthly drop size by division tier (league-monthly-relegation.sql)'),
+   'fixed 4-division monthly drop (league-monthly-relegation.sql)'),
   ('keep_server_league_division()',
    'trigger function that stops a stale autosave undoing a server move (league-day-finalize.sql)'),
   ('handle_new_user()',

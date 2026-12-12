@@ -218,8 +218,8 @@ export const leagueService = {
   },
 
   /**
-   * Monthly season reset: every real manager drops by their division's tier
-   * (Div 1–5 → 4, 6–10 → 3, 11–12 → 2, 13–15 → 0), whatever their rank.
+   * Monthly season reset: every real manager drops 4 divisions, whatever the
+   * division and whatever their rank (Division 15 → 11, Division 5 → 1).
    *
    * `apply_monthly_human_relegation` runs on the server so every browser reads
    * the same seat. It is keyed by the closed month, so replaying it moves

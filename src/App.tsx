@@ -3758,8 +3758,8 @@ function App() {
         })
         .catch((error) => console.warn('[league_standings] Could not finalize the closed day.', error)),
     );
-    // Monthly reset: every real manager drops by the month's tier (Div 1–5 → 4,
-    // 6–10 → 3, 11–12 → 2, 13–15 → 0), whatever their rank; AI clubs do not.
+    // Monthly reset: every real manager drops 4 divisions (Div 15 → 11,
+    // Div 5 → 1), whatever their rank; AI clubs do not move.
     // It runs after the closed day's pass, so a daily move and the month drop
     // stack in that order and every browser adopts the same seat.
     const closedMonth = monthKeyOfIndex(monthIndex(monthKeyOf(now)) - 1);

@@ -110,7 +110,7 @@ begin
   end if;
 
   -- The last day of a month is also the month's close: every real manager
-  -- drops one division (the monthly rule). The receipt is reserved up front so
+  -- drops 4 divisions (the monthly rule). The receipt is reserved up front so
   -- a concurrent `apply_monthly_human_relegation` cannot apply the same month
   -- twice; the guard tolerates the monthly SQL not being installed yet, in
   -- which case the standalone RPC still applies the drop later.
