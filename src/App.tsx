@@ -97,7 +97,7 @@ import { isSupabaseConfigured } from './services/supabase';
 import { fetchMonthlyRoster, fallbackRosterSync, monthYearLabel, syncStateFromRoster, type MonthlyRoster, type RosterSyncState } from './services/rosterService';
 import { authErrorMessage, authService, type AuthSession } from './services/authService';
 import { advanceEcoState, BRONZE_DB, ecoCoachTactical, ecoLineup, ecoTeamById, ecoTeamsInDivision, ECO_CHEMISTRY, REAL_DB, readEcoState, saveEcoState, SILVER_DB, teamAvgOvr, teamRoster, teamTier, WORLD_PLAYERS, type EcoState, type EcoPlayer, type EcoTeam, type OvrRange } from './ecosystem';
-import { HLTV_NUMBER_ONE_CHAMPIONS, MYTHIC_TOP20, PRO_PLAYERS_2026, capPullOvr, championPortraitFor, coachPortraitFor, hltvChampionFor, hltvChampionYear, isMythicTop20, isTier1Star, proOverrideFor, proPortraitFor, rarityForOvr, regionalPullOvr, scaleLegacyOvr, serialFor, type RarityBand } from './data/playerPhotos';
+import { HLTV_NUMBER_ONE_CHAMPIONS, MYTHIC_TOP20, PRO_PLAYERS_2026, championPortraitFor, coachPortraitFor, hltvChampionFor, hltvChampionYear, isMythicTop20, isTier1Star, proOverrideFor, proPortraitFor, rarityForOvr, scaleLegacyOvr, serialFor, type RarityBand } from './data/playerPhotos';
 import {
   ArrowLeftRight,
   BadgeCheck,
@@ -252,8 +252,8 @@ const grantCardXp = (card: OwnedCard, amount: number): OwnedCard => {
   const earned = card.tier === 'Wonderkid' ? amount * 2 : amount;
   return { ...card, xp: cardXp(card.xp) + Math.max(0, Math.floor(earned)) };
 };
-/** Each star adds +1 OVR; cardPower clamps the final score at 99. */
-const cardBonus = (level?: number): number => cardLevel(level);
+/** ★1 is the base card and adds no OVR; each further star adds +1 (★5 = +4). */
+const cardBonus = (level?: number): number => cardLevel(level) - 1;
 const cardPower = (card: { ovr: number; aim: number; rfl: number; sns: number; clt: number; level?: number; myPro?: boolean; myProTraits?: MyProTrait[]; wins?: number; kills?: number; myProClutches?: number; myProPicks?: number }): CardPower => {
   // MY PRO has 50 ranks of its own; the five regular-card stars must not add OVR.
   const bonus = card.myPro ? 0 : cardBonus(card.level);
@@ -2215,7 +2215,16 @@ const withMyProCards = (cards: OwnedCard[], saved?: OwnedCard | null): OwnedCard
 
 const refreshOwnedCard = (card: OwnedCard): OwnedCard => {
   // MY PRO is user-created and starter cards carry a deliberate low OVR.
-  if (card.myPro || card.starter || isSpecialTier(card.tier)) return card;
+  if (card.myPro || card.starter) return card;
+  // Special editions are not rebuilt from the catalog, but a card printed above
+  // its player's catalog OVR (legacy Mythic/Wonderkid boosts) is lowered to the
+  // catalog row. 1 OF 1 keeps its own champion rating.
+  if (isSpecialTier(card.tier)) {
+    if (card.oneOfOne) return card;
+    const base = canonicalCardFor(card.name);
+    if (!base || card.ovr <= base.ovr) return card;
+    return { ...card, ovr: base.ovr, ...roleSubStats(base.ovr, card.role, card.name) };
+  }
   // The player is the identity, never the row number: database ids are row
   // positions, so a later roster edit can move a saved id onto a different
   // player. Follow the name to the one real card of him instead.
@@ -2724,28 +2733,32 @@ const specialCard = (tier: SpecialTier | 'Era' | 'One of One'): PackCard => {
   }
   if (tier === 'Major MVP') {
     // Mythic /50 is Tier-1 only: a regional pro can never be boosted into this band.
-    const pool = tierOnePool(87);
-    const base = pickCard(pool);
-    const ovr = Math.min(96, Math.max(90, base.ovr + 2));
+    // The edition prints the player's own catalog OVR, so it can never rank him
+    // above the catalog (MOLODOY stays 94, never 96).
+    const pool = tierOnePool(90).filter((card) => card.ovr <= 96);
+    const base = pickCard(pool.length ? pool : tierOnePool(90));
+    const ovr = Math.min(96, base.ovr);
     return toPackCard({ ...base, tier: 'Major MVP', ovr, aim: cap(base.aim + 3), rfl: cap(base.rfl + 2), sns: cap(base.sns + 2), clt: cap(base.clt + 3), rarity: 'Major MVP', oneOfOne: false, era: false, serial: serialFor(ovr, base.name.length * 13 + 7) });
   }
   if (tier === 'TOTW') {
-    // Legendary is Tier-1 only; boosted regional pulls top out at Epic 85.
-    const pool = tierOnePool(86);
-    const base = pickCard(pool);
-    const ovr = Math.min(89, Math.max(87, base.ovr));
+    // Legendary is Tier-1 only; boosted regional pulls top out at Epic 89.
+    const pool = tierOnePool(87).filter((card) => card.ovr <= 89);
+    const base = pickCard(pool.length ? pool : tierOnePool(87));
+    const ovr = Math.min(89, base.ovr);
     return toPackCard({ ...base, tier: 'TOTW', ovr, rarity: 'TOTW', oneOfOne: false, era: false, aim: cap(base.aim + 7), clt: cap(base.clt + 7), sns: cap(base.sns + 3), serial: serialFor(ovr, base.name.length * 17 + 3) });
   }
+  // An Era edition also prints its base player's catalog OVR: no random stamp
+  // above the ranking the player already owns.
   if (tier === 'Era') {
-    const pool = database.filter((card) => card.ovr >= 78);
+    const pool = database.filter((card) => card.ovr >= 80 && card.ovr <= 86);
     const base = pickCard(pool.length ? pool : database);
-    const ovr = isTier1Star(base.name) ? 80 + Math.floor(Math.random() * 7) : regionalPullOvr();
+    const ovr = base.ovr;
     return toPackCard({ ...base, tier: 'Star', ovr, aim: cap(ovr + 2), rfl: cap(ovr + 1), sns: cap(ovr + 1), clt: cap(ovr + 2), rarity: 'Era', era: true, oneOfOne: false, serial: serialFor(ovr, base.name.length * 19 + 5) });
   }
-  const pool = database.filter((card) => card.ovr >= 55 && card.ovr <= 74);
+  // A Wonderkid edition prints the catalog OVR of a real 80–86 player.
+  const pool = database.filter((card) => card.ovr >= 80 && card.ovr <= 86);
   const base = pickCard(pool.length ? pool : database);
-  // Wonderkids are regional talents: their boosted pull stays inside Epic 83–85.
-  const ovr = capPullOvr(base.name, 80 + Math.floor(Math.random() * 7));
+  const ovr = base.ovr;
   return toPackCard({ ...base, tier, ovr, aim: cap(ovr + 3), rfl: cap(ovr + 1), sns: cap(ovr + 2), clt: cap(ovr + 1), rarity: 'Wonderkid', oneOfOne: false, era: false, serial: serialFor(ovr, base.name.length * 23 + 9) });
 };
 /** Tier-1 stars at or above an OVR floor; the only pool allowed to roll Mythic or Legendary. */
@@ -2772,15 +2785,21 @@ const randomTierCard = (tier: DropKey, packId?: PackId): PackCard => {
 const bandPool = (min: number, max: number): PlayerCard[] =>
   database.filter((card) => card.ovr >= min && card.ovr <= max && !card.oneOfOne && !isSpecialTier(card.tier));
 /**
- * Every printed band is a hard cap. If a slice has no card at that exact OVR,
- * the fallback card is re-stamped at a random OVR inside the band and its
- * role-shaped stat line is rebuilt, so a pull can never escape its band.
+ * Every printed band is a hard cap, and the player's own catalog OVR is a hard
+ * ceiling on top of it. A card is printed at min(band top, catalog OVR), so a
+ * pull can never rank a player above his catalog row — even if the band is
+ * higher than his OVR.
  */
 const pullFromPool = (pool: PlayerCard[], min: number, max: number): PackCard => {
   const inBand = pool.filter((card) => card.ovr >= min && card.ovr <= max);
   if (inBand.length) return toPackCard(pickCard(inBand));
-  const base = pickCard(pool);
-  const ovr = min + Math.floor(Math.random() * (max - min + 1));
+  // No catalog card sits inside the band: take one at or above its floor and
+  // print him between the floor and the lower of the band top / his own OVR.
+  const reachable = pool.filter((card) => card.ovr >= min);
+  if (!reachable.length) return toPackCard(pickCard(pool));
+  const base = pickCard(reachable);
+  const ceiling = Math.min(max, base.ovr);
+  const ovr = min + Math.floor(Math.random() * (ceiling - min + 1));
   return toPackCard({ ...base, ovr, tier: tierFromOvr(ovr), rarity: rarityForOvr(ovr), ...roleSubStats(ovr, base.role, base.name) });
 };
 const pullBand = (min: number, max: number): PackCard => pullFromPool(bandPool(0, 99), min, max);
@@ -2790,7 +2809,8 @@ const pullAcademy = (min: number, max: number): PackCard => pullFromPool(freeSta
 const pullMythic = (max = 96): PackCard => {
   const pool = tierOnePool(90).filter((card) => card.ovr >= 90 && card.ovr <= max);
   const base = pickCard(pool.length ? pool : tierOnePool(90));
-  const ovr = Math.max(90, Math.min(max, Math.round(base.ovr)));
+  // Never print above the player's own catalog OVR.
+  const ovr = Math.min(max, base.ovr);
   return toPackCard({
     ...base,
     ...(ovr === base.ovr ? {} : roleSubStats(ovr, base.role, base.name)),
@@ -2800,12 +2820,17 @@ const pullMythic = (max = 96): PackCard => {
     serial: undefined,
   });
 };
-/** The 82–85 band can print a Wonderkid or Era edition, stamped inside that exact band. */
+/**
+ * The 82–85 band prints a Wonderkid or Era edition of a player whose catalog
+ * OVR already sits inside that band, so the edition keeps his real ranking.
+ */
 const pullSpecialEditionBand = (min: number, max: number): PackCard => {
-  if (Math.random() < 0.5) return pullBand(min, max);
-  const edition = Math.random() < 0.5 ? specialCard('Wonderkid') : specialCard('Era');
-  const ovr = Math.max(min, Math.min(max, Math.round(edition.ovr)));
-  return ovr === edition.ovr ? edition : { ...edition, ovr, ...roleSubStats(ovr, edition.role, edition.name) };
+  const band = database.filter((card) => card.ovr >= min && card.ovr <= max && !card.oneOfOne && !isSpecialTier(card.tier));
+  if (Math.random() < 0.5 || !band.length) return pullBand(min, max);
+  const base = pickCard(band);
+  const edition: 'Wonderkid' | 'Era' = Math.random() < 0.5 ? 'Wonderkid' : 'Era';
+  const ovr = base.ovr;
+  return toPackCard({ ...base, tier: edition === 'Era' ? 'Star' : 'Wonderkid', rarity: edition, ovr, era: edition === 'Era', oneOfOne: false, serial: serialFor(ovr, base.name.length * 23 + 9) });
 };
 /**
  * Every card in every pack rolls independently from its printed band table.
