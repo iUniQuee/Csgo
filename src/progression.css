@@ -738,13 +738,9 @@
 .fut-card .card-portrait .mypro-card-glow { z-index: 0; }
 .fut-card .card-portrait .mypro-card-avatar { z-index: 2; }
 
-/* Compact MY PRO thumbnail: no duplicate pill, readable role, clean spacing. */
-.fut-card.compact.is-mypro .card-body { gap: .2rem; }
-.fut-card.compact.is-mypro .card-top { gap: .1rem; align-items: flex-start; }
+/* Compact MY PRO thumbnail: the master card blueprint owns the sizes, so a
+   narrow copy keeps the full card's role chip, name row and spacing. */
 .fut-card.compact.is-mypro .card-rarity-icon { display: none; }
-.fut-card.compact.is-mypro .card-role { flex: 0 0 auto; max-width: none; overflow: visible; white-space: nowrap; font-size: 6px; letter-spacing: .04em; padding: .1rem .24rem; }
-.fut-card.compact.is-mypro .card-body .card-name { margin: 0 0 3px; line-height: 1.12; }
-.fut-card.compact.is-mypro .card-body .card-team { margin-top: 0; font-size: 8.5px; line-height: 1.25; }
 
 /* MY PRO photo picker */
 .mypro-photo-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-top: .55rem; }

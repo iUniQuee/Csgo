@@ -3313,11 +3313,11 @@ body { -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
   pointer-events: none;
 }
 .mypro-panel.is-locked { border-color: rgba(100, 116, 139, .35); background: linear-gradient(135deg, #161e2b, #0c1420); }
-/* The Profile preview is a full vertical card: the portrait box is square, so an
-   uploaded face, smile and jersey are never squeezed into a horizontal strip. */
+/* The Profile preview is the same card as everywhere else, only narrower: the
+   master blueprint owns the frame, the portrait row and the text rows, so a
+   150px copy is exactly a 184px card scaled down. */
 .mypro-panel-art { display: flex; align-items: flex-start; justify-content: center; min-height: 0; }
-.mypro-panel-art .fut-card { width: 150px; aspect-ratio: auto; pointer-events: none; }
-.mypro-panel-art .fut-card .card-portrait { flex: 0 0 auto; min-height: 0; aspect-ratio: 1 / 1; }
+.mypro-panel-art .fut-card { width: 150px; pointer-events: none; }
 /* The preview card is narrow: the rarity badge would crowd the OVR and role pill. */
 .mypro-panel-art .fut-card .card-rarity-icon { display: none; }
 .mypro-panel-art .fut-card .mypro-card-photo { object-position: center top; }
@@ -3354,25 +3354,14 @@ body { -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
 /* MY PRO portrait box: the headset silhouette has to fill the box on its own,
    because a photo-less card has no <img> to give the box its height. */
 .fut-card.is-mypro .card-body .card-portrait {
-  min-height: 42px;
-  flex: 1 1 auto;
   border-color: rgba(251, 191, 36, .45);
   background: linear-gradient(180deg, rgba(255, 255, 255, .52), rgba(251, 191, 36, .18) 58%, rgba(2, 6, 23, .14));
 }
 .fut-card.is-mypro .card-portrait > .player-silhouette { color: rgba(2, 6, 23, .4); }
 .fut-card.is-mypro .mypro-card-glow { inset: 20%; opacity: .8; }
 
-/* MY PRO header: the role pill sits top-centre exactly like a standard pro card.
-   The header only has two flow children on a MY PRO card (the rarity icon is
-   hidden in panels), so space-between shoved the pill to the right edge. */
-.fut-card.is-mypro .card-body .card-top { position: relative; }
-.fut-card.is-mypro .card-body .card-role {
-  position: absolute;
-  top: .375rem;
-  left: 50%;
-  margin: 0;
-  transform: translateX(-50%);
-}
+/* MY PRO header uses the shared grid: the role pill is placed by the master
+   card rule, level with the small OVR word, like every other card. */
 
 /* The MY PRO stamp is anchored inside the portrait frame's top-right corner. */
 .fut-card.is-mypro .card-portrait .card-mypro-stamp {
@@ -5459,42 +5448,44 @@ html[lang="mn"] .coach-fut-card .card-stats.coach-fut-stats { font-size: 6px; le
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto auto auto;
   align-content: stretch;
-  gap: .14rem;
+  gap: 1.217cqw;
   height: 100%;
-  /* 6.26cqw = 11.52px on the 184px-wide reference card (Market's max width). */
-  padding: .7rem .68rem 6.26cqw;
+  /* Every size below is measured against the card's own width: 1cqw = 1.84px on
+     the 184px reference card, so a 150px or 124px copy is the same card scaled
+     down instead of the same text on a smaller frame. */
+  padding: 6.087cqw 5.913cqw 6.26cqw;
 }
 .fut-card.master-card .card-body .card-top {
   position: relative;
   z-index: 10;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  align-items: start;
-  gap: .15rem;
-  min-height: 2.2rem;
+  align-items: stretch;
+  gap: 1.304cqw;
+  min-height: 19.13cqw;
 }
-.fut-card.master-card .card-ovr-block { align-self: start; justify-self: start; gap: .1rem; }
+.fut-card.master-card .card-ovr-block { align-self: start; justify-self: start; gap: .87cqw; }
 /* line-height must stay 1: a tighter box lets the digits spill onto the label. */
-.fut-card.master-card .card-ovr-block .card-ovr { font-size: 1.8rem; line-height: 1; }
-.fut-card.master-card .card-ovr-block i { display: block; margin-top: 3px; font-size: 8.5px; line-height: 1; letter-spacing: .09em; }
+.fut-card.master-card .card-ovr-block .card-ovr { font-size: 15.652cqw; line-height: 1; }
+.fut-card.master-card .card-ovr-block i { display: block; margin-top: 1.63cqw; font-size: 4.62cqw; line-height: 1; letter-spacing: .09em; }
 .fut-card.master-card .card-body .card-role {
   justify-self: center;
   /* Sit beside the OVR word, not level with the big number. */
   align-self: end;
-  max-width: 5.8rem;
+  max-width: 50.435cqw;
   margin: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  padding: .15rem .42rem;
-  font-size: 7.2px;
+  padding: 1.304cqw 3.652cqw;
+  font-size: 3.913cqw;
   line-height: 1.1;
 }
 .fut-card.master-card .card-crest-badge {
   justify-self: end;
   display: flex;
-  width: 1.5rem;
-  height: 1.5rem;
+  width: 13.043cqw;
+  height: 13.043cqw;
   align-items: center;
   justify-content: center;
   overflow: hidden;
@@ -5516,7 +5507,7 @@ html[lang="mn"] .coach-fut-card .card-stats.coach-fut-stats { font-size: 6px; le
   flex: none;
   overflow: hidden;
   border: 1px solid rgba(255, 255, 255, .38);
-  border-radius: .55rem;
+  border-radius: 4.783cqw;
   background:
     linear-gradient(180deg, rgba(255, 255, 255, .24), rgba(2, 6, 23, .1)),
     #b9c4d1;
@@ -5583,21 +5574,21 @@ html[lang="mn"] .coach-fut-card .card-stats.coach-fut-stats { font-size: 6px; le
 .fut-card.master-card .card-body .card-name {
   position: relative;
   z-index: 10;
-  min-height: 14px;
-  margin: .08rem 0 0;
-  font-size: .82rem;
+  min-height: 7.609cqw;
+  margin: .696cqw 0 0;
+  font-size: 7.13cqw;
   line-height: 1;
 }
 .fut-card.master-card .card-body .card-team {
   position: relative;
   z-index: 10;
-  min-height: 11px;
-  gap: .2rem;
-  font-size: 8.5px;
+  min-height: 5.978cqw;
+  gap: 1.739cqw;
+  font-size: 4.62cqw;
   line-height: 1.1;
 }
 .fut-card.master-card .card-team .country-flag { display: inline-flex; flex: none; }
-.fut-card.master-card .card-team .country-flag-svg { width: 14px; height: 10px; border-radius: 2px; border-width: 1px; }
+.fut-card.master-card .card-team .country-flag-svg { width: 7.609cqw; height: 5.435cqw; border-radius: 2px; border-width: 1px; }
 .fut-card.master-card .card-team > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fut-card.master-card .card-body .card-stats {
   width: 100%;
@@ -5625,25 +5616,16 @@ html[lang="mn"] .coach-fut-card .card-stats.coach-fut-stats { font-size: 6px; le
   white-space: nowrap;
 }
 .fut-card.master-card .card-stats b { font-size: 7.1739cqw; line-height: .95; }
-.fut-card.master-card.compact .card-body { padding: .58rem .56rem 5.2174cqw; }
-.fut-card.master-card.compact .card-ovr-block .card-ovr { font-size: 1.55rem; }
-.fut-card.master-card.compact .card-ovr-block i { margin-top: 2px; font-size: 7.5px; letter-spacing: .08em; }
-.fut-card.master-card.compact .card-body .card-role { max-width: 5rem; padding: .12rem .34rem; font-size: 6.6px; }
-.fut-card.master-card.compact .card-crest-badge { width: 1.3rem; height: 1.3rem; }
-.fut-card.master-card.compact .card-body .card-name { min-height: 12px; font-size: .72rem; }
-.fut-card.master-card.compact .card-body .card-team { min-height: 10px; font-size: 7.6px; }
-.fut-card.master-card.compact .card-stats b { font-size: 6.25cqw; }
-.fut-card.master-card.compact .card-body .card-stats { font-size: 3.2609cqw; padding-top: 2.2609cqw; }
+/* No compact size table: a narrow card is the same card scaled by its width. */
 .fut-card.master-card > .card-serial {
-  top: 2.55rem;
-  right: .58rem;
+  top: 22.174cqw;
+  right: 5.043cqw;
   z-index: 6;
-  padding: .06rem .3rem;
-  font-size: 6px;
+  padding: .522cqw 2.609cqw;
+  font-size: 3.261cqw;
   line-height: 1.35;
   letter-spacing: .05em;
 }
-.fut-card.master-card.compact > .card-serial { top: 2.2rem; font-size: 5.5px; }
 .fut-card.master-card.is-hltv-champion > .card-serial { display: inline-flex !important; }
 .fut-card.master-card.is-hltv-champion.is-one-of-one .card-portrait {
   background: linear-gradient(180deg, rgba(245, 196, 81, .18), rgba(2, 6, 23, .35));
@@ -6150,10 +6132,13 @@ html[lang="mn"] .fut-card.master-card.coach-fut-card .card-body .card-stats.coac
   position: absolute;
   left: 50%;
   z-index: 24;
+  /* Sized in cqw and held inside the triple frame: the badge never spills over
+     the border on a narrow card. */
+  max-width: calc(100% - 9.78cqw);
   transform: translateX(-50%);
   border-radius: 999px;
-  padding: .07rem .36rem;
-  font-size: 6px;
+  padding: .609cqw 3.13cqw;
+  font-size: 3.261cqw;
   line-height: 1.25;
   font-weight: 900;
   letter-spacing: .16em;
@@ -6161,7 +6146,7 @@ html[lang="mn"] .fut-card.master-card.coach-fut-card .card-body .card-stats.coac
   pointer-events: none;
 }
 .card-plaque.is-mythic {
-  top: .2rem;
+  top: 3.8cqw;
   border: 1px solid rgba(255, 246, 201, .95);
   background: linear-gradient(135deg, #fff6c9, #f5c451 48%, #c99a1e);
   color: #3b0764;
@@ -6169,12 +6154,12 @@ html[lang="mn"] .fut-card.master-card.coach-fut-card .card-body .card-stats.coac
   text-shadow: 0 1px 0 rgba(255, 255, 255, .45);
 }
 .card-plaque.is-one-of-one {
-  bottom: .08rem;
+  bottom: 3.8cqw;
   display: inline-flex;
   align-items: center;
-  height: 7px;
-  padding: 0 .26rem;
-  font-size: 5px;
+  height: 3.804cqw;
+  padding: 0 2.174cqw;
+  font-size: 2.717cqw;
   line-height: 1;
   border: 1px solid rgba(255, 255, 255, .95);
   background: rgba(255, 255, 255, .96);
