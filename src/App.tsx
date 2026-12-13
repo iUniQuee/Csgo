@@ -1430,10 +1430,10 @@ const tierConfig: Record<Tier, { color: string; soft: string; price: number; sel
   Bronze: { color: '#b5703a', soft: 'rgba(181,112,58,.14)', price: 500, sell: 80, subtitle: 'Common rookie' },
   Silver: { color: '#c3cbd9', soft: 'rgba(195,203,217,.14)', price: 900, sell: 240, subtitle: 'Uncommon pro' },
   Gold: { color: '#f5c451', soft: 'rgba(245,196,81,.14)', price: 1500, sell: 700, subtitle: 'Rare starter' },
-  Star: { color: '#d98cff', soft: 'rgba(217,140,255,.14)', price: 0, sell: 2200, subtitle: 'Epic walkout' },
-  Icon: { color: '#55e8ef', soft: 'rgba(85,232,239,.14)', price: 0, sell: 6000, subtitle: 'Legendary' },
-  Wonderkid: { color: '#34f5c5', soft: 'rgba(52,245,197,.16)', price: 0, sell: 2200, subtitle: 'Rising prodigy' },
-  TOTW: { color: '#ff9f43', soft: 'rgba(255,159,67,.16)', price: 0, sell: 6000, subtitle: 'Team of the Week' },
+  Star: { color: '#ec4899', soft: 'rgba(236,72,153,.16)', price: 0, sell: 2200, subtitle: 'Epic walkout' },
+  Icon: { color: '#3b82f6', soft: 'rgba(59,130,246,.16)', price: 0, sell: 6000, subtitle: 'Legendary' },
+  Wonderkid: { color: '#2dd4bf', soft: 'rgba(45,212,191,.16)', price: 0, sell: 2200, subtitle: 'Rising prodigy' },
+  TOTW: { color: '#f5c451', soft: 'rgba(245,196,81,.14)', price: 0, sell: 6000, subtitle: 'Team of the Week' },
   'Major MVP': { color: '#8b5cf6', soft: 'rgba(139,92,246,.18)', price: 0, sell: 15000, subtitle: 'Mythic edition' },
 };
 /** Ceilings kept for the premium collectibles, independent of the quick-sell band. */
@@ -2670,7 +2670,7 @@ const packDefinitions: PackDefinition[] = [
   { id: 'daily', name: 'Daily Free Pack', price: 0, tier: 'Gold', art: 'FREE', tagline: 'Every day at 00:00', description: 'Three free academy cards daily. Every card is 97% Bronze at 40–48 OVR and 3% Bronze/Silver at 49–54 OVR — nothing above 54 OVR can ever drop.', odds: '97.0% Bronze (40–48 OVR) · 3.0% Bronze/Silver (49–54 OVR) · STRICT CAP: 55+ OVR never drops', count: 3, badge: 'FREE DAILY', color: '#34d399', soft: 'rgba(52,211,153,.14)' },
   { id: 'starter', name: 'Starter Pack', price: 550, tier: 'Bronze', art: 'STARTER', tagline: 'Build the base', description: 'Three academy cards with a hard 64 OVR ceiling: 91.5% land at 42–52, 8% at 53–59 and 0.5% at 60–64.', odds: '91.5% (42–52 OVR) · 8.0% (53–59 OVR) · 0.5% (60–64 OVR) · STRICT CAP: 65+ OVR never drops', count: 3, badge: 'BEST VALUE', color: '#cbd5e1', soft: 'rgba(203,213,225,.14)' },
   { id: 'prime', name: 'Gold Prime Pack', price: 1200, tier: 'Gold', art: 'PRIME', tagline: 'Prime talent', description: 'Three Gold-tier cards with a hard 76 OVR ceiling: 55% at 48–54, 36% at 55–64, 8% at 65–72 and 1% at 73–76.', odds: '55.0% (48–54 OVR) · 36.0% (55–64 OVR) · 8.0% (65–72 OVR) · 1.0% (73–76 OVR) · STRICT CAP: 77+ OVR never drops', count: 3, badge: 'MOST POPULAR', color: '#facc15', soft: 'rgba(250,204,21,.14)' },
-  { id: 'wonderkid', name: 'Wonderkid & Era Pack', price: 3000, tier: 'Wonderkid', art: 'WONDER', tagline: 'Special editions', description: 'Three cards with a hard 85 OVR ceiling: 65% at 58–64, 28% at 65–74, 6% at 75–81 and 1% at 82–85, where Wonderkid and Era editions can appear. Major MVP and 1 OF 1 never drop.', odds: '65.0% (58–64 OVR) · 28.0% (65–74 OVR) · 6.0% (75–81 OVR) · 1.0% (82–85 OVR) · STRICT CAP: 86+ OVR, Major MVP, 1 OF 1 never drop', count: 3, badge: 'SPECIAL EDITION', color: '#34f5c5', soft: 'rgba(52,245,197,.16)' },
+  { id: 'wonderkid', name: 'Wonderkid & Era Pack', price: 3000, tier: 'Wonderkid', art: 'WONDER', tagline: 'Special editions', description: 'Three cards with a hard 85 OVR ceiling: 65% at 58–64, 28% at 65–74, 6% at 75–81 and 1% at 82–85, where Wonderkid and Era editions can appear. Major MVP and 1 OF 1 never drop.', odds: '65.0% (58–64 OVR) · 28.0% (65–74 OVR) · 6.0% (75–81 OVR) · 1.0% (82–85 OVR) · STRICT CAP: 86+ OVR, Major MVP, 1 OF 1 never drop', count: 3, badge: 'SPECIAL EDITION', color: '#2dd4bf', soft: 'rgba(45,212,191,.16)' },
   { id: 'legend', name: 'Major & 1-of-1 Legend Pack', price: 22000, tier: 'Major MVP', art: 'LEGEND', tagline: 'The summit', description: 'Three cards from the summit only: 52% at 78–83, 45.5% at 84–89, 2% Mythic at 90–95, 0.4% Major MVP at 90–96 and 0.1% a 99 OVR HLTV #1 1 OF 1 — only the seven official champions. Nothing below 78 OVR can drop.', odds: '52.0% (78–83 OVR) · 45.5% (84–89 OVR) · 2.0% Mythic (90–95 OVR) · 0.4% Major MVP (90–96 OVR) · 0.1% HLTV #1 · 1 OF 1 (99 OVR · 7 official champions) · STRICT CAP: 78+ OVR always — nothing below 78 drops', count: 3, badge: 'CHASE PACK', color: '#f43f5e', soft: 'rgba(244,63,94,.16)' },
 ];
 // Packs are shown cheapest first, so the free daily pack always leads the row.
@@ -5356,7 +5356,7 @@ function CoachSquadSlot({ coach, onOpen, onInspect }: { coach?: CoachCard; onOpe
  * drift between My Squad, Collection, Market, packs, trades and inspect views.
  */
 type MasterCardStat = { label: string; value: string | number };
-function MasterCard({ extraClass = '', tierColor, tierSoft, compact = false, locked = false, maxed = false, isNew = false, onClick, ariaLabel, ovr, hideOvr = false, role, crestSeed, showCrest = true, portrait, decor, name, team, stats, statsClass = '', serial, serialClass = '' }: {
+function MasterCard({ extraClass = '', tierColor, tierSoft, compact = false, locked = false, maxed = false, isNew = false, onClick, ariaLabel, ovr, hideOvr = false, role, crestSeed, showCrest = true, portrait, decor, name, team, stats, statsClass = '', serial, serialClass = '', plaque }: {
   extraClass?: string;
   tierColor: string;
   tierSoft: string;
@@ -5380,6 +5380,8 @@ function MasterCard({ extraClass = '', tierColor, tierSoft, compact = false, loc
   statsClass?: string;
   serial?: string;
   serialClass?: string;
+  /** Top-2 cards get one small plaque; other tiers pass nothing. */
+  plaque?: { text: string; variant: 'mythic' | 'one-of-one' };
 }) {
   const { t } = useI18n();
   return <button
@@ -5394,6 +5396,7 @@ function MasterCard({ extraClass = '', tierColor, tierSoft, compact = false, loc
     <span className="card-border inner" aria-hidden="true" />
     <span className="card-shield" aria-hidden="true" />
     {isNew && <span className="new-card-badge">{t('NEW')}</span>}
+    {plaque && <span className={`card-plaque is-${plaque.variant}`}>{plaque.text}</span>}
     {serial && <span className={`card-serial ${serialClass}`}>{serial}</span>}
     <span className="card-body">
       <span className="card-top">
@@ -5902,6 +5905,10 @@ function FutCard({ card, compact = false, onClick, locked = false, isNew = false
   const serialFrame = card.oneOfOne || card.rarity === '1 of 1' || card.serial === '1 OF 1' ? 'is-one-of-one' : card.serial?.endsWith('/50') ? 'is-mythic' : '';
   const hltvChampion = Boolean(card.oneOfOne) && (card.champion === 'HLTV #1' || Boolean(hltvChampionFor(card.name)));
   const numberedMythic = !card.oneOfOne && isMythicSerial(card.serial);
+  const isOneOfOneCard = card.oneOfOne || card.rarity === '1 of 1' || card.serial === '1 OF 1';
+  const plaque = isOneOfOneCard
+    ? { text: '1 OF 1', variant: 'one-of-one' as const }
+    : card.tier === 'Major MVP' ? { text: '★ MYTHIC ★', variant: 'mythic' as const } : undefined;
   const teamName = isMyPro ? card.myProClub || card.team : locked ? t('FREE AGENT') : card.team;
   const stats: MasterCardStat[] = [
     { label: 'AIM', value: locked ? '--' : shown.aim },
@@ -5942,6 +5949,7 @@ function FutCard({ card, compact = false, onClick, locked = false, isNew = false
     stats={stats}
     serial={!locked && !isMyPro && card.serial ? card.serial : undefined}
     serialClass={card.oneOfOne || card.serial === '1 OF 1' ? 'one-of-one' : ''}
+    plaque={locked ? undefined : plaque}
   />;
 }
 
