@@ -29,7 +29,7 @@ const HLTV_ORIGIN = 'https://www.hltv.org';
 const REQUEST_TIMEOUT_MS = 20_000;
 const MIN_OVR = 40;
 const MAX_OVR = 99;
-const MIN_STAT = 30;
+const STAT_KEYS = ['aim', 'rfl', 'sns', 'clt'];
 
 const TEAM_ALIASES = {
   vitality: 'Team Vitality',
@@ -191,19 +191,20 @@ async function main() {
         player.team = transferTo;
         transfers += 1;
       }
-    } else if (!Number.isFinite(Number(player.rating))) {
-      // Keep the last known HLTV rating while the feed is unavailable.
-      player.rating = null;
+    } else {
+      // No live row means no form: a stale snapshot must not move a rating.
+      form = 0;
+      if (!Number.isFinite(Number(player.rating))) player.rating = null;
     }
 
     const ovr = clamp(baseOvr + form, MIN_OVR, MAX_OVR);
-    const shift = ovr - previousOvr;
     player.baseOvr = baseOvr;
     player.ovr = ovr;
     player.form = form;
-    for (const stat of ['aim', 'rfl', 'sns', 'clt']) {
-      player[stat] = clamp((Number(player[stat]) || ovr) + shift, MIN_STAT, MAX_OVR);
-    }
+    // The four stats are not part of this snapshot. The app derives them from
+    // the card's role and OVR (src/utils/cardStats.ts); placeholder numbers
+    // written here flattened every fifth card to 90/90/90/90.
+    for (const stat of STAT_KEYS) delete player[stat];
   }
 
   const source = hltv.rows.length ? 'hltv' : 'fallback';

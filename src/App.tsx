@@ -38,6 +38,7 @@ import {
   withForm,
 } from './utils/leagueTable';
 import { chemistryPower, lineupPower, teamPower, type PowerPlayer } from './utils/tacticalPower';
+import { roleSubStats } from './utils/cardStats';
 import { radarRoundPlan } from './utils/radarSeries';
 import { isSoundMuted, playSound, setSoundMuted, subscribeSoundMuted } from './utils/sound';
 import { playRadarDefeatChime, playRadarFanfare, playRadarRoundWin, stopRadarAudio } from './utils/radarSound';
@@ -1407,20 +1408,20 @@ const nextTradeRarity = (rarity: TradeRarity): TradeRarity | null => {
   return index < 0 || index >= maxIndex ? null : TRADE_RARITIES[index + 1];
 };
 const tierConfig: Record<Tier, { color: string; soft: string; price: number; sell: number; subtitle: string }> = {
-  Bronze: { color: '#a9784a', soft: 'rgba(169,120,74,.14)', price: 500, sell: 50, subtitle: 'Common rookie' },
-  Silver: { color: '#c3cbd9', soft: 'rgba(195,203,217,.14)', price: 900, sell: 150, subtitle: 'Uncommon pro' },
-  Gold: { color: '#f5c451', soft: 'rgba(245,196,81,.14)', price: 1500, sell: 450, subtitle: 'Rare starter' },
-  Star: { color: '#d98cff', soft: 'rgba(217,140,255,.14)', price: 0, sell: 1500, subtitle: 'Epic walkout' },
-  Icon: { color: '#55e8ef', soft: 'rgba(85,232,239,.14)', price: 0, sell: 4000, subtitle: 'Legendary' },
-  Wonderkid: { color: '#34f5c5', soft: 'rgba(52,245,197,.16)', price: 0, sell: 1500, subtitle: 'Rising prodigy' },
-  TOTW: { color: '#ffd76a', soft: 'rgba(255,215,106,.16)', price: 0, sell: 4000, subtitle: 'Team of the Week' },
-  'Major MVP': { color: '#c084fc', soft: 'rgba(192,132,252,.18)', price: 0, sell: 10000, subtitle: 'Mythic edition' },
+  Bronze: { color: '#b5703a', soft: 'rgba(181,112,58,.14)', price: 500, sell: 80, subtitle: 'Common rookie' },
+  Silver: { color: '#c3cbd9', soft: 'rgba(195,203,217,.14)', price: 900, sell: 240, subtitle: 'Uncommon pro' },
+  Gold: { color: '#f5c451', soft: 'rgba(245,196,81,.14)', price: 1500, sell: 700, subtitle: 'Rare starter' },
+  Star: { color: '#d98cff', soft: 'rgba(217,140,255,.14)', price: 0, sell: 2200, subtitle: 'Epic walkout' },
+  Icon: { color: '#55e8ef', soft: 'rgba(85,232,239,.14)', price: 0, sell: 6000, subtitle: 'Legendary' },
+  Wonderkid: { color: '#34f5c5', soft: 'rgba(52,245,197,.16)', price: 0, sell: 2200, subtitle: 'Rising prodigy' },
+  TOTW: { color: '#ff9f43', soft: 'rgba(255,159,67,.16)', price: 0, sell: 6000, subtitle: 'Team of the Week' },
+  'Major MVP': { color: '#8b5cf6', soft: 'rgba(139,92,246,.18)', price: 0, sell: 15000, subtitle: 'Mythic edition' },
 };
 /** Ceilings kept for the premium collectibles, independent of the quick-sell band. */
 const PREMIUM_MARKET_CEILINGS: Partial<Record<EvolutionProfile, number>> = {
-  legendary: 24_000,
-  mythic: 60_000,
-  oneOfOne: 300_000,
+  legendary: 36_000,
+  mythic: 90_000,
+  oneOfOne: 450_000,
 };
 type PriceableCard = { tier: Tier; ovr?: number; oneOfOne?: boolean; rarity?: string; serial?: string };
 /**
@@ -1430,13 +1431,13 @@ type PriceableCard = { tier: Tier; ovr?: number; oneOfOne?: boolean; rarity?: st
  */
 type EconomyBand = { rarity: string; quickSell: number; min: number; max: number };
 const ECONOMY_BANDS = {
-  common: { rarity: 'Common', quickSell: 50, min: 60, max: 200 },
-  uncommon: { rarity: 'Uncommon', quickSell: 150, min: 180, max: 600 },
-  rare: { rarity: 'Rare', quickSell: 450, min: 550, max: 1_800 },
-  epic: { rarity: 'Epic', quickSell: 1_500, min: 2_000, max: 6_000 },
-  legendary: { rarity: 'Legendary', quickSell: 4_000, min: 6_000, max: 24_000 },
-  mythic: { rarity: 'Mythic', quickSell: 10_000, min: 18_000, max: 60_000 },
-  oneOfOne: { rarity: '1 of 1', quickSell: 25_000, min: 60_000, max: 300_000 },
+  common: { rarity: 'Common', quickSell: 80, min: 90, max: 300 },
+  uncommon: { rarity: 'Uncommon', quickSell: 240, min: 280, max: 900 },
+  rare: { rarity: 'Rare', quickSell: 700, min: 850, max: 2_700 },
+  epic: { rarity: 'Epic', quickSell: 2_200, min: 3_000, max: 9_000 },
+  legendary: { rarity: 'Legendary', quickSell: 6_000, min: 9_000, max: 36_000 },
+  mythic: { rarity: 'Mythic', quickSell: 15_000, min: 27_000, max: 90_000 },
+  oneOfOne: { rarity: '1 of 1', quickSell: 35_000, min: 90_000, max: 400_000 },
 } satisfies Record<string, EconomyBand>;
 const economyBandForOvr = (ovr: number): EconomyBand =>
   ovr >= 95 ? ECONOMY_BANDS.oneOfOne
@@ -1528,62 +1529,12 @@ const playerSeed: Array<[string, string, string, Role, number, Tier]> = WORLD_PL
   tierFromOvr(player.ovr),
 ]);
 
-const clampSubStat = (value: number): number => Math.max(1, Math.min(99, Math.round(value)));
-/**
- * Builds a stable, role-shaped stat line whose four values average exactly to OVR.
- * Positive deltas are capped by 99 and any remainder is redistributed in role priority.
- */
-const roleSubStats = (ovr: number, role: Role, seed: number): Pick<PlayerCard, 'aim' | 'rfl' | 'sns' | 'clt'> => {
-  const base = Math.min(99, Math.max(1, Math.round(ovr)));
-  const pick = (min: number, max: number, salt: number): number => min + ((Math.abs(seed) * 13 + salt * 17) % (max - min + 1));
-  let aim = base;
-  let rfl = base;
-  let sns = base;
-  let clt = base;
-  if (role === 'Entry' || role === 'Rifler') {
-    aim = clampSubStat(base + pick(4, 8, 1));
-    rfl = clampSubStat(base + pick(5, 8, 2));
-    sns = clampSubStat(base - pick(3, 6, 3));
-    clt = clampSubStat(4 * base - aim - rfl - sns);
-  } else if (role === 'AWPer') {
-    aim = clampSubStat(base + pick(4, 7, 1));
-    clt = clampSubStat(base + pick(4, 7, 2));
-    rfl = clampSubStat(base - pick(4, 7, 3));
-    sns = clampSubStat(4 * base - aim - rfl - clt);
-  } else if (role === 'IGL') {
-    sns = clampSubStat(base + pick(6, 10, 1));
-    aim = clampSubStat(base - pick(4, 7, 2));
-    rfl = clampSubStat(base - pick(4, 7, 3));
-    clt = clampSubStat(4 * base - aim - rfl - sns);
-  } else {
-    // Support / Lurker: utility and clutch over raw entry aim.
-    sns = clampSubStat(base + pick(3, 6, 1));
-    clt = clampSubStat(base + pick(3, 6, 2));
-    aim = clampSubStat(base - pick(3, 5, 3));
-    rfl = clampSubStat(4 * base - aim - sns - clt);
-  }
-  const values = [aim, rfl, sns, clt];
-  const priority = role === 'IGL' ? [2, 3, 0, 1] : role === 'AWPer' ? [0, 3, 1, 2] : role === 'Lurker' ? [2, 3, 1, 0] : [0, 1, 3, 2];
-  let difference = 4 * base - values.reduce((sum, value) => sum + value, 0);
-  while (difference !== 0) {
-    let changed = false;
-    for (const index of priority) {
-      if ((difference > 0 && values[index] < 99) || (difference < 0 && values[index] > 1)) {
-        values[index] += difference > 0 ? 1 : -1;
-        difference += difference > 0 ? -1 : 1;
-        changed = true;
-        if (difference === 0) break;
-      }
-    }
-    if (!changed) break;
-  }
-  return { aim: values[0], rfl: values[1], sns: values[2], clt: values[3] };
-};
+// Card stat lines live in one place: role + OVR + a stable identity seed.
 
 const seededDatabase: PlayerCard[] = playerSeed.map(([name, team, country, role, ovr, tier], index) => ({
   id: `player-${index + 1}`,
   name, team, country, role, ovr, tier,
-  ...roleSubStats(ovr, role, index),
+  ...roleSubStats(ovr, role, name),
 }));
 
 const seededNames = new Set(seededDatabase.map((card) => card.name.trim().toLowerCase()));
@@ -1597,7 +1548,7 @@ const extraPros: PlayerCard[] = PRO_PLAYERS_2026
     role: roleFromEco(player.role),
     ovr: player.ovr,
     tier: tierFromOvr(player.ovr),
-    ...roleSubStats(player.ovr, roleFromEco(player.role), 5000 + index),
+    ...roleSubStats(player.ovr, roleFromEco(player.role), player.name),
   }));
 
 const bestSeedByName = new Map<string, PlayerCard>();
@@ -1615,7 +1566,7 @@ const playerNameKey = (name: string): string => {
   return PLAYER_NAME_ALIASES[key] ?? key;
 };
 
-const seedCards: PlayerCard[] = [...seededDatabase, ...extraPros].map((card, index) => {
+const seedCards: PlayerCard[] = [...seededDatabase, ...extraPros].map((card) => {
   const override = proOverrideFor(card.name);
   const isLeadCard = bestSeedByName.get(card.name.trim().toLowerCase())?.id === card.id;
   const ovr = override && isLeadCard ? override.ovr : scaleLegacyOvr(card.ovr);
@@ -1631,7 +1582,7 @@ const seedCards: PlayerCard[] = [...seededDatabase, ...extraPros].map((card, ind
     role,
     ovr,
     tier,
-    ...roleSubStats(ovr, role, index),
+    ...roleSubStats(ovr, role, card.name),
     portrait: proPortraitFor(card.name),
     rarity: rarityForOvr(ovr),
     // 1 OF 1 is minted only by its dedicated pack slot, and numbered /50
@@ -2153,8 +2104,20 @@ const clubHeadCoach = (clubName: string): CoachCard | undefined => {
  * Applies the monthly HLTV snapshot to the live card database. Pack pools,
  * catalogs and new cards read this same array, so ratings and transfers take
  * effect without a rebuild. The built-in data stays in place if the file is absent.
+ *
+ * The snapshot may only move a card's OVR and club. Its four stat numbers are
+ * never copied: they are rebuilt from the card's role and identity, so a
+ * placeholder row can no longer flatten a card to 90/90/90/90. A snapshot with
+ * no real HLTV rows (`source: "fallback"`, the usual HTTP 403 answer) is not
+ * applied at all — it holds no ratings, and the radar keeps the built-in line.
  */
 function applyMonthlyRoster(roster: MonthlyRoster): number {
+  const source = String(roster.source ?? '').toLowerCase();
+  const matched = Math.max(0, Math.round(Number(roster.hltv?.matched) || 0));
+  if (source !== 'hltv' || matched === 0) {
+    console.warn(`[roster] ${roster.month}: live HLTV snapshot unavailable (source=${source || 'unknown'}${roster.hltv?.warning ? `, ${roster.hltv.warning}` : ''}). Built-in card ratings and stat lines stay in place.`);
+    return 0;
+  }
   const byId = new Map(database.map((card) => [card.id, card]));
   const byName = new Map(database.map((card) => [card.name.trim().toLowerCase(), card]));
   const knownTeams = new Set(database.map((card) => card.team));
@@ -2173,12 +2136,14 @@ function applyMonthlyRoster(roster: MonthlyRoster): number {
     if (!card) continue;
     const ovr = clampStat(Number(entry.ovr));
     if (!Number.isFinite(ovr)) continue;
-    const shift = ovr - card.ovr;
     card.ovr = ovr;
-    card.aim = Number.isFinite(Number(entry.aim)) ? clampStat(Number(entry.aim)) : clampStat(card.aim + shift);
-    card.rfl = Number.isFinite(Number(entry.rfl)) ? clampStat(Number(entry.rfl)) : clampStat(card.rfl + shift);
-    card.sns = Number.isFinite(Number(entry.sns)) ? clampStat(Number(entry.sns)) : clampStat(card.sns + shift);
-    card.clt = Number.isFinite(Number(entry.clt)) ? clampStat(Number(entry.clt)) : clampStat(card.clt + shift);
+    // Role-shaped, deterministic and never flat: the same card keeps the same
+    // four numbers until its OVR or role actually changes.
+    const stats = roleSubStats(ovr, card.role, card.name);
+    card.aim = stats.aim;
+    card.rfl = stats.rfl;
+    card.sns = stats.sns;
+    card.clt = stats.clt;
     if (typeof entry.team === 'string' && knownTeams.has(entry.team)) card.team = entry.team;
     card.tier = tierFromOvr(ovr);
     card.rarity = rarityForOvr(ovr);
@@ -2324,7 +2289,7 @@ const createStarterCard = (role: Role): OwnedCard => {
   return {
     ...card,
     role,
-    ...roleSubStats(ovr, role, Math.floor(Math.random() * 10000)),
+    ...roleSubStats(ovr, role, card.name),
     ovr,
     tier: 'Bronze',
     rarity: 'Common',
@@ -2673,10 +2638,10 @@ const countdownLabel = (ms: number): string => {
 
 const packDefinitions: PackDefinition[] = [
   { id: 'daily', name: 'Daily Free Pack', price: 0, tier: 'Gold', art: 'FREE', tagline: 'Every 24 hours', description: 'Three free academy cards daily. Every card is 97% Bronze at 40–48 OVR and 3% Bronze/Silver at 49–54 OVR — nothing above 54 OVR can ever drop.', odds: '97.0% Bronze (40–48 OVR) · 3.0% Bronze/Silver (49–54 OVR) · STRICT CAP: 55+ OVR never drops', count: 3, badge: 'FREE DAILY', color: '#34d399', soft: 'rgba(52,211,153,.14)' },
-  { id: 'starter', name: 'Starter Pack', price: 1000, tier: 'Bronze', art: 'STARTER', tagline: 'Build the base', description: 'Three academy cards with a hard 64 OVR ceiling: 91.5% land at 42–52, 8% at 53–59 and 0.5% at 60–64.', odds: '91.5% (42–52 OVR) · 8.0% (53–59 OVR) · 0.5% (60–64 OVR) · STRICT CAP: 65+ OVR never drops', count: 3, badge: 'BEST VALUE', color: '#cbd5e1', soft: 'rgba(203,213,225,.14)' },
-  { id: 'prime', name: 'Gold Prime Pack', price: 4500, tier: 'Gold', art: 'PRIME', tagline: 'Prime talent', description: 'Three Gold-tier cards with a hard 76 OVR ceiling: 55% at 48–54, 36% at 55–64, 8% at 65–72 and 1% at 73–76.', odds: '55.0% (48–54 OVR) · 36.0% (55–64 OVR) · 8.0% (65–72 OVR) · 1.0% (73–76 OVR) · STRICT CAP: 77+ OVR never drops', count: 3, badge: 'MOST POPULAR', color: '#facc15', soft: 'rgba(250,204,21,.14)' },
-  { id: 'wonderkid', name: 'Wonderkid & Era Pack', price: 12000, tier: 'Wonderkid', art: 'WONDER', tagline: 'Special editions', description: 'Three cards with a hard 85 OVR ceiling: 65% at 58–64, 28% at 65–74, 6% at 75–81 and 1% at 82–85, where Wonderkid and Era editions can appear. Major MVP and 1 OF 1 never drop.', odds: '65.0% (58–64 OVR) · 28.0% (65–74 OVR) · 6.0% (75–81 OVR) · 1.0% (82–85 OVR) · STRICT CAP: 86+ OVR, Major MVP, 1 OF 1 never drop', count: 3, badge: 'SPECIAL EDITION', color: '#34f5c5', soft: 'rgba(52,245,197,.16)' },
-  { id: 'legend', name: 'Major & 1-of-1 Legend Pack', price: 35000, tier: 'Major MVP', art: 'LEGEND', tagline: 'The summit', description: 'Three cards with the full summit in reach: 62% at 68–77, 27% at 78–83, 8.5% at 84–89, 2% Mythic at 90–95, 0.4% Major MVP at 90–96 and 0.1% a 99 OVR HLTV #1 1 OF 1 — only the seven official champions.', odds: '62.0% (68–77 OVR) · 27.0% (78–83 OVR) · 8.5% (84–89 OVR) · 2.0% Mythic (90–95 OVR) · 0.4% Major MVP (90–96 OVR) · 0.1% HLTV #1 · 1 OF 1 (99 OVR · 7 official champions)', count: 3, badge: 'CHASE PACK', color: '#f43f5e', soft: 'rgba(244,63,94,.16)' },
+  { id: 'starter', name: 'Starter Pack', price: 550, tier: 'Bronze', art: 'STARTER', tagline: 'Build the base', description: 'Three academy cards with a hard 64 OVR ceiling: 91.5% land at 42–52, 8% at 53–59 and 0.5% at 60–64.', odds: '91.5% (42–52 OVR) · 8.0% (53–59 OVR) · 0.5% (60–64 OVR) · STRICT CAP: 65+ OVR never drops', count: 3, badge: 'BEST VALUE', color: '#cbd5e1', soft: 'rgba(203,213,225,.14)' },
+  { id: 'prime', name: 'Gold Prime Pack', price: 1200, tier: 'Gold', art: 'PRIME', tagline: 'Prime talent', description: 'Three Gold-tier cards with a hard 76 OVR ceiling: 55% at 48–54, 36% at 55–64, 8% at 65–72 and 1% at 73–76.', odds: '55.0% (48–54 OVR) · 36.0% (55–64 OVR) · 8.0% (65–72 OVR) · 1.0% (73–76 OVR) · STRICT CAP: 77+ OVR never drops', count: 3, badge: 'MOST POPULAR', color: '#facc15', soft: 'rgba(250,204,21,.14)' },
+  { id: 'wonderkid', name: 'Wonderkid & Era Pack', price: 3000, tier: 'Wonderkid', art: 'WONDER', tagline: 'Special editions', description: 'Three cards with a hard 85 OVR ceiling: 65% at 58–64, 28% at 65–74, 6% at 75–81 and 1% at 82–85, where Wonderkid and Era editions can appear. Major MVP and 1 OF 1 never drop.', odds: '65.0% (58–64 OVR) · 28.0% (65–74 OVR) · 6.0% (75–81 OVR) · 1.0% (82–85 OVR) · STRICT CAP: 86+ OVR, Major MVP, 1 OF 1 never drop', count: 3, badge: 'SPECIAL EDITION', color: '#34f5c5', soft: 'rgba(52,245,197,.16)' },
+  { id: 'legend', name: 'Major & 1-of-1 Legend Pack', price: 16000, tier: 'Major MVP', art: 'LEGEND', tagline: 'The summit', description: 'Three cards with the full summit in reach: 62% at 68–77, 27% at 78–83, 8.5% at 84–89, 2% Mythic at 90–95, 0.4% Major MVP at 90–96 and 0.1% a 99 OVR HLTV #1 1 OF 1 — only the seven official champions.', odds: '62.0% (68–77 OVR) · 27.0% (78–83 OVR) · 8.5% (84–89 OVR) · 2.0% Mythic (90–95 OVR) · 0.4% Major MVP (90–96 OVR) · 0.1% HLTV #1 · 1 OF 1 (99 OVR · 7 official champions)', count: 3, badge: 'CHASE PACK', color: '#f43f5e', soft: 'rgba(244,63,94,.16)' },
 ];
 // Packs are shown cheapest first, so the free daily pack always leads the row.
 const packCatalog: PackDefinition[] = [...packDefinitions].sort((left, right) => left.price - right.price);
@@ -2816,7 +2781,7 @@ const pullFromPool = (pool: PlayerCard[], min: number, max: number): PackCard =>
   if (inBand.length) return toPackCard(pickCard(inBand));
   const base = pickCard(pool);
   const ovr = min + Math.floor(Math.random() * (max - min + 1));
-  return toPackCard({ ...base, ovr, tier: tierFromOvr(ovr), rarity: rarityForOvr(ovr), ...roleSubStats(ovr, base.role, base.name.length * 37 + ovr) });
+  return toPackCard({ ...base, ovr, tier: tierFromOvr(ovr), rarity: rarityForOvr(ovr), ...roleSubStats(ovr, base.role, base.name) });
 };
 const pullBand = (min: number, max: number): PackCard => pullFromPool(bandPool(0, 99), min, max);
 /** Free/Starter slots only ever read the academy pools (never a 2026 pro). */
@@ -2828,7 +2793,7 @@ const pullMythic = (max = 96): PackCard => {
   const ovr = Math.max(90, Math.min(max, Math.round(base.ovr)));
   return toPackCard({
     ...base,
-    ...(ovr === base.ovr ? {} : roleSubStats(ovr, base.role, base.name.length * 41 + ovr)),
+    ...(ovr === base.ovr ? {} : roleSubStats(ovr, base.role, base.name)),
     ovr,
     rarity: 'Mythic',
     oneOfOne: false,
@@ -2840,7 +2805,7 @@ const pullSpecialEditionBand = (min: number, max: number): PackCard => {
   if (Math.random() < 0.5) return pullBand(min, max);
   const edition = Math.random() < 0.5 ? specialCard('Wonderkid') : specialCard('Era');
   const ovr = Math.max(min, Math.min(max, Math.round(edition.ovr)));
-  return ovr === edition.ovr ? edition : { ...edition, ovr, ...roleSubStats(ovr, edition.role, edition.name.length * 43 + ovr) };
+  return ovr === edition.ovr ? edition : { ...edition, ovr, ...roleSubStats(ovr, edition.role, edition.name) };
 };
 /**
  * Every card in every pack rolls independently from its printed band table.
@@ -6675,24 +6640,20 @@ const BOT_MARKET_CLUBS = CLUB_GROUPS.slice(0, 48).map((club) => club.name);
  * Wonderkid, Era Icon and 1 OF 1 cards are exclusive to real managers: bots may
  * never list them.
  */
-const AI_BOT_PRICE_BANDS = [
-  { min: 42, max: 59, floor: 800, ceiling: 1_400 },
-  { min: 60, max: 69, floor: 2_200, ceiling: 4_500 },
-  { min: 70, max: 79, floor: 6_500, ceiling: 12_000 },
-  { min: 80, max: 84, floor: 18_000, ceiling: 32_000 },
-  { min: 85, max: 89, floor: 45_000, ceiling: 85_000 },
-] as const;
+/**
+ * A bot listing uses the same economy band as a human listing for that OVR, so
+ * a bot can never ask 3–6× the price a manager is allowed to charge.
+ */
 const aiBotPriceBand = (ovr: number): { floor: number; ceiling: number } => {
-  const band = AI_BOT_PRICE_BANDS.find((item) => ovr >= item.min && ovr <= item.max);
-  return band ?? { floor: 800, ceiling: 1_400 };
+  const band = economyBandForOvr(ovr);
+  return { floor: band.min, ceiling: band.max };
 };
 /** Random price inside the band; stronger cards trend toward the ceiling. */
 const aiBotPrice = (ovr: number): number => {
   const { floor, ceiling } = aiBotPriceBand(ovr);
-  const band = AI_BOT_PRICE_BANDS.find((item) => ovr >= item.min && ovr <= item.max);
-  const ratio = band ? (ovr - band.min) / Math.max(1, band.max - band.min) : 0;
-  const price = floor + (ceiling - floor) * (0.35 + ratio * 0.45 + Math.random() * 0.2);
-  return Math.round(Math.min(ceiling, Math.max(floor, price)) / 50) * 50;
+  const ratio = Math.min(1, Math.max(0, (ovr - 40) / 55));
+  const price = floor + (ceiling - floor) * (0.3 + ratio * 0.35 + Math.random() * 0.2);
+  return Math.min(ceiling, Math.max(floor, Math.round(price / 50) * 50));
 };
 const AI_BOT_EXCLUSIVE_RARITIES = new Set(['Mythic', '1 of 1', 'Major MVP', 'Wonderkid', 'Era']);
 const AI_BOT_ALLOWED_TIERS = new Set(['Bronze', 'Silver', 'Gold', 'Star', 'Icon']);
@@ -8381,7 +8342,7 @@ const rosterVisualCard = (input: {
   const role = (['AWPer', 'Entry', 'IGL', 'Rifler', 'Lurker'] as Role[]).includes(input.role as Role)
     ? input.role as Role
     : base?.role ?? 'Rifler';
-  const stats = roleSubStats(ovr, role, seed);
+  const stats = roleSubStats(ovr, role, input.name || seed);
   const isMyPro = Boolean(input.myPro);
   return {
     id: base?.id ?? `roster-${input.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
@@ -8424,7 +8385,7 @@ const bronzeDivisionRoster = (team: EcoTeam): EcoPlayer[] => {
   const baseOvr = target - 1;
   return teamRoster(team).map((player) => {
     const role = roleFromEco(player.role);
-    const stats = roleSubStats(baseOvr, role, player.name.length * 17 + target);
+    const stats = roleSubStats(baseOvr, role, player.name);
     return { ...player, ovr: baseOvr, ...stats };
   });
 };
