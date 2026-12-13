@@ -341,6 +341,8 @@ export async function fetchClubPreview(userId: string): Promise<ClubPreview | nu
   // The equipped head coach is saved under different keys across client builds:
   // coachCard is current, while activeCoach / equippedCoach appear in older saves.
   const coachCandidate = [
+    // coachId holds the coach id even when coachCard is an owned-copy instance id.
+    saveData?.coachId,
     saveData?.coachCard,
     saveData?.coachId,
     saveData?.coach,

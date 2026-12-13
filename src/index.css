@@ -5479,9 +5479,10 @@ html[lang="mn"] .coach-fut-card .card-stats.coach-fut-stats { font-size: 6px; le
 .fut-card.master-card .card-ovr-block i { display: block; margin-top: 3px; font-size: 8.5px; line-height: 1; letter-spacing: .09em; }
 .fut-card.master-card .card-body .card-role {
   justify-self: center;
-  align-self: start;
+  /* Sit beside the OVR word, not level with the big number. */
+  align-self: end;
   max-width: 5.8rem;
-  margin: .18rem 0 0;
+  margin: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

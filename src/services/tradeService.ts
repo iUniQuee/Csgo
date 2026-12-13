@@ -269,11 +269,18 @@ export async function fetchRivalInventory(userId: string): Promise<RivalInventor
     cards.push(card);
   });
   cards.sort((left, right) => (Number(right.ovr) || 0) - (Number(left.ovr) || 0));
-  const ownedCoaches = Array.isArray(save.ownedCoaches) ? save.ownedCoaches.filter((id): id is string => typeof id === 'string' && id !== 'coach-starter') : [];
+  // Coaches are saved per copy (objects); old saves hold plain coach ids.
+  const ownedCoaches = Array.isArray(save.ownedCoaches)
+    ? save.ownedCoaches
+      .map((item) => typeof item === 'string' ? item : typeof (item as { id?: unknown }).id === 'string' ? String((item as { id: string }).id) : '')
+      .filter((id) => Boolean(id) && id !== 'coach-starter')
+    : [];
+  const equipped = typeof save.coachCard === 'string' ? save.coachCard : '';
+  const equippedCoach = typeof save.coachId === 'string' && save.coachId ? save.coachId : equipped;
   return {
     cards: cards.slice(0, 80),
-    coaches: ownedCoaches,
-    equippedCoach: typeof save.coachCard === 'string' ? save.coachCard : '',
+    coaches: [...new Set(ownedCoaches)],
+    equippedCoach,
     clubName: String(row.club_name ?? 'CLUB'),
     managerName: String(row.manager_name ?? 'Manager'),
   };
