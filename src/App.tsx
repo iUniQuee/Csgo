@@ -156,7 +156,7 @@ const isSpecialTier = (tier: Tier): tier is SpecialTier => tier === 'Major MVP' 
 /** CSS class slug for a tier: "Major MVP" becomes "major-mvp". */
 const tierSlug = (tier: Tier): string => tier === 'Major MVP' ? 'major-mvp' : tier.toLowerCase();
 type Role = 'AWPer' | 'Entry' | 'IGL' | 'Rifler' | 'Lurker';
-type Perk = 'Tactical Genius' | 'Aim Coach' | 'Scout Master' | 'Clutch Master' | 'Match Prize Booster' | 'Pack Luck Boost';
+type Perk = 'Tactical Genius' | 'Aim Coach' | 'Scout Master' | 'Clutch Master' | 'Match Prize Booster' | 'Coin Boost';
 type Avatar = 'falcon' | 'wolf' | 'visor' | 'tiger' | 'ghost' | 'sentinel';
 type PlayerCard = {
   id: string;
@@ -330,12 +330,10 @@ const myProStatsFor = (role: Role, rank: number): Pick<CardPower, 'aim' | 'rfl' 
   }
   return stats;
 };
-const MY_PRO_DRILL_COOLDOWN = 24 * 60 * 60 * 1000;
+/** The drill is a daily goal: it resets at local 00:00, not 24h after the reward. */
 const myProDrillFor = (card: Pick<OwnedCard, 'myProDrill'>): MyProDrillState => {
-  const now = Date.now();
-  const today = dayKeyOf(now);
+  const today = dayKeyOf(Date.now());
   const drill = card.myProDrill;
-  if (drill?.rewarded) return drill.resetAt && now < drill.resetAt ? drill : { day: today, scrimWins: 0, kills: 0, rewarded: false };
   return drill && drill.day === today ? drill : { day: today, scrimWins: 0, kills: 0, rewarded: false };
 };
 const MY_PRO_DRILL_SCRIMS = 2;
@@ -447,7 +445,20 @@ const nextStarRequirement = (level?: number, card?: EvolutionCardLike): { star: 
   return { star, ...requirement, coins: costs.coins[star - 1], fodder: costs.fodder[star - 1] };
 };
 const SLOT1_PERKS: Perk[] = ['Tactical Genius', 'Aim Coach', 'Scout Master'];
-const SLOT2_PERKS: Perk[] = ['Clutch Master', 'Match Prize Booster', 'Pack Luck Boost'];
+const SLOT2_PERKS: Perk[] = ['Clutch Master', 'Match Prize Booster', 'Coin Boost'];
+/**
+ * A saved profile can carry a perk this build no longer offers. 'Pack Luck
+ * Boost' promised Star / Icon odds that the pack roll never applied, so it is
+ * converted to the coin perk it becomes instead of being thrown away.
+ */
+const LEGACY_PERKS: Record<string, Perk> = { 'Pack Luck Boost': 'Coin Boost' };
+const legacyPerk = (perk?: string): Perk | undefined => {
+  if (!perk) return undefined;
+  const migrated = LEGACY_PERKS[perk] ?? perk;
+  return SLOT1_PERKS.includes(migrated as Perk) || SLOT2_PERKS.includes(migrated as Perk) ? migrated as Perk : undefined;
+};
+const savedSlot1Perk = (perk?: string): Perk => { const migrated = legacyPerk(perk); return migrated && SLOT1_PERKS.includes(migrated) ? migrated : 'Tactical Genius'; };
+const savedSlot2Perk = (perk?: string): Perk | undefined => { const migrated = legacyPerk(perk); return migrated && SLOT2_PERKS.includes(migrated) ? migrated : undefined; };
 /** Slot 1 scales at LVL 15 / LVL 30, Slot 2 unlocks at LVL 5 and scales at LVL 20 / LVL 40. */
 const perkTier = (level: number, slot: 1 | 2): 1 | 2 | 3 => slot === 1 ? (level >= 30 ? 3 : level >= 15 ? 2 : 1) : (level >= 40 ? 3 : level >= 20 ? 2 : 1);
 const perkScale = (level: number, slot: 1 | 2, values: [number, number, number]): number => values[perkTier(level, slot) - 1];
@@ -998,6 +1009,8 @@ const DAY_MS = 86400000;
 
 const dayKeyOf = (timestamp: number): string => { const date = new Date(timestamp); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`; };
 const dayStartOf = (timestamp: number): number => { const date = new Date(timestamp); return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime(); };
+/** Local midnight that ends the day of `timestamp`: every daily reset uses this. */
+const dayStartAfter = (timestamp: number): number => { const date = new Date(timestamp); return new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1).getTime(); };
 const dayKeyAfter = (key: string): string => { const [year, month, day] = key.split('-').map(Number); return dayKeyOf(new Date(year, month - 1, day + 1).getTime()); };
 const slotStartOfDay = (dayStart: number, hour: number): number => dayStart + hour * 3600000 + SLOT_OFFSET_MIN * 60000;
 const slotClockLabel = (hour: number): string => `${String(hour).padStart(2, '0')}:30`;
@@ -1490,7 +1503,7 @@ const perkDetails: Record<Perk, string> = {
   'Scout Master': '+15% → +25% → +40% Quick Sell (LV 15 / 30)',
   'Clutch Master': '+3 → +6 → +9 CLT (LV 20 / 40)',
   'Match Prize Booster': '+20% → +35% → +50% Match Win Coins (LV 20 / 40)',
-  'Pack Luck Boost': '+15% → +25% → +40% Star / Icon odds (LV 20 / 40)',
+  'Coin Boost': '+15% → +25% → +40% coin from matches (LV 20 / 40)',
 };
 const avatarDetails: Record<Avatar, { label: string; icon: ReactNode; color: string }> = {
   falcon: { label: 'Tactical Headset', icon: <Headphones />, color: '#f97316' },
@@ -2448,7 +2461,6 @@ const STORE_DISCOUNT_DEEP = 0.25;
 const levelReward = (level: number): number => 500 + Math.round(level * 150);
 const storeDiscount = (level: number): number => level >= STORE_DISCOUNT_DEEP_LEVEL ? STORE_DISCOUNT_DEEP : level >= STORE_DISCOUNT_LEVEL ? STORE_DISCOUNT : 0;
 const storeDiscountLabel = (level: number): string => `${Math.round(storeDiscount(level) * 100)}%`;
-const PACK_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 const PITY_LIMIT = 30;
 const PITY_STORAGE_KEY = 'cs2-packs-without-icon';
 const SAVE_KEY = 'cs2-ultimate-team-save';
@@ -2646,11 +2658,11 @@ const countdownLabel = (ms: number): string => {
 };
 
 const packDefinitions: PackDefinition[] = [
-  { id: 'daily', name: 'Daily Free Pack', price: 0, tier: 'Gold', art: 'FREE', tagline: 'Every 24 hours', description: 'Three free academy cards daily. Every card is 97% Bronze at 40–48 OVR and 3% Bronze/Silver at 49–54 OVR — nothing above 54 OVR can ever drop.', odds: '97.0% Bronze (40–48 OVR) · 3.0% Bronze/Silver (49–54 OVR) · STRICT CAP: 55+ OVR never drops', count: 3, badge: 'FREE DAILY', color: '#34d399', soft: 'rgba(52,211,153,.14)' },
+  { id: 'daily', name: 'Daily Free Pack', price: 0, tier: 'Gold', art: 'FREE', tagline: 'Every day at 00:00', description: 'Three free academy cards daily. Every card is 97% Bronze at 40–48 OVR and 3% Bronze/Silver at 49–54 OVR — nothing above 54 OVR can ever drop.', odds: '97.0% Bronze (40–48 OVR) · 3.0% Bronze/Silver (49–54 OVR) · STRICT CAP: 55+ OVR never drops', count: 3, badge: 'FREE DAILY', color: '#34d399', soft: 'rgba(52,211,153,.14)' },
   { id: 'starter', name: 'Starter Pack', price: 550, tier: 'Bronze', art: 'STARTER', tagline: 'Build the base', description: 'Three academy cards with a hard 64 OVR ceiling: 91.5% land at 42–52, 8% at 53–59 and 0.5% at 60–64.', odds: '91.5% (42–52 OVR) · 8.0% (53–59 OVR) · 0.5% (60–64 OVR) · STRICT CAP: 65+ OVR never drops', count: 3, badge: 'BEST VALUE', color: '#cbd5e1', soft: 'rgba(203,213,225,.14)' },
   { id: 'prime', name: 'Gold Prime Pack', price: 1200, tier: 'Gold', art: 'PRIME', tagline: 'Prime talent', description: 'Three Gold-tier cards with a hard 76 OVR ceiling: 55% at 48–54, 36% at 55–64, 8% at 65–72 and 1% at 73–76.', odds: '55.0% (48–54 OVR) · 36.0% (55–64 OVR) · 8.0% (65–72 OVR) · 1.0% (73–76 OVR) · STRICT CAP: 77+ OVR never drops', count: 3, badge: 'MOST POPULAR', color: '#facc15', soft: 'rgba(250,204,21,.14)' },
   { id: 'wonderkid', name: 'Wonderkid & Era Pack', price: 3000, tier: 'Wonderkid', art: 'WONDER', tagline: 'Special editions', description: 'Three cards with a hard 85 OVR ceiling: 65% at 58–64, 28% at 65–74, 6% at 75–81 and 1% at 82–85, where Wonderkid and Era editions can appear. Major MVP and 1 OF 1 never drop.', odds: '65.0% (58–64 OVR) · 28.0% (65–74 OVR) · 6.0% (75–81 OVR) · 1.0% (82–85 OVR) · STRICT CAP: 86+ OVR, Major MVP, 1 OF 1 never drop', count: 3, badge: 'SPECIAL EDITION', color: '#34f5c5', soft: 'rgba(52,245,197,.16)' },
-  { id: 'legend', name: 'Major & 1-of-1 Legend Pack', price: 16000, tier: 'Major MVP', art: 'LEGEND', tagline: 'The summit', description: 'Three cards with the full summit in reach: 62% at 68–77, 27% at 78–83, 8.5% at 84–89, 2% Mythic at 90–95, 0.4% Major MVP at 90–96 and 0.1% a 99 OVR HLTV #1 1 OF 1 — only the seven official champions.', odds: '62.0% (68–77 OVR) · 27.0% (78–83 OVR) · 8.5% (84–89 OVR) · 2.0% Mythic (90–95 OVR) · 0.4% Major MVP (90–96 OVR) · 0.1% HLTV #1 · 1 OF 1 (99 OVR · 7 official champions)', count: 3, badge: 'CHASE PACK', color: '#f43f5e', soft: 'rgba(244,63,94,.16)' },
+  { id: 'legend', name: 'Major & 1-of-1 Legend Pack', price: 22000, tier: 'Major MVP', art: 'LEGEND', tagline: 'The summit', description: 'Three cards from the summit only: 52% at 78–83, 45.5% at 84–89, 2% Mythic at 90–95, 0.4% Major MVP at 90–96 and 0.1% a 99 OVR HLTV #1 1 OF 1 — only the seven official champions. Nothing below 78 OVR can drop.', odds: '52.0% (78–83 OVR) · 45.5% (84–89 OVR) · 2.0% Mythic (90–95 OVR) · 0.4% Major MVP (90–96 OVR) · 0.1% HLTV #1 · 1 OF 1 (99 OVR · 7 official champions) · STRICT CAP: 78+ OVR always — nothing below 78 drops', count: 3, badge: 'CHASE PACK', color: '#f43f5e', soft: 'rgba(244,63,94,.16)' },
 ];
 // Packs are shown cheapest first, so the free daily pack always leads the row.
 const packCatalog: PackDefinition[] = [...packDefinitions].sort((left, right) => left.price - right.price);
@@ -2858,12 +2870,13 @@ const generatePack = (id: PackId, forceIcon = false): PackCard[] => {
           : roll < 0.99 ? pullBand(75, 81)
             : pullSpecialEditionBand(82, 85);
     }
-    return roll < 0.62 ? pullBand(68, 77)
-      : roll < 0.89 ? pullBand(78, 83)
-        : roll < 0.975 ? pullBand(84, 89)
-          : roll < 0.995 ? pullMythic(95)
-            : roll < 0.999 ? specialCard('Major MVP')
-              : specialCard('One of One');
+    // The summit never pays fodder: 78–83 is the floor of the pack. The bands
+    // sum to 100% (52 / 45.5 / 2 / 0.4 / 0.1), so 90+ stays near 2.5% of cards.
+    return roll < 0.52 ? pullBand(78, 83)
+      : roll < 0.975 ? pullBand(84, 89)
+        : roll < 0.995 ? pullMythic(95)
+          : roll < 0.999 ? specialCard('Major MVP')
+            : specialCard('One of One');
   };
   const cards = [rollCard(), rollCard(), rollCard()];
   // The 30-pack pity always pays the best card the pack may legally drop.
@@ -2953,6 +2966,8 @@ function App() {
   const [page, setPage] = useState<Page>('squad');
   const [showCreation, setShowCreation] = useState(false);
   const [pack, setPack] = useState<PackCard[] | null>(null);
+  /** Which pack the open overlay shows, so "Open Again" repeats the same buy. */
+  const [packId, setPackId] = useState<PackId | null>(null);
   const packPurchaseRef = useRef(false);
   const [packCoaches, setPackCoaches] = useState<CoachCard[]>([]);
   const [newCardIds, setNewCardIds] = useState<string[]>([]);
@@ -3228,8 +3243,8 @@ function App() {
     const nextLocks = sanitizeAlbumLocks(data.albumLocks, nextOwned);
     setProfile({
       ...data.profile,
-      perk: SLOT1_PERKS.includes(data.profile.perk) ? data.profile.perk : 'Tactical Genius',
-      perk2: data.profile.perk2 && SLOT2_PERKS.includes(data.profile.perk2) ? data.profile.perk2 : undefined,
+      perk: savedSlot1Perk(data.profile.perk),
+      perk2: savedSlot2Perk(data.profile.perk2),
     }); setCoins(nextCoins); setOwned(nextOwned); setAlbumLocks(nextLocks); setAlbumBonusClubs(Array.isArray(data.albumBonusClubs) ? data.albumBonusClubs.filter((club): club is string => typeof club === 'string') : []); setAlbumCoachBonusClubs(Array.isArray(data.albumCoachBonusClubs) ? data.albumCoachBonusClubs.filter((club): club is string => typeof club === 'string') : []); setAlbumMilestoneClaims(normalizeAlbumMilestoneClaims(data.albumMilestoneClaims)); setFreePacks(Array.isArray(data.freePacks) ? data.freePacks.filter((id): id is PackId => packCatalog.some((item) => item.id === id)) : []); setSquad(fillMissingSquad(sanitizeSquad(data.squad, nextLocks), nextOwned, nextLocks)); setPage(data.page); setNewCardIds(freshIds); setManagerXp(nextXp); setRewardedLevel(progressRestore ? Math.max(managerLevel(nextXp), Math.floor(Number(data.rewardedLevel) || 1)) : (data.rewardedLevel ?? managerLevel(savedXp))); setDailyClaimAt(data.dailyClaimAt ?? 0); setLeague(nextLeague); setClaimedClubs(Array.isArray(data.claimedClubs) ? data.claimedClubs : []);     setCareer(nextCareer); setStreak(normalizeStreak(data.streak)); setAchievements(normalizeAchievements(data.achievements)); setSavedMarketListings(normalizeSavedListings(data.marketListings)); setLastMatchReport(normalizeMatchReport(data.lastMatchReport)); setMatchHistory(normalizeMatchHistory(data.matchHistory)); setLastActiveAt(now);
     setHydrated(true);
   }, [session?.userId]);
@@ -3348,8 +3363,8 @@ function App() {
           nickname: savedProfile.nickname || remote.managerName,
           teamName: savedProfile.teamName || remote.clubName,
           avatar,
-          perk: SLOT1_PERKS.includes(savedProfile.perk) ? savedProfile.perk : 'Tactical Genius',
-          perk2: savedProfile.perk2 && SLOT2_PERKS.includes(savedProfile.perk2) ? savedProfile.perk2 : undefined,
+          perk: savedSlot1Perk(savedProfile.perk),
+          perk2: savedSlot2Perk(savedProfile.perk2),
           badge: savedProfile.badge || (remote.clubBadge || undefined),
           emblem: restoredEmblem,
           accent: savedProfile.accent || remote.accent || DEFAULT_ACCENT,
@@ -3416,7 +3431,7 @@ function App() {
         ? { ...createQuestState(today), ...savedQuests, claimed: Array.isArray(savedQuests.claimed) ? savedQuests.claimed : [] }
         : createQuestState(today);
       const restoredCareer = cloudCareer ? normalizeCareer(cloudCareer) : createCareer();
-      const savedPerks = remote.perks.filter((perk): perk is Perk => SLOT1_PERKS.includes(perk as Perk) || SLOT2_PERKS.includes(perk as Perk));
+      const savedPerks = remote.perks.map(legacyPerk).filter((perk): perk is Perk => Boolean(perk));
       const avatar = (Object.keys(avatarDetails) as Avatar[]).includes(remote.avatar as Avatar) ? remote.avatar as Avatar : 'falcon';
       const division = Math.min(divisions.length - 1, Math.max(0, Math.floor(Number(remote.division) || 0)));
       let restoredLeague: LeagueState = { ...createSeason(division, 0, []), zone: 0, zoneCount: 1 };
@@ -3705,7 +3720,7 @@ function App() {
         kills: myProTraitCap('kills', cardKills(pro.kills) + autoKills),
         myProClutches: myProTraitCap('myProClutches', Math.max(0, Number(pro.myProClutches) || 0) + autoClutches),
         myProPicks: myProTraitCap('myProPicks', Math.max(0, Number(pro.myProPicks) || 0) + autoPicks),
-        myProDrill: drillReady ? { ...drillProgress, rewarded: true, resetAt: Date.now() + MY_PRO_DRILL_COOLDOWN } : drillProgress,
+        myProDrill: drillReady ? { ...drillProgress, rewarded: true, resetAt: dayStartAfter(Date.now()) } : drillProgress,
       });
       myProRef.current = updated.card;
       setOwned((cards) => cards.map((card) => card.myPro ? updated.card : card));
@@ -3815,10 +3830,18 @@ function App() {
     aim: perks.includes('Aim Coach') ? perkScale(level, 1, [2, 4, 6]) : 0,
     quickSellPct: perks.includes('Scout Master') ? perkScale(level, 1, [15, 25, 40]) : 0,
     clutch: perks.includes('Clutch Master') ? perkScale(level, 2, [3, 6, 9]) : 0,
-    matchPrizePct: perks.includes('Match Prize Booster') ? perkScale(level, 2, [20, 35, 50]) : 0,
-    packLuckPct: perks.includes('Pack Luck Boost') ? perkScale(level, 2, [15, 25, 40]) : 0,
+    matchPrizePct: (perks.includes('Match Prize Booster') ? perkScale(level, 2, [20, 35, 50]) : 0)
+      + (perks.includes('Coin Boost') ? perkScale(level, 2, [15, 25, 40]) : 0),
   };
-  const dailyReadyAt = dailyClaimAt + PACK_COOLDOWN_MS;
+  // The free pack is a calendar reward: claimed today, ready again at 00:00.
+  const dailyReadyAt = dailyClaimAt ? dayStartAfter(dailyClaimAt) : 0;
+  // "Open Again" repeats the last pack that was opened, if the club can pay.
+  const againPack = packId ? packCatalog.find((item) => item.id === packId) : undefined;
+  const againPrice = againPack ? Math.round(againPack.price * (1 - storeDiscount(level))) : 0;
+  const againReady = Boolean(againPack) && (againPack!.price === 0 ? Date.now() >= dailyReadyAt : coins >= againPrice);
+  const againNote = !againPack ? '' : againPack.price === 0
+    ? (againReady ? '' : `${t('Next free pack at')} 00:00`)
+    : (againReady ? '' : `${t('Not enough coins')} · ${againPrice.toLocaleString()} ${t('coins')}`);
   const quizDone = quiz.day === dayKeyOf(Date.now()) && quiz.completed;
 
   /* ---------------------------------------------------- achievements ----- */
@@ -4367,7 +4390,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
       mvps: Math.max(0, Math.floor(Number(pro.mvps) || 0)) + (row.mvp ? 1 : 0),
       myProClutches: myProTraitCap('myProClutches', Math.max(0, Number(pro.myProClutches) || 0) + row.clutches),
       myProPicks: myProTraitCap('myProPicks', Math.max(0, Number(pro.myProPicks) || 0) + row.openingKills),
-      myProDrill: drillReady ? { ...drillProgress, rewarded: true, resetAt: Date.now() + MY_PRO_DRILL_COOLDOWN } : drillProgress,
+      myProDrill: drillReady ? { ...drillProgress, rewarded: true, resetAt: dayStartAfter(Date.now()) } : drillProgress,
     });
     myProRef.current = result.card;
     setOwned((current) => current.map((card) => card.myPro ? result.card : card));
@@ -4779,7 +4802,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     });
     const packXp = PACK_XP[id] * quantity;
     setManagerXp((value) => value + packXp);
-    if (id === 'daily') { setDailyClaimAt(Date.now()); setToast(`${t('Daily free pack claimed. The next one unlocks in 24 hours.')} · +${packXp} ${t('Manager XP')}`); }
+    if (id === 'daily') { setDailyClaimAt(Date.now()); setToast(`${t('Daily free pack claimed. The next one unlocks at 00:00.')} · +${packXp} ${t('Manager XP')}`); }
     else {
       if (!free) setCoins((current) => current - totalPrice);
       setIconPity(pity);
@@ -4797,6 +4820,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     }
     if (coachDrops.length) setOwnedCoaches((current) => normalizeOwnedCoaches([...current, ...coachDrops.map((coach) => coach.id)]));
     setPackCoaches(coachDrops);
+    setPackId(id);
     setPack(generated);
     setAchievements((current) => ({ ...current, stats: { ...current.stats, packsOpened: current.stats.packsOpened + quantity } }));
     playSound('reveal', generated.reduce((best, card) => (RARITY_RANK[card.tier] > RARITY_RANK[best] ? card.tier : best), 'Bronze' as Tier));
@@ -4891,7 +4915,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     {myProAbsorbOpen && myProCard && <MyProAbsorbModal owned={inventory} squad={squad} onAbsorb={absorbIntoMyPro} onClose={() => setMyProAbsorbOpen(false)} />}
     {questsOpen && <div className="league-overlay" onClick={() => setQuestsOpen(false)}><div className="quest-modal" role="dialog" aria-modal="true" aria-label={t('Daily quests')} onClick={(event) => event.stopPropagation()}><button className="overlay-close" onClick={() => setQuestsOpen(false)} aria-label={t('Close daily quests')}><X size={18} /></button><DailyQuestsPanel quests={quests} onClaim={claimQuest} /></div></div>}
     {quizOpen && <DailyQuizModal quiz={quiz} onGuess={answerQuiz} onClose={() => setQuizOpen(false)} />}
-    {pack && <PackOverlay pack={pack} coaches={packCoaches} onClose={() => { setPack(null); setPackCoaches([]); }} onReveal={(instanceId) => setPack((current) => current?.map((card) => card.instanceId === instanceId ? { ...card, revealed: true } : card) ?? null)} onRevealAll={() => setPack((current) => current?.map((card) => ({ ...card, revealed: true })) ?? null)} onContinue={() => { const coachPull = packCoaches.length > 0; setPack(null); setPackCoaches([]); setPage(coachPull ? 'squad' : 'club'); }} />}
+    {pack && <PackOverlay pack={pack} coaches={packCoaches} onClose={() => { setPack(null); setPackCoaches([]); }} onReveal={(instanceId) => setPack((current) => current?.map((card) => card.instanceId === instanceId ? { ...card, revealed: true } : card) ?? null)} onRevealAll={() => setPack((current) => current?.map((card) => ({ ...card, revealed: true })) ?? null)} onContinue={() => { const coachPull = packCoaches.length > 0; setPack(null); setPackCoaches([]); setPage(coachPull ? 'squad' : 'club'); }} onAgain={() => { if (packId) void purchasePack(packId); }} onChoosePack={() => { setPack(null); setPackCoaches([]); setPage('store'); }} againDisabled={!againReady} againNote={againNote} />}
     {tradeUpReveal && <TradeUpRevealModal cards={tradeUpReveal.cards} reward={tradeUpReveal.reward} onClose={() => setTradeUpReveal(null)} />}
     {toast && <div className="toast"><BadgeCheck size={17} /> {toast}</div>}
     {recap && <MatchRecapModal info={recap} onClose={() => setRecap(null)} />}
@@ -5720,7 +5744,7 @@ function MyProPanel({ card, managerLevel, onCreate, onInspect, onAbsorb, onPhoto
         <div className="mypro-progress"><div><i style={{ width: `${progress}%` }} /></div><small>{rank >= MY_PRO_MAX_RANK ? t('MAX OVR') : `${t('Next rank')} +${(need - inRank).toLocaleString()} XP`} · {Math.max(0, Math.floor(Number(card.myProXp) || 0)).toLocaleString()} XP</small></div>
         <div className={`mypro-drill ${drillDone ? 'done' : ''}`}>
           <div className="mypro-drill-head"><span>🎯 {t('Daily Pro Drill')}</span><b>{drillDone ? `✓ +${MY_PRO_DRILL_XP} XP` : `+${MY_PRO_DRILL_XP} XP`}</b></div>
-          {drillDone ? <small>{t('Completed today — resets in 24h')}</small> : <div className="mypro-drill-goals">
+          {drillDone ? <small>{t('Completed today — resets at 00:00')}</small> : <div className="mypro-drill-goals">
             <span>{t('Win 2 Scrimmages')} <b>{Math.min(MY_PRO_DRILL_SCRIMS, drill?.scrimWins ?? 0)}/{MY_PRO_DRILL_SCRIMS}</b></span>
             <span>{t('Get 20 Kills with My Pro')} <b>{Math.min(MY_PRO_DRILL_KILLS, drill?.kills ?? 0)}/{MY_PRO_DRILL_KILLS}</b></span>
           </div>}
@@ -8643,7 +8667,7 @@ function LevelRewardsModal({ managerXp, onClose }: { managerXp: number; onClose:
 
 function CreationModal({ onComplete }: { onComplete: (profile: Profile) => void }) { const { t } = useI18n(); const [profile, setProfile] = useState<Profile>(createProfile); const complete = (): void => { const nickname = profile.nickname.trim() || t('Coach'); onComplete({ ...profile, nickname, teamName: profile.teamName.trim() || `${nickname} Esports` }); }; return <div className="creation-screen"><div className="creation-panel"><div className="creation-intro"><div className="ut-logo centered"><div className="ut-logo-icon"><Crosshair size={22} /></div><div><strong>CS2</strong><span>ULTIMATE TEAM</span></div></div><div className="eyebrow orange">{t('WELCOME TO')} {t('Season').toUpperCase()} 00</div><h1>{t('Build your legacy.')}</h1><p>{t('Assemble a squad from the biggest names in Counter-Strike and take your club to the Major.')}</p><div className="intro-points"><span><Sparkles size={15} /> {database.length} {t('real player cards')}</span><span><Trophy size={15} /> 5 {t('card tiers')}</span><span><Coins size={15} /> 2,500 {t('starter coins')}</span></div></div><div className="creation-form"><div className="eyebrow">{t('MANAGER SETUP · 01')}</div><h2>{t('Who is calling the shots?')}</h2><label className="creation-label"><span>{t('Manager Nickname')}</span><input autoFocus value={profile.nickname} onChange={(event) => setProfile({ ...profile, nickname: event.target.value })} placeholder={t('Enter your nickname')} maxLength={22} /></label><label className="creation-label"><span>{t('Team Name')}</span><input value={profile.teamName} onChange={(event) => setProfile({ ...profile, teamName: event.target.value })} placeholder={t('Enter your club name')} maxLength={22} /></label><div className="creation-label"><span>{t('Choose your manager avatar')}</span><div className="avatar-picker creation-avatars">{(Object.keys(avatarDetails) as Avatar[]).map((avatar) => <button key={avatar} onClick={() => setProfile({ ...profile, avatar })} className={profile.avatar === avatar ? 'selected' : ''} style={{ '--avatar-color': avatarDetails[avatar].color } as React.CSSProperties}><span>{avatarDetails[avatar].icon}</span><small>{t(avatarDetails[avatar].label)}</small></button>)}</div></div><div className="creation-label"><span>{t('Select your team perk')}</span><div className="perk-picker creation-perks">{SLOT1_PERKS.map((perk) => <button key={perk} onClick={() => setProfile({ ...profile, perk })} className={profile.perk === perk ? 'selected' : ''}><span className="perk-icon">{perk === 'Tactical Genius' ? <Target size={16} /> : perk === 'Aim Coach' ? <Crosshair size={16} /> : <Search size={16} />}</span><span><strong>{t(perk)}</strong><small>{t(perkDetails[perk])}</small></span></button>)}</div></div><button className="primary-button creation-submit" onClick={complete}>{t('Create manager & open starter squad')} <ChevronRight size={16} /></button></div></div></div>; }
 
-function PackOverlay({ pack, coaches, onClose, onReveal, onRevealAll, onContinue }: { pack: PackCard[]; coaches: CoachCard[]; onClose: () => void; onReveal: (instanceId: string) => void; onRevealAll: () => void; onContinue: () => void }) {
+function PackOverlay({ pack, coaches, onClose, onReveal, onRevealAll, onContinue, onAgain, onChoosePack, againDisabled, againNote }: { pack: PackCard[]; coaches: CoachCard[]; onClose: () => void; onReveal: (instanceId: string) => void; onRevealAll: () => void; onContinue: () => void; onAgain: () => void; onChoosePack: () => void; againDisabled: boolean; againNote: string }) {
   const { t } = useI18n();
   const walkoutCard = pack.find((card) => card.tier === 'Major MVP') ?? pack.find((card) => card.tier === 'TOTW') ?? pack.find((card) => card.tier === 'Wonderkid') ?? pack.find((card) => card.tier === 'Icon') ?? pack.find((card) => card.tier === 'Star') ?? pack.find((card) => card.tier === 'Gold');
   const [walkout, setWalkout] = useState(Boolean(walkoutCard));
@@ -8667,7 +8691,7 @@ function PackOverlay({ pack, coaches, onClose, onReveal, onRevealAll, onContinue
     </div></div>;
   }
   const revealedCount = pack.filter((card) => card.revealed).length;
-  return <div className="pack-overlay"><div className="pack-modal"><button className="overlay-close" onClick={onClose}><X size={18} /></button><div className="eyebrow orange">{t('PACK OPENING · SAVED TO CLUB')}</div><h2>{t('Reveal your players')}</h2><p>{t('Every card is already secured in My Club. Flip them one by one — Gold, Star and Icon pulls get a rarity walkout.')}</p><div className="pack-cards">{pack.map((card) => <div className="reveal-wrap" key={card.instanceId}>{card.revealed ? <div className="revealed-card" key={`${card.instanceId}-revealed`}><FutCard card={card} isNew /><div className="revealed-actions"><span className="actioned"><BadgeCheck size={14} /> {t('Saved to My Club')}</span></div></div> : <button className="face-down" onClick={() => onReveal(card.instanceId)}><div className="face-logo"><Crosshair size={30} /><span>CS2</span></div><div className="face-lines" /><span>{t('CLICK TO REVEAL')}</span></button>}</div>)}</div>{coaches.length > 0 && <div className="pack-coach-pull"><div className="eyebrow orange">{t('RARE COACH PULL · OWNED')}</div><p>{t('A head coach joined your club. Equip them from My Squad.')}</p><div className="pack-coach-cards">{coaches.map((coach) => <CoachCollectibleCard key={coach.id} coach={coach} />)}</div></div>}<div className="reveal-footer"><span>{revealedCount} / {pack.length} {t('revealed')}</span>{revealedCount < pack.length ? <button className="primary-button" onClick={onRevealAll}><Sparkles size={15} /> {t('Reveal All')}</button> : <button className="primary-button" onClick={onContinue}>{t('Continue to Collection')} <ChevronRight size={15} /></button>}</div></div></div>;
+  return <div className="pack-overlay"><div className="pack-modal"><button className="overlay-close" onClick={onClose}><X size={18} /></button><div className="eyebrow orange">{t('PACK OPENING · SAVED TO CLUB')}</div><h2>{t('Reveal your players')}</h2><p>{t('Every card is already secured in My Club. Flip them one by one — Gold, Star and Icon pulls get a rarity walkout.')}</p><div className="pack-cards">{pack.map((card) => <div className="reveal-wrap" key={card.instanceId}>{card.revealed ? <div className="revealed-card" key={`${card.instanceId}-revealed`}><FutCard card={card} isNew /><div className="revealed-actions"><span className="actioned"><BadgeCheck size={14} /> {t('Saved to My Club')}</span></div></div> : <button className="face-down" onClick={() => onReveal(card.instanceId)}><div className="face-logo"><Crosshair size={30} /><span>CS2</span></div><div className="face-lines" /><span>{t('CLICK TO REVEAL')}</span></button>}</div>)}</div>{coaches.length > 0 && <div className="pack-coach-pull"><div className="eyebrow orange">{t('RARE COACH PULL · OWNED')}</div><p>{t('A head coach joined your club. Equip them from My Squad.')}</p><div className="pack-coach-cards">{coaches.map((coach) => <CoachCollectibleCard key={coach.id} coach={coach} />)}</div></div>}<div className="reveal-footer"><span>{revealedCount} / {pack.length} {t('revealed')}</span>{revealedCount < pack.length ? <button className="primary-button" onClick={onRevealAll}><Sparkles size={15} /> {t('Reveal All')}</button> : <div className="reveal-actions"><button className="primary-button" onClick={onAgain} disabled={againDisabled}><Sparkles size={15} /> {t('Open Again')}</button><button className="reveal-link" onClick={onChoosePack}>{t('Choose Pack')}</button><button className="primary-button" onClick={onContinue}>{t('Continue to Collection')} <ChevronRight size={15} /></button>{againNote && <small className="reveal-note">{againNote}</small>}</div>}</div></div></div>;
 }
 
 
