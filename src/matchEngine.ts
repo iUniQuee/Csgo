@@ -108,92 +108,119 @@ export const duelWinChance = (attacker: Duelist, defender: Duelist, attackerBonu
 /** Clutch boost once a player is the last one standing (1vN). */
 const clutchBonus = (player: Duelist): number => clamp(3 + (player.clt - 80) * 0.4, 2, 9);
 
-/**
- * Absolute duel-win percentage added by the selected stance, taken from the one
- * stance model the radar also reads. The head coach is no longer folded in
- * here: coach power is part of the club's match power (see `teamBonus`).
- */
-const tacticWinEdge = (input: RoundInput, role: SimRole, clutch: boolean): number =>
-  stanceWinEdge(input.tactic ?? 'Balanced', role, clutch);
-
 type Alive = { unit: Duelist; bonus: number };
 
-const buildSquad = (input: RoundInput, teamBonus: number): Alive[] => {
-  const base = clamp(input.teamRating > 0 ? input.teamRating : 70, 50, 99);
-  return ROLES.map((role) => {
-    // A card plays the slot it was placed in, not the role printed on it, so an
-    // out-of-position lineup loses power exactly like it does on the radar.
-    const found = input.squad.find((player) => (player.slot ?? player.role) === role)
-      ?? input.squad.find((player) => player.role === role);
-    const unit: Duelist = found ?? { name: `Academy ${role}`, role, ovr: base, aim: base, rfl: base, sns: base, clt: base };
-    return { unit, bonus: teamBonus };
-  });
+/** What one round's five duels are played with. */
+export type DuelOptions = {
+  /** Round number, used by the feed lines; defaults to 1. */
+  round?: number;
+  /** Feed prefix such as `R7`. Omit it to resolve the round silently. */
+  label?: string;
+  /** Power every duel of the first squad gets: chemistry + coach + perks. */
+  squadBonus?: number;
+  /** Power every duel of the second squad gets. */
+  opponentBonus?: number;
+  /** Pre-match stance of each side, in absolute duel-win chance. */
+  tactic?: RoundTactic;
+  opponentTactic?: RoundTactic;
 };
 
-const buildOpponent = (input: RoundInput): Alive[] =>
-  ENEMY_ROLES.map((role, index) => {
-    const ovr = clamp(input.opponentOvr + ENEMY_OFFSETS[index], 50, 99);
-    const unit: Duelist = {
-      name: `${input.opponentName} #${index + 1}`,
-      role,
-      slot: role,
-      ovr,
-      aim: clamp(ovr + (role === 'Entry' ? 2 : 1), 0, 99),
-      rfl: clamp(ovr, 0, 99),
-      sns: clamp(ovr + (role === 'AWPer' ? 3 : -2), 0, 99),
-      clt: clamp(ovr - 1, 0, 99),
-    };
-    return { unit, bonus: 0 };
-  });
+/** The result of one 5v5 round, from the first squad's point of view. */
+export type DuelOutcome = {
+  squadWon: boolean;
+  squadAlive: number;
+  opponentAlive: number;
+  mvp: string;
+  lines: FeedLine[];
+};
 
-export function simulateRound(input: RoundInput, rng: Rng = Math.random): RoundSim {
-  const round = input.round;
-  const perks = input.perks;
-  const teamBonus = chemistryPower(input.chemistry)
-    + coachPower(input.coachTactical ?? 0)
-    + (perks.includes('Aim Coach') ? 2 : 0)
-    + (perks.includes('Tactical Genius') ? 1 : 0);
-  const us = buildSquad(input, teamBonus);
-  const them = buildOpponent(input);
-
+/**
+ * One round of five-a-side duels.
+ *
+ * This is the single round resolver: the live arena, its Skip button and the
+ * hourly league fixture all call it with the two clubs' five cards. Every card
+ * fights with its own four stats and OVR through `slotPower`, so a lineup's
+ * strength comes from the cards that are on the board, not from a team average.
+ *
+ * Both squads open the round (AWP long-angle pick, otherwise an entry duel) and
+ * the opener is decided by a coin flip, so two identical lineups stay even. The
+ * round is won by the side that is still standing when the duel loop ends.
+ *
+ * Nothing here reads `Math.random` when an `rng` is passed in: one seed plus the
+ * two lineups fully determine the round.
+ */
+export function duelRound(
+  squad: Duelist[],
+  opponent: Duelist[],
+  opts: DuelOptions = {},
+  rng: Rng = Math.random,
+): DuelOutcome {
+  const round = opts.round ?? 1;
+  const prefix = opts.label ?? `R${round}`;
+  const feed = typeof opts.label === 'string';
+  const squadTactic = opts.tactic ?? 'Balanced';
+  const opponentTactic = opts.opponentTactic ?? 'Balanced';
+  const us: Alive[] = squad.filter(Boolean).map((unit) => ({ unit, bonus: opts.squadBonus ?? 0 }));
+  const them: Alive[] = opponent.filter(Boolean).map((unit) => ({ unit, bonus: opts.opponentBonus ?? 0 }));
   const ourNames = new Set(us.map((entry) => entry.unit.name));
   const lines: FeedLine[] = [];
   const kills = new Map<string, number>();
   const bump = (player: Alive): number => {
     const next = (kills.get(player.unit.name) ?? 0) + 1;
     kills.set(player.unit.name, next);
-    if (next === 5) lines.push({ tag: 'ACE', text: `R${round} [${player.unit.name}] ACES the round — five kills, no answer.` });
+    if (feed && next === 5) lines.push({ tag: 'ACE', text: `${prefix} [${player.unit.name}] ACES the round — five kills, no answer.` });
     return next;
   };
   const trade = (winner: Alive, loser: Alive, note?: string): void => {
-    lines.push({ text: `R${round} [${winner.unit.name}] ${note ?? 'wins the duel'} over ${loser.unit.name} (${us.length}v${them.length}).` });
+    if (!feed) return;
+    lines.push({ text: `${prefix} [${winner.unit.name}] ${note ?? 'wins the duel'} over ${loser.unit.name} (${us.length}v${them.length}).` });
   };
 
-  // Opening phase — Entry fraggers take the first duel, AWPers can steal an opening pick on a long angle.
-  const ourAwp = us.find((entry) => entry.unit.role === 'AWPer');
-  const ourEntry = us.find((entry) => entry.unit.role === 'Entry');
-  const theirEntry = them.find((entry) => entry.unit.role === 'Entry') ?? them[0];
-  const awpChance = clamp(0.22 + ((ourAwp?.unit.sns ?? 70) - 70) / 110 + teamBonus / 45 + (ourAwp ? tacticWinEdge(input, 'AWPer', false) : 0), 0.12, 0.62);
-
-  if (ourAwp && rng() < awpChance) {
-    const victim = pick(them, rng);
-    bump(ourAwp);
-    them.splice(them.indexOf(victim), 1);
-    lines.push({ tag: 'AWP', text: `R${round} [${ourAwp.unit.name}] AWP opening pick on ${victim.unit.name} — long angle held, ${them.length} left.` });
-  } else if (ourEntry) {
+  /**
+   * One side opens the round: its AWPer can steal a pick on a long angle,
+   * otherwise its Entry takes the first duel. Each side runs it once, so no
+   * club starts the round with a free frag.
+   */
+  const opening = (actor: Alive[], foe: Alive[], stance: RoundTactic, actorIsUs: boolean): void => {
+    if (!actor.length || !foe.length) return;
+    const awp = actor.find((entry) => entry.unit.role === 'AWPer');
+    const entry = actor.find((entry) => entry.unit.role === 'Entry');
+    const foeEntry = foe.find((candidate) => candidate.unit.role === 'Entry') ?? foe[0];
+    const awpChance = clamp(
+      0.22 + ((awp?.unit.sns ?? 70) - 70) / 110 + (awp ? awp.bonus / 45 : 0) + (awp ? stanceWinEdge(stance, 'AWPer', false) : 0),
+      0.12,
+      0.62,
+    );
+    if (awp && rng() < awpChance) {
+      const victim = pick(foe, rng);
+      bump(awp);
+      foe.splice(foe.indexOf(victim), 1);
+      if (feed) lines.push({ tag: 'AWP', text: `${prefix} [${awp.unit.name}] AWP opening pick on ${victim.unit.name} — long angle held, ${foe.length} left.` });
+      return;
+    }
+    if (!entry) return;
     // The Entry opening edge (+3) is already inside slotPower via ROLE_EDGE, so it
     // is not added again here: one role edge, counted in one place.
-    const entryChance = clamp(duelWinChance(ourEntry.unit, theirEntry.unit, ourEntry.bonus, theirEntry.bonus) + tacticWinEdge(input, ourEntry.unit.role, false), 0.05, 0.95);
-    const won = rng() < entryChance;
-    if (won) {
-      bump(ourEntry);
-      them.splice(them.indexOf(theirEntry), 1);
-      lines.push({ text: `R${round} [${ourEntry.unit.name}] entry frags ${theirEntry.unit.name} to open the site (${us.length}v${them.length}).` });
+    const entryChance = clamp(duelWinChance(entry.unit, foeEntry.unit, entry.bonus, foeEntry.bonus) + stanceWinEdge(stance, entry.unit.role, false), 0.05, 0.95);
+    if (rng() < entryChance) {
+      bump(entry);
+      foe.splice(foe.indexOf(foeEntry), 1);
+      if (feed) lines.push({ text: `${prefix} [${entry.unit.name}] entry frags ${foeEntry.unit.name} to open the site (${us.length}v${them.length}).` });
     } else {
-      bump(theirEntry);
-      us.splice(us.indexOf(ourEntry), 1);
-      lines.push({ text: `R${round} [${theirEntry.unit.name}] stops our entry push — ${us.length}v${them.length}.` });
+      bump(foeEntry);
+      actor.splice(actor.indexOf(entry), 1);
+      if (feed) lines.push({ text: `${prefix} [${foeEntry.unit.name}] stops ${actorIsUs ? 'our' : 'their'} entry push — ${us.length}v${them.length}.` });
     }
+  };
+
+  // The opener carries the opening edge, so the coin decides who gets it. Over
+  // 24 rounds the two clubs open the same number of times on average.
+  if (rng() < 0.5) {
+    opening(us, them, squadTactic, true);
+    opening(them, us, opponentTactic, false);
+  } else {
+    opening(them, us, opponentTactic, false);
+    opening(us, them, squadTactic, true);
   }
 
   let clutchHero: Alive | null = null;
@@ -202,14 +229,17 @@ export function simulateRound(input: RoundInput, rng: Rng = Math.random): RoundS
 
   while (us.length && them.length) {
     if (us.length === 1) {
-      clutchHero = clutches(clutchHero, us[0]);
+      clutchHero = clutchHero ?? us[0];
       if (!clutchEnemies) clutchEnemies = them.length;
     }
     const attacker = pick(us, rng);
     const defender = pick(them, rng);
     const clutchEdge = us.length === 1 ? clutchBonus(attacker.unit) : 0;
     const enemyEdge = them.length === 1 ? clutchBonus(defender.unit) : 0;
-    const tacticEdge = tacticWinEdge(input, attacker.unit.role, us.length === 1);
+    // The stance is a per-duel edge: our stance helps our duel, theirs helps
+    // the other side of the same exchange.
+    const tacticEdge = stanceWinEdge(squadTactic, attacker.unit.role, us.length === 1)
+      - stanceWinEdge(opponentTactic, defender.unit.role, them.length === 1);
     const usWins = rng() < clamp(duelWinChance(attacker.unit, defender.unit, attacker.bonus + clutchEdge, defender.bonus + enemyEdge) + tacticEdge, 0.05, 0.95);
     if (usWins) {
       bump(attacker);
@@ -223,24 +253,69 @@ export function simulateRound(input: RoundInput, rng: Rng = Math.random): RoundS
     }
   }
 
-  const usWon = them.length === 0;
-  if (usWon && clutchHero && clutchKills >= 2) {
-    lines.push({ tag: 'CLUTCH', text: `R${round} [${clutchHero.unit.name}] closes it out with a 1v${clutchEnemies} clutch — ${clutchKills} straight duels under pressure.` });
+  const squadWon = them.length === 0;
+  if (squadWon && clutchHero && clutchKills >= 2 && feed) {
+    lines.push({ tag: 'CLUTCH', text: `${prefix} [${clutchHero.unit.name}] closes it out with a 1v${clutchEnemies} clutch — ${clutchKills} straight duels under pressure.` });
   }
 
   // Round MVP also follows the winning side: a losing entry with the most kills
   // must not be presented as the round's MVP.
-  const winningNames = usWon ? ourNames : new Set(them.map((entry) => entry.unit.name));
+  const winningNames = squadWon ? ourNames : new Set(them.map((entry) => entry.unit.name));
   const mvp = [...kills.entries()]
     .filter(([name]) => winningNames.has(name))
     .sort((a, b) => b[1] - a[1])[0]?.[0]
     ?? [...winningNames][0]
     ?? '910';
 
-  return { usWon, lines, usAlive: us.length, themAlive: them.length, mvp };
+  return { squadWon, squadAlive: us.length, opponentAlive: them.length, mvp, lines };
 }
 
-// Keeps the clutch hero reference stable across loop iterations.
-function clutches(current: Alive | null, next: Alive): Alive {
-  return current ?? next;
+/** Fills a manager's five cards into the five slots, with an academy fallback. */
+const buildSquad = (input: RoundInput): Duelist[] => {
+  const base = clamp(input.teamRating > 0 ? input.teamRating : 70, 50, 99);
+  return ROLES.map((role) => {
+    // A card plays the slot it was placed in, not the role printed on it, so an
+    // out-of-position lineup loses power exactly like it does on the radar.
+    const found = input.squad.find((player) => (player.slot ?? player.role) === role)
+      ?? input.squad.find((player) => player.role === role);
+    return found ?? { name: `Academy ${role}`, role, ovr: base, aim: base, rfl: base, sns: base, clt: base };
+  });
+};
+
+/** The opponent's five, derived from its published Team OVR. */
+const buildOpponent = (input: RoundInput): Duelist[] =>
+  ENEMY_ROLES.map((role, index) => {
+    const ovr = clamp(input.opponentOvr + ENEMY_OFFSETS[index], 50, 99);
+    return {
+      name: `${input.opponentName} #${index + 1}`,
+      role,
+      slot: role,
+      ovr,
+      aim: clamp(ovr + (role === 'Entry' ? 2 : 1), 0, 99),
+      rfl: clamp(ovr, 0, 99),
+      sns: clamp(ovr + (role === 'AWPer' ? 3 : -2), 0, 99),
+      clt: clamp(ovr - 1, 0, 99),
+    };
+  });
+
+export function simulateRound(input: RoundInput, rng: Rng = Math.random): RoundSim {
+  const teamBonus = chemistryPower(input.chemistry)
+    + coachPower(input.coachTactical ?? 0)
+    + (input.perks.includes('Aim Coach') ? 2 : 0)
+    + (input.perks.includes('Tactical Genius') ? 1 : 0);
+  // The one 5v5 round resolver: same duels, same feed text, same MVP.
+  const outcome = duelRound(buildSquad(input), buildOpponent(input), {
+    round: input.round,
+    label: `R${input.round}`,
+    squadBonus: teamBonus,
+    opponentBonus: 0,
+    tactic: input.tactic ?? 'Balanced',
+  }, rng);
+  return {
+    usWon: outcome.squadWon,
+    lines: outcome.lines,
+    usAlive: outcome.squadAlive,
+    themAlive: outcome.opponentAlive,
+    mvp: outcome.mvp,
+  };
 }

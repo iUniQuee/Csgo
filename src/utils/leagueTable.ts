@@ -13,7 +13,7 @@
  * still read the same 16-club table.
  */
 import type { LeagueTeam } from './matchmakingEngine';
-import { LEAGUE_POWER_SCALE, lineupPower, teamPower } from './tacticalPower';
+import { LEAGUE_POWER_SCALE, lineupPower, teamPower, type PowerPlayer } from './tacticalPower';
 import { radarRoundPlan, radarSeriesScore } from './radarSeries';
 
 export const SLOTS_PER_DAY = 24;
@@ -213,14 +213,19 @@ export const teamMatchPower = (team: LeagueTeam): number =>
  *
  * The score is not rolled as a win share with a made-up margin: the fixture
  * plays an MR12 series through `radarSeries` — the same engine the live radar
- * plan and the Skip button use — so the round winners, the 12:12 draws, the
- * plant/detonation wins and the defused retakes are the ones the radar itself
- * would produce for these two powers.
+ * plan and the Skip button use — and every round of it is the same 5v5 card
+ * duel the arena plays. A club's five cards fight card against card, so a +20
+ * AIM on one card moves the map, while a Team OVR average no longer decides it.
+ * The 12:12 draws, the plant/detonation wins and the defused retakes are the
+ * ones the radar itself would produce for these two lineups.
+ *
+ * A seat without a published five (a legacy row, a roster-less AI club) keeps
+ * the scalar power round at its Team OVR.
  *
  * The seed is Season + day + Division + Round + pair, so a fixture is
- * reproducible for the powers it was played with. Because a card upgrade changes
- * `strength`, an already played round must never call this again: the shared
- * table keeps the first recorded score in `league_rounds` and replays it
+ * reproducible for the lineups it was played with. Because a card upgrade
+ * changes a lineup, an already played round must never call this again: the
+ * shared table keeps the first recorded score in `league_rounds` and replays it
  * forever.
  */
 export function leagueFixtureScores(opts: {
@@ -232,21 +237,30 @@ export function leagueFixtureScores(opts: {
   season?: number;
   homeStrength?: number;
   awayStrength?: number;
-  /** Effective match power of each seat (see `teamMatchPower`). */
+  /** The seat's five cards — the fixture is played card against card. */
+  homeLineup?: PowerPlayer[];
+  awayLineup?: PowerPlayer[];
+  homeChemistry?: number;
+  awayChemistry?: number;
+  homeCoachTactical?: number;
+  awayCoachTactical?: number;
+  /** Scalar fallback power of a seat that publishes no five. */
   homePower?: number;
   awayPower?: number;
 }): FixtureScores {
   const home = clampStrength(opts.homeStrength);
   const away = clampStrength(opts.awayStrength);
-  // One shared power curve: a seat's five cards, chemistry and coach decide the
-  // fixture, and a seat without a lineup is measured at its Team OVR.
-  const homePower = opts.homePower ?? teamPower(home);
-  const awayPower = opts.awayPower ?? teamPower(away);
-  // The exact engine of the live match plan: an MR12 series where every round
-  // is a site take plus a plant/retake race, not a single win-share roll.
+  // The exact engine of the live match plan: an MR12 series of 5v5 card duels.
+  // A seat without a lineup is measured at its Team OVR through the same curve.
   const plan = radarRoundPlan({
-    homePower,
-    awayPower,
+    homeLineup: opts.homeLineup,
+    awayLineup: opts.awayLineup,
+    homeChemistry: opts.homeChemistry,
+    awayChemistry: opts.awayChemistry,
+    homeCoachTactical: opts.homeCoachTactical,
+    awayCoachTactical: opts.awayCoachTactical,
+    homePower: opts.homePower ?? teamPower(home),
+    awayPower: opts.awayPower ?? teamPower(away),
     seed: hashSeed(fixtureSeed(opts.season ?? INITIAL_SEASON, opts.dayKey, opts.division, opts.round, opts.homeId, opts.awayId)),
   });
   return radarSeriesScore(plan);
@@ -296,8 +310,12 @@ export function leagueRoundFixtures(teams: LeagueTeam[], round: number, dayKey: 
       awayId,
       homeStrength: teamStrength(home),
       awayStrength: teamStrength(away),
-      homePower: teamMatchPower(home),
-      awayPower: teamMatchPower(away),
+      homeLineup: home.lineup,
+      awayLineup: away.lineup,
+      homeChemistry: home.chemistry,
+      awayChemistry: away.chemistry,
+      homeCoachTactical: home.coachTactical,
+      awayCoachTactical: away.coachTactical,
     });
     // `league_rounds` keeps a finished MR12 shape: an overtime final (16:14,
     // 19:16, …) is stored as 13:11, 13:10 — the same winner and the same round
@@ -360,8 +378,12 @@ export function simulateLeagueTable(teams: LeagueTeam[], round: number, dayKey: 
         awayId,
         homeStrength: teamStrength(home),
         awayStrength: teamStrength(away),
-        homePower: teamMatchPower(home),
-        awayPower: teamMatchPower(away),
+        homeLineup: home.lineup,
+        awayLineup: away.lineup,
+        homeChemistry: home.chemistry,
+        awayChemistry: away.chemistry,
+        homeCoachTactical: home.coachTactical,
+        awayCoachTactical: away.coachTactical,
       });
       applyFixture(home, away, homeScore, awayScore);
     });

@@ -34,7 +34,7 @@ import {
   SLOT_WINDOW_MIN,
   sortLeague,
   teamDraws,
-  teamMatchPower,
+  teamStrength,
   withForm,
 } from './utils/leagueTable';
 import { ROLE_EDGE, chemistryPower, lineupPower, slotForRole, teamPower, type PowerPlayer } from './utils/tacticalPower';
@@ -1100,8 +1100,16 @@ function applyLeaguePairs(teams: LeagueTeam[], pairs: [string, string][], ctx: {
       awayId,
       homeStrength: home.strength ?? home.ovr,
       awayStrength: away.strength ?? away.ovr,
-      homePower: homeId === 'user' && ownPower !== null ? ownPower : teamMatchPower(home),
-      awayPower: awayId === 'user' && ownPower !== null ? ownPower : teamMatchPower(away),
+      // The signed-in club plays with its own published five, the seats with
+      // theirs: every fixture round is the same 5v5 card duel.
+      homeLineup: homeId === 'user' ? ctx.own?.lineup : home.lineup,
+      awayLineup: awayId === 'user' ? ctx.own?.lineup : away.lineup,
+      homeChemistry: homeId === 'user' ? ctx.own?.chemistry : home.chemistry,
+      awayChemistry: awayId === 'user' ? ctx.own?.chemistry : away.chemistry,
+      homeCoachTactical: homeId === 'user' ? ctx.own?.coachTactical : home.coachTactical,
+      awayCoachTactical: awayId === 'user' ? ctx.own?.coachTactical : away.coachTactical,
+      homePower: homeId === 'user' && ownPower !== null ? ownPower : undefined,
+      awayPower: awayId === 'user' && ownPower !== null ? ownPower : undefined,
     });
     const drew = outcome.homeScore === outcome.awayScore;
     const homeWon = outcome.homeScore > outcome.awayScore;
