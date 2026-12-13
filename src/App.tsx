@@ -5356,7 +5356,7 @@ function CoachSquadSlot({ coach, onOpen, onInspect }: { coach?: CoachCard; onOpe
  * drift between My Squad, Collection, Market, packs, trades and inspect views.
  */
 type MasterCardStat = { label: string; value: string | number };
-function MasterCard({ extraClass = '', tierColor, tierSoft, compact = false, locked = false, maxed = false, isNew = false, onClick, ariaLabel, ovr, role, crestSeed, showCrest = true, portrait, decor, name, team, stats, serial, serialClass = '' }: {
+function MasterCard({ extraClass = '', tierColor, tierSoft, compact = false, locked = false, maxed = false, isNew = false, onClick, ariaLabel, ovr, hideOvr = false, role, crestSeed, showCrest = true, portrait, decor, name, team, stats, statsClass = '', serial, serialClass = '' }: {
   extraClass?: string;
   tierColor: string;
   tierSoft: string;
@@ -5367,6 +5367,8 @@ function MasterCard({ extraClass = '', tierColor, tierSoft, compact = false, loc
   onClick?: () => void;
   ariaLabel: string;
   ovr: number | string;
+  /** Coaches hide the rating: their OVR never changes match maths. */
+  hideOvr?: boolean;
   role: string;
   crestSeed: string;
   showCrest?: boolean;
@@ -5375,6 +5377,7 @@ function MasterCard({ extraClass = '', tierColor, tierSoft, compact = false, loc
   name: string;
   team: ReactNode;
   stats: MasterCardStat[];
+  statsClass?: string;
   serial?: string;
   serialClass?: string;
 }) {
@@ -5394,7 +5397,7 @@ function MasterCard({ extraClass = '', tierColor, tierSoft, compact = false, loc
     {serial && <span className={`card-serial ${serialClass}`}>{serial}</span>}
     <span className="card-body">
       <span className="card-top">
-        <span className="card-ovr-block"><b className="card-ovr">{ovr}</b><i>OVR</i></span>
+        {!hideOvr && <span className="card-ovr-block"><b className="card-ovr">{ovr}</b><i>OVR</i></span>}
         <span className="card-role">{role}</span>
         {showCrest && <span className="card-crest-badge"><ClubCrest seed={crestSeed} size={compact ? 16 : 18} /></span>}
       </span>
@@ -5404,7 +5407,7 @@ function MasterCard({ extraClass = '', tierColor, tierSoft, compact = false, loc
       </span>
       <span className="card-name">{name}</span>
       <span className="card-team">{team}</span>
-      <span className={`card-stats ${stats.length === 2 ? 'is-two' : ''}`}>{stats.map((stat) => <span key={stat.label}><b>{stat.value}</b>{stat.label}</span>)}</span>
+      <span className={`card-stats ${stats.length === 2 ? 'is-two' : ''} ${statsClass}`}>{stats.map((stat) => <span key={stat.label}><b>{stat.value}</b>{stat.label}</span>)}</span>
     </span>
   </button>;
 }
@@ -5421,14 +5424,16 @@ function CoachCollectibleCard({ coach, compact = false, locked = false, onClick 
     compact={compact}
     locked={locked}
     onClick={onClick}
-    ariaLabel={locked ? `${t('UNOWNED')} · ${t('COACH')} · OVR ?` : `${coach.name} · ${t('HEAD COACH')} · OVR ${coach.ovr} · ${stars} / ${COACH_MAX_STARS} ${t('stars')}`}
-    ovr={locked ? '?' : coach.ovr}
+    ariaLabel={locked ? `${t('UNOWNED')} · ${t('COACH')}` : `${coach.name} · ${t('HEAD COACH')} · +${coach.chemBonus} ${t('CHEM')} · +${coach.tacticalBonus} ${t('TACTICAL')} · ${stars} / ${COACH_MAX_STARS} ${t('stars')}`}
+    ovr={coach.ovr}
+    hideOvr
     role={t('COACH')}
     crestSeed={locked ? t('FREE AGENT') : coach.team}
     portrait={locked ? <LockKeyhole size={compact ? 25 : 34} /> : <CoachPhoto coach={coach} />}
     name={locked ? t('UNOWNED') : coach.name}
     team={locked ? <><CountryFlag code={coach.country} /><span>{t('FREE AGENT')}</span></> : <><CountryFlag code={coach.country} />{coach.team}</>}
     stats={[{ label: t('CHEM'), value: locked ? '--' : `+${coach.chemBonus}` }, { label: t('TACTICAL'), value: locked ? '--' : `+${coach.tacticalBonus}` }]}
+    statsClass="coach-fut-stats"
     serial={!locked && coach.starter ? 'STARTER' : undefined}
   />;
 }
@@ -5453,12 +5458,10 @@ function CoachInspectModal({ coach, onClose, action, evolution, save, pull }: { 
           back={<CardBackFace
             serial={coach.starter ? t('STARTER') : 'COACH'}
             stats={[
-              { label: 'OVR', value: coach.ovr },
               { label: t('CHEM'), value: `+${coach.chemBonus}` },
               { label: t('TACTICAL'), value: `+${coach.tacticalBonus}` },
             ]}
             career={[
-              { label: 'OVR', value: coach.ovr },
               { label: 'STARS', value: `★${stars}` },
               { label: 'WINS', value: wins },
               { label: 'CHEM', value: `+${coach.chemBonus}` },
@@ -5473,7 +5476,7 @@ function CoachInspectModal({ coach, onClose, action, evolution, save, pull }: { 
         />
       </div>
       <div className="card-inspect-body">
-        <div className="eyebrow orange">{t(coachTierFor(coach.ovr))} · COACH · OVR {coach.ovr}</div>
+        <div className="eyebrow orange">{t(coachTierFor(coach.ovr))} · COACH</div>
         <h2>{coach.name}</h2>
         <div className="card-inspect-meta"><span><Shield size={12} /> {coach.team}</span><span><Globe size={12} /> {coach.country}</span>{coach.starter && <span className="serial-stamp">{t('STARTER')}</span>}</div>
         <div className={`card-edition-perk ${coachTierClass(coach)}`}>{coach.specialty}</div>
@@ -5576,7 +5579,7 @@ function CoachPickerModal({ coaches, selected, onSelect, onClose }: { coaches: C
     <div className="coach-picker-grid">{coaches.map((coach) => <button type="button" key={coach.id} className={`coach-picker-card ${coach.starter ? 'starter' : ''} ${coachTierClass(coach)} ${selected?.id === coach.id ? 'selected' : ''}`} onClick={() => onSelect(coach)}>
       <span className="coach-picker-avatar"><CoachPhoto coach={coach} /></span>
       <span className="coach-picker-copy"><strong>{coach.name}{coach.starter ? ` · ${t('STARTER')}` : ''}</strong><small><CountryFlag code={coach.country} /> {t(coachTierFor(coach.ovr))} · {coach.team} · +{coach.chemBonus} {t('CHEM')} · +{coach.tacticalBonus} {t('TACTICAL')}</small></span>
-      <span className="coach-picker-ovr">{coach.ovr}<small>OVR</small></span>
+      <span className="coach-picker-tag">{t('COACH')}</span>
       {selected?.id === coach.id && <Check size={15} className="coach-picked" />}
     </button>)}</div>
     <div className="coach-modal-foot"><span><Shield size={14} /> {coaches.length} {t('owned coach')} · {t('boosts apply to your active five')}</span></div>

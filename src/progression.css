@@ -246,8 +246,7 @@
 .coach-picker-copy { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: .16rem; }
 .coach-picker-copy strong { color: #f8fafc; font-size: .82rem; font-weight: 900; }
 .coach-picker-copy small { display: flex; align-items: center; gap: .28rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #94a3b8; font-size: 9px; font-weight: 700; }
-.coach-picker-ovr { display: flex; flex: none; flex-direction: column; align-items: center; color: #ddd6fe; font-size: 1rem; font-weight: 900; line-height: 1; }
-.coach-picker-ovr small { margin-top: .18rem; color: #64748b; font-size: 7px; letter-spacing: .1em; }
+.coach-picker-tag { display: inline-flex; flex: none; align-self: center; border: 1px solid rgba(148, 163, 184, .35); border-radius: 999px; background: rgba(15, 23, 42, .62); padding: .16rem .5rem; color: #e2e8f0; font-size: 7.5px; font-weight: 900; letter-spacing: .12em; }
 .coach-picked { flex: none; color: #34d399; }
 .coach-modal-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem; margin-top: 1.1rem; border-top: 1px solid rgba(51, 65, 85, .7); padding-top: .9rem; color: #64748b; font-size: 9px; font-weight: 700; }
 .coach-modal-foot > span { display: inline-flex; align-items: center; gap: .35rem; }

@@ -729,9 +729,10 @@
 }
 .card-body{ position:relative; z-index:4; display:flex; flex-direction:column; height:100%; gap:.22rem; padding:.5rem .55rem .45rem; }
 .card-body .card-top{ position:relative; z-index:10; display:flex; align-items:flex-start; justify-content:space-between; gap:.25rem; }
-.card-ovr-block{ display:flex; flex-direction:column; line-height:1; }
+.card-ovr-block{ display:flex; flex-direction:column; align-items:flex-start; line-height:1; }
 .card-ovr-block .card-ovr{ font-size:1.7rem; line-height:1; font-weight:900; letter-spacing:-.03em; font-variant-numeric:tabular-nums; text-shadow:0 1px 0 rgba(255,255,255,.5),0 1px 2px rgba(2,6,23,.28); }
-.card-ovr-block i{ margin-top:.14rem; font-style:normal; font-size:6.5px; font-weight:900; letter-spacing:.22em; opacity:.8; text-shadow:0 1px 0 rgba(255,255,255,.35); }
+/* The label sits on its own line, 3px under the digits: no overlap, no clipping. */
+.card-ovr-block i{ display:block; margin-top:3px; font-style:normal; font-size:8.5px; line-height:1; font-weight:900; letter-spacing:.09em; opacity:.82; text-shadow:0 1px 0 rgba(255,255,255,.35); }
 .card-body .card-role{ margin:.375rem 0 0; max-width:none; overflow:visible; white-space:nowrap; border-radius:999px; border:1px solid rgba(2,6,23,.5); background:rgba(255,255,255,.24); padding:.16rem .46rem; font-size:8px; font-weight:900; letter-spacing:.1em; text-transform:uppercase; box-shadow:0 1px 1px rgba(255,255,255,.25); }
 .card-rarity-icon{ display:inline-flex; align-items:center; justify-content:center; width:1.05rem; height:1.05rem; border-radius:999px; background:rgba(2,6,23,.14); color:inherit; opacity:.85; }
 .card-body .card-portrait{
@@ -870,6 +871,7 @@
 .fut-card.compact{ max-width:180px; aspect-ratio:.66; }
 .fut-card.compact .card-body{ padding:.42rem .46rem .38rem; gap:.16rem; }
 .fut-card.compact .card-ovr-block .card-ovr{ font-size:1.36rem; }
+.fut-card.compact .card-ovr-block i{ margin-top:2px; font-size:7.5px; letter-spacing:.08em; }
 .fut-card.compact .card-role{ font-size:7px; padding:.13rem .38rem; }
 .fut-card.compact .card-body .card-name{ font-size:.72rem; }
 .fut-card.compact .card-stats b{ font-size:11.5px; }
@@ -878,6 +880,7 @@
   .fut-card{ max-width:100%; }
   .card-body{ padding:.4rem .45rem .34rem; }
   .card-ovr-block .card-ovr{ font-size:1.45rem; }
+  .card-ovr-block i{ margin-top:2px; font-size:7.5px; }
 }
 
 /* ==== club card action buttons ==== */
@@ -5462,8 +5465,9 @@ html[lang="mn"] .coach-fut-card .card-stats.coach-fut-stats { font-size: 6px; le
   min-height: 2.2rem;
 }
 .fut-card.master-card .card-ovr-block { align-self: start; justify-self: start; gap: .1rem; }
-.fut-card.master-card .card-ovr-block .card-ovr { font-size: 1.85rem; line-height: .86; }
-.fut-card.master-card .card-ovr-block i { margin-top: .1rem; font-size: 6px; letter-spacing: .18em; }
+/* line-height must stay 1: a tighter box lets the digits spill onto the label. */
+.fut-card.master-card .card-ovr-block .card-ovr { font-size: 1.8rem; line-height: 1; }
+.fut-card.master-card .card-ovr-block i { display: block; margin-top: 3px; font-size: 8.5px; line-height: 1; letter-spacing: .09em; }
 .fut-card.master-card .card-body .card-role {
   justify-self: center;
   align-self: start;
@@ -5613,6 +5617,7 @@ html[lang="mn"] .coach-fut-card .card-stats.coach-fut-stats { font-size: 6px; le
 .fut-card.master-card .card-stats b { font-size: 7.1739cqw; line-height: .95; }
 .fut-card.master-card.compact .card-body { padding: .58rem .56rem 5.2174cqw; }
 .fut-card.master-card.compact .card-ovr-block .card-ovr { font-size: 1.55rem; }
+.fut-card.master-card.compact .card-ovr-block i { margin-top: 2px; font-size: 7.5px; letter-spacing: .08em; }
 .fut-card.master-card.compact .card-body .card-role { max-width: 5rem; padding: .12rem .34rem; font-size: 6.6px; }
 .fut-card.master-card.compact .card-crest-badge { width: 1.3rem; height: 1.3rem; }
 .fut-card.master-card.compact .card-body .card-name { min-height: 12px; font-size: .72rem; }
@@ -6086,3 +6091,46 @@ html[lang="mn"] .coach-fut-card .card-stats.coach-fut-stats { font-size: 6px; le
 .card-role-edge { margin: .35rem 0 .1rem; font-size: .62rem; }
 .slot-role-bonus.in-slot, .card-role-edge.in-slot { border-color: rgba(52, 211, 153, .35); background: rgba(52, 211, 153, .1); color: #6ee7b7; }
 .slot-role-bonus.out-slot, .card-role-edge.out-slot { border-color: rgba(248, 113, 113, .35); background: rgba(248, 113, 113, .1); color: #fca5a5; }
+
+/* ==== Coach card: no rating number, a COACH label, stronger CHEM/TACT block ====
+   A coach's OVR never changes match maths, so the card shows only the two
+   bonuses that do. The shell stays the MasterCard so every surface matches. */
+.fut-card.master-card.coach-fut-card .card-body .card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: .3rem;
+  min-height: 0;
+}
+.fut-card.master-card.coach-fut-card .card-body .card-role {
+  justify-self: auto;
+  align-self: flex-start;
+  max-width: calc(100% - 2rem);
+  margin: .1rem 0 0;
+  padding: .2rem .52rem;
+  border-color: rgba(2, 6, 23, .42);
+  background: rgba(2, 6, 23, .68);
+  color: #f8fafc;
+  font-size: 8px;
+  letter-spacing: .14em;
+  box-shadow: 0 1px 2px rgba(2, 6, 23, .28);
+}
+.fut-card.master-card.compact.coach-fut-card .card-body .card-role {
+  margin-top: .08rem;
+  padding: .15rem .4rem;
+  font-size: 7px;
+  letter-spacing: .1em;
+}
+.fut-card.master-card.coach-fut-card .card-crest-badge { justify-self: auto; align-self: flex-start; }
+.fut-card.master-card.coach-fut-card .card-body .card-stats.coach-fut-stats {
+  margin-top: .08rem;
+  padding-top: 3.4cqw;
+  border-top-color: rgba(2, 6, 23, .4);
+  font-size: 4.4cqw;
+  font-weight: 900;
+  letter-spacing: .03em;
+}
+.fut-card.master-card.coach-fut-card .card-body .card-stats.coach-fut-stats b { font-size: 8.7cqw; line-height: 1; }
+.fut-card.master-card.compact.coach-fut-card .card-body .card-stats.coach-fut-stats { font-size: 4cqw; padding-top: 3cqw; }
+.fut-card.master-card.compact.coach-fut-card .card-body .card-stats.coach-fut-stats b { font-size: 7.7cqw; }
+html[lang="mn"] .fut-card.master-card.coach-fut-card .card-body .card-stats.coach-fut-stats { letter-spacing: .01em; }
