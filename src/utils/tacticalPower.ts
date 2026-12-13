@@ -24,7 +24,7 @@
 /** How each card stat contributes to a player's tactical power. */
 export const STAT_WEIGHTS = { aim: 0.38, rfl: 0.22, sns: 0.18, clt: 0.12, ovr: 0.1 } as const;
 /** The AWPer's long-sightline edge in a duel. */
-export const AWP_EDGE = 9;
+export const AWP_EDGE = 4;
 /** Extra power the final surviving player gets from CLT. */
 export const LAST_MAN_CLT_WEIGHT = 0.12;
 /** Team chemistry: every 25 points are worth +1 power for each player. */
@@ -53,6 +53,11 @@ export type PowerPlayer = PowerStats & { name?: string; slot?: string };
 /** The five roles every club fields, in card/slot order. */
 export const POWER_ROLES = ['Entry', 'AWPer', 'IGL', 'Rifler', 'Lurker'] as const;
 export type PowerRole = (typeof POWER_ROLES)[number];
+/**
+ * The role edge a card gets when it plays its own natural slot. Every role now
+ * brings a small edge, so no single role is the only one worth fielding.
+ */
+export const ROLE_EDGE: Record<PowerRole, number> = { Entry: 3, AWPer: AWP_EDGE, IGL: 2, Rifler: 2, Lurker: 2 };
 
 /** `Support` is the ecosystem's name for the Lurker slot. */
 export const slotForRole = (role?: string): PowerRole => {
@@ -81,9 +86,10 @@ export const roleFit = (role: string | undefined, slot: string | undefined): num
 /**
  * Weighted power of one player in the slot they occupy. AIM and RFL win the
  * exchange, SNS controls the first shot and utility, CLT decides the last-man
- * duel, and OVR supplies the small general-quality edge. The AWPer gets the
- * long-angle bonus only in the AWPer slot, a misfit loses part of its stats,
- * and a player left alone on their team gets the CLT-weighted clutch value.
+ * duel, and OVR supplies the small general-quality edge. The role edge is added
+ * only in the card's own slot (the AWPer keeps the long-angle edge that way), a
+ * misfit loses part of its stats instead, and a player left alone on their team
+ * gets the CLT-weighted clutch value.
  */
 export const slotPower = (player: PowerStats, slot: string | undefined, lastMan = false): number => {
   const position = slotForRole(slot);
@@ -93,8 +99,9 @@ export const slotPower = (player: PowerStats, slot: string | undefined, lastMan 
     + player.sns * STAT_WEIGHTS.sns
     + player.clt * STAT_WEIGHTS.clt
     + player.ovr * STAT_WEIGHTS.ovr;
-  const awp = player.role === 'AWPer' && position === 'AWPer' ? AWP_EDGE : 0;
-  return base * fit + awp + (lastMan ? clamp(player.clt, 0, 99) * LAST_MAN_CLT_WEIGHT : 0);
+  // One edge per card, only when it holds its own slot: fit is 1 exactly then.
+  const roleEdge = fit === 1 ? ROLE_EDGE[slotForRole(player.role)] : 0;
+  return base * fit + roleEdge + (lastMan ? clamp(player.clt, 0, 99) * LAST_MAN_CLT_WEIGHT : 0);
 };
 
 /** Power of one player in their natural slot. */

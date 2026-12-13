@@ -181,7 +181,9 @@ export function simulateRound(input: RoundInput, rng: Rng = Math.random): RoundS
     them.splice(them.indexOf(victim), 1);
     lines.push({ tag: 'AWP', text: `R${round} [${ourAwp.unit.name}] AWP opening pick on ${victim.unit.name} — long angle held, ${them.length} left.` });
   } else if (ourEntry) {
-    const entryChance = clamp(duelWinChance(ourEntry.unit, theirEntry.unit, ourEntry.bonus + 2, theirEntry.bonus) + tacticWinEdge(input, ourEntry.unit.role, false), 0.05, 0.95);
+    // The Entry opening edge (+3) is already inside slotPower via ROLE_EDGE, so it
+    // is not added again here: one role edge, counted in one place.
+    const entryChance = clamp(duelWinChance(ourEntry.unit, theirEntry.unit, ourEntry.bonus, theirEntry.bonus) + tacticWinEdge(input, ourEntry.unit.role, false), 0.05, 0.95);
     const won = rng() < entryChance;
     if (won) {
       bump(ourEntry);

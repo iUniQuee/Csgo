@@ -37,7 +37,7 @@ import {
   teamMatchPower,
   withForm,
 } from './utils/leagueTable';
-import { chemistryPower, lineupPower, teamPower, type PowerPlayer } from './utils/tacticalPower';
+import { ROLE_EDGE, chemistryPower, lineupPower, slotForRole, teamPower, type PowerPlayer } from './utils/tacticalPower';
 import { roleSubStats } from './utils/cardStats';
 import { radarRoundPlan } from './utils/radarSeries';
 import { isSoundMuted, playSound, setSoundMuted, subscribeSoundMuted } from './utils/sound';
@@ -466,6 +466,12 @@ const PLACEHOLDER_CLUB = /^(the\s*mongolz|tmz|your club)$/i;
 const clubLabel = (teamName?: string): string => { const trimmed = (teamName ?? '').trim(); if (!trimmed || PLACEHOLDER_CLUB.test(trimmed)) return document.documentElement.lang === 'mn' ? 'ТАНЫ КЛУБ' : 'YOUR CLUB'; return trimmed; };
 const clubMonogram = (teamName?: string): string => { const letters = clubLabel(teamName).replace(/[^a-z0-9]/gi, ''); return letters.slice(0, 3).toUpperCase() || 'MON'; };
 const roleLabel = (role: string): string => role === 'Lurker' ? 'SUPPORT' : role === 'AWPer' ? 'AWPER' : role.toUpperCase();
+/** Short badge for the power a card gains in its own slot, e.g. "+4 AWP". */
+const roleEdgeLabel = (role: string): string => {
+  const edge = ROLE_EDGE[slotForRole(role)];
+  const name = slotForRole(role) === 'Lurker' ? 'SUPPORT' : slotForRole(role) === 'AWPer' ? 'AWP' : slotForRole(role).toUpperCase();
+  return `+${edge} ${name}`;
+};
 const roleBonusLabel: Record<Role, string> = {
   Entry: 'OPENING PRESSURE',
   AWPer: 'AWP COVERAGE',
@@ -2179,17 +2185,20 @@ function applyMonthlyRoster(roster: MonthlyRoster): number {
   return applied;
 }
 
-/** The manager's own created card was made as ENTRY; he asked for IGL instead. */
-const MY_PRO_ROLE_FIX = { name: 'iunique', from: 'Entry' as Role, to: 'IGL' as Role };
-/** Applies the fix above to that one card only; every other card keeps its role. */
-const myProRoleFor = (card: OwnedCard): Role => {
-  const role: Role = roles.includes(card.role) ? card.role : 'Rifler';
+/** The saved role of a MY PRO card; an unknown role falls back to Rifler. */
+const myProRoleFor = (card: OwnedCard): Role => (roles.includes(card.role) ? card.role : 'Rifler');
+/**
+ * One-time repair for the deleted Entry → IGL override: a save made while it was
+ * live holds IGL on that card. Restore the Entry the manager actually created.
+ */
+const MY_PRO_ROLE_REPAIR = { name: 'iunique', saved: 'IGL' as Role, created: 'Entry' as Role };
+const repairedMyProRole = (card: OwnedCard, role: Role): Role => {
   const key = card.name.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
-  return key === MY_PRO_ROLE_FIX.name && role === MY_PRO_ROLE_FIX.from ? MY_PRO_ROLE_FIX.to : role;
+  return key === MY_PRO_ROLE_REPAIR.name && role === MY_PRO_ROLE_REPAIR.saved ? MY_PRO_ROLE_REPAIR.created : role;
 };
 /** Keeps owned base cards on the latest synced ratings and team; editions keep their boosts. */
 const normalizeMyProCard = (card: OwnedCard): OwnedCard => {
-  const role = myProRoleFor(card);
+  const role = repairedMyProRole(card, myProRoleFor(card));
   const xp = Math.max(0, Math.floor(Number(card.myProXp ?? card.xp) || 0));
   const rank = myProRankForXp(xp);
   const counters = {
@@ -5597,6 +5606,8 @@ function SquadPage({ owned, squad, setSquad, coachCard, setCoachCard, ownedCoach
   const myProChemBonus = myPro && Object.values(squad).includes(myPro.instanceId) && myProTraitsFor(myPro).includes('Tactical Genius') ? MY_PRO_TRAIT_BONUS['Tactical Genius'].chem : 0;
   const equippedCoach = ownedCoaches.find((coach) => coach.id === coachCard) ?? coachWithStars(coachFor(coachCard) ?? STARTER_COACH, coachStars[coachCard]);
   const [inspect, setInspect] = useState<OwnedCard | null>(null);
+  /** Slot the inspected card came from, so the modal can flag a misfit. */
+  const [inspectSlot, setInspectSlot] = useState<Role | null>(null);
   const [coachOpen, setCoachOpen] = useState(false);
   const [coachInspect, setCoachInspect] = useState<CoachCard | null>(null);
   // Re-read the inspected coach from the boosted catalog so a star evolution is
@@ -5654,9 +5665,9 @@ function SquadPage({ owned, squad, setSquad, coachCard, setCoachCard, ownedCoach
       <span className="chem-key coach"><i />{t('Head Coach')}</span>
     </div>
     <ChemistryLinks owned={owned} squad={squad} coach={equippedCoach} />
-    <div className="squad-grid coach-grid">{roles.map((role) => <SquadSlot key={role} role={role} card={owned.find((item) => item.instanceId === squad[role])} onOpenPicker={() => { setPickerMode('add'); setPickerRole(role); }} onInspect={() => { const equipped = owned.find((item) => item.instanceId === squad[role]); if (equipped) setInspect(equipped); }} />)}<CoachSquadSlot coach={equippedCoach} onOpen={() => setCoachOpen(true)} onInspect={setCoachInspect} /></div>
+    <div className="squad-grid coach-grid">{roles.map((role) => <SquadSlot key={role} role={role} card={owned.find((item) => item.instanceId === squad[role])} onOpenPicker={() => { setPickerMode('add'); setPickerRole(role); }} onInspect={() => { const equipped = owned.find((item) => item.instanceId === squad[role]); if (equipped) { setInspectSlot(role); setInspect(equipped); } }} />)}<CoachSquadSlot coach={equippedCoach} onOpen={() => setCoachOpen(true)} onInspect={setCoachInspect} /></div>
     <PreMatchTactics tactic={tactic} onChange={setTactic} />
-    {inspect && <CardInspectModal card={inspect} onClose={() => setInspect(null)} onPhotoChange={inspect.myPro ? onMyProPhotoChange : undefined} action={squadIds.has(inspect.instanceId) ? { label: t('Swap Player'), onClick: () => { setInspect(null); setPickerMode('swap'); setPickerRole(inspect.role); } } : { label: t('Add to Squad'), onClick: () => { setSquad({ ...squad, [inspect.role]: inspect.instanceId }); setInspect(null); } }} />}
+    {inspect && <CardInspectModal card={inspect} slot={inspectSlot ?? undefined} onClose={() => { setInspect(null); setInspectSlot(null); }} onPhotoChange={inspect.myPro ? onMyProPhotoChange : undefined} action={squadIds.has(inspect.instanceId) ? { label: t('Swap Player'), onClick: () => { setInspect(null); setPickerMode('swap'); setPickerRole(inspect.role); } } : { label: t('Add to Squad'), onClick: () => { setSquad({ ...squad, [inspect.role]: inspect.instanceId }); setInspect(null); } }} />}
     {liveCoachInspect && <CoachInspectModal coach={liveCoachInspect} onClose={() => setCoachInspect(null)} action={{ label: t('Change coach'), onClick: () => { setCoachInspect(null); setCoachOpen(true); } }} evolution={{ stars: liveCoachInspect.stars ?? 1, wins: coachWins[liveCoachInspect.id] ?? 0, coins, coaches: ownedCoaches, onEvolve: onEvolveCoach }} />}
     {coachOpen && <CoachPickerModal coaches={ownedCoaches} selected={equippedCoach} onSelect={(coach) => { if (ownedCoaches.some((ownedCoach) => ownedCoach.id === coach.id)) setCoachCard(coach.id); setCoachOpen(false); }} onClose={() => setCoachOpen(false)} />}
     {pickerRole && <SquadPickerModal role={pickerRole} mode={pickerMode} cards={owned.filter((card) => card.role === pickerRole && (squad[pickerRole] === card.instanceId || !squadIds.has(card.instanceId)))} activeId={squad[pickerRole]} onSelect={(card) => { setSquad({ ...squad, [pickerRole]: card.instanceId }); setPickerRole(null); }} onClose={() => setPickerRole(null)} />}
@@ -5685,7 +5696,11 @@ function DailyQuestsPanel({ quests, onClaim, compact = false }: { quests: QuestS
 
 function SquadSlot({ role, card, onOpenPicker, onInspect }: { role: Role; card?: OwnedCard; onOpenPicker: () => void; onInspect: () => void }) {
   const { t } = useI18n();
-  return <div className={`squad-slot ${card ? 'filled' : ''}`}>{card ? <FutCard card={card} compact onClick={onInspect} /> : <button type="button" className="coach-card-slot empty-player-slot" onClick={onOpenPicker} aria-label={`${t('Add player')} · ${t(roleLabel(role))}`}>
+  const inSlot = !card || slotForRole(card.role) === slotForRole(role);
+  return <div className={`squad-slot ${card ? 'filled' : ''}`}>{card ? <>
+    <FutCard card={card} compact onClick={onInspect} />
+    <div className={`slot-role-bonus ${inSlot ? 'in-slot' : 'out-slot'}`}>{inSlot ? t(roleEdgeLabel(card.role)) : `⚠ ${t('OUT OF POSITION')}`}</div>
+  </> : <button type="button" className="coach-card-slot empty-player-slot" onClick={onOpenPicker} aria-label={`${t('Add player')} · ${t(roleLabel(role))}`}>
     <span className="coach-card-glow" />
     <span className="coach-card-top"><span>{t('ROLE SLOT')}</span><b>--</b></span>
     <span className="coach-card-avatar"><Plus size={22} /></span>
@@ -6030,7 +6045,7 @@ function CardFlipView({ cardKey, front, back }: { cardKey: string; front: ReactN
   </div>;
 }
 
-function CardInspectModal({ card, onClose, action, album, inspectOnly = false, ownerLabel = '', onPhotoChange }: { card: InspectCard; onClose: () => void; action?: { label: string; onClick: () => void; disabled?: boolean }; album?: { locked: boolean; disabled?: boolean; alreadyInAlbum?: boolean; onToggle: () => void }; inspectOnly?: boolean; ownerLabel?: string; onPhotoChange?: MyProPhotoChange }) {
+function CardInspectModal({ card, slot, onClose, action, album, inspectOnly = false, ownerLabel = '', onPhotoChange }: { card: InspectCard; slot?: Role; onClose: () => void; action?: { label: string; onClick: () => void; disabled?: boolean }; album?: { locked: boolean; disabled?: boolean; alreadyInAlbum?: boolean; onToggle: () => void }; inspectOnly?: boolean; ownerLabel?: string; onPhotoChange?: MyProPhotoChange }) {
   const { t } = useI18n();
   const power = cardPower(card);
   const level = cardLevel(card.level);
@@ -6092,6 +6107,10 @@ function CardInspectModal({ card, onClose, action, album, inspectOnly = false, o
       </div>
       <div className="card-inspect-body">
         <div className="eyebrow orange">{t(card.rarity ?? rarityForOvr(power.ovr))} · {t(roleLabel(card.role))} · OVR {power.ovr}</div>
+        {(() => {
+          const inSlot = !slot || slotForRole(slot) === slotForRole(card.role);
+          return <div className={`card-role-edge ${inSlot ? 'in-slot' : 'out-slot'}`}>{inSlot ? t(roleEdgeLabel(card.role)) : `⚠ ${t('OUT OF POSITION')}`}</div>;
+        })()}
         {inspectOnly && <div className="card-inspect-lock">🔎 {t('INSPECT ONLY')} · {t('This card belongs to another manager. Upgrade and transfer actions are hidden.')}{ownerLabel ? ` · ${t('Owner')}: ${ownerLabel}` : ''}</div>}
         <h2>{card.name}</h2>
         <div className="card-inspect-meta"><span><Shield size={12} /> {card.team || t('Free agent')}</span><span><Globe size={12} /> {region}</span>{card.serial && <span className={card.oneOfOne ? 'serial-stamp one-of-one' : 'serial-stamp'}>{card.serial}</span>}</div>

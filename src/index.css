@@ -6075,3 +6075,14 @@ html[lang="mn"] .coach-fut-card .card-stats.coach-fut-stats { font-size: 6px; le
   .reveal-actions button { flex: 1 1 auto; justify-content: center; }
   .reveal-note { text-align: center; }
 }
+
+/* ==== Role edge badges (Squad slot + card inspect) ==== */
+.slot-role-bonus, .card-role-edge {
+  display: inline-flex; align-items: center; gap: .25rem; width: fit-content;
+  border-radius: 999px; border: 1px solid rgba(148, 163, 184, .28);
+  padding: .1rem .45rem; font-size: .58rem; font-weight: 800; letter-spacing: .06em;
+}
+.slot-role-bonus { margin: .3rem auto 0; }
+.card-role-edge { margin: .35rem 0 .1rem; font-size: .62rem; }
+.slot-role-bonus.in-slot, .card-role-edge.in-slot { border-color: rgba(52, 211, 153, .35); background: rgba(52, 211, 153, .1); color: #6ee7b7; }
+.slot-role-bonus.out-slot, .card-role-edge.out-slot { border-color: rgba(248, 113, 113, .35); background: rgba(248, 113, 113, .1); color: #fca5a5; }
