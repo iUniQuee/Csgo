@@ -10,12 +10,12 @@ const STORAGE_KEY = 'cs2-ultimate-team-language-v2';
 const CS2_ENGLISH_TERMS = new Set([
   'ENTRY', 'AWPER', 'IGL', 'RIFLER', 'SUPPORT', 'COACH',
   'Coach',
-  'Common', 'Uncommon', 'Rare', 'Epic', 'Legendary', 'Mythic', '1 of 1', 'Major MVP',
-  'Bronze', 'Silver', 'Gold', 'Platinum', 'Diamond', 'Global',
+  'Common', 'Uncommon', 'Rare', 'Legendary', 'Mythic', 'Wonderkid', 'OTW', '1 of 1', 'Major MVP',
+  'Platinum', 'Diamond', 'Global',
   'Gold Nova', 'Master Guardian', 'Guardian Elite', 'Vanguard', 'Legendary Eagle',
   'Supreme Legend', 'World Class', 'Pro Series', 'Eagle Elite', 'Prime Division',
   'Major Elite', 'Supreme Elite', 'Global Elite',
-  'Star', 'Icon', 'Wonderkid', 'TOTW',
+  'TOTW',
 ]);
 
 const MN: Record<string, string> = {
@@ -521,7 +521,7 @@ const MN_EXTRA: Record<string, string> = {
   'Accent': 'Өнгө',
   'PACK OPENING · SAVED TO CLUB': 'БАГЦ НЭЭХ · КЛУБТ ХАДГАЛСАН',
   'Reveal your players': 'Тоглогчдоо нээгээрэй',
-  'Every card is already secured in My Club. Flip them one by one — Gold, Star and Icon pulls get a rarity walkout.': 'Бүх карт “Миний цуглуулга”-д хадгалагдсан. Картуудыг нэг нэгээр нь эргүүлж нээгээрэй. Gold, Star болон Icon картууд тусгай танилцуулгатай гарч ирнэ.',
+  'Every card is already secured in My Club. Flip them one by one — Rare, Legendary and Mythic pulls get a tag walkout.': 'Бүх карт “Миний цуглуулга”-д хадгалагдсан. Картуудыг нэг нэгээр нь эргүүлж нээгээрэй. Rare, Legendary болон Mythic картууд тусгай танилцуулгатай гарч ирнэ.',
   'CLICK TO REVEAL': 'НЭЭХИЙН ТУЛД ДАР',
   'Saved to My Club': 'Цуглуулгад хадгалсан',
   'RARE COACH PULL · OWNED': 'ХОВОР ДАСГАЛЖ · ЭЗЭМШСЭН',
@@ -752,6 +752,7 @@ const MN_EXTRA: Record<string, string> = {
   'Epic': 'Эпик',
   'Legendary': 'Домогт',
   'Mythic': 'Мифик',
+  'OTW': 'OTW',
   '1 of 1': '1-ээс-1',
   'Common rookie': 'Common шинэ тоглогч',
   'Uncommon pro': 'Uncommon мэргэжилтэн',

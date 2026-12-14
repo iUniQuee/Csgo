@@ -5,41 +5,28 @@
  * expected at runtime: FutCard falls back to the built-in silhouette + team
  * emblem instead of showing a broken image.
  */
+import { CARD_TAGS, cardTagFor, type CardTag, type CardTagName } from './cardTags';
+
 /**
- * The one place a card's grade comes from: its OVR.
+ * The one place a card's tag comes from: its OVR plus its edition.
  *
- * `name` is the label a card shows and `color` is the only color a card may
- * take, so an edition (TOTW, Era, Wonderkid, Major MVP) can never repaint a
- * card or rename its band. Editions are printed as a separate small tag.
+ * The eight tags (name, color, band) live in `cardTags.ts`. This module only
+ * re-exports them, so a card can never take a name or a color from an edition.
  */
-export type RarityName = 'Common' | 'Uncommon' | 'Rare' | 'Epic' | 'Legendary' | 'Mythic' | '1 of 1';
+export type RarityName = CardTagName;
 /** Edition labels: a tag on the card, never a grade or a color. */
-export type EditionName = 'Wonderkid' | 'Era' | 'TOTW' | 'Major MVP';
+export type EditionName = 'Wonderkid' | 'OTW' | 'Era' | 'TOTW' | 'Major MVP';
 export type RarityBand = RarityName | EditionName;
-export type OvGrade = { name: RarityName; color: string; soft: string; slug: string; min: number };
+export type OvGrade = CardTag;
 
-const grade = (name: RarityName, color: string, min: number): OvGrade => ({
-  name, color, min, slug: name.toLowerCase().replace(/[^a-z0-9]+/g, '-'), soft: `${color}26`,
-});
+/** Lowest OVR first: the eight tags live in `cardTags.ts` and nowhere else. */
+export const OVR_GRADES: readonly OvGrade[] = CARD_TAGS;
 
-/** Lowest OVR first. `forOvr` walks this list from the top. */
-export const OVR_GRADES: readonly OvGrade[] = [
-  grade('Common', '#94a3b8', 45),
-  grade('Uncommon', '#c3cbd9', 55),
-  grade('Rare', '#f5c451', 68),
-  grade('Epic', '#ec4899', 80),
-  grade('Legendary', '#3b82f6', 87),
-  grade('Mythic', '#8b5cf6', 90),
-  grade('1 of 1', '#f8fafc', 95),
-];
-
-/** The grade of a rating. Name and color both come from here, nowhere else. */
-export const forOvr = (ovr: number): OvGrade => {
-  const rating = Number.isFinite(ovr) ? Math.round(ovr) : 45;
-  let found = OVR_GRADES[0];
-  OVR_GRADES.forEach((entry) => { if (rating >= entry.min) found = entry; });
-  return found;
-};
+/**
+ * The tag of a rating alone. Name and color both come from `cardTags.ts`; a
+ * 90–96 card without its edition reads Mythic.
+ */
+export const forOvr = (ovr: number): OvGrade => cardTagFor(ovr);
 
 export type ProPlayer2026 = {
   name: string;

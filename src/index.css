@@ -674,6 +674,10 @@
 .card-edition-chip {
   display: inline-block;
   align-self: center;
+  /* A chip is as wide as its word, never the card: the grid would stretch it. */
+  justify-self: center;
+  width: fit-content;
+  max-width: 100%;
   margin-top: 3px;
   padding: 1px 6px;
   border: 1px solid rgba(255, 255, 255, .28);
@@ -686,79 +690,8 @@
   color: rgba(248, 250, 252, .78);
   background: rgba(2, 6, 23, .3);
 }
-.walkout.grade-epic { border-color:#ec4899; box-shadow:0 0 70px rgba(236,72,153,.4); }
-.walkout.grade-legendary { border-color:#3b82f6; box-shadow:0 0 70px rgba(59,130,246,.4); }
-.walkout.grade-mythic { border-color:#8b5cf6; box-shadow:0 0 70px rgba(139,92,246,.42); }
-.walkout.grade-one-of-one { border-color:#f8fafc; box-shadow:0 0 80px rgba(248,250,252,.45); }
-
-/*
- * The grade owns the frame variables of the master card. This block sits last
- * and is scoped to `.master-card`, so neither `.tier-*` nor `.is-era` (which
- * come earlier) can repaint a card by its edition.
- */
-.fut-card.master-card.grade-common {
-  --frame-metal: linear-gradient(135deg, #eef2f7 0%, #94a3b8 24%, #dfe6ee 48%, #4b5563 72%, #b7c1cf 100%);
-  --frame-edge: rgba(203, 213, 225, .94);
-  --frame-line: rgba(226, 232, 240, .94);
-  --frame-line-2: rgba(30, 41, 59, .5);
-  --frame-glow: rgba(148, 163, 184, .32);
-  --frame-glow-strong: rgba(203, 213, 225, .55);
-  --card-surface: linear-gradient(160deg, #f1f5f9 0%, #cbd5e1 48%, #94a3b8 100%);
-}
-.fut-card.master-card.grade-uncommon {
-  --frame-metal: linear-gradient(135deg, #ffffff 0%, #c3cbd9 24%, #f8fafc 48%, #7c8798 72%, #e2e8f0 100%);
-  --frame-edge: rgba(226, 232, 240, .96);
-  --frame-line: rgba(248, 250, 252, .96);
-  --frame-line-2: rgba(71, 85, 105, .44);
-  --frame-glow: rgba(195, 203, 217, .36);
-  --frame-glow-strong: rgba(241, 245, 249, .6);
-  --card-surface: linear-gradient(160deg, #f8fafc 0%, #dde3ec 48%, #aab5c4 100%);
-}
-.fut-card.master-card.grade-rare {
-  --frame-metal: linear-gradient(135deg, #fff6c9 0%, #f5c451 20%, #fffbe6 44%, #a16207 70%, #f5d97a 100%);
-  --frame-edge: rgba(255, 239, 178, .98);
-  --frame-line: rgba(255, 248, 214, .98);
-  --frame-line-2: rgba(120, 86, 8, .72);
-  --frame-glow: rgba(245, 196, 81, .5);
-  --frame-glow-strong: rgba(255, 215, 106, .82);
-  --card-surface: linear-gradient(160deg, #fffdf2 0%, #ffe9a8 46%, #e0b84c 100%);
-}
-.fut-card.master-card.grade-epic {
-  --frame-metal: linear-gradient(135deg, #fce7f3 0%, #ec4899 23%, #fdf2f8 47%, #9d174d 72%, #f472b6 100%);
-  --frame-edge: rgba(251, 207, 232, .98);
-  --frame-line: rgba(253, 242, 248, .98);
-  --frame-line-2: rgba(131, 24, 67, .64);
-  --frame-glow: rgba(236, 72, 153, .5);
-  --frame-glow-strong: rgba(249, 168, 212, .8);
-  --card-surface: linear-gradient(160deg, #fff1f2 0%, #fbcfe8 46%, #ec4899 100%);
-}
-.fut-card.master-card.grade-legendary {
-  --frame-metal: linear-gradient(135deg, #dbeafe 0%, #3b82f6 22%, #eff6ff 46%, #1d4ed8 72%, #93c5fd 100%);
-  --frame-edge: rgba(191, 219, 254, .98);
-  --frame-line: rgba(219, 234, 254, .98);
-  --frame-line-2: rgba(30, 64, 175, .7);
-  --frame-glow: rgba(59, 130, 246, .5);
-  --frame-glow-strong: rgba(147, 197, 253, .82);
-  --card-surface: linear-gradient(160deg, #eff6ff 0%, #bfdbfe 48%, #3b82f6 100%);
-}
-.fut-card.master-card.grade-mythic {
-  --frame-metal: linear-gradient(135deg, #ede9fe 0%, #8b5cf6 22%, #f5f3ff 46%, #5b21b6 72%, #c4b5fd 100%);
-  --frame-edge: rgba(221, 214, 254, .98);
-  --frame-line: rgba(237, 233, 254, .98);
-  --frame-line-2: rgba(76, 29, 149, .68);
-  --frame-glow: rgba(139, 92, 246, .52);
-  --frame-glow-strong: rgba(196, 181, 253, .84);
-  --card-surface: linear-gradient(160deg, #faf5ff 0%, #ddd6fe 48%, #8b5cf6 100%);
-}
-.fut-card.master-card.grade-one-of-one {
-  --frame-metal: linear-gradient(135deg, #ffffff 0%, #f8fafc 26%, #e2e8f0 48%, #cbd5e1 72%, #ffffff 100%);
-  --frame-edge: rgba(255, 255, 255, .99);
-  --frame-line: rgba(255, 255, 255, .99);
-  --frame-line-2: rgba(148, 163, 184, .55);
-  --frame-glow: rgba(248, 250, 252, .45);
-  --frame-glow-strong: rgba(255, 255, 255, .85);
-  --card-surface: linear-gradient(160deg, #ffffff 0%, #f8fafc 48%, #cbd5e1 100%);
-}
+/* A walkout takes the same one color as the tag its card prints. */
+.pack-overlay .walkout { border-color: var(--tag-color, #334155); box-shadow: 0 0 70px color-mix(in srgb, var(--tag-color, #334155) 40%, transparent); }
 .fut-card.maxed { box-shadow: 0 0 0 2px rgba(255,255,255,.5), 0 0 34px 6px rgba(250,204,21,.55), 0 0 70px rgba(59,130,246,.4) !important; }
 .fut-card.maxed::after { background: linear-gradient(115deg, transparent 30%, rgba(255,255,255,.85) 50%, transparent 70%); animation: cardShimmer 2.4s linear infinite; }
 @keyframes starAura { 0%,100% { box-shadow: inset 0 0 0 1px rgba(255,255,255,.4), 0 0 20px rgba(236,72,153,.4), 0 14px 30px rgba(0,0,0,.45); } 50% { box-shadow: inset 0 0 0 1px rgba(255,255,255,.55), 0 0 38px rgba(244,114,182,.75), 0 14px 30px rgba(0,0,0,.45); } }
@@ -772,6 +705,11 @@
 .filter-pill:hover { border-color:rgba(251,146,60,.55); color:#fdba74; }
 .filter-pill.active { border-color:#fb923c; background:rgba(251,146,60,.16); color:#fdba74; box-shadow:0 0 12px rgba(251,146,60,.18); }
 .filter-pill.active span { color:#fdba74; }
+/* A tag pill wears its own tag color; only the count stays muted. */
+.filter-pill.is-tag { border-color:color-mix(in srgb, var(--tag-color, #94a3b8) 42%, transparent); color:color-mix(in srgb, var(--tag-color, #94a3b8) 72%, #e2e8f0); }
+.filter-pill.is-tag span { color:color-mix(in srgb, var(--tag-color, #94a3b8) 55%, #64748b); }
+.filter-pill.is-tag:hover, .filter-pill.is-tag.active { border-color:var(--tag-color, #fb923c); background:color-mix(in srgb, var(--tag-color, #fb923c) 18%, transparent); color:color-mix(in srgb, var(--tag-color, #fb923c) 86%, #ffffff); box-shadow:0 0 12px color-mix(in srgb, var(--tag-color, #fb923c) 26%, transparent); }
+.filter-pill.is-tag:hover span, .filter-pill.is-tag.active span { color:color-mix(in srgb, var(--tag-color, #fb923c) 80%, #ffffff); }
 .confirm-modal { width:100%; max-width:420px; border-radius:1rem; border:1px solid #334155; background:#172231; padding:1.6rem; box-shadow:0 30px 70px rgba(0,0,0,.6); }
 .confirm-modal h3 { margin-top:.45rem; font-size:1.1rem; font-weight:900; color:#fff; }
 .confirm-modal p { margin-top:.5rem; font-size:.75rem; line-height:1.15rem; color:#94a3b8; }
@@ -3241,18 +3179,16 @@ body { -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
   transition: border-color .18s ease, transform .18s ease, background .18s ease;
 }
 .live-drop-pill:hover { transform: translateY(-1px); border-color: rgba(251, 191, 36, .7); background: linear-gradient(135deg, rgba(41, 52, 72, .98), rgba(15, 23, 42, .98)); }
-.live-drop-pill.one-of-one { border-color: rgba(251, 191, 36, .58); box-shadow: inset 0 0 18px rgba(251, 191, 36, .08); }
-.live-drop-pill.mythic { border-color: rgba(244, 63, 94, .42); }
-.live-drop-pill.legendary { border-color: rgba(168, 85, 247, .38); }
-.live-drop-pill.major { border-color: rgba(251, 146, 60, .4); }
+/* One tag color per row, taken from the card in the row. */
+.live-drop-pill { border-color: color-mix(in srgb, var(--tag-color, #fbbf24) 45%, transparent); }
+.live-drop-pill:hover { border-color: color-mix(in srgb, var(--tag-color, #fbbf24) 75%, #ffffff); }
 .live-drop-thumb { position: relative; display: flex; width: 31px; height: 40px; flex-shrink: 0; align-items: center; justify-content: center; overflow: hidden; border: 1px solid rgba(251, 191, 36, .55); border-radius: .32rem; background: linear-gradient(150deg, #334155, #0f172a); color: #f8fafc; }
 .live-drop-thumb img { width: 100%; height: 100%; object-fit: cover; object-position: center 12%; }
 .live-drop-thumb svg { width: 68%; height: 68%; color: #cbd5e1; }
 .live-drop-thumb i { position: absolute; right: 1px; bottom: 1px; border-radius: 2px; background: rgba(2, 6, 23, .82); padding: 0 2px; font-size: 6px; font-style: normal; font-weight: 900; color: #fde68a; }
-.live-drop-thumb.tier-bronze { border-color: #b5703a; } .live-drop-thumb.tier-silver { border-color: #c3cbd9; } .live-drop-thumb.tier-gold { border-color: #f5c451; } .live-drop-thumb.tier-star { border-color: #ec4899; } .live-drop-thumb.tier-icon { border-color: #3b82f6; } .live-drop-thumb.tier-wonderkid { border-color: #2dd4bf; } .live-drop-thumb.tier-totw { border-color: #111827; } .live-drop-thumb.tier-major-mvp { border-color: #8b5cf6; }
+.live-drop-thumb { border-color: var(--tag-color, #fbbf24); }
 .live-drop-copy { display: grid; min-width: 0; gap: 1px; line-height: 1.1; }
-.live-drop-rarity { display: inline-flex; align-items: center; gap: 2px; font-size: 6px; font-weight: 900; letter-spacing: .1em; color: #fbbf24; }
-.live-drop-pill.mythic .live-drop-rarity { color: #fb7185; } .live-drop-pill.legendary .live-drop-rarity { color: #c4b5fd; } .live-drop-pill.epic .live-drop-rarity { color: #f0abfc; }
+.live-drop-rarity { display: inline-flex; align-items: center; gap: 2px; font-size: 6px; font-weight: 900; letter-spacing: .1em; color: color-mix(in srgb, var(--tag-color, #fbbf24) 78%, #ffffff); }
 .live-drop-copy strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 9px; font-weight: 900; color: #f8fafc; }
 .live-drop-serial { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 7px; font-weight: 900; letter-spacing: .08em; color: #fde68a; }
 .live-drop-copy small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 7px; font-weight: 600; color: #64748b; }
@@ -5510,6 +5446,28 @@ html[lang="mn"] .coach-fut-card .card-stats.coach-fut-stats { font-size: 6px; le
   box-shadow: 0 0 0 1px rgba(2, 6, 23, .56), 0 12px 24px rgba(2, 6, 23, .45);
   transition: transform .18s ease, box-shadow .18s ease, filter .18s ease;
 }
+/*
+ * The tag owns the frame. `--tier-color` is set inline from the card's tag, so
+ * the eight tags need no palette of their own and no hex value is repeated.
+ * This rule sits after the base frame, so it wins on equal specificity.
+ */
+.fut-card.master-card {
+  --frame-metal: linear-gradient(135deg,
+    color-mix(in srgb, var(--tier-color, #f8fafc) 24%, #ffffff) 0%,
+    var(--tier-color, #f8fafc) 22%,
+    color-mix(in srgb, var(--tier-color, #f8fafc) 10%, #ffffff) 46%,
+    color-mix(in srgb, var(--tier-color, #f8fafc) 62%, #0b1220) 72%,
+    color-mix(in srgb, var(--tier-color, #f8fafc) 48%, #ffffff) 100%);
+  --frame-edge: color-mix(in srgb, var(--tier-color, #f8fafc) 34%, #ffffff);
+  --frame-line: color-mix(in srgb, var(--tier-color, #f8fafc) 20%, #ffffff);
+  --frame-line-2: color-mix(in srgb, var(--tier-color, #f8fafc) 58%, #0b1220);
+  --frame-glow: color-mix(in srgb, var(--tier-color, #f8fafc) 55%, transparent);
+  --frame-glow-strong: color-mix(in srgb, var(--tier-color, #f8fafc) 80%, transparent);
+  --card-surface: linear-gradient(160deg,
+    color-mix(in srgb, var(--tier-color, #f8fafc) 5%, #f8fafc) 0%,
+    color-mix(in srgb, var(--tier-color, #f8fafc) 24%, #e2e8f0) 48%,
+    color-mix(in srgb, var(--tier-color, #f8fafc) 58%, #cbd5e1) 100%);
+}
 .fut-card.master-card:hover {
   transform: translateY(-4px);
   box-shadow: 0 0 0 1px rgba(2, 6, 23, .56), 0 18px 30px rgba(2, 6, 23, .5);
@@ -6247,29 +6205,25 @@ html[lang="mn"] .fut-card.master-card.coach-fut-card .card-body .card-stats.coac
   white-space: nowrap;
   pointer-events: none;
 }
-.card-plaque.is-mythic {
-  /* Inside the frame: 2px gold edge + the 4px and 8px lines sit above this
-     line, so the plate never presses on the border. */
-  top: 5.98cqw;
-  border: 1px solid rgba(255, 246, 201, .95);
-  background: linear-gradient(135deg, #fff6c9, #f5c451 48%, #c99a1e);
-  color: #3b0764;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, .5), 0 0 10px rgba(245, 196, 81, .65);
-  text-shadow: 0 1px 0 rgba(255, 255, 255, .45);
+/* The NEW stamp scales with the card, so it never crowds the tag plate. */
+.fut-card.master-card > .new-card-badge {
+  top: 1.7cqw; right: 2.4cqw; z-index: 23;
+  border-radius: 999px; padding: .7cqw 1.7cqw;
+  font-size: 2.6cqw; line-height: 1; letter-spacing: .1em;
 }
-.card-plaque.is-one-of-one {
-  bottom: 3.8cqw;
-  display: inline-flex;
-  align-items: center;
-  height: 3.804cqw;
-  padding: 0 2.174cqw;
-  font-size: 2.717cqw;
-  line-height: 1;
-  border: 1px solid rgba(255, 255, 255, .95);
-  background: rgba(255, 255, 255, .96);
+/* Every card prints its tag here, in the one color that tag owns. */
+.card-plaque.is-tag {
+  /* Inside the frame: 2px edge + the 4px and 8px lines sit above this line,
+     so the plate never presses on the border. */
+  top: 5.98cqw;
+  border: 1px solid color-mix(in srgb, var(--tag-color, #f8fafc) 34%, #ffffff);
+  background: linear-gradient(135deg,
+    color-mix(in srgb, var(--tag-color, #f8fafc) 74%, #ffffff),
+    var(--tag-color, #f8fafc) 52%,
+    color-mix(in srgb, var(--tag-color, #f8fafc) 80%, #0b1220));
   color: #0b1220;
-  letter-spacing: .18em;
-  box-shadow: 0 0 12px rgba(255, 255, 255, .7), 0 2px 6px rgba(0, 0, 0, .45);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, .5), 0 0 10px color-mix(in srgb, var(--tag-color, #f8fafc) 60%, transparent);
+  text-shadow: 0 1px 0 rgba(255, 255, 255, .45);
 }
 
 /* Major MVP: violet face, 2px gold edge, 1px gold inner line, violet glow. */

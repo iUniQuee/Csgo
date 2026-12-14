@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { Radio, Sparkles } from 'lucide-react';
+import { cardTagForCard } from '../data/cardTags';
 import {
   fetchLiveDropsFeed,
   isSeasonOneDrop,
@@ -24,21 +25,21 @@ const timeAgo = (timestamp: number, now: number): string => {
   return `${Math.floor(seconds / 86400)}d ago`;
 };
 
-const dropLabel = (drop: LiveDrop): string => {
-  const serial = drop.serial.toLowerCase();
-  if (drop.rarity === '1 of 1' || serial === '1 of 1' || Boolean(drop.card.oneOfOne)) return '1 OF 1';
-  if (drop.tier === 'Major MVP') return 'MAJOR MVP';
-  if (serial.includes('/50') || drop.rarity === 'Mythic') return 'MYTHIC /50';
-  if (drop.rarity === 'Legendary' || drop.tier === 'Icon' || drop.tier === 'TOTW') return 'LEGENDARY';
-  return drop.rarity === 'Epic' ? 'EPIC 80+' : (drop.rarity || drop.tier || 'RARE').toUpperCase();
+/** A feed row reads the same eight tags its card prints, never a stored name. */
+const dropTag = (drop: LiveDrop) => {
+  const card = (drop.card ?? {}) as { ovr?: number; variant?: string; oneOfOne?: boolean };
+  return cardTagForCard({
+    ovr: Number(card.ovr ?? drop.ovr) || 70,
+    variant: card.variant,
+    oneOfOne: Boolean(card.oneOfOne) || drop.rarity === '1 of 1',
+    serial: String(drop.serial ?? ''),
+  });
 };
 
-const rarityClass = (drop: LiveDrop): string => {
-  if (dropLabel(drop).includes('1 OF 1')) return 'one-of-one';
-  if (dropLabel(drop).includes('MYTHIC')) return 'mythic';
-  if (dropLabel(drop).includes('LEGENDARY')) return 'legendary';
-  if (dropLabel(drop).includes('MAJOR')) return 'major';
-  return 'epic';
+const dropLabel = (drop: LiveDrop): string => {
+  const tag = dropTag(drop);
+  // A numbered Mythic keeps its /50 stamp beside the tag.
+  return drop.serial.toLowerCase().includes('/50') ? `${tag.name.toUpperCase()} /50` : tag.name.toUpperCase();
 };
 
 /** Local pulls and their server echo are the same event: collapse them by content. */
@@ -105,8 +106,7 @@ const writeCachedDrops = (drops: LiveDrop[]): void => {
 function DropThumb({ drop }: { drop: LiveDrop }) {
   const card = drop.card;
   const portrait = typeof card.portrait === 'string' ? card.portrait : '';
-  const tier = String(card.tier ?? drop.tier ?? 'Gold').toLowerCase().replace(/\s+/g, '-');
-  return <span className={`live-drop-thumb tier-${tier}`} aria-hidden="true">
+  return <span className="live-drop-thumb" style={{ '--tag-color': dropTag(drop).color } as CSSProperties} aria-hidden="true">
     {portrait ? <img src={portrait} alt="" loading="lazy" /> : <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
       <path d="M4 15v-3a8 8 0 0 1 16 0v3" />
       <rect x="2.4" y="14.2" width="4.6" height="6.6" rx="1.7" />
@@ -175,7 +175,8 @@ export function LiveDropsTicker({ ownDrops = [], onInspect, onServerAlert }: {
         {feed.slice(0, 10).map((drop) => {
           return <button
             type="button"
-            className={`live-drop-pill ${rarityClass(drop)}`}
+            className="live-drop-pill"
+            style={{ '--tag-color': dropTag(drop).color } as CSSProperties}
             key={dropKey(drop)}
             onClick={() => onInspect(drop.card, drop)}
             title={`${drop.puller} pulled ${drop.playerName} ${drop.serial}`}
@@ -184,7 +185,7 @@ export function LiveDropsTicker({ ownDrops = [], onInspect, onServerAlert }: {
             <span className="live-drop-copy">
               <span className="live-drop-rarity"><Sparkles size={9} /> {dropLabel(drop)}</span>
               <strong>{drop.playerName}</strong>
-              <span className="live-drop-serial">{drop.serial || dropLabel(drop)}</span>
+              <span className="live-drop-serial">{drop.serial || 'BASE'}</span>
               <small>{drop.puller} · {drop.clubName} · {timeAgo(drop.createdAt || now, now)}</small>
             </span>
           </button>;

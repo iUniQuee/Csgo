@@ -150,6 +150,7 @@ import { fetchMonthlyRoster, fallbackRosterSync, monthYearLabel, syncStateFromRo
 import { authErrorMessage, authService, type AuthSession } from './services/authService';
 import { advanceEcoState, BRONZE_DB, ecoCoachTactical, ecoLineup, ecoTeamById, ecoTeamsInDivision, ECO_CHEMISTRY, REAL_DB, readEcoState, saveEcoState, SILVER_DB, teamAvgOvr, teamRoster, teamTier, WORLD_PLAYERS, type EcoState, type EcoPlayer, type EcoTeam, type OvrRange } from './ecosystem';
 import { HLTV_NUMBER_ONE_CHAMPIONS, MYTHIC_TOP20, PRO_PLAYERS_2026, championPortraitFor, coachPortraitFor, forOvr, hltvChampionFor, hltvChampionYear, isMythicTop20, isTier1Star, proOverrideFor, proPortraitFor, rarityForOvr, scaleLegacyOvr, serialFor, type RarityBand } from './data/playerPhotos';
+import { CARD_TAGS, CARD_TAG_FILTER_ORDER, CARD_VARIANTS, cardTagFor, cardTagForCard, isCardVariant, type CardTag, type CardTagName, type CardVariant } from './data/cardTags';
 import {
   ArrowLeftRight,
   BadgeCheck,
@@ -227,6 +228,8 @@ type PlayerCard = {
   /** Collectible stamp such as #042/100, #07/50 or 1 OF 1. */
   serial?: string;
   rarity?: RarityBand;
+  /** 90–96 cards print one of three editions: Mythic, Wonderkid or OTW. */
+  variant?: CardVariant;
   oneOfOne?: boolean;
   era?: boolean;
   /** Marks the exclusive 1 OF 1 HLTV #1 champion edition. */
@@ -321,6 +324,9 @@ const cardPower = (card: { ovr: number; aim: number; rfl: number; sns: number; c
     clt: Math.min(99, card.clt + bonus + mastery.clt),
   };
 };
+/** The tag an owned card shows, read from the rating on its face. */
+const ownedCardTag = (card: OwnedCard): CardTag =>
+  cardTagForCard({ ovr: card.myPro ? card.ovr : cardPower(card).ovr, variant: card.variant, oneOfOne: card.oneOfOne, rarity: card.rarity, serial: card.serial });
 const MY_PRO_MIN_LEVEL = 5;
 const MY_PRO_MAX_RANK = 49;
 const MY_PRO_COUNTRIES = ['MN', 'SE', 'DK', 'FI', 'NO', 'GB', 'FR', 'DE', 'PL', 'CZ', 'SK', 'UA', 'RU', 'KZ', 'TR', 'ES', 'PT', 'BR', 'US', 'CA', 'AU', 'CN'];
@@ -461,6 +467,8 @@ type EvolutionProfile = 'standard' | 'epic' | 'legendary' | 'mythic' | 'oneOfOne
  * Career gates per collectible class. The expensive Mythic (90+) and Legendary
  * (87–89) upgrades start at 120 kills / 15 wins, while Rare/Epic/Common/
  * Uncommon start at 150 / 20; every later star scales from that base.
+ * The class reads the rating only, so a new tag can never move a card into a
+ * cheaper evolution track.
  */
 // Keyed by the TARGET star: index 2 is the first upgrade (★1 → ★2).
 const STAR_MILESTONES: Record<EvolutionProfile, Record<number, { kills: number; wins: number }>> = {
@@ -470,14 +478,16 @@ const STAR_MILESTONES: Record<EvolutionProfile, Record<number, { kills: number; 
   mythic: { 2: { kills: 120, wins: 15 }, 3: { kills: 240, wins: 32 }, 4: { kills: 480, wins: 64 }, 5: { kills: 800, wins: 110 } },
   oneOfOne: { 2: { kills: 120, wins: 15 }, 3: { kills: 220, wins: 30 }, 4: { kills: 440, wins: 60 }, 5: { kills: 720, wins: 100 } },
 };
-type EvolutionCardLike = { tier?: Tier; rarity?: string; serial?: string; oneOfOne?: boolean };
+type EvolutionCardLike = { ovr?: number; rarity?: string; serial?: string; oneOfOne?: boolean };
 const evolutionProfileFor = (card?: EvolutionCardLike): EvolutionProfile => {
   if (!card) return 'standard';
   const serial = String(card.serial ?? '').toUpperCase();
   if (card.oneOfOne || card.rarity === '1 of 1' || serial === '1 OF 1') return 'oneOfOne';
-  if (card.tier === 'Major MVP' || card.rarity === 'Mythic' || serial.endsWith('/50')) return 'mythic';
-  if (card.tier === 'Icon' || card.rarity === 'Legendary') return 'legendary';
-  if (card.tier === 'Star' || card.tier === 'TOTW' || card.tier === 'Wonderkid' || card.rarity === 'Epic') return 'epic';
+  const ovr = Number.isFinite(Number(card.ovr)) ? Number(card.ovr) : 70;
+  if (ovr >= 99) return 'oneOfOne';
+  if (ovr >= 90 || serial.endsWith('/50')) return 'mythic';
+  if (ovr >= 87) return 'legendary';
+  if (ovr >= 80) return 'epic';
   return 'standard';
 };
 /** Coins and same-tier fodder scale with collectible rarity, not only star level. */
@@ -1484,10 +1494,13 @@ function settleLiveLeagueSlot(league: LeagueState, slotStart: number, teamRating
 
 const roles: Role[] = ['Entry', 'AWPer', 'IGL', 'Rifler', 'Lurker'];
 const tiers: Tier[] = ['Bronze', 'Silver', 'Gold', 'Star', 'Icon', 'Wonderkid', 'TOTW', 'Major MVP'];
-const TRADE_RARITIES = ['Common', 'Uncommon', 'Rare', 'Epic', 'Legendary', 'Mythic', '1 of 1'] as const;
+const TRADE_RARITIES = ['Common', 'Uncommon', 'Rare', 'Legendary', 'Mythic', '1 of 1'] as const;
 type TradeRarity = typeof TRADE_RARITIES[number];
 /** Trade-Up reads the OVR grade only; an edition never lifts a card's band. */
-const tradeRarityFor = (card: OwnedCard): TradeRarity => rarityForOvr(card.ovr);
+const tradeRarityFor = (card: OwnedCard): TradeRarity => {
+  const name = cardTagFor(card.ovr).name;
+  return (TRADE_RARITIES as readonly string[]).includes(name) ? name as TradeRarity : 'Mythic';
+};
 const nextTradeRarity = (rarity: TradeRarity): TradeRarity | null => {
   const index = TRADE_RARITIES.indexOf(rarity);
   // Trade-Up stops at Mythic. A 1 OF 1 is reserved for a real human pack pull.
@@ -1524,8 +1537,8 @@ const ECONOMY_BANDS = {
   ovr60: { rarity: 'Uncommon', quickSell: 1_150, min: 1_500, max: 3_000 },
   ovr65: { rarity: 'Rare', quickSell: 2_250, min: 3_000, max: 6_000 },
   ovr70: { rarity: 'Rare', quickSell: 4_500, min: 6_000, max: 12_000 },
-  ovr75: { rarity: 'Epic', quickSell: 8_500, min: 12_000, max: 22_000 },
-  ovr80: { rarity: 'Epic', quickSell: 16_500, min: 22_000, max: 45_000 },
+  ovr75: { rarity: 'Legendary', quickSell: 8_500, min: 12_000, max: 22_000 },
+  ovr80: { rarity: 'Legendary', quickSell: 16_500, min: 22_000, max: 45_000 },
   ovr85: { rarity: 'Legendary', quickSell: 33_500, min: 45_000, max: 90_000 },
   ovr90: { rarity: 'Mythic', quickSell: 70_000, min: 90_000, max: 400_000 },
 } satisfies Record<string, EconomyBand>;
@@ -1604,7 +1617,8 @@ const tierFromOvr = (ovr: number): Tier => TIER_BY_GRADE[forOvr(ovr).name] ?? 'B
 const editionLabel = (card: { tier?: Tier; era?: boolean; myPro?: boolean }): string | undefined => {
   if (card.myPro) return undefined;
   if (card.era) return 'ERA';
-  if (card.tier === 'TOTW' || card.tier === 'Wonderkid' || card.tier === 'Major MVP') return card.tier.toUpperCase();
+  // The 90–96 editions and 1 OF 1 print once, in the top tag plate.
+  if (card.tier === 'TOTW' || card.tier === 'Wonderkid') return card.tier.toUpperCase();
   return undefined;
 };
 /**
@@ -1796,7 +1810,7 @@ type CoachCard = {
   instanceId?: string;
 };
 const STARTER_COACH_ID = 'coach-starter';
-type CoachTier = 'Common' | 'Uncommon' | 'Rare' | 'Epic' | 'Legendary' | 'Mythic' | '1 of 1';
+type CoachTier = CardTagName;
 /** A coach shows the same OVR grade as a player card. */
 const coachTierFor = (ovr: number): CoachTier => forOvr(ovr).name;
 const coachTierClass = (coach: CoachCard): string => `coach-tier-${coachTierFor(coach.ovr).toLowerCase()}`;
@@ -2375,7 +2389,8 @@ const normalizeMyProCard = (card: OwnedCard): OwnedCard => {
     ...myProStatsFor(role, rank),
     tier: 'Gold',
     serial: 'MY PRO',
-    rarity: 'Legendary',
+    // A MY PRO card takes its tag from the rating it grows into.
+    rarity: undefined,
     oneOfOne: false,
     era: false,
     portrait: undefined,
@@ -2446,7 +2461,8 @@ const createMyProCard = (input: { userId: string; name: string; country: string;
     tier: 'Gold',
     ovr: 50,
     ...myProStatsFor(role, 0),
-    rarity: 'Legendary',
+    // A MY PRO card takes its tag from the rating it grows into.
+    rarity: undefined,
     serial: 'MY PRO',
     level: 1,
     myPro: true,
@@ -2838,6 +2854,11 @@ const pickCard = (pool: PlayerCard[]): PlayerCard => pool[Math.floor(Math.random
  */
 const MYTHIC_SERIAL_CHANCE = 0.2;
 /**
+ * Every 90–96 star exists three times: a Mythic, a Wonderkid and an OTW cut of
+ * the same rating. A pack rolls which of the three editions it prints.
+ */
+const rollCardVariant = (): CardVariant => CARD_VARIANTS[Math.floor(Math.random() * CARD_VARIANTS.length)];
+/**
  * Only the twenty canonical Mythic stars can carry a #01/50–#50/50 edition, and
  * only a 20% bonus roll prints one. 1 OF 1 never comes from this path.
  */
@@ -2851,10 +2872,13 @@ const toPackCard = (card: PlayerCard): PackCard => ({
   // A base card's catalog serial must not leak into a clean Standard Edition.
   serial: card.oneOfOne ? '1 OF 1' : rollPackSerial(card.ovr, card.name),
 });
-const serverDropLabel = (drop: LiveDrop): string => drop.rarity === '1 of 1' || drop.serial === '1 OF 1' || Boolean(drop.card.oneOfOne)
-  ? '1 OF 1'
-  : drop.serial.includes('/50') ? 'MYTHIC /50'
-    : (drop.rarity || 'RARE').toUpperCase();
+/** A feed row prints the same tag its card prints, never a stored old name. */
+const serverDropLabel = (drop: LiveDrop): string => {
+  if (drop.serial === '1 OF 1' || Boolean(drop.card.oneOfOne) || drop.rarity === '1 of 1') return '1 OF 1';
+  if (drop.serial?.includes('/50')) return 'MYTHIC /50';
+  const snapshot = drop.card as { ovr?: number; variant?: string; oneOfOne?: boolean };
+  return cardTagForCard({ ovr: Number(snapshot.ovr ?? drop.ovr) || 70, variant: snapshot.variant, oneOfOne: snapshot.oneOfOne, serial: drop.serial }).name.toUpperCase();
+};
 const createLiveDrop = (card: PlayerCard, puller: string, clubName: string): LiveDrop => ({
   id: `drop-${randomId()}-${card.id}`,
   playerName: card.name,
@@ -2863,7 +2887,7 @@ const createLiveDrop = (card: PlayerCard, puller: string, clubName: string): Liv
   clubName,
   serial: card.serial ?? '',
   tier: tierFromOvr(card.ovr),
-  rarity: rarityForOvr(card.ovr),
+  rarity: cardTagForCard(card).name,
   ovr: card.ovr,
   card: { ...card, level: 1, xp: 0, kills: 0, wins: 0 },
   createdAt: Date.now(),
@@ -2913,14 +2937,14 @@ const specialCard = (tier: SpecialTier | 'Era' | 'One of One'): PackCard => {
     const pool = tierOnePool(90).filter((card) => card.ovr <= 96);
     const base = pickCard(pool.length ? pool : tierOnePool(90));
     const ovr = Math.min(96, base.ovr);
-    return toPackCard({ ...base, tier: 'Major MVP', ovr, aim: cap(base.aim + 3), rfl: cap(base.rfl + 2), sns: cap(base.sns + 2), clt: cap(base.clt + 3), rarity: 'Major MVP', oneOfOne: false, era: false, serial: serialFor(ovr, base.name.length * 13 + 7) });
+    return toPackCard({ ...base, tier: 'Major MVP', ovr, aim: cap(base.aim + 3), rfl: cap(base.rfl + 2), sns: cap(base.sns + 2), clt: cap(base.clt + 3), rarity: rarityForOvr(ovr), variant: rollCardVariant(), oneOfOne: false, era: false, serial: serialFor(ovr, base.name.length * 13 + 7) });
   }
   if (tier === 'TOTW') {
     // Legendary is Tier-1 only; boosted regional pulls top out at Epic 89.
     const pool = tierOnePool(87).filter((card) => card.ovr <= 89);
     const base = pickCard(pool.length ? pool : tierOnePool(87));
     const ovr = Math.min(89, base.ovr);
-    return toPackCard({ ...base, tier: 'TOTW', ovr, rarity: 'TOTW', oneOfOne: false, era: false, aim: cap(base.aim + 7), clt: cap(base.clt + 7), sns: cap(base.sns + 3), serial: serialFor(ovr, base.name.length * 17 + 3) });
+    return toPackCard({ ...base, tier: 'TOTW', ovr, rarity: rarityForOvr(ovr), oneOfOne: false, era: false, aim: cap(base.aim + 7), clt: cap(base.clt + 7), sns: cap(base.sns + 3), serial: serialFor(ovr, base.name.length * 17 + 3) });
   }
   // An Era edition also prints its base player's catalog OVR: no random stamp
   // above the ranking the player already owns.
@@ -2928,13 +2952,13 @@ const specialCard = (tier: SpecialTier | 'Era' | 'One of One'): PackCard => {
     const pool = database.filter((card) => card.ovr >= 80 && card.ovr <= 86);
     const base = pickCard(pool.length ? pool : database);
     const ovr = base.ovr;
-    return toPackCard({ ...base, tier: 'Star', ovr, aim: cap(ovr + 2), rfl: cap(ovr + 1), sns: cap(ovr + 1), clt: cap(ovr + 2), rarity: 'Era', era: true, oneOfOne: false, serial: serialFor(ovr, base.name.length * 19 + 5) });
+    return toPackCard({ ...base, tier: 'Star', ovr, aim: cap(ovr + 2), rfl: cap(ovr + 1), sns: cap(ovr + 1), clt: cap(ovr + 2), rarity: rarityForOvr(ovr), era: true, oneOfOne: false, serial: serialFor(ovr, base.name.length * 19 + 5) });
   }
   // A Wonderkid edition prints the catalog OVR of a real 80–86 player.
   const pool = database.filter((card) => card.ovr >= 80 && card.ovr <= 86);
   const base = pickCard(pool.length ? pool : database);
   const ovr = base.ovr;
-  return toPackCard({ ...base, tier, ovr, aim: cap(ovr + 3), rfl: cap(ovr + 1), sns: cap(ovr + 2), clt: cap(ovr + 1), rarity: 'Wonderkid', oneOfOne: false, era: false, serial: serialFor(ovr, base.name.length * 23 + 9) });
+  return toPackCard({ ...base, tier, ovr, aim: cap(ovr + 3), rfl: cap(ovr + 1), sns: cap(ovr + 2), clt: cap(ovr + 1), rarity: rarityForOvr(ovr), oneOfOne: false, era: false, serial: serialFor(ovr, base.name.length * 23 + 9) });
 };
 /** Tier-1 stars at or above an OVR floor; the only pool allowed to roll Mythic or Legendary. */
 function tierOnePool(minOvr: number): PlayerCard[] {
@@ -2990,7 +3014,8 @@ const pullMythic = (max = 96): PackCard => {
     ...base,
     ...(ovr === base.ovr ? {} : roleSubStats(ovr, base.role, base.name)),
     ovr,
-    rarity: 'Mythic',
+    rarity: rarityForOvr(ovr),
+    variant: rollCardVariant(),
     oneOfOne: false,
     serial: undefined,
   });
@@ -3005,7 +3030,7 @@ const pullSpecialEditionBand = (min: number, max: number): PackCard => {
   const base = pickCard(band);
   const edition: 'Wonderkid' | 'Era' = Math.random() < 0.5 ? 'Wonderkid' : 'Era';
   const ovr = base.ovr;
-  return toPackCard({ ...base, tier: edition === 'Era' ? 'Star' : 'Wonderkid', rarity: edition, ovr, era: edition === 'Era', oneOfOne: false, serial: serialFor(ovr, base.name.length * 23 + 9) });
+  return toPackCard({ ...base, tier: edition === 'Era' ? 'Star' : 'Wonderkid', rarity: rarityForOvr(ovr), ovr, era: edition === 'Era', oneOfOne: false, serial: serialFor(ovr, base.name.length * 23 + 9) });
 };
 /**
  * Every card in every pack rolls independently from its printed band table.
@@ -5566,6 +5591,9 @@ function CoachSquadSlot({ coach, onOpen, onInspect }: { coach?: CoachCard; onOpe
  * drift between My Squad, Collection, Market, packs, trades and inspect views.
  */
 type MasterCardStat = { label: string; value: string | number };
+/** The one tag plate a card prints above its role pill. */
+type CardPlaque = { text: string; color?: string; variant?: 'mythic' | 'one-of-one' };
+
 function MasterCard({ extraClass = '', tierColor, tierSoft, compact = false, locked = false, maxed = false, isNew = false, onClick, ariaLabel, ovr, hideOvr = false, role, crestSeed, showCrest = true, portrait, decor, name, team, stats, statsClass = '', serial, serialClass = '', plaque, edition }: {
   extraClass?: string;
   tierColor: string;
@@ -5591,7 +5619,7 @@ function MasterCard({ extraClass = '', tierColor, tierSoft, compact = false, loc
   serial?: string;
   serialClass?: string;
   /** Top-2 cards get one small plaque; other tiers pass nothing. */
-  plaque?: { text: string; variant: 'mythic' | 'one-of-one' };
+  plaque?: CardPlaque;
   /** A pack edition is a tag only: it never changes the card's grade. */
   edition?: string;
 }) {
@@ -5608,7 +5636,10 @@ function MasterCard({ extraClass = '', tierColor, tierSoft, compact = false, loc
     <span className="card-border inner" aria-hidden="true" />
     <span className="card-shield" aria-hidden="true" />
     {isNew && <span className="new-card-badge">{t('NEW')}</span>}
-    {plaque && <span className={`card-plaque is-${plaque.variant}`}>{plaque.text}</span>}
+    {plaque && <span
+      className={`card-plaque ${plaque.variant ? `is-${plaque.variant}` : 'is-tag'}`}
+      style={plaque.color ? ({ '--tag-color': plaque.color } as React.CSSProperties) : undefined}
+    >{plaque.text}</span>}
     {serial && <span className={`card-serial ${serialClass}`}>{serial}</span>}
     <span className="card-body">
       <span className="card-top">
@@ -6110,7 +6141,7 @@ function FutCard({ card, compact = false, onClick, locked = false, isNew = false
     ? { ovr: Math.min(99, card.ovr), aim: Math.min(99, card.aim), rfl: Math.min(99, card.rfl), sns: Math.min(99, card.sns), clt: Math.min(99, card.clt) }
     : power;
   // Name, color and frame all come from the rating the card shows.
-  const config = forOvr(shown.ovr);
+  const config = cardTagForCard({ ovr: shown.ovr, variant: card.variant, oneOfOne: card.oneOfOne, rarity: card.rarity, serial: card.serial });
   const isMyPro = Boolean(card.myPro);
   const myProFrame = isMyPro ? power.ovr <= 59 ? 'mypro-frame-bronze' : power.ovr <= 69 ? 'mypro-frame-silver' : power.ovr <= 79 ? 'mypro-frame-sapphire' : power.ovr <= 87 ? 'mypro-frame-amethyst' : power.ovr <= 94 ? 'mypro-frame-gold' : power.ovr <= 98 ? 'mypro-frame-crimson' : 'mypro-frame-prismatic' : '';
   const [portraitFailed, setPortraitFailed] = useState(false);
@@ -6119,10 +6150,12 @@ function FutCard({ card, compact = false, onClick, locked = false, isNew = false
   const serialFrame = card.oneOfOne || card.rarity === '1 of 1' || card.serial === '1 OF 1' ? 'is-one-of-one' : card.serial?.endsWith('/50') ? 'is-mythic' : '';
   const hltvChampion = Boolean(card.oneOfOne) && (card.champion === 'HLTV #1' || Boolean(hltvChampionFor(card.name)));
   const numberedMythic = !card.oneOfOne && isMythicSerial(card.serial);
-  const isOneOfOneCard = card.oneOfOne || config.name === '1 of 1' || card.serial === '1 OF 1';
-  const plaque = isOneOfOneCard
-    ? { text: '1 OF 1', variant: 'one-of-one' as const }
-    : config.name === 'Mythic' ? { text: '★ MYTHIC ★', variant: 'mythic' as const } : undefined;
+  const oneOfOneTag = config.name === '1 of 1';
+  // One tag per card, in the same spot on every surface. The 1 OF 1 card keeps
+  // its single top-right stamp instead.
+  const plaque: CardPlaque | undefined = oneOfOneTag
+    ? undefined
+    : { text: `★ ${config.name.toUpperCase()} ★`, color: config.color };
   const edition = editionLabel(card);
   const teamName = isMyPro ? card.myProClub || card.team : locked ? t('FREE AGENT') : card.team;
   const stats: MasterCardStat[] = [
@@ -6201,7 +6234,8 @@ const toInspectCard = (value: unknown): InspectCard | null => {
     portrait: typeof raw.portrait === 'string' ? raw.portrait : proPortraitFor(typeof raw.name === 'string' ? raw.name : ''),
     serial: typeof raw.serial === 'string' ? raw.serial : undefined,
     rarity: rarityForOvr(ovr),
-    oneOfOne: Boolean(raw.oneOfOne) || ovr >= 95,
+    variant: isCardVariant(raw.variant) ? raw.variant : undefined,
+    oneOfOne: Boolean(raw.oneOfOne) || String(raw.serial ?? '').toUpperCase() === '1 OF 1',
     era: Boolean(raw.era),
     level: Math.round(Number(raw.level)) || 1,
     xp: Math.round(Number(raw.xp)) || 0,
@@ -6224,13 +6258,14 @@ const toInspectCard = (value: unknown): InspectCard | null => {
 /** A short, deterministic scouting line for the card-back certificate. */
 const cardScoutingNote = (card: InspectCard): string => {
   if (card.myPro) return 'Club-crafted prodigy: created at Manager LV 5 and grown inside your own academy — every stat earned on your squad.';
-  const grade = forOvr(card.ovr);
-  const edition = card.tier === 'Major MVP' ? 'Major MVP edition. ' : card.tier === 'TOTW' ? 'Team of the Week edition. ' : card.tier === 'Wonderkid' ? 'Wonderkid edition. ' : card.era ? 'Era edition. ' : '';
-  if (card.oneOfOne || grade.name === '1 of 1') return `${edition}Server-unique 1 OF 1 — a franchise-defining pull no rival club can own.`;
-  if (grade.name === 'Mythic') return `${edition}Tier-1 superstar with Mythic /50 pedigree and a tournament-winning ceiling.`;
-  if (grade.name === 'Legendary') return `${edition}Verified Tier-1 talent: Legendary pedigree and elite fragging output.`;
-  if (grade.name === 'Epic') return `${edition}Rising elite: Epic band today, long-term starter potential.`;
-  if (grade.name === 'Rare') return `${edition}Tier-2 starter who peaks at Rare. A dependable role player.`;
+  const tag = cardTagForCard(card);
+  const edition = card.tier === 'TOTW' ? 'Team of the Week edition. ' : card.tier === 'Wonderkid' ? 'Wonderkid edition. ' : card.era ? 'Era edition. ' : '';
+  if (tag.name === '1 of 1') return `${edition}Server-unique 1 OF 1 — a franchise-defining pull no rival club can own.`;
+  if (tag.name === 'Mythic') return `${edition}Tier-1 superstar with a Mythic 90–96 band and a tournament-winning ceiling.`;
+  if (tag.name === 'Wonderkid') return `${edition}Wonderkid cut of a 90–96 star: the same rating, a blue tag, and the ceiling to grow.`;
+  if (tag.name === 'OTW') return `${edition}OTW cut of a 90–96 star: the same rating in the red One To Watch tag.`;
+  if (tag.name === 'Legendary') return `${edition}Verified Tier-1 talent: Legendary band and elite fragging output.`;
+  if (tag.name === 'Rare') return `${edition}Tier-2 starter in the Rare band. A dependable role player.`;
   return `${edition}Rotation piece: solid utility, best used as evolution fodder.`;
 };
 
@@ -6334,7 +6369,7 @@ function CardInspectModal({ card, slot, onClose, action, album, inspectOnly = fa
         />
       </div>
       <div className="card-inspect-body">
-        <div className="eyebrow orange">{t(forOvr(power.ovr).name)} · {t(roleLabel(card.role))} · OVR {power.ovr}</div>
+        <div className="eyebrow orange">{t(cardTagForCard({ ...card, ovr: power.ovr }).name)} · {t(roleLabel(card.role))} · OVR {power.ovr}</div>
         {(() => {
           const inSlot = !slot || slotForRole(slot) === slotForRole(card.role);
           return <div className={`card-role-edge ${inSlot ? 'in-slot' : 'out-slot'}`}>{inSlot ? t(roleEdgeLabel(card.role)) : `⚠ ${t('OUT OF POSITION')}`}</div>;
@@ -6343,7 +6378,7 @@ function CardInspectModal({ card, slot, onClose, action, album, inspectOnly = fa
         <h2>{card.name}</h2>
         <div className="card-inspect-meta"><span><Shield size={12} /> {card.team || t('Free agent')}</span><span><Globe size={12} /> {region}</span>{card.serial && <span className={card.oneOfOne ? 'serial-stamp one-of-one' : 'serial-stamp'}>{card.serial}</span>}</div>
         {!inspectOnly && isMyPro && onPhotoChange && <MyProPhotoButton photo={photo} onChange={(next) => { setPhoto(next ?? undefined); onPhotoChange(next); }} className="card-inspect-photo" />}
-        {editionNote && <div className={`card-edition-perk grade-${forOvr(power.ovr).slug}`}>{editionNote}</div>}
+        {editionNote && <div className={`card-edition-perk grade-${cardTagForCard({ ...card, ovr: power.ovr }).slug}`}>{editionNote}</div>}
         <div className="card-inspect-stats">{stats.map((stat) => <span key={stat.key}><small>{stat.label}</small><b>{stat.value}</b></span>)}</div>
         {!inspectOnly && (isMyPro ? <div className="card-inspect-level mypro-inspect-level">
           <div><span>{t('MY PRO progression')} · {t('RANK')} {proRank + 1}/50 <button type="button" className="xp-guide-toggle mypro-xp-toggle" aria-expanded={proXpOpen} aria-label={t('XP breakdown')} title={t('XP breakdown')} onClick={() => setProXpOpen((open) => !open)}>?</button></span><b>{proRank >= MY_PRO_MAX_RANK ? t('MAX OVR') : `${t('Next rank')} ${proInRank}/${proNeed} XP`}</b></div>
@@ -6533,7 +6568,7 @@ function CardEvolutionModal({ target, owned, squad, coins, onClose, onConfirm }:
         <div>
           <div className="eyebrow orange">{t('STAR EVOLUTION')} · ★{level} → ★{requirement.star}</div>
           <h2>{target.name}</h2>
-          <div className="evolution-bonus">+1 OVR <span>·</span> {t('hard cap')} 99 <span>·</span> {target.tier} {t('fodder')}</div>
+          <div className="evolution-bonus">+1 OVR <span>·</span> {t('hard cap')} 99 <span>·</span> {t(ownedCardTag(target).name)} {t('fodder')}</div>
         </div>
       </div>
       <div className="evolution-progress">
@@ -6549,10 +6584,10 @@ function CardEvolutionModal({ target, owned, squad, coins, onClose, onConfirm }:
         const picked = selected.includes(card.instanceId);
         return <button type="button" key={card.instanceId} className={`evolution-fodder ${picked ? 'selected' : ''}`} onClick={() => toggle(card)}>
           <span className="evolution-fodder-thumb">{card.portrait ? <img src={card.portrait} alt="" loading="lazy" /> : <b>{card.name.slice(0, 2).toUpperCase()}</b>}</span>
-          <span><b>{card.name}</b><small>{card.tier} · OVR {cardPower(card).ovr} · ★{cardLevel(card.level)}</small></span>
+          <span><b>{card.name}</b><small>{t(ownedCardTag(card).name)} · OVR {cardPower(card).ovr} · ★{cardLevel(card.level)}</small></span>
           <i>{picked ? <Check size={13} /> : '+'}</i>
         </button>;
-      })}</div> : <div className="evolution-empty">{t('No same-tier fodder available. Open packs or use the market to find another')} {target.tier} {t('card.')}</div>}
+      })}</div> : <div className="evolution-empty">{t('No same-tier fodder available. Open packs or use the market to find another')} {t(ownedCardTag(target).name)} {t('card.')}</div>}
       <button className="primary-button evolution-confirm" disabled={!ready} onClick={() => onConfirm(selectedCards)}>
         {ready ? <><Star size={15} /> {t('Evolve to')} ★{requirement.star}</> : <><Lock size={14} /> {t('Milestones or cost not met')}</>}
       </button>
@@ -6563,7 +6598,7 @@ function CardEvolutionModal({ target, owned, squad, coins, onClose, onConfirm }:
 function ClubPage({ coins, owned, albumLocks, albumBonusClubs, albumCoachBonusClubs, albumMilestoneClaims, onClaimAlbumMilestone, onToggleAlbumLock, squad, coachCard, ownedCoaches, savedCoaches, onToggleCoachSave, coachStars, coachWins, onEvolveCoach, onEquipCoach, setSquad, newCardIds, badge, onEquipBadge, onSell, onSellCoach, onUpgrade, onTradeUp }: { coins: number; owned: OwnedCard[]; albumLocks: AlbumLocks; albumBonusClubs: string[]; albumCoachBonusClubs: string[]; albumMilestoneClaims: number[]; onClaimAlbumMilestone: (target: number) => void; onToggleAlbumLock: (card: OwnedCard) => void; squad: Record<Role, string>; coachCard: string; ownedCoaches: CoachCard[]; savedCoaches: string[]; onToggleCoachSave: (coach: CoachCard) => void; coachStars: Record<string, number>; coachWins: Record<string, number>; onEvolveCoach: (coach: CoachCard, fodder: CoachCard[]) => void; onEquipCoach: (id: string) => void; setSquad: (squad: Record<Role, string>) => void; newCardIds: string[]; badge?: string; onEquipBadge: (team?: string) => void; onSell: (card: OwnedCard) => void; onSellCoach: (coach: CoachCard) => void; onUpgrade: (card: OwnedCard, fodder: OwnedCard[]) => void; onTradeUp: (cards: OwnedCard[]) => void }) {
   const { t } = useI18n();
   const [view, setView] = useState<'owned' | 'catalog' | 'coaches' | 'teams' | 'trade'>('owned');
-  const [tierFilter, setTierFilter] = useState<Tier | 'All'>('All');
+  const [tierFilter, setTierFilter] = useState<CardTagName | 'All'>('All');
   const [roleFilter, setRoleFilter] = useState<Role | 'All'>('All');
   const [query, setQuery] = useState('');
   const [sellTarget, setSellTarget] = useState<OwnedCard | null>(null);
@@ -6577,7 +6612,7 @@ function ClubPage({ coins, owned, albumLocks, albumBonusClubs, albumCoachBonusCl
   // Album copies are vaulted: they are not part of the working inventory.
   const inventory = owned.filter((card) => !albumLockedIds.has(card.instanceId));
   const filtered = inventory
-    .filter((card) => (tierFilter === 'All' || card.tier === tierFilter) && (roleFilter === 'All' || card.role === roleFilter) && card.name.toLowerCase().includes(query.toLowerCase()))
+    .filter((card) => (tierFilter === 'All' || ownedCardTag(card).name === tierFilter) && (roleFilter === 'All' || card.role === roleFilter) && card.name.toLowerCase().includes(query.toLowerCase()))
     .sort((a, b) => cardPower(b).ovr - cardPower(a).ovr || a.name.localeCompare(b.name));
   // The active lineup is pinned to the top row in role order, ahead of any
   // OVR sort; the rest of My Cards follows as usual.
@@ -6596,7 +6631,7 @@ function ClubPage({ coins, owned, albumLocks, albumBonusClubs, albumCoachBonusCl
   const activeCardIds = new Set(Object.values(squad).filter(Boolean));
   const isProtectedCard = (card: OwnedCard): boolean => card.myPro || activeCardIds.has(card.instanceId) || card.id === coachCard || albumLockedIds.has(card.instanceId);
   const completedClubs = CLUB_GROUPS.filter((club) => club.players.every((player) => Boolean(albumLocks[player.id]))).length;
-  return <><PageTitle eyebrow="YOUR COLLECTION" title="Collection" subtitle={view === 'owned' ? undefined : view === 'teams' ? t('Complete all five players in the Album to earn 1,500 coins and unlock that club crest. Add its head coach for the 6/6 bonus.') : view === 'trade' ? undefined : `${t('Explore every player available in the')} ${database.length}-${t('card database.')}`} action={<div className="club-tabs"><button className={view === 'owned' ? 'active' : ''} onClick={() => setView('owned')}>{t('My Owned Cards')} <span>{inventory.length}</span></button><button className={view === 'trade' ? 'active' : ''} onClick={() => setView('trade')}>{t('Trade-Up')} <span>10 → 1</span></button><button className={view === 'catalog' ? 'active' : ''} onClick={() => setView('catalog')}>{t('All Players Catalog')} <span>{database.length}</span></button><button className={view === 'coaches' ? 'active' : ''} onClick={() => setView('coaches')}>{t('Head Coaches')} <span>{new Set(ownedCoaches.map((coach) => coach.id)).size}/{COACHES.length}</span></button><button className={view === 'teams' ? 'active' : ''} onClick={() => setView('teams')}>{t('Teams')} <span>{completedClubs}/{CLUB_GROUPS.length}</span></button></div>} />{view === 'owned' ? <><div className="club-toolbar"><div className="search-box"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('Search player...')} /></div><Filter size={14} className="text-slate-500" /><div className="pill-row">{(['All', 'Major MVP', 'TOTW', 'Wonderkid', 'Icon', 'Star', 'Gold', 'Silver', 'Bronze'] as (Tier | 'All')[]).map((tier) => <button key={tier} className={`filter-pill ${tierFilter === tier ? 'active' : ''}`} onClick={() => setTierFilter(tier)}>{tier === 'All' ? t('All') : t(tier)}<span>{tier === 'All' ? inventory.length : inventory.filter((card) => card.tier === tier).length}</span></button>)}</div><div className="pill-row">{(['All', ...roles] as (Role | 'All')[]).map((role) => <button key={role} className={`filter-pill ${roleFilter === role ? 'active' : ''}`} onClick={() => setRoleFilter(role)}>{role === 'All' ? t('All') : t(roleLabel(role))}</button>)}</div></div>{orderedCards.length ? <div className="club-grid">{orderedCards.map((card) => <div className={`club-item${Boolean(albumLocks[card.id]) && albumLocks[card.id] !== card.instanceId ? ' has-album-mark' : ''}`} key={card.instanceId}>{Boolean(albumLocks[card.id]) && albumLocks[card.id] !== card.instanceId && <span className="album-duplicate-mark" title={t('Already in Album')} aria-label={t('Already in Album')}><BadgeCheck size={11} strokeWidth={2.6} /></span>}<FutCard card={card} compact isNew={newCardIds.includes(card.instanceId)} onClick={() => setInspect(card)} /><div className="club-actions"><button onClick={() => addToSquad(card)} className={Object.values(squad).includes(card.instanceId) ? 'active' : ''}>{Object.values(squad).includes(card.instanceId) ? <BadgeCheck size={14} /> : <Shield size={14} />} {Object.values(squad).includes(card.instanceId) ? t('In Squad') : t('Add to Squad')}</button>{!card.myPro && cardPower(card).ovr < 99 && cardLevel(card.level) < CARD_MAX_LEVEL && <button onClick={() => setEvolveTarget(card)} className="upgrade-button"><Star size={13} /> {t('Evolve')} <b>★{cardLevel(card.level) + 1}</b></button>}{!isProtectedCard(card) && <button onClick={() => setSellTarget(card)} className="sell-button"><Coins size={13} /> {t('Quick Sell')} +{quickSellValue(card).toLocaleString()}</button>}</div></div>)}</div> : <div className="empty-club"><Box size={32} /><h3>{t('No cards found')}</h3><p>{t('Try another filter or open a pack to grow your club.')}</p></div>}{orderedCoaches.length > 0 && <><div className="section-row coach-club-heading"><div><div className="eyebrow">{t('COACHES')}</div><h3>{t('Head coaches')} • {orderedCoaches.length}</h3></div></div><div className="club-grid coach-club-grid">{orderedCoaches.map((coach) => {
+  return <><PageTitle eyebrow="YOUR COLLECTION" title="Collection" subtitle={view === 'owned' ? undefined : view === 'teams' ? t('Complete all five players in the Album to earn 1,500 coins and unlock that club crest. Add its head coach for the 6/6 bonus.') : view === 'trade' ? undefined : `${t('Explore every player available in the')} ${database.length}-${t('card database.')}`} action={<div className="club-tabs"><button className={view === 'owned' ? 'active' : ''} onClick={() => setView('owned')}>{t('My Owned Cards')} <span>{inventory.length}</span></button><button className={view === 'trade' ? 'active' : ''} onClick={() => setView('trade')}>{t('Trade-Up')} <span>10 → 1</span></button><button className={view === 'catalog' ? 'active' : ''} onClick={() => setView('catalog')}>{t('All Players Catalog')} <span>{database.length}</span></button><button className={view === 'coaches' ? 'active' : ''} onClick={() => setView('coaches')}>{t('Head Coaches')} <span>{new Set(ownedCoaches.map((coach) => coach.id)).size}/{COACHES.length}</span></button><button className={view === 'teams' ? 'active' : ''} onClick={() => setView('teams')}>{t('Teams')} <span>{completedClubs}/{CLUB_GROUPS.length}</span></button></div>} />{view === 'owned' ? <><div className="club-toolbar"><div className="search-box"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('Search player...')} /></div><Filter size={14} className="text-slate-500" /><div className="pill-row"><button className={`filter-pill ${tierFilter === 'All' ? 'active' : ''}`} onClick={() => setTierFilter('All')}>{t('All')}<span>{inventory.length}</span></button>{CARD_TAG_FILTER_ORDER.map((tag) => <button key={tag.name} className={`filter-pill is-tag ${tierFilter === tag.name ? 'active' : ''}`} style={{ '--tag-color': tag.color } as React.CSSProperties} onClick={() => setTierFilter(tag.name)}>{t(tag.name)}<span>{inventory.filter((card) => ownedCardTag(card).name === tag.name).length}</span></button>)}</div><div className="pill-row">{(['All', ...roles] as (Role | 'All')[]).map((role) => <button key={role} className={`filter-pill ${roleFilter === role ? 'active' : ''}`} onClick={() => setRoleFilter(role)}>{role === 'All' ? t('All') : t(roleLabel(role))}</button>)}</div></div>{orderedCards.length ? <div className="club-grid">{orderedCards.map((card) => <div className={`club-item${Boolean(albumLocks[card.id]) && albumLocks[card.id] !== card.instanceId ? ' has-album-mark' : ''}`} key={card.instanceId}>{Boolean(albumLocks[card.id]) && albumLocks[card.id] !== card.instanceId && <span className="album-duplicate-mark" title={t('Already in Album')} aria-label={t('Already in Album')}><BadgeCheck size={11} strokeWidth={2.6} /></span>}<FutCard card={card} compact isNew={newCardIds.includes(card.instanceId)} onClick={() => setInspect(card)} /><div className="club-actions"><button onClick={() => addToSquad(card)} className={Object.values(squad).includes(card.instanceId) ? 'active' : ''}>{Object.values(squad).includes(card.instanceId) ? <BadgeCheck size={14} /> : <Shield size={14} />} {Object.values(squad).includes(card.instanceId) ? t('In Squad') : t('Add to Squad')}</button>{!card.myPro && cardPower(card).ovr < 99 && cardLevel(card.level) < CARD_MAX_LEVEL && <button onClick={() => setEvolveTarget(card)} className="upgrade-button"><Star size={13} /> {t('Evolve')} <b>★{cardLevel(card.level) + 1}</b></button>}{!isProtectedCard(card) && <button onClick={() => setSellTarget(card)} className="sell-button"><Coins size={13} /> {t('Quick Sell')} +{quickSellValue(card).toLocaleString()}</button>}</div></div>)}</div> : <div className="empty-club"><Box size={32} /><h3>{t('No cards found')}</h3><p>{t('Try another filter or open a pack to grow your club.')}</p></div>}{orderedCoaches.length > 0 && <><div className="section-row coach-club-heading"><div><div className="eyebrow">{t('COACHES')}</div><h3>{t('Head coaches')} • {orderedCoaches.length}</h3></div></div><div className="club-grid coach-club-grid">{orderedCoaches.map((coach) => {
           const equipped = coach.instanceId === coachCard;
           const nextStar = coachNextStar(coachStarCount(coachStars[coach.instanceId ?? '']));
           return <div className="club-item" key={coach.instanceId ?? coach.id}>
@@ -6607,7 +6642,7 @@ function ClubPage({ coins, owned, albumLocks, albumBonusClubs, albumCoachBonusCl
               {!equipped && ownedCoaches.length > 1 && !savedCoaches.includes(coach.instanceId ?? '') && <button onClick={() => setCoachSellTarget(coach)} className="sell-button"><Coins size={13} /> {t('Quick Sell')} +{coachQuickSellValue(coach).toLocaleString()}</button>}
             </div>
           </div>;
-        })}</div></>}</> : view === 'teams' ? <TeamsPanel albumLocks={albumLocks} albumBonusClubs={albumBonusClubs} albumCoachBonusClubs={albumCoachBonusClubs} ownedCoaches={ownedCoaches} badge={badge} onEquip={onEquipBadge} /> : view === 'trade' ? <TradeUpPanel owned={inventory} squad={squad} coachCard={coachCard} onTradeUp={onTradeUp} /> : view === 'coaches' ? <CoachCatalog ownedCoaches={ownedCoaches} savedCoaches={savedCoaches} coachCard={coachCard} onEquip={onEquipCoach} onInspect={setCoachInspect} /> : <Catalog owned={owned} ownedIds={ownedIds} albumLocks={albumLocks} newCardIds={newCardIds} albumBonusClubs={albumBonusClubs} onInspect={setInspect} albumMilestoneClaims={albumMilestoneClaims} onClaimAlbumMilestone={onClaimAlbumMilestone} />}{sellTarget && <div className="league-overlay" onClick={() => setSellTarget(null)}><div className="confirm-modal" onClick={(event) => event.stopPropagation()}><div className="eyebrow orange">{t('QUICK SELL')}</div><h3>{t('Quick Sell')} {sellTarget.name}?</h3><p>{t(sellTarget.tier)} · {t(roleLabel(sellTarget.role))} · OVR {sellTarget.ovr}. {t('This card leaves your club permanently.')}</p><strong className="confirm-value">+{quickSellValue(sellTarget).toLocaleString()} {t('Coins')}</strong><div className="confirm-actions"><button className="league-ghost" onClick={() => setSellTarget(null)}>{t('Cancel')}</button><button className="primary-button" onClick={() => { onSell(sellTarget); setSellTarget(null); }}><Coins size={14} /> {t('Quick Sell')}</button></div></div></div>}{coachSellTarget && <div className="league-overlay" onClick={() => setCoachSellTarget(null)}><div className="confirm-modal" onClick={(event) => event.stopPropagation()}><div className="eyebrow orange">{t('QUICK SELL')}</div><h3>{t('Quick Sell')} {coachSellTarget.name}?</h3><p>{t(coachTierFor(coachSellTarget.ovr))} · COACH · OVR {coachSellTarget.ovr}. {t('This coach leaves your club permanently.')}</p><strong className="confirm-value">+{coachQuickSellValue(coachSellTarget).toLocaleString()} {t('Coins')}</strong><div className="confirm-actions"><button className="league-ghost" onClick={() => setCoachSellTarget(null)}>{t('Cancel')}</button><button className="primary-button" onClick={() => { onSellCoach(coachSellTarget); setCoachSellTarget(null); }}><Coins size={14} /> {t('Quick Sell')}</button></div></div></div>}{inspect && <CardInspectModal card={inspect} onClose={() => setInspect(null)} album={{ locked: albumLockedIds.has(inspect.instanceId), alreadyInAlbum: Boolean(albumLocks[inspect.id]) && albumLocks[inspect.id] !== inspect.instanceId, disabled: Boolean(inspect.myPro) || activeCardIds.has(inspect.instanceId) || (Boolean(albumLocks[inspect.id]) && albumLocks[inspect.id] !== inspect.instanceId), onToggle: () => onToggleAlbumLock(inspect) }} action={{ label: albumLockedIds.has(inspect.instanceId) ? t('Locked in Album') : Object.values(squad).includes(inspect.instanceId) ? t('In Squad') : t('Add to Squad'), disabled: albumLockedIds.has(inspect.instanceId) || Object.values(squad).includes(inspect.instanceId), onClick: () => { addToSquad(inspect); setInspect(null); } }} />}{evolveTarget && <CardEvolutionModal target={evolveTarget} owned={inventory} squad={squad} coins={coins} onClose={() => setEvolveTarget(null)} onConfirm={(fodder) => { onUpgrade(evolveTarget, fodder); setEvolveTarget(null); }} />}    {liveCoachInspect && <CoachInspectModal coach={liveCoachInspect} onClose={() => setCoachInspect(null)} save={liveCoachInspect.instanceId ? { saved: savedCoaches.includes(liveCoachInspect.instanceId), disabled: coachCard === liveCoachInspect.instanceId, onToggle: () => onToggleCoachSave(liveCoachInspect) } : undefined} evolution={{ stars: liveCoachInspect.stars ?? 1, wins: coachWins[liveCoachInspect.id] ?? 0, coins, coaches: ownedCoaches.filter((coach) => coach.instanceId !== coachCard && !savedCoaches.includes(coach.instanceId ?? '')), onEvolve: onEvolveCoach }} />}
+        })}</div></>}</> : view === 'teams' ? <TeamsPanel albumLocks={albumLocks} albumBonusClubs={albumBonusClubs} albumCoachBonusClubs={albumCoachBonusClubs} ownedCoaches={ownedCoaches} badge={badge} onEquip={onEquipBadge} /> : view === 'trade' ? <TradeUpPanel owned={inventory} squad={squad} coachCard={coachCard} onTradeUp={onTradeUp} /> : view === 'coaches' ? <CoachCatalog ownedCoaches={ownedCoaches} savedCoaches={savedCoaches} coachCard={coachCard} onEquip={onEquipCoach} onInspect={setCoachInspect} /> : <Catalog owned={owned} ownedIds={ownedIds} albumLocks={albumLocks} newCardIds={newCardIds} albumBonusClubs={albumBonusClubs} onInspect={setInspect} albumMilestoneClaims={albumMilestoneClaims} onClaimAlbumMilestone={onClaimAlbumMilestone} />}{sellTarget && <div className="league-overlay" onClick={() => setSellTarget(null)}><div className="confirm-modal" onClick={(event) => event.stopPropagation()}><div className="eyebrow orange">{t('QUICK SELL')}</div><h3>{t('Quick Sell')} {sellTarget.name}?</h3><p>{t(ownedCardTag(sellTarget).name)} · {t(roleLabel(sellTarget.role))} · OVR {sellTarget.ovr}. {t('This card leaves your club permanently.')}</p><strong className="confirm-value">+{quickSellValue(sellTarget).toLocaleString()} {t('Coins')}</strong><div className="confirm-actions"><button className="league-ghost" onClick={() => setSellTarget(null)}>{t('Cancel')}</button><button className="primary-button" onClick={() => { onSell(sellTarget); setSellTarget(null); }}><Coins size={14} /> {t('Quick Sell')}</button></div></div></div>}{coachSellTarget && <div className="league-overlay" onClick={() => setCoachSellTarget(null)}><div className="confirm-modal" onClick={(event) => event.stopPropagation()}><div className="eyebrow orange">{t('QUICK SELL')}</div><h3>{t('Quick Sell')} {coachSellTarget.name}?</h3><p>{t(coachTierFor(coachSellTarget.ovr))} · COACH · OVR {coachSellTarget.ovr}. {t('This coach leaves your club permanently.')}</p><strong className="confirm-value">+{coachQuickSellValue(coachSellTarget).toLocaleString()} {t('Coins')}</strong><div className="confirm-actions"><button className="league-ghost" onClick={() => setCoachSellTarget(null)}>{t('Cancel')}</button><button className="primary-button" onClick={() => { onSellCoach(coachSellTarget); setCoachSellTarget(null); }}><Coins size={14} /> {t('Quick Sell')}</button></div></div></div>}{inspect && <CardInspectModal card={inspect} onClose={() => setInspect(null)} album={{ locked: albumLockedIds.has(inspect.instanceId), alreadyInAlbum: Boolean(albumLocks[inspect.id]) && albumLocks[inspect.id] !== inspect.instanceId, disabled: Boolean(inspect.myPro) || activeCardIds.has(inspect.instanceId) || (Boolean(albumLocks[inspect.id]) && albumLocks[inspect.id] !== inspect.instanceId), onToggle: () => onToggleAlbumLock(inspect) }} action={{ label: albumLockedIds.has(inspect.instanceId) ? t('Locked in Album') : Object.values(squad).includes(inspect.instanceId) ? t('In Squad') : t('Add to Squad'), disabled: albumLockedIds.has(inspect.instanceId) || Object.values(squad).includes(inspect.instanceId), onClick: () => { addToSquad(inspect); setInspect(null); } }} />}{evolveTarget && <CardEvolutionModal target={evolveTarget} owned={inventory} squad={squad} coins={coins} onClose={() => setEvolveTarget(null)} onConfirm={(fodder) => { onUpgrade(evolveTarget, fodder); setEvolveTarget(null); }} />}    {liveCoachInspect && <CoachInspectModal coach={liveCoachInspect} onClose={() => setCoachInspect(null)} save={liveCoachInspect.instanceId ? { saved: savedCoaches.includes(liveCoachInspect.instanceId), disabled: coachCard === liveCoachInspect.instanceId, onToggle: () => onToggleCoachSave(liveCoachInspect) } : undefined} evolution={{ stars: liveCoachInspect.stars ?? 1, wins: coachWins[liveCoachInspect.id] ?? 0, coins, coaches: ownedCoaches.filter((coach) => coach.instanceId !== coachCard && !savedCoaches.includes(coach.instanceId ?? '')), onEvolve: onEvolveCoach }} />}
     {coachEvolveTarget && <CoachEvolutionModal coach={coachEvolveTarget} stars={coachStarCount(coachStars[coachEvolveTarget.instanceId ?? ''])} wins={coachWins[coachEvolveTarget.id] ?? 0} coins={coins} coaches={ownedCoaches.filter((coach) => coach.instanceId !== coachCard && !savedCoaches.includes(coach.instanceId ?? ''))} onClose={() => setCoachEvolveTarget(null)} onConfirm={(fodder) => { onEvolveCoach(coachEvolveTarget, fodder); setCoachEvolveTarget(null); }} />}
   </>;
 }
@@ -6631,7 +6666,8 @@ function TradeUpPanel({ owned, squad, coachCard, onTradeUp }: { owned: OwnedCard
   return <div className="tradeup-view">
     <div className="tradeup-rarities">{TRADE_RARITIES.map((entry) => {
       const count = owned.filter((card) => available(card) && tradeRarityFor(card) === entry).length;
-      return <button key={entry} className={`filter-pill ${rarity === entry ? 'active' : ''}`} onClick={() => changeRarity(entry)}>{t(entry)}<span>{count}</span></button>;
+      const tag = CARD_TAGS.find((item) => item.name === entry);
+      return <button key={entry} className={`filter-pill is-tag ${rarity === entry ? 'active' : ''}`} style={tag ? ({ '--tag-color': tag.color } as React.CSSProperties) : undefined} onClick={() => changeRarity(entry)}>{t(entry)}<span>{count}</span></button>;
     })}</div>
     <div className="tradeup-status"><span><b>{selectedCards.length}</b> {t('/ 10 selected')}</span><span>{next ? `${t('Reward: 1 guaranteed')} ${t(next)} ${t('card')}` : rarity === 'Mythic' ? t('Mythic is the Trade-Up summit') : t('1 OF 1 only comes from packs')}</span></div>
     {pool.length ? <div className="club-grid tradeup-grid">{pool.map((card) => {
@@ -6740,7 +6776,8 @@ function CoachCatalog({ ownedCoaches, savedCoaches, coachCard, onEquip, onInspec
 
 function Catalog({ owned, ownedIds, albumLocks, newCardIds, albumBonusClubs, albumMilestoneClaims, onClaimAlbumMilestone, onInspect }: { owned: OwnedCard[]; ownedIds: Set<string>; albumLocks: AlbumLocks; newCardIds: string[]; albumBonusClubs: string[]; albumMilestoneClaims: number[]; onClaimAlbumMilestone: (target: number) => void; onInspect: (card: OwnedCard) => void }) {
   const { t } = useI18n();
-  const catalogTiers: Tier[] = ['Icon', 'Star', 'Gold', 'Silver', 'Bronze'];
+  // The catalog is grouped by the same eight tags a card prints.
+  const catalogTiers = CARD_TAG_FILTER_ORDER;
   const [shownCount, setShownCount] = useState(60);
   const [filter, setFilter] = useState<'all' | 'locked' | 'missing'>('all');
   const [query, setQuery] = useState('');
@@ -6837,14 +6874,14 @@ function Catalog({ owned, ownedIds, albumLocks, newCardIds, albumBonusClubs, alb
         <div className="catalog-status album"><LockKeyhole size={12} /> {t('IN ALBUM')} · {t('tap to unlock')}</div>
       </div>)}</div>
     </section>}
-    {filter !== 'locked' && catalogTiers.map((tier) => {
-      const tierPool = database.filter((card) => card.tier === tier);
+    {filter !== 'locked' && catalogTiers.map((tag) => {
+      const tierPool = database.filter((card) => cardTagFor(card.ovr).name === tag.name);
       const visiblePool = (filter === 'missing' ? tierPool.filter((card) => !ownedIds.has(card.id)) : tierPool).filter(matchesSearch);
       const tierSlice = visiblePool.slice(0, Math.max(0, budget));
       budget -= visiblePool.length;
       if (!tierSlice.length) return null;
-      return <section className="catalog-section" key={tier}>
-        <div className="catalog-heading"><div><div className="eyebrow" style={{ color: tierLook(tier).color }}>{t(tierLook(tier).subtitle)}</div><h3>{t(tierLook(tier).subtitle)}</h3></div><span>{tierPool.filter((card) => ownedIds.has(card.id)).length} / {tierPool.length} {t('collected')}</span></div>
+      return <section className="catalog-section" key={tag.name}>
+        <div className="catalog-heading"><div><div className="eyebrow" style={{ color: tag.color }}>{t(tag.name)}</div><h3>{t(tag.name)}</h3></div><span>{tierPool.filter((card) => ownedIds.has(card.id)).length} / {tierPool.length} {t('collected')}</span></div>
         <div className="catalog-grid">{tierSlice.map((card) => {
           const copy = copyFor(card.id);
           const ownedCopy = Boolean(copy);
@@ -7052,7 +7089,7 @@ function MarketPage({ userId, coins, owned, ownedCoaches, coachCard, squad, save
   const [busy, setBusy] = useState(false);
   const [query, setQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState<'All' | 'AWPer' | 'IGL' | 'Entry' | 'Rifler' | 'Support'>('All');
-  const [rarityFilter, setRarityFilter] = useState<Tier | 'All'>('All');
+  const [rarityFilter, setRarityFilter] = useState<CardTagName | 'All'>('All');
   const [priceSort, setPriceSort] = useState<'newest' | 'price-low' | 'price-high'>('newest');
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [sellTarget, setSellTarget] = useState<OwnedCard | null>(null);
@@ -7150,7 +7187,7 @@ function MarketPage({ userId, coins, owned, ownedCoaches, coachCard, squad, save
       const wanted = roleFilter === 'Support' ? 'Lurker' : roleFilter;
       if (String(card.role ?? 'Rifler') !== wanted) return false;
     }
-    if (rarityFilter !== 'All' && String(card.tier ?? 'Gold') !== rarityFilter) return false;
+    if (rarityFilter !== 'All' && cardTagForCard({ ovr: Number((card as { ovr?: number }).ovr) || 70, variant: (card as { variant?: string }).variant, oneOfOne: (card as { oneOfOne?: boolean }).oneOfOne, serial: (card as { serial?: string }).serial }).name !== rarityFilter) return false;
     return true;
   };
   const sortListings = (a: MarketListing, b: MarketListing): number => priceSort === 'price-low' ? a.price - b.price : priceSort === 'price-high' ? b.price - a.price : b.createdAt - a.createdAt;
@@ -7235,7 +7272,7 @@ function MarketPage({ userId, coins, owned, ownedCoaches, coachCard, squad, save
         {ownedLabel && <span className={`market-owned-badge ${ownedLabel === 'IN CLUB' ? 'in-club' : ''}`}><BadgeCheck size={11} /> {ownedLabel}</span>}
         {botListing && <span className="market-ai-badge floating">{t('AI BOT')}</span>}
       </div>
-      <div className="market-listing-line"><span>{t(forOvr(ovr).name)} · {t(roleLabel(card.role === 'Lurker' ? 'Support' : String(card.role ?? 'Rifler')))}</span><b>OVR {ovr}</b></div>
+      <div className="market-listing-line"><span>{t(inspectCard ? cardTagForCard({ ...inspectCard, ovr }).name : forOvr(ovr).name)} · {t(roleLabel(card.role === 'Lurker' ? 'Support' : String(card.role ?? 'Rifler')))}</span><b>OVR {ovr}</b></div>
       <div className="market-seller"><span>{t('SELLER')}</span><strong>{listing.sellerClub}</strong></div>
       <div className="market-price"><Coins size={15} /><strong>{listing.price.toLocaleString()}</strong><span>{t('coins')}</span></div>
       {own
@@ -7256,7 +7293,7 @@ function MarketPage({ userId, coins, owned, ownedCoaches, coachCard, squad, save
         </button>
         <div className={`market-filter-row ${filtersOpen ? 'is-open' : ''}`}>
           <div className="market-filter-group"><span>{t('ROLE')}</span><div className="pill-row">{(['All', 'AWPer', 'IGL', 'Entry', 'Rifler', 'Support'] as const).map((role) => <button key={role} className={`filter-pill ${roleFilter === role ? 'active' : ''}`} onClick={() => setRoleFilter(role)}>{role === 'All' ? t('All') : t(roleLabel(role))}</button>)}</div></div>
-          <div className="market-filter-group"><span>{t('RARITY')}</span><div className="pill-row">{(['All', 'Bronze', 'Silver', 'Gold', 'Star', 'Icon', 'Wonderkid', 'TOTW', 'Major MVP'] as const).map((tier) => <button key={tier} className={`filter-pill ${rarityFilter === tier ? 'active' : ''}`} onClick={() => setRarityFilter(tier)}>{t(tier)}</button>)}</div></div>
+          <div className="market-filter-group"><span>{t('RARITY')}</span><div className="pill-row"><button className={`filter-pill ${rarityFilter === 'All' ? 'active' : ''}`} onClick={() => setRarityFilter('All')}>{t('All')}</button>{CARD_TAG_FILTER_ORDER.map((tag) => <button key={tag.name} className={`filter-pill is-tag ${rarityFilter === tag.name ? 'active' : ''}`} style={{ '--tag-color': tag.color } as React.CSSProperties} onClick={() => setRarityFilter(tag.name)}>{t(tag.name)}</button>)}</div></div>
           <div className="market-filter-group"><span>{t('PRICE')}</span><div className="pill-row"><button className={`filter-pill ${priceSort === 'newest' ? 'active' : ''}`} onClick={() => setPriceSort('newest')}>{t('Newest')}</button><button className={`filter-pill ${priceSort === 'price-low' ? 'active' : ''}`} onClick={() => setPriceSort('price-low')}>{t('Price ↑')}</button><button className={`filter-pill ${priceSort === 'price-high' ? 'active' : ''}`} onClick={() => setPriceSort('price-high')}>{t('Price ↓')}</button></div></div>
           <small className="market-result-count">{listed.length} {t('listings')} · {bots.length} {t('AI managed')}</small>
         </div>
@@ -8963,21 +9000,21 @@ function PackOverlay({ pack, coaches, onClose, onReveal, onRevealAll, onContinue
     return () => window.clearTimeout(timer);
   }, [walkout, step]);
   if (walkout && walkoutCard && step < 4) {
-    const walkoutGrade = forOvr(walkoutCard.ovr);
-    return <div className="pack-overlay"><div className={`walkout grade-${walkoutGrade.slug}`}>
+    const walkoutGrade = cardTagForCard(walkoutCard);
+    return <div className="pack-overlay"><div className={`walkout grade-${walkoutGrade.slug}`} style={{ '--tag-color': walkoutGrade.color } as React.CSSProperties}>
       <button className="walkout-skip" onClick={() => setWalkout(false)}>{t('Skip')} <ChevronRight size={13} /></button>
       <div className="walkout-flash" key={step} />
       <div className={`walkout-rays grade-${walkoutGrade.slug}`} />
       <div className="walkout-tier">{t(walkoutGrade.name).toUpperCase()} {t('WALKOUT')}</div>
       {step === 0 && <div className="walkout-flag"><CountryFlag code={walkoutCard.country} /></div>}
-      {step === 1 && <div className="walkout-role"><span className={`tier-emblem grade-${walkoutGrade.slug}`}>{walkoutGrade.name === '1 of 1' || walkoutGrade.name === 'Mythic' ? <Trophy size={40} /> : walkoutGrade.name === 'Legendary' ? <Crown size={40} /> : walkoutGrade.name === 'Epic' ? <Star size={40} /> : <Trophy size={40} />}</span>{t(roleLabel(walkoutCard.role))}</div>}
+      {step === 1 && <div className="walkout-role"><span className={`tier-emblem grade-${walkoutGrade.slug}`}>{walkoutGrade.name === 'Legendary' ? <Crown size={40} /> : walkoutGrade.name === 'Rare' || walkoutGrade.name === 'Uncommon' ? <Star size={40} /> : <Trophy size={40} />}</span>{t(roleLabel(walkoutCard.role))}</div>}
       {step === 2 && <div className="walkout-team">{walkoutCard.team}</div>}
       {step === 3 && <div className="walkout-card"><FutCard card={walkoutCard} isNew /></div>}
       <div className="walkout-progress">{[0, 1, 2, 3].map((index) => <i key={index} className={index <= step ? 'on' : ''} />)}</div>
     </div></div>;
   }
   const revealedCount = pack.filter((card) => card.revealed).length;
-  return <div className="pack-overlay"><div className="pack-modal"><button className="overlay-close" onClick={onClose}><X size={18} /></button><div className="eyebrow orange">{t('PACK OPENING · SAVED TO CLUB')}</div><h2>{t('Reveal your players')}</h2><p>{t('Every card is already secured in My Club. Flip them one by one — Gold, Star and Icon pulls get a rarity walkout.')}</p><div className="pack-cards">{pack.map((card) => <div className="reveal-wrap" key={card.instanceId}>{card.revealed ? <div className="revealed-card" key={`${card.instanceId}-revealed`}><FutCard card={card} isNew /><div className="revealed-actions"><span className="actioned"><BadgeCheck size={14} /> {t('Saved to My Club')}</span></div></div> : <button className="face-down" onClick={() => onReveal(card.instanceId)}><div className="face-logo"><Crosshair size={30} /><span>CS2</span></div><div className="face-lines" /><span>{t('CLICK TO REVEAL')}</span></button>}</div>)}</div>{coaches.length > 0 && <div className="pack-coach-pull"><div className="eyebrow orange">{t('RARE COACH PULL · OWNED')}</div><p>{t('A head coach joined your club. Equip them from My Squad.')}</p><div className="pack-coach-cards">{coaches.map((coach) => <CoachCollectibleCard key={coach.id} coach={coach} />)}</div></div>}<div className="reveal-footer"><span>{revealedCount} / {pack.length} {t('revealed')}</span>{revealedCount < pack.length ? <button className="primary-button" onClick={onRevealAll}><Sparkles size={15} /> {t('Reveal All')}</button> : <div className="reveal-actions"><button className="primary-button" onClick={onAgain} disabled={againDisabled}><Sparkles size={15} /> {t('Open Again')}</button><button className="reveal-link" onClick={onChoosePack}>{t('Choose Pack')}</button><button className="primary-button" onClick={onContinue}>{t('Continue to Collection')} <ChevronRight size={15} /></button>{againNote && <small className="reveal-note">{againNote}</small>}</div>}</div></div></div>;
+  return <div className="pack-overlay"><div className="pack-modal"><button className="overlay-close" onClick={onClose}><X size={18} /></button><div className="eyebrow orange">{t('PACK OPENING · SAVED TO CLUB')}</div><h2>{t('Reveal your players')}</h2><p>{t('Every card is already secured in My Club. Flip them one by one — Rare, Legendary and Mythic pulls get a tag walkout.')}</p><div className="pack-cards">{pack.map((card) => <div className="reveal-wrap" key={card.instanceId}>{card.revealed ? <div className="revealed-card" key={`${card.instanceId}-revealed`}><FutCard card={card} isNew /><div className="revealed-actions"><span className="actioned"><BadgeCheck size={14} /> {t('Saved to My Club')}</span></div></div> : <button className="face-down" onClick={() => onReveal(card.instanceId)}><div className="face-logo"><Crosshair size={30} /><span>CS2</span></div><div className="face-lines" /><span>{t('CLICK TO REVEAL')}</span></button>}</div>)}</div>{coaches.length > 0 && <div className="pack-coach-pull"><div className="eyebrow orange">{t('RARE COACH PULL · OWNED')}</div><p>{t('A head coach joined your club. Equip them from My Squad.')}</p><div className="pack-coach-cards">{coaches.map((coach) => <CoachCollectibleCard key={coach.id} coach={coach} />)}</div></div>}<div className="reveal-footer"><span>{revealedCount} / {pack.length} {t('revealed')}</span>{revealedCount < pack.length ? <button className="primary-button" onClick={onRevealAll}><Sparkles size={15} /> {t('Reveal All')}</button> : <div className="reveal-actions"><button className="primary-button" onClick={onAgain} disabled={againDisabled}><Sparkles size={15} /> {t('Open Again')}</button><button className="reveal-link" onClick={onChoosePack}>{t('Choose Pack')}</button><button className="primary-button" onClick={onContinue}>{t('Continue to Collection')} <ChevronRight size={15} /></button>{againNote && <small className="reveal-note">{againNote}</small>}</div>}</div></div></div>;
 }
 
 
