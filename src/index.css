@@ -6251,7 +6251,9 @@ html[lang="mn"] .fut-card.master-card.coach-fut-card .card-body .card-stats.coac
   pointer-events: none;
 }
 .card-plaque.is-mythic {
-  top: 3.8cqw;
+  /* Inside the frame: 2px gold edge + the 4px and 8px lines sit above this
+     line, so the plate never presses on the border. */
+  top: 5.98cqw;
   border: 1px solid rgba(255, 246, 201, .95);
   background: linear-gradient(135deg, #fff6c9, #f5c451 48%, #c99a1e);
   color: #3b0764;
