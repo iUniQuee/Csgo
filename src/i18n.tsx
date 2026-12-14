@@ -198,6 +198,7 @@ const MN: Record<string, string> = {
   'FORM': 'ХЭЛБЭР',
   'W/L': 'Я/Х',
   'W/D/L': 'Я/Т/Х',
+  'LAST 5 · W / L': 'СҮҮЛИЙН 5 · Я / Х',
   'DRAW': 'ТЭНЦЭЭ',
   'League draw': 'Лигийн тэнцээ',
   'LAST 5 · W / D / L': 'СҮҮЛИЙН 5 · Я / Т / Х',

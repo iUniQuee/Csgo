@@ -452,6 +452,15 @@ const RETAKE_SPRINT = 1.35;
  * opened it, the plant needs the carrier on the site, and a dropped bomb is
  * claimed by an alive T standing next to it.
  */
+/*
+ * Death-triggered re-decision. After every kill the living agents re-read the
+ * board: which site the fight is on, how many of each side are left and whether
+ * the bomb is down. The side that just lost a body sends its nearest spare man
+ * onto that site; the side that won the duel sends one body in to finish the
+ * fight. Everyone else keeps the lane he was called to, and a dead agent is
+ * skipped here and in the movement pass, so his march stops where he fell.
+ */
+const SITE_CONTEST_RADIUS = 18;
 const CARRIER_STANDOFF = 11;
 const SITE_BREACH_RADIUS = 9;
 const PLANT_RADIUS = 5.5;
@@ -867,6 +876,43 @@ const utilityAssist = (
   return undefined;
 };
 
+const replanAfterDeath = (agents: Agent[], map: RadarMap, fallen: Agent, c4: C4): string | null => {
+  if (c4) return null; // the post-plant pass owns every path once the C4 is down
+  const site = nearestSite(map, fallen);
+  const sitePoint = map.sites[site];
+  const liveOf = (side: Side): Agent[] => agents.filter((agent) => agent.side === side && agent.alive);
+  const nearSite = (side: Side): number => liveOf(side)
+    .filter((agent) => distance(agent, sitePoint) <= SITE_CONTEST_RADIUS).length;
+  const sendNearest = (side: Side): Agent | null => {
+    const candidate = liveOf(side)
+      .filter((agent) => !(agent.carrier && agent.staged))
+      .filter((agent) => distance(agent, sitePoint) > SITE_CONTEST_RADIUS)
+      .sort((first, second) => distance(first, sitePoint) - distance(second, sitePoint) || first.id.localeCompare(second.id))[0];
+    if (!candidate) return null;
+    const goal = candidate.path[candidate.path.length - 1];
+    if (goal && distance(goal, sitePoint) < 10) return null;
+    const lane = navRoute(map, candidate, sitePoint);
+    if (!lane || lane.length < 2) return null;
+    candidate.path = lane;
+    candidate.waypoint = 1;
+    candidate.holding = false;
+    candidate.moving = true;
+    candidate.alert = null;
+    candidate.site = site;
+    candidate.baseAngle = angleTo(sitePoint, candidate);
+    candidate.angle = angleTo(candidate, lane[1]);
+    return candidate;
+  };
+  const enemySide: Side = fallen.side === 'ct' ? 't' : 'ct';
+  const fill = nearSite(fallen.side) === 0 ? sendNearest(fallen.side) : null;
+  const press = nearSite(enemySide) < 2 ? sendNearest(enemySide) : null;
+  const actor = fill ?? press;
+  if (!actor) return null;
+  return fill
+    ? `ROTATE ${site} · ${actor.name} fills the gap left by ${fallen.name}.`
+    : `PRESS ${site} · ${actor.name} pushes the fight after ${fallen.name} falls.`;
+};
+
 const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], theirs: RadarDuelist[], economy: RadarEconomy, tactic: RadarTactic, swapSides = false, elapsedMs = 250, rng: Rng = Math.random, powerContext?: RadarPowerContext): RadarState => {
   const now = Date.now();
   const ourSideNow: Side = powerContext?.ourSide ?? (swapSides ? 't' : 'ct');
@@ -881,10 +927,10 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
     const counter = ours ? Boolean(powerContext?.ourCounter) : Boolean(powerContext?.theirCounter);
     return stanceWinEdge(stance, agent.role, clutch, counter);
   };
-  if (state.respawnAt !== null) {
-    if (now < state.respawnAt) return state;
-    return createRadarRound(map, ours, theirs, swapSides, state.round);
-  }
+  // A settled round is frozen. Only the parent's round number may start the
+  // next one, so nobody revives and no kill is replayed while this state is on
+  // screen.
+  if (state.respawnAt !== null) return state;
 
   const agents = state.agents.map((agent) => ({ ...agent, alert: agent.alert ? { ...agent.alert } : null }));
   const tick = state.tick + 1;
@@ -1441,6 +1487,12 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
         event = `C4 DROPPED · ${loser.name} fell with the bomb · the nearest T must recover it.`;
       }
 
+      // Every death re-plans the living: the survivors rotate to the site the
+      // fight is on or press the advantage, instead of running a lane that the
+      // kill just made pointless.
+      const rotation = replanAfterDeath(agents, map, loser, c4);
+      if (rotation) event = `${event} · ${rotation}`;
+
       const ctAlive = agents.filter((agent) => agent.side === 'ct' && agent.alive);
       const tAlive = agents.filter((agent) => agent.side === 't' && agent.alive);
       if (!clutch) {
@@ -1491,7 +1543,28 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
   return { round: state.round, winner: roundWinner, tick, roundElapsed, agents, markers, rings, tracers, smokes, fires, flashes, c4, bombDrop, postPlant, defuse, kills, fakeUsed, clutch, event, respawnAt };
 };
 
-export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused, speed, broadcast, economy, tactic, opponentTactic = 'Balanced',   coachTactical = 0, chemistry = 0, swapSides = false, seed, onRoundEnd }: {
+/**
+ * The live round's own state, so a page reload continues it instead of starting
+ * the map over: the same map, the same round, the same survivors, the same
+ * clock. The parent snapshot carries the score; this carries the round itself.
+ */
+const readSavedRadarState = (key: string | undefined, mapId: RadarMapId, round: number): RadarState | null => {
+  if (!key || typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return null;
+    const saved = JSON.parse(raw) as { mapId?: RadarMapId; round?: number; state?: RadarState } | null;
+    const state = saved?.state;
+    if (!saved || saved.mapId !== mapId || saved.round !== round || !state) return null;
+    if (!Array.isArray(state.agents) || state.agents.length !== 10) return null;
+    if (state.round !== round || state.respawnAt !== null) return null;
+    return state;
+  } catch {
+    return null;
+  }
+};
+
+export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused, speed, broadcast, economy, tactic, opponentTactic = 'Balanced',   coachTactical = 0, chemistry = 0, swapSides = false, seed, storageKey, onRoundEnd }: {
   mapId: RadarMapId;
   ours: RadarDuelist[];
   theirs: RadarDuelist[];
@@ -1512,6 +1585,8 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
   seed?: number;
   /** Fires exactly once when this radar round resolves (elimination, defuse or C4). */
   onRoundEnd?: (result: RadarRoundResult) => void;
+  /** Where the live round is saved, so a reload resumes it. */
+  storageKey?: string;
 }) {
   const map = MAPS[mapId];
   const foeStance = opponentTactic;
@@ -1545,16 +1620,30 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
   const rngRef = useRef<Rng>(rngFor(round));
   useEffect(() => { rngRef.current = rngFor(round); }, [seed, round]);
   const initial = useRef<RadarState | null>(null);
-  if (!initial.current) initial.current = createRadarRound(map, ourRoster, theirRoster, swapSides, round);
+  if (!initial.current) {
+    initial.current = readSavedRadarState(storageKey, mapId, round)
+      ?? createRadarRound(map, ourRoster, theirRoster, swapSides, round);
+  }
   const [state, setState] = useState<RadarState>(() => initial.current as RadarState);
   const stateRef = useRef(state);
   stateRef.current = state;
 
+  // A round is created by the round number, the map and the seed only. Stance,
+  // chemistry, coach and a roster refresh are read through refs, so none of them
+  // can restart a round that is already running.
+  const roundKeyRef = useRef(`${mapId}|${seed ?? 'free'}|${round}`);
   useEffect(() => {
+    const key = `${mapId}|${seed ?? 'free'}|${round}`;
+    if (roundKeyRef.current === key) {
+      // Same round: only a lineup that arrives before the first tick may replace
+      // the board, so a late roster fetch can never rewind a live round.
+      if (stateRef.current.tick !== 0) return;
+    }
+    roundKeyRef.current = key;
     const fresh = createRadarRound(MAPS[mapId], rosterRef.current.ours, rosterRef.current.theirs, swapSides, round);
     stateRef.current = fresh;
     setState(fresh);
-  }, [mapId, rosterKey, swapSides, round]);
+  }, [mapId, round, seed, swapSides, rosterKey]);
 
   // Exactly one radar clock may exist. Recreating the effect or unmounting
   // always clears the previous timer, so a finished/closed match cannot leave
@@ -1627,8 +1716,23 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
     });
   }, [state.kills, ourSide]);
 
+  // Persist the live round so a reload continues it instead of replaying R1.
+  // A settled round is never stored: the parent scores it and advances the
+  // round, and a reload must not replay a round that is already on the board.
+  const lastRadarSaveRef = useRef(0);
+  useEffect(() => {
+    if (!storageKey || state.respawnAt !== null) return;
+    const at = Date.now();
+    if (at - lastRadarSaveRef.current < 800) return;
+    lastRadarSaveRef.current = at;
+    try {
+      window.localStorage.setItem(storageKey, JSON.stringify({ mapId, round, at, state }));
+    } catch { /* storage unavailable */ }
+  }, [state, mapId, round, storageKey]);
+
   // The scoreboard is driven by the radar, never by a separate match timer.
   const settledRound = useRef<number | null>(null);
+  useEffect(() => { settledRound.current = null; }, [mapId, round, seed]);
   useEffect(() => {
     if (state.respawnAt === null || settledRound.current === round) return;
     // A state object belongs to exactly one round. This guard blocks the

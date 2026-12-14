@@ -90,7 +90,59 @@ const RARITY_RANK: Record<Tier, number> = { Bronze: 0, Silver: 1, Gold: 2, Star:
 // Only the four authentic CS2 minimap artworks are played; the legacy vector
 // Inferno floorplan is gone.
 const RADAR_MAPS: RadarMapId[] = ['Mirage', 'Dust2', 'Ancient', 'Anubis'];
-const pickRadarMap = (seed?: number): RadarMapId => RADAR_MAPS[Math.abs(Math.floor(seed ?? Math.random() * RADAR_MAPS.length)) % RADAR_MAPS.length];
+/** The fixture's map. It comes from the shared match seed, so every reload and
+ * every client of the same fixture plays the same map. */
+const pickRadarMap = (seed: number): RadarMapId => RADAR_MAPS[Math.abs(Math.floor(seed)) % RADAR_MAPS.length];
+/**
+ * A live map that is on screen survives a page reload. The snapshot carries the
+ * fixture (enemy, seed, map, stance), the scoreboard (round, score, round log,
+ * survivors) and the plan, while the radar stores its own round state under
+ * `liveRadarKey`. Finishing the map or leaving the arena clears both.
+ */
+const LIVE_MATCH_KEY = 'cs2-ultimate-team:live-match';
+const liveMatchKey = (userId: string | null): string => `${LIVE_MATCH_KEY}:${userId ?? 'local'}`;
+const liveRadarKey = (userId: string | null): string => `${LIVE_MATCH_KEY}:radar:${userId ?? 'local'}`;
+type LiveMatchSnapshot = {
+  userId: string | null;
+  at: number;
+  kind: 'quick' | 'league' | 'scrim' | 'challenge';
+  opponentId: string;
+  opponentStance: Tactic;
+  scrimOpponent: { id: string; name: string; ovr: number; reward: number; color: string; ecoName: string } | null;
+  challengeOpponent: ChallengeManager | null;
+  challengePractice: boolean;
+  matchPlan: { matchId: string; seed: number; localPlan: boolean[]; weAreHome: boolean; homeId: string; season: number } | null;
+  fixture: { ownClubId: string; rivalClubId: string; weAreHome: boolean } | null;
+  radarMap: RadarMapId;
+  round: number;
+  score: { us: number; them: number };
+  alive: { us: number; them: number };
+  roundLog: Array<{ round: number; usWon: boolean; us: number; them: number }>;
+  paused: boolean;
+};
+/** A map left alone for this long is stale: the arena starts a fresh fixture. */
+const LIVE_MATCH_TTL_MS = 3 * 60 * 60 * 1000;
+const readLiveMatch = (userId: string | null): LiveMatchSnapshot | null => {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(liveMatchKey(userId));
+    if (!raw) return null;
+    const snapshot = JSON.parse(raw) as LiveMatchSnapshot | null;
+    if (!snapshot || snapshot.userId !== userId) return null;
+    if (!Number.isFinite(snapshot.at) || Date.now() - snapshot.at > LIVE_MATCH_TTL_MS) return null;
+    if (!Number.isFinite(snapshot.round) || snapshot.round < 1 || snapshot.round > 25) return null;
+    if (!Array.isArray(snapshot.roundLog)) return null;
+    return snapshot;
+  } catch {
+    return null;
+  }
+};
+const clearLiveMatch = (userId: string | null): void => {
+  try {
+    window.localStorage.removeItem(liveMatchKey(userId));
+    window.localStorage.removeItem(liveRadarKey(userId));
+  } catch { /* storage unavailable */ }
+};
 import { DEFAULT_ACCENT, EMBLEM_ACCENTS, EMBLEMS, TeamEmblem, type EmblemId } from './emblems';
 import { loadCloudProfile, saveCloudProfile } from './services/profileService';
 import { isSupabaseConfigured } from './services/supabase';
@@ -1458,22 +1510,28 @@ type PriceableCard = { tier: Tier; ovr?: number; oneOfOne?: boolean; rarity?: st
  */
 type EconomyBand = { rarity: string; quickSell: number; min: number; max: number };
 const ECONOMY_BANDS = {
-  common: { rarity: 'Common', quickSell: 80, min: 90, max: 300 },
-  uncommon: { rarity: 'Uncommon', quickSell: 240, min: 280, max: 900 },
-  rare: { rarity: 'Rare', quickSell: 700, min: 850, max: 2_700 },
-  epic: { rarity: 'Epic', quickSell: 2_200, min: 3_000, max: 9_000 },
-  legendary: { rarity: 'Legendary', quickSell: 6_000, min: 9_000, max: 36_000 },
-  mythic: { rarity: 'Mythic', quickSell: 15_000, min: 27_000, max: 90_000 },
-  oneOfOne: { rarity: '1 of 1', quickSell: 35_000, min: 90_000, max: 400_000 },
+  ovr45: { rarity: 'Common', quickSell: 80, min: 90, max: 300 },
+  ovr50: { rarity: 'Common', quickSell: 230, min: 300, max: 800 },
+  ovr55: { rarity: 'Uncommon', quickSell: 600, min: 800, max: 1_500 },
+  ovr60: { rarity: 'Uncommon', quickSell: 1_150, min: 1_500, max: 3_000 },
+  ovr65: { rarity: 'Rare', quickSell: 2_250, min: 3_000, max: 6_000 },
+  ovr70: { rarity: 'Rare', quickSell: 4_500, min: 6_000, max: 12_000 },
+  ovr75: { rarity: 'Epic', quickSell: 8_500, min: 12_000, max: 22_000 },
+  ovr80: { rarity: 'Epic', quickSell: 16_500, min: 22_000, max: 45_000 },
+  ovr85: { rarity: 'Legendary', quickSell: 33_500, min: 45_000, max: 90_000 },
+  ovr90: { rarity: 'Mythic', quickSell: 70_000, min: 90_000, max: 400_000 },
 } satisfies Record<string, EconomyBand>;
 const economyBandForOvr = (ovr: number): EconomyBand =>
-  ovr >= 95 ? ECONOMY_BANDS.oneOfOne
-    : ovr >= 90 ? ECONOMY_BANDS.mythic
-      : ovr >= 85 ? ECONOMY_BANDS.legendary
-        : ovr >= 80 ? ECONOMY_BANDS.epic
-          : ovr >= 70 ? ECONOMY_BANDS.rare
-            : ovr >= 60 ? ECONOMY_BANDS.uncommon
-              : ECONOMY_BANDS.common;
+  ovr >= 90 ? ECONOMY_BANDS.ovr90
+    : ovr >= 85 ? ECONOMY_BANDS.ovr85
+      : ovr >= 80 ? ECONOMY_BANDS.ovr80
+        : ovr >= 75 ? ECONOMY_BANDS.ovr75
+          : ovr >= 70 ? ECONOMY_BANDS.ovr70
+            : ovr >= 65 ? ECONOMY_BANDS.ovr65
+              : ovr >= 60 ? ECONOMY_BANDS.ovr60
+                : ovr >= 55 ? ECONOMY_BANDS.ovr55
+                  : ovr >= 50 ? ECONOMY_BANDS.ovr50
+                    : ECONOMY_BANDS.ovr45;
 /** Cards without an OVR (coach-style listings) use their tier's mid-band value. */
 const TIER_SAMPLE_OVR: Record<Tier, number> = { Bronze: 50, Silver: 64, Gold: 74, Star: 82, Icon: 88, Wonderkid: 84, TOTW: 88, 'Major MVP': 92 };
 const cardEconomyOvr = (card: PriceableCard): number =>
@@ -7273,7 +7331,7 @@ function LeagueStandings({ teams, division, divisionName, zone, teamName, emblem
   return <div className="standings-card">
     <div className="standings-head"><div><div className="eyebrow orange">{t('LEAGUE STANDINGS · 16 TEAMS')}</div><h3>{divisionName} · {zone}</h3></div><div className="standings-head-actions"><span>{t('Click any club to scout its roster · FORM = last 5')}</span>{onDivision && <div className="division-switch standings-division-switch"><button type="button" onClick={() => onDivision(Math.max(0, division - 1))} disabled={division <= 0} aria-label={t('Previous division')}>◀</button><span><b>{division + 1}</b><small>/ {lastDivision + 1}</small></span><button type="button" onClick={() => onDivision(Math.min(lastDivision, division + 1))} disabled={division >= lastDivision} aria-label={t('Next division')}>▶</button></div>}</div></div>
     <div className="league-table standings-table">
-      <div className="league-table-head"><span>#</span><span>{t('TEAM')}</span><span>{t('FORM')}</span><span>{t('W/D/L')}</span><span>{t('RD')}</span><span>{t('PTS')}</span></div>
+      <div className="league-table-head"><span>#</span><span>{t('TEAM')}</span><span>{t('FORM')}</span><span>{t('W/L')}</span><span>{t('RD')}</span><span>{t('PTS')}</span></div>
       {teams.map((team, index) => {
         const rank = index + 1;
         const promote = rank <= 3;
@@ -7294,7 +7352,7 @@ function LeagueStandings({ teams, division, divisionName, zone, teamName, emblem
             <small>{team.manager ? `${team.manager} · ` : teamKind(team) === 'bot' ? `${t('AI club')} · ` : `${t('Real manager')} · `}OVR {team.ovr}{team.id === 'user' && managerTitle && <> · <em className="manager-title-badge">🏅 {t(managerTitle)}</em></>}</small>
           </span>
           <span className="league-form">{form.length ? form.map((entry, entryIndex) => <i key={`${entry}-${entryIndex}`} className={entry === 'W' ? 'w' : entry === 'D' ? 'd' : 'l'}>{entry}</i>) : <em>—</em>}</span>
-          <span>{team.wins}/{teamDraws(team)}/{team.losses}</span>
+          <span>{team.wins}/{team.losses}</span>
           <span>{team.roundDiff > 0 ? `+${team.roundDiff}` : team.roundDiff}</span>
           <strong>{team.points}</strong>
         </button>;
@@ -7304,35 +7362,37 @@ function LeagueStandings({ teams, division, divisionName, zone, teamName, emblem
     <div className="standings-legend">
       <span className="promotion">{t('1–3 PROMOTE')}</span>
       {division > 0 ? <span className="relegation">{t('14–16 RELEGATE')}</span> : <span className="floor">{t('DIVISION 1 · NO RELEGATION')}</span>}
-      <span>{t('LAST 5 · W / D / L')}</span>
+      <span>{t('LAST 5 · W / L')}</span>
     </div>
   </div>;
 }
 function ArenaPage({ managerTitle, managerName, displayOvr, userId, teamRating, chemistry, perks, league, setLeague, onWin, onMvpBonus, squad, scrimWins, scrimsPlayed, onScrimmage, onCareerMatch, recentForm, ecosystem, teamName, emblem, accent, liveSlotRef, tactic, setTactic, coachTactical, onTrade, lastMatchReport, onSaveMatchReport }: { managerTitle?: string; managerName?: string; displayOvr?: number; teamRating: number; chemistry: number; perks: Perk[]; teamName: string; emblem?: EmblemId; accent?: string; league: LeagueState; setLeague: (next: LeagueState) => void; onWin: (reward: number, xp: number, message?: string) => void; onMvpBonus: (amount: number) => void; squad: Duelist[]; scrimWins: number; onScrimmage: (won: boolean, asScrim?: boolean) => void;   onCareerMatch: (won: boolean, map: RadarMapId, score: { us: number; them: number }, opponent: string, board?: MatchScoreboard, asScrim?: boolean, draw?: boolean) => void; recentForm: MatchForm[]; scrimsPlayed: number; ecosystem: EcoTeam[]; userId: string | null; liveSlotRef: { current: number | null }; tactic: Tactic; setTactic: (tactic: Tactic) => void; coachTactical: number; onTrade: (target: TradeTarget) => void; lastMatchReport: SavedMatchReport | null; onSaveMatchReport: (report: SavedMatchReport) => void }) {
   const { t } = useI18n();
-  const [opponentId, setOpponentId] = useState('tier2');
-  const [opponentStance, setOpponentStance] = useState<Tactic>('Balanced');
+  // A refresh in the middle of a live map resumes exactly that map.
+  const restoredLive = useMemo<LiveMatchSnapshot | null>(() => readLiveMatch(userId), [userId]);
+  const [opponentId, setOpponentId] = useState(restoredLive?.opponentId ?? 'tier2');
+  const [opponentStance, setOpponentStance] = useState<Tactic>(restoredLive?.opponentStance ?? 'Balanced');
   // Shared seeded MR12 plan for league/challenge: both managers derive the same
   // rounds from matchId + season + locked lineups, so the final score cannot split.
   const [matchPlan, setMatchPlan] = useState<{
     matchId: string; seed: number; localPlan: boolean[]; weAreHome: boolean; homeId: string; season: number;
-  } | null>(null);
-  const [live, setLive] = useState(false);
-  const [paused, setPaused] = useState(false);
+  } | null>(restoredLive?.matchPlan ?? null);
+  const [live, setLive] = useState(Boolean(restoredLive));
+  const [paused, setPaused] = useState(restoredLive?.paused ?? false);
   const [speed, setSpeed] = useState(1);
-  const [round, setRound] = useState(1);
-  const [score, setScore] = useState({ us: 0, them: 0 });
+  const [round, setRound] = useState(restoredLive?.round ?? 1);
+  const [score, setScore] = useState(restoredLive?.score ?? { us: 0, them: 0 });
   const [feed, setFeed] = useState<FeedLine[]>(() => [{ text: t('R1 [Freeze] Both teams are ready. Choose your pace.') }]);
-  const [alive, setAlive] = useState({ us: 5, them: 5 });
+  const [alive, setAlive] = useState(restoredLive?.alive ?? { us: 5, them: 5 });
   const [result, setResult] = useState<'win' | 'loss' | 'draw' | null>(null);
   const [resultNote, setResultNote] = useState('');
-  const [leagueLive, setLeagueLive] = useState(false);
-  const [scrimLive, setScrimLive] = useState(false);
+  const [leagueLive, setLeagueLive] = useState(restoredLive?.kind === 'league');
+  const [scrimLive, setScrimLive] = useState(restoredLive?.kind === 'scrim');
   const [scrimOpen, setScrimOpen] = useState(false);
-  const [scrimOpponent, setScrimOpponent] = useState<{ id: string; name: string; ovr: number; reward: number; color: string; ecoName: string } | null>(null);
+  const [scrimOpponent, setScrimOpponent] = useState<{ id: string; name: string; ovr: number; reward: number; color: string; ecoName: string } | null>(restoredLive?.scrimOpponent ?? null);
   // Live friendly challenge launched from a rival club's squad preview.
-  const [challengeLive, setChallengeLive] = useState(false);
-  const [challengeOpponent, setChallengeOpponent] = useState<ChallengeManager | null>(null);
+  const [challengeLive, setChallengeLive] = useState(restoredLive?.kind === 'challenge');
+  const [challengeOpponent, setChallengeOpponent] = useState<ChallengeManager | null>(restoredLive?.challengeOpponent ?? null);
   const [dayResult, setDayResult] = useState<LeagueDayResult | null>(null);
   const [now, setNow] = useState(() => Date.now());
     const [showTopClubs, setShowTopClubs] = useState(false);
@@ -7351,20 +7411,20 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, teamRating, 
   const [challengeBusy, setChallengeBusy] = useState(false);
   const [challengeSeries, setChallengeSeries] = useState<{ opponent: ChallengeManager; rounds: Array<{ round: number; usWon: boolean; usAlive: number; themAlive: number; mvp: string }>; us: number; them: number; practice?: boolean } | null>(null);
   const [scoreboard, setScoreboard] = useState<MatchScoreboard | null>(null);
-  const [radarMap, setRadarMap] = useState<RadarMapId>(() => pickRadarMap());
+  const [radarMap, setRadarMap] = useState<RadarMapId>(restoredLive?.radarMap ?? pickRadarMap(0));
   const [highlight, setHighlight] = useState<MatchHighlight>(null);
   const highlightTimerRef = useRef<number | null>(null);
   const settledRef = useRef(false);
   // One live radar fixture at a time: blocks a second beginMatch from a stale
   // auto-slot effect or a double tap while the first match is still running.
-  const matchLockRef = useRef(false);
+  const matchLockRef = useRef(Boolean(restoredLive));
   // The canonical fixture this live league map is playing, snapshotted at kick-off:
   // a clock that advances while the map is on screen must not swap the fixture
   // whose score is about to be locked.
-  const liveFixtureRef = useRef<{ ownClubId: string; rivalClubId: string; weAreHome: boolean } | null>(null);
+  const liveFixtureRef = useRef<{ ownClubId: string; rivalClubId: string; weAreHome: boolean } | null>(restoredLive?.fixture ?? null);
   // A friend series started after the daily friendly cap: the match is practice,
   // so its finish must not pay coins, Manager XP, card XP or MY PRO XP.
-  const challengePracticeRef = useRef(false);
+  const challengePracticeRef = useRef(Boolean(restoredLive?.challengePractice));
   const zoneIndex = league.zone ?? 0;
   const zoneCount = league.zoneCount ?? 1;
   // Every 16-club division promotes exactly its top three clubs.
@@ -7788,8 +7848,10 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, teamRating, 
     liveFixtureRef.current = kind === 'league' && canonicalFixture
       ? { ownClubId: canonicalFixture.ownClubId, rivalClubId: canonicalFixture.rivalClubId, weAreHome: canonicalFixture.weAreHome }
       : null;
-    // Synced fixtures share the map and rival stance too; friendlies stay varied.
-    setRadarMap(pickRadarMap(synced ? seed : undefined));
+    // Every fixture takes its map from the shared seed, never from chance:
+    // the same match always plays the same map, on every reload.
+    clearLiveMatch(userId);
+    setRadarMap(pickRadarMap(seed));
     setOpponentStance(TACTICS[synced ? (seed >>> 0) % TACTICS.length : Math.floor(Math.random() * TACTICS.length)]);
     if (synced && userId) {
       void broadcastMatchEvent({ type: 'start', matchId, season: league.season, round: 0, seed, score: { us: 0, them: 0 }, homeId: weAreHome ? ourId : rivalId, senderId: userId });
@@ -7847,6 +7909,8 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, teamRating, 
     stopRadarAudio();
     if (won) playRadarFanfare(); else if (drew) playSound('click'); else playRadarDefeatChime();
     setLive(false); setResult(outcome);
+    // A finished map is never resumed: drop the snapshot and the radar round.
+    clearLiveMatch(userId);
     if (matchPlan && userId && (leagueLive || challengeLive)) {
       void broadcastMatchEvent({ type: 'finish', matchId: matchPlan.matchId, season: matchPlan.season, round: matchRef.current.round - 1, seed: matchPlan.seed, score: finalScore, usWon: won, homeId: matchPlan.homeId, senderId: userId });
     }
@@ -7962,14 +8026,47 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, teamRating, 
 
   // MR12: the live match runs to 13 rounds. The refs keep the score/round
   // authoritative across renders so the 1.5s tick can never replay a round.
-  const matchRef = useRef<{ score: { us: number; them: number }; round: number }>({ score: { us: 0, them: 0 }, round: 1 });
+  // The refs are the authoritative scoreboard, so a resumed map takes them from
+  // the snapshot too: otherwise the first settled round would replay R1 on top
+  // of a restored score.
+  const matchRef = useRef<{ score: { us: number; them: number }; round: number }>({
+    score: restoredLive?.score ?? { us: 0, them: 0 },
+    round: restoredLive?.round ?? 1,
+  });
   const radarRoundsRef = useRef<RadarRoundResult[]>([]);
   const skippedRef = useRef(false);
   // finish() depends on the whole league state, so hold it in a ref: the round
   // timer must not be rebuilt by the 1s arena clock re-render.
   const finishRef = useRef(finish);
   finishRef.current = finish;
-  const [roundLog, setRoundLog] = useState<Array<{ round: number; usWon: boolean; us: number; them: number }>>([]);
+  const liveKind: 'quick' | 'league' | 'scrim' | 'challenge' = leagueLive ? 'league' : challengeLive ? 'challenge' : scrimLive ? 'scrim' : 'quick';
+  const [roundLog, setRoundLog] = useState<Array<{ round: number; usWon: boolean; us: number; them: number }>>(restoredLive?.roundLog ?? []);
+  // Write the live map to disk on every scoreboard change, so a reload resumes
+  // the same fixture, round and score instead of restarting at R1.
+  useEffect(() => {
+    if (!live || result) return;
+    const snapshot: LiveMatchSnapshot = {
+      userId,
+      at: Date.now(),
+      kind: liveKind,
+      opponentId,
+      opponentStance,
+      scrimOpponent,
+      challengeOpponent,
+      challengePractice: challengePracticeRef.current,
+      matchPlan,
+      fixture: liveFixtureRef.current,
+      radarMap,
+      round,
+      score,
+      alive,
+      roundLog,
+      paused,
+    };
+    try {
+      window.localStorage.setItem(liveMatchKey(userId), JSON.stringify(snapshot));
+    } catch { /* storage unavailable */ }
+  }, [live, result, userId, liveKind, opponentId, opponentStance, scrimOpponent, challengeOpponent, matchPlan, radarMap, round, score, alive, roundLog, paused]);
 
   const simForRound = useCallback((roundNumber: number, current: { us: number; them: number }) => {
     const roundEconomy = economyForRound(roundNumber);
@@ -8175,7 +8272,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, teamRating, 
     {scrimLimitReached && <div className="auth-message error" role="status">{scrimLimitLabel}</div>}
     <div className="confirm-actions"><button className="league-ghost" onClick={() => setScrimOpen(false)}>{t('Cancel')}</button><button className="primary-button" disabled={scrimLimitReached} onClick={startScrim}><Play size={15} fill="currentColor" /> {scrimLimitReached ? `${t('LIMIT REACHED')} (${SCRIM_DAILY_LIMIT}/${SCRIM_DAILY_LIMIT})` : `${t('START MATCH ·')} ${scrimsToday}/${SCRIM_DAILY_LIMIT} ${t('SCRIMS USED')}`}</button></div>
   </div></div> : null;
-  if (live || result) return <><ArenaLive teamName={teamName} emblem={emblem} accent={accent} lineup={squad} opponentRoster={opponentRoster} economy={economy} tactic={tactic} coachTactical={coachTactical} chemistry={chemistry} opponentStance={opponentStance} seed={matchPlan?.seed} radarMap={radarMap} highlight={highlight} broadcast={leagueLive} resultNote={resultNote} opponent={opponent} score={score} round={round} roundLog={roundLog} ourSide={ourSide} alive={alive} paused={paused} speed={speed} setSpeed={setSpeed} onPause={() => setPaused((current) => !current)} onRound={playRound} onSkip={skipToResult} result={result} onExit={() => { matchLockRef.current = false; setLive(false); setResult(null); setScoreboard(null); setLeagueLive(false); setScrimLive(false); setChallengeLive(false); setChallengeOpponent(null); liveSlotRef.current = null; slotStartRef.current = null; liveFixtureRef.current = null; }} />{scoreboardModal}{recapModal}</>;
+  if (live || result) return <><ArenaLive teamName={teamName} emblem={emblem} accent={accent} lineup={squad} opponentRoster={opponentRoster} economy={economy} tactic={tactic} coachTactical={coachTactical} chemistry={chemistry} opponentStance={opponentStance} seed={matchPlan?.seed} radarStorageKey={liveRadarKey(userId)} radarMap={radarMap} highlight={highlight} broadcast={leagueLive} resultNote={resultNote} opponent={opponent} score={score} round={round} roundLog={roundLog} ourSide={ourSide} alive={alive} paused={paused} speed={speed} setSpeed={setSpeed} onPause={() => setPaused((current) => !current)} onRound={playRound} onSkip={skipToResult} result={result} onExit={() => { matchLockRef.current = false; setLive(false); setResult(null); setScoreboard(null); setLeagueLive(false); setScrimLive(false); setChallengeLive(false); setChallengeOpponent(null); liveSlotRef.current = null; slotStartRef.current = null; liveFixtureRef.current = null; clearLiveMatch(userId); }} />{scoreboardModal}{recapModal}</>;
   const seasonCode = String(Math.max(0, Number(league.season) || 0)).padStart(2, '0');
   return <><PageTitle eyebrow="COMPETITIVE PLAY" title="Play Arena"  action={<span className={`arena-countdown-pill ${liveReady ? 'is-live' : ''}`}><Timer size={13} /> {liveReady ? t('League match LIVE now') : <>{t('Next League Match:')} <b>{countdown}</b></>}</span>} />
     <div className="league-shell">
@@ -8305,11 +8402,11 @@ function GlobalClubsBoard({ userId, selfClub, managerTitle, botsByDivision, seas
       <div className="division-modal-copy"><div className="eyebrow orange">{t('GLOBAL LEADERBOARD')} · {rows?.length ?? 0} {t('CLUBS')}</div><h2>{t('Global Top Clubs')}</h2><p>{t('Ranked by division, then points, then team rating (OVR).')}</p><p>{t('Click a club to preview its lineup and challenge it.')}</p></div>
     </div>
     <div className="league-table division-table global-clubs-table">
-      <div className="league-table-head"><span>#</span><span>{t('CLUB')}</span><span>{t('DIV')}</span><span>{t('W/D/L')}</span><span>{t('RD')}</span><span>{t('PTS')}</span></div>
+      <div className="league-table-head"><span>#</span><span>{t('CLUB')}</span><span>{t('DIV')}</span><span>{t('W/L')}</span><span>{t('RD')}</span><span>{t('PTS')}</span></div>
       {rows?.map((club) => { const emblem = club.emblem as EmblemId; const isUser = Boolean(userId && club.userId === userId); return <button type="button" key={club.userId} className={`league-row league-row-button ${isUser ? 'is-user' : ''}`} onClick={() => setPreviewClub(club)} aria-label={`${club.clubName} · ${club.managerName} · ${t('Club squad')}`}>
         <span className="league-rank">{club.rank}</span>
         <span className="league-club"><TeamEmblem emblem={emblem} size={16} /><b>{clubLabel(club.clubName)}</b>{isUser && <i>{t('YOU')}</i>}<small>{club.managerName}{isUser && managerTitle ? <em className="manager-title-badge">🏅 {t(managerTitle)}</em> : null} · OVR {club.teamOvr}</small></span>
-        <span>{club.division + 1}</span><span>{club.wins}/{club.draws}/{club.losses}</span><span>{club.roundDiff > 0 ? `+${club.roundDiff}` : club.roundDiff}</span><strong>{club.points}</strong>
+        <span>{club.division + 1}</span><span>{club.wins}/{club.losses}</span><span>{club.roundDiff > 0 ? `+${club.roundDiff}` : club.roundDiff}</span><strong>{club.points}</strong>
       </button>; })}
       {rows && !rows.length && <div className="division-empty">{failed ? t('The global leaderboard could not load. Reopen this window to retry.') : t('No clubs on the global leaderboard yet.')}</div>}
       {!rows && <div className="division-empty">{t('Loading the global leaderboard…')}</div>}
@@ -8640,7 +8737,7 @@ function MatchRecapModal({ info, onClose }: { info: { matches: LeagueMatchLog[];
   </div></div>;
 }
 
-function ArenaLive({ opponent, score, round, roundLog, ourSide, alive, paused, speed, setSpeed, onPause, onRound, onSkip, result, onExit, broadcast, resultNote, teamName, emblem, accent, lineup, opponentRoster, economy, tactic, coachTactical, chemistry, opponentStance, radarMap, highlight, seed }: { opponent: { name: string; ovr: number; reward: number }; teamName: string; emblem?: EmblemId; accent?: string; lineup: Duelist[]; opponentRoster: RadarDuelist[]; economy: RoundEconomy; tactic: Tactic; coachTactical: number; chemistry: number; opponentStance: Tactic; radarMap: RadarMapId; highlight: MatchHighlight; seed?: number; score: { us: number; them: number }; round: number; roundLog: Array<{ round: number; usWon: boolean; us: number; them: number }>; ourSide: 'ct' | 't'; alive: { us: number; them: number }; paused: boolean; speed: number; setSpeed: (speed: number) => void; onPause: () => void; onRound: (result: RadarRoundResult) => void; onSkip: () => void; result: 'win' | 'loss' | 'draw' | null; onExit: () => void; broadcast?: boolean; resultNote?: string }) {
+function ArenaLive({ opponent, score, round, roundLog, ourSide, alive, paused, speed, setSpeed, onPause, onRound, onSkip, result, onExit, broadcast, resultNote, teamName, emblem, accent, lineup, opponentRoster, economy, tactic, coachTactical, chemistry, opponentStance, radarMap, radarStorageKey, highlight, seed }: { opponent: { name: string; ovr: number; reward: number }; teamName: string; emblem?: EmblemId; accent?: string; lineup: Duelist[]; opponentRoster: RadarDuelist[]; economy: RoundEconomy; tactic: Tactic; coachTactical: number; chemistry: number; opponentStance: Tactic; radarMap: RadarMapId; radarStorageKey: string; highlight: MatchHighlight; seed?: number; score: { us: number; them: number }; round: number; roundLog: Array<{ round: number; usWon: boolean; us: number; them: number }>; ourSide: 'ct' | 't'; alive: { us: number; them: number }; paused: boolean; speed: number; setSpeed: (speed: number) => void; onPause: () => void; onRound: (result: RadarRoundResult) => void; onSkip: () => void; result: 'win' | 'loss' | 'draw' | null; onExit: () => void; broadcast?: boolean; resultNote?: string }) {
   const { t } = useI18n();
   const matchPoint = score.us >= 12 || score.them >= 12;
   return <div className="arena-live-page">{highlight && <div className={`match-highlight ${highlight.kind}`}><span className="match-highlight-icon">{highlight.kind === 'thrifty' ? <Coins size={20} /> : <Flame size={20} />}</span><div><strong>{highlight.title}</strong><small>{highlight.note}</small></div></div>}
@@ -8658,7 +8755,7 @@ function ArenaLive({ opponent, score, round, roundLog, ourSide, alive, paused, s
       </div>
       <div className="mr12-track-foot"><span>{t('CT HALF · R1–12')}</span><span>{t('HALF-TIME SIDE SWAP')}</span><span>{t('T HALF · R13–24')}</span></div>
     </div>
-    <div className="arena-live-grid"><div><TacticalRadar mapId={radarMap} ours={lineup} theirs={opponentRoster} opponentName={opponent.name} round={round} paused={paused || Boolean(result)} speed={speed} broadcast={broadcast} economy={economy} tactic={tactic} coachTactical={coachTactical} chemistry={chemistry} opponentTactic={opponentStance} swapSides={ourSide === 't'} seed={seed} onRoundEnd={onRound} /><div className="arena-round-history"><span className="arena-round-history-label">{t('ROUND HISTORY')}</span><div className="arena-round-history-strip">{roundLog.length === 0 ? <span className="arena-round-history-empty">{t('R1')} — · {t('R2')} —</span> : roundLog.slice(-16).map((entry) => <span key={entry.round} className={`arena-history-pill ${entry.usWon ? 'win' : 'loss'}`} title={`Round ${entry.round} · ${entry.us}:${entry.them}`}><b>R{entry.round}</b><i>{entry.usWon ? 'W' : 'L'}</i></span>)}</div></div><div className="arena-controls"><button onClick={onPause} className="control-button">{paused ? <Play size={14} fill="currentColor" /> : <span>Ⅱ</span>} {paused ? t('Play') : t('Pause')}</button>{broadcast && <span className="broadcast-controls"><span className="broadcast-dot" /> {t('LIVE')} · {speed}x {t('speed')}</span>}<button onClick={() => setSpeed(speed === 1 ? 2 : speed === 2 ? 4 : 1)} className={`control-button ${speed > 1 ? 'selected' : ''}`}><Zap size={14} /> {speed}x {t('Speed')}</button><button onClick={onSkip} className="control-button accent">{t('Skip to Result')} <Trophy size={14} /></button></div></div></div>{result && <div className="arena-result"><div className={`result-icon ${result}`}>{result === 'win' ? <Trophy size={28} /> : result === 'draw' ? <BadgeCheck size={28} /> : <Shield size={28} />}</div><div className="eyebrow">{t('MATCH COMPLETE · MR12')}</div><h2>{result === 'win' ? t('VICTORY') : result === 'draw' ? t('DRAW') : t('DEFEAT')}</h2><p>{resultNote || (result === 'draw' ? `${score.us}–${score.them} · ${t('Both clubs take 1 point from the 12–12 draw.')}` : result === 'win' ? `${t('You beat')} ${opponent.name} ${score.us}–${score.them} ${t('and earned')} ${opponent.reward.toLocaleString()} ${t('coins')}.` : `${opponent.name} ${t('takes the map')} ${score.them}–${score.us}. ${t('Rebuild and try again.')}`)}</p><button className="primary-button" onClick={onExit}>{t('Return to Arena')} <ChevronRight size={15} /></button></div>}</div>;
+    <div className="arena-live-grid"><div><TacticalRadar mapId={radarMap} ours={lineup} theirs={opponentRoster} opponentName={opponent.name} round={round} paused={paused || Boolean(result)} speed={speed} broadcast={broadcast} economy={economy} tactic={tactic} coachTactical={coachTactical} chemistry={chemistry} opponentTactic={opponentStance} swapSides={ourSide === 't'} seed={seed} storageKey={radarStorageKey} onRoundEnd={onRound} /><div className="arena-round-history"><span className="arena-round-history-label">{t('ROUND HISTORY')}</span><div className="arena-round-history-strip">{roundLog.length === 0 ? <span className="arena-round-history-empty">{t('R1')} — · {t('R2')} —</span> : roundLog.slice(-16).map((entry) => <span key={entry.round} className={`arena-history-pill ${entry.usWon ? 'win' : 'loss'}`} title={`Round ${entry.round} · ${entry.us}:${entry.them}`}><b>R{entry.round}</b><i>{entry.usWon ? 'W' : 'L'}</i></span>)}</div></div><div className="arena-controls"><button onClick={onPause} className="control-button">{paused ? <Play size={14} fill="currentColor" /> : <span>Ⅱ</span>} {paused ? t('Play') : t('Pause')}</button>{broadcast && <span className="broadcast-controls"><span className="broadcast-dot" /> {t('LIVE')} · {speed}x {t('speed')}</span>}<button onClick={() => setSpeed(speed === 1 ? 2 : speed === 2 ? 4 : 1)} className={`control-button ${speed > 1 ? 'selected' : ''}`}><Zap size={14} /> {speed}x {t('Speed')}</button><button onClick={onSkip} className="control-button accent">{t('Skip to Result')} <Trophy size={14} /></button></div></div></div>{result && <div className="arena-result"><div className={`result-icon ${result}`}>{result === 'win' ? <Trophy size={28} /> : result === 'draw' ? <BadgeCheck size={28} /> : <Shield size={28} />}</div><div className="eyebrow">{t('MATCH COMPLETE · MR12')}</div><h2>{result === 'win' ? t('VICTORY') : result === 'draw' ? t('DRAW') : t('DEFEAT')}</h2><p>{resultNote || (result === 'draw' ? `${score.us}–${score.them} · ${t('Both clubs take 1 point from the 12–12 draw.')}` : result === 'win' ? `${t('You beat')} ${opponent.name} ${score.us}–${score.them} ${t('and earned')} ${opponent.reward.toLocaleString()} ${t('coins')}.` : `${opponent.name} ${t('takes the map')} ${score.them}–${score.us}. ${t('Rebuild and try again.')}`)}</p><button className="primary-button" onClick={onExit}>{t('Return to Arena')} <ChevronRight size={15} /></button></div>}</div>;
 }
 
 function ProfilePage({ profile, setProfile, managerXp, trophies, career, myPro, onCreateMyPro, onInspectMyPro, onAbsorbMyPro, onMyProPhotoChange, albumMilestoneClaims, achievements, achievementCtx, onClaimAchievement, onEquipTitle, matchHistory = [] }: { profile: Profile; setProfile: (profile: Profile) => void; managerXp: number; trophies: LeagueTrophy[]; career: CareerStats; myPro: OwnedCard | null; onCreateMyPro: () => void; onInspectMyPro: () => void; onAbsorbMyPro: () => void; onMyProPhotoChange: MyProPhotoChange; albumMilestoneClaims: number[]; achievements: AchievementState; achievementCtx: AchievementContext; onClaimAchievement: (id: string) => void; onEquipTitle: (title?: string) => void; matchHistory?: SavedMatchReport[] }) {
