@@ -1410,8 +1410,9 @@ export const proPortraitFor = (name: string): string | undefined => {
 /** Transform the legacy 50–96 seed into the 40–97 progression ladder. */
 export const scaleLegacyOvr = (ovr: number): number => {
   const value = Math.max(40, Math.min(97, Math.round(ovr)));
-  if (value >= 94) return Math.min(97, 95 + (value - 94));
-  if (value >= 91) return Math.min(94, 90 + (value - 91));
+  // 90–96 already sit on the top rung of the 40–97 ladder, so they keep their
+  // own number: a Mythic card must read the same OVR as its roster row.
+  if (value >= 90) return value;
   if (value >= 86) return Math.min(89, 87 + (value - 86));
   if (value >= 78) return Math.min(86, 80 + Math.round(((value - 78) / 7) * 6));
   if (value >= 68) return Math.min(79, 68 + Math.round(((value - 68) / 9) * 11));

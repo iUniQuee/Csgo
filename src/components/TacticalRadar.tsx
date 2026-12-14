@@ -1548,17 +1548,36 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
  * the map over: the same map, the same round, the same survivors, the same
  * clock. The parent snapshot carries the score; this carries the round itself.
  */
-const readSavedRadarState = (key: string | undefined, mapId: RadarMapId, round: number): RadarState | null => {
+/**
+ * Reads the saved Tab totals. An older save has no `tab` field, so a missing or
+ * broken block is not an error: the table simply starts empty again.
+ */
+const parseSavedTab = (raw: unknown): Map<string, TabStatLine> | null => {
+  if (!raw || typeof raw !== 'object') return null;
+  const lines = new Map<string, TabStatLine>();
+  Object.entries(raw as Record<string, unknown>).forEach(([key, value]) => {
+    if (!value || typeof value !== 'object') return;
+    const line = value as Partial<TabStatLine>;
+    const kills = Number(line.kills);
+    const deaths = Number(line.deaths);
+    const assists = Number(line.assists);
+    if (![kills, deaths, assists].every(Number.isFinite)) return;
+    lines.set(key, { kills, deaths, assists });
+  });
+  return lines.size ? lines : null;
+};
+
+const readSavedRadarState = (key: string | undefined, mapId: RadarMapId, round: number): { state: RadarState; tab: Map<string, TabStatLine> | null } | null => {
   if (!key || typeof window === 'undefined') return null;
   try {
     const raw = window.localStorage.getItem(key);
     if (!raw) return null;
-    const saved = JSON.parse(raw) as { mapId?: RadarMapId; round?: number; state?: RadarState } | null;
+    const saved = JSON.parse(raw) as { mapId?: RadarMapId; round?: number; state?: RadarState; tab?: unknown } | null;
     const state = saved?.state;
     if (!saved || saved.mapId !== mapId || saved.round !== round || !state) return null;
     if (!Array.isArray(state.agents) || state.agents.length !== 10) return null;
     if (state.round !== round || state.respawnAt !== null) return null;
-    return state;
+    return { state, tab: parseSavedTab(saved.tab) };
   } catch {
     return null;
   }
@@ -1619,12 +1638,14 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
   const rngFor = (nextRound: number): Rng => seed === undefined ? Math.random : mulberry32(seed + nextRound * 7919);
   const rngRef = useRef<Rng>(rngFor(round));
   useEffect(() => { rngRef.current = rngFor(round); }, [seed, round]);
-  const initial = useRef<RadarState | null>(null);
+  // The saved round comes back with its Tab totals, so a reload keeps the whole
+  // match's K/D/A instead of only the round that is still live.
+  const initial = useRef<{ state: RadarState; tab: Map<string, TabStatLine> | null } | null>(null);
   if (!initial.current) {
     initial.current = readSavedRadarState(storageKey, mapId, round)
-      ?? createRadarRound(map, ourRoster, theirRoster, swapSides, round);
+      ?? { state: createRadarRound(map, ourRoster, theirRoster, swapSides, round), tab: null };
   }
-  const [state, setState] = useState<RadarState>(() => initial.current as RadarState);
+  const [state, setState] = useState<RadarState>(() => (initial.current as { state: RadarState }).state);
   const stateRef = useRef(state);
   stateRef.current = state;
 
@@ -1688,8 +1709,12 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
   // one K + one D, plus the utility assist carried by the kill event. Nothing
   // here reads a clock or invents a number, so the table only ever moves when
   // something actually happens on the map.
-  const tabStatsRef = useRef<Map<string, TabStatLine>>(new Map());
-  const seenKillsRef = useRef<Set<string>>(new Set());
+  const tabStatsRef = useRef<Map<string, TabStatLine>>(initial.current?.tab ?? new Map());
+  // Every kill already inside the restored totals is marked as counted, so the
+  // first effect pass can never count the restored round twice.
+  const seenKillsRef = useRef<Set<string>>(new Set(
+    (initial.current?.tab ? initial.current.state.kills.map((kill) => kill.id) : []),
+  ));
   const lastRoundRef = useRef(round);
   useEffect(() => {
     // A new map restarts at round 1; a roster update mid-match keeps the totals.
@@ -1726,7 +1751,11 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
     if (at - lastRadarSaveRef.current < 800) return;
     lastRadarSaveRef.current = at;
     try {
-      window.localStorage.setItem(storageKey, JSON.stringify({ mapId, round, at, state }));
+      // The running Tab totals are saved beside the round: the round state alone
+      // only knows its own kills, so without them a reload resets K/D/A to 0.
+      const tab: Record<string, TabStatLine> = {};
+      tabStatsRef.current.forEach((line, key) => { tab[key] = { ...line }; });
+      window.localStorage.setItem(storageKey, JSON.stringify({ mapId, round, at, state, tab }));
     } catch { /* storage unavailable */ }
   }, [state, mapId, round, storageKey]);
 

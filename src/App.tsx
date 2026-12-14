@@ -1681,10 +1681,19 @@ const playerNameKey = (name: string): string => {
   return PLAYER_NAME_ALIASES[key] ?? key;
 };
 
+/** Seed rows that come from the 240-club roster (`WORLD_PLAYERS`). */
+const rosterSeedIds = new Set(seededDatabase.map((card) => card.id));
+
 const seedCards: PlayerCard[] = [...seededDatabase, ...extraPros].map((card) => {
   const override = proOverrideFor(card.name);
   const isLeadCard = bestSeedByName.get(card.name.trim().toLowerCase())?.id === card.id;
-  const ovr = override && isLeadCard ? override.ovr : scaleLegacyOvr(card.ovr);
+  // The twenty 90–96 stars keep the OVR the roster gives them (`WORLD_PLAYERS`),
+  // so the card, the club's team OVR and the league lineup read one number.
+  // Only a roster row inside 90–96 may print that band: a pro override or the
+  // legacy rescale can never lift a lower-rated player into the twenty stars.
+  const rosterOvr = isLeadCard && rosterSeedIds.has(card.id) && card.ovr >= 90 && card.ovr <= 96 ? card.ovr : undefined;
+  const legacyOvr = override && isLeadCard ? override.ovr : scaleLegacyOvr(card.ovr);
+  const ovr = rosterOvr ?? Math.min(legacyOvr, 89);
   const tier = tierFromOvr(ovr);
   const role = override && isLeadCard ? roleFromEco(override.role) : card.role;
   // The ecosystem still carries malbsMd's legacy TeamOne row; keep that file
