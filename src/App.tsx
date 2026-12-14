@@ -626,8 +626,6 @@ const normalizeMatchReport = (value?: Partial<SavedMatchReport> | null): SavedMa
 
 type SaveData = { profile: Profile; coins: number; owned: OwnedCard[]; squad: Record<Role, string>; albumLocks?: AlbumLocks; albumBonusClubs?: string[]; albumCoachBonusClubs?: string[]; albumMilestoneClaims?: number[]; freePacks?: PackId[]; coachCard?: string; /** Equipped coach id, for older clients and the remote club preview. */ coachId?: string; /** One entry per owned coach copy; old saves hold plain coach ids. */ ownedCoaches?: Array<string | OwnedCoach>; coachStars?: Record<string, number>; coachWins?: Record<string, number>; tactic?: Tactic; page: Page; newCardIds: string[]; managerXp: number; league?: LeagueState; dailyClaimAt?: number; rewardedLevel?: number; lastActiveAt?: number; quests?: QuestState; dailyQuiz?: QuizState; claimedClubs?: string[]; career?: CareerStats; myProCard?: OwnedCard | null; seasonZero?: boolean; /** 1 once the save belongs to Season 1 (the launch wipe already ran). */ seasonEpoch?: number;   /** 1 once the club's one-time Season 1 pull restore has run. */
   pullsRestored?: boolean;
-  /** 1 once the club's one-time Division 5 restore has run. */
-  divisionRestored?: boolean;
   /** 1 once the club's one-time LV 15 / MY PRO / coach restore has run. */
   progressRestored?: boolean; streak?: StreakState; achievements?: AchievementState; marketListings?: MarketListing[]; /** Last completed league/challenge report, replayed verbatim on other devices. */   lastMatchReport?: SavedMatchReport | null; /** Newest 20 finished matches, for the Profile history. */ matchHistory?: SavedMatchReport[];   /** Who obtained each coach and when, for the coach card back. */ coachPulls?: Record<string, { by: string; at: number }>; /** Coaches kept safe: hidden from quick sell and coach evolution fodder. */ savedCoaches?: string[]; savedAt?: number };
 type PackCard = OwnedCard & { revealed?: boolean };
@@ -2581,18 +2579,6 @@ const withRestoredPullDates = (cards: OwnedCard[]): OwnedCard[] => cards.map((ca
   const at = RESTORE_PULLED_AT[playerNameKey(card.name)];
   return at && card.pulledAt !== at ? { ...card, pulledAt: at } : card;
 });
-/**
- * One-time Season 1 make-good for the manager's own club: put the club back in
- * Division 5 with a clean table, keep every trophy, and leave the rest of the
- * save untouched. The save marks it done, so the move happens once.
- */
-const DIVISION_RESTORE_INDEX = 4;
-const withRestoredDivision = (league: LeagueState, clubName?: string): LeagueState => {
-  if (playerNameKey(clubName ?? '') !== RESTORE_CLUB_KEY) return league;
-  if (league.division === DIVISION_RESTORE_INDEX) return league;
-  const moved = createSeason(DIVISION_RESTORE_INDEX, league.season, league.trophies ?? []);
-  return { ...league, division: DIVISION_RESTORE_INDEX, teams: moved.teams, slot: moved.slot, matchday: moved.matchday, lastSlotAt: moved.lastSlotAt, trophies: league.trophies ?? [] };
-};
 /** Rebuilds an owned card from a market listing snapshot, with a fresh instance id. */
 const cardFromSnapshot = (snapshot: Record<string, unknown>, prefix: string): OwnedCard | null => {
   const id = typeof snapshot.id === 'string' ? snapshot.id : '';
@@ -2661,7 +2647,7 @@ const SEASON_START_COINS = 1500;
 const seasonOneIsLive = (now = Date.now()): boolean => now >= SEASON_1_LAUNCH_AT;
 /** Browser-cached league table, versioned so a stale snapshot is dropped once. */
 const LEAGUE_CACHE_KEY = 'cs2-league-table-cache';
-const LEAGUE_CACHE_VERSION = 3;
+const LEAGUE_CACHE_VERSION = 4;
 /**
  * Purges the browser's cached league table on boot.
  *
@@ -3182,7 +3168,6 @@ function App() {
   // 1 only for a save that already belongs to Season 1 (created or wiped after launch).
   const [seasonEpoch, setSeasonEpoch] = useState(0);
   const [pullsRestored, setPullsRestored] = useState(false);
-  const [divisionRestored, setDivisionRestored] = useState(false);
   const [progressRestored, setProgressRestored] = useState(false);
   // Market listings mirrored into save_data: they survive a missing
   // `market_listings` table and are restored with the rest of the club.
@@ -3208,6 +3193,10 @@ function App() {
   const [rosterSync, setRosterSync] = useState<RosterSyncState>(fallbackRosterSync);
   const [ecosystem, setEcosystem] = useState<EcoState>(() => { const loaded = readEcoState(ecoRanges); return { ...loaded, teams: normalizeEcoTeams(loaded.teams) }; });
   const leagueRef = useRef(league);
+  // The division the server records for this club. It is the only owner of the
+  // room: a saved `league.division` never overrides it.
+  const [serverDivision, setServerDivision] = useState<number | null>(null);
+  const serverDivisionRef = useRef<number | null>(null);
   const ecoRef = useRef(ecosystem);
   const squadRef = useRef(squad);
   squadRef.current = squad;
@@ -3391,9 +3380,6 @@ function App() {
     } else {
       nextLeague = createSeason(0, 0, normalizeTrophies(data.league?.trophies));
     }
-    // One-time Division 5 restore: the club goes back down once, trophies stay.
-    if (!data.divisionRestored) nextLeague = withRestoredDivision(nextLeague, data.profile?.teamName);
-    setDivisionRestored(Boolean(data.divisionRestored) || playerNameKey(data.profile?.teamName ?? '') === RESTORE_CLUB_KEY);
     // Drop stale bot seats saved before the 240-club pyramid was rebuilt, so
     // Play Arena always shows the real clubs of the current division.
     nextLeague = reconcileLeagueTeams(nextLeague, ecoLoaded.teams);
@@ -3444,9 +3430,9 @@ function App() {
 
   useEffect(() => {
     if (!hydrated || showCreation || !session) return;
-    const data: SaveData = { profile, coins, owned, squad, albumLocks, albumBonusClubs, albumCoachBonusClubs, albumMilestoneClaims, freePacks, coachCard, ownedCoaches, savedCoaches, coachPulls, coachStars: coachStarSave(ownedCoaches, coachStars), coachId: equippedCoachId, coachWins, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, lastActiveAt, quests, dailyQuiz: quiz, claimedClubs, career, myProCard: owned.find((card) => card.myPro) ?? null, seasonZero: true, seasonEpoch, pullsRestored, divisionRestored, progressRestored, streak, achievements, marketListings: savedMarketListings, lastMatchReport, matchHistory, savedAt: Date.now() };
+    const data: SaveData = { profile, coins, owned, squad, albumLocks, albumBonusClubs, albumCoachBonusClubs, albumMilestoneClaims, freePacks, coachCard, ownedCoaches, savedCoaches, coachPulls, coachStars: coachStarSave(ownedCoaches, coachStars), coachId: equippedCoachId, coachWins, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, lastActiveAt, quests, dailyQuiz: quiz, claimedClubs, career, myProCard: owned.find((card) => card.myPro) ?? null, seasonZero: true, seasonEpoch, pullsRestored, progressRestored, streak, achievements, marketListings: savedMarketListings, lastMatchReport, matchHistory, savedAt: Date.now() };
     localStorage.setItem(`${SAVE_KEY}:${session.userId}`, JSON.stringify(data));
-  }, [hydrated, showCreation, session?.userId, profile, coins, owned, squad, albumLocks, albumBonusClubs, albumCoachBonusClubs, albumMilestoneClaims, freePacks, coachCard, ownedCoaches, savedCoaches, coachPulls, coachStars, coachWins, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, quests, quiz, claimedClubs, career, streak, achievements, savedMarketListings, lastMatchReport, matchHistory, seasonEpoch, pullsRestored, divisionRestored, progressRestored]);
+  }, [hydrated, showCreation, session?.userId, profile, coins, owned, squad, albumLocks, albumBonusClubs, albumCoachBonusClubs, albumMilestoneClaims, freePacks, coachCard, ownedCoaches, savedCoaches, coachPulls, coachStars, coachWins, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, quests, quiz, claimedClubs, career, streak, achievements, savedMarketListings, lastMatchReport, matchHistory, seasonEpoch, pullsRestored, progressRestored]);
 
   // The orange NEW ribbon is a short-lived cue: it disappears after 60 seconds
   // instead of covering card badges and MY PRO stamps indefinitely.
@@ -3483,7 +3469,7 @@ function App() {
     if (!hydrated || !cloudUserId) return;
     const userId = cloudUserId;
     let active = true;
-    void loadCloudProfile(userId).then((remote) => {
+    void loadCloudProfile(userId).then(async (remote) => {
       if (!active) return;
       if (!remote) { setCloudReadyFor(userId); return; }
       // If this device was offline and has newer changes, keep them and let the
@@ -3494,6 +3480,10 @@ function App() {
         setCloudReadyFor(userId);
         return;
       }
+      // The snapshot holds the division it was saved in; the server seat is the
+      // only one this club has, so read it before the room is restored.
+      const seatDivision = await leagueService.fetchMyDivision(userId);
+      if (!active) return;
       const now = Date.now();
       const today = dayKeyOf(now);
       let snapshot = remote.saveData && typeof remote.saveData === 'object' && !Array.isArray(remote.saveData)
@@ -3526,26 +3516,34 @@ function App() {
           ? { ...createQuestState(today), ...savedQuests, claimed: Array.isArray(savedQuests.claimed) ? savedQuests.claimed : [] }
           : createQuestState(today);
         const savedLeague = snapshot.league;
-        const fallbackDivision = Math.min(divisions.length - 1, Math.max(0, Math.floor(Number(remote.division) || 0)));
-        let restoredLeague: LeagueState = savedLeague && (savedLeague.teams?.length ?? 0) >= 16
+        const clampDivision = (value: unknown, fallback = 0): number => Math.max(0, Math.min(divisions.length - 1, Math.floor(Number(value) || fallback)));
+        const savedDivision = clampDivision(savedLeague?.division, 0);
+        // The server seat wins over the division inside the snapshot. When they
+        // disagree the saved room belongs to another table, so it is rebuilt in
+        // the server's division instead of being kept.
+        const restoredDivision = seatDivision !== null
+          ? clampDivision(seatDivision, savedDivision)
+          : (savedLeague && (savedLeague.teams?.length ?? 0) >= 16 ? savedDivision : clampDivision(remote.division, 0));
+        const seasonNumber = normalizeSavedSeason(Number(savedLeague?.season) || 0, snapshot.seasonZero === true);
+        let restoredLeague: LeagueState = savedLeague && (savedLeague.teams?.length ?? 0) >= 16 && restoredDivision === savedDivision
           ? {
             ...savedLeague,
-            season: normalizeSavedSeason(Number(savedLeague.season) || 0, snapshot.seasonZero === true),
-            division: Math.max(0, Math.min(divisions.length - 1, Math.floor(Number(savedLeague.division) || 0))),
+            season: seasonNumber,
+            division: restoredDivision,
             zone: 0,
             zoneCount: 1,
             trophies: normalizeTrophies(savedLeague.trophies),
             monthKey: savedLeague.monthKey ?? monthKeyOf(now),
           }
-          : { ...createSeason(fallbackDivision, normalizeSavedSeason(Number(savedLeague?.season) || 0, snapshot.seasonZero === true), savedLeague?.trophies ?? []), zone: 0, zoneCount: 1 };
-        // One-time Division 5 restore, also for the cloud snapshot.
-        if (!snapshot.divisionRestored) restoredLeague = withRestoredDivision(restoredLeague, savedProfile.teamName || remote.clubName);
+          : { ...createSeason(restoredDivision, seasonNumber, savedLeague?.trophies ?? []), zone: 0, zoneCount: 1 };
         restoredLeague = reconcileLeagueTeams(restoredLeague, ecoRef.current.teams);
         if (!restoredLeague.lastSlotAt) restoredLeague = { ...restoredLeague, lastSlotAt: now };
         restoredLeague = repairSeasonOneClock(restoredLeague, now);
         // A cloud snapshot carries the same browser-cached table, so apply the
         // one-time rebuild decided at boot.
         if (leagueCacheStaleRef.current) restoredLeague = rebuildLeagueCache(restoredLeague, now);
+        serverDivisionRef.current = restoredDivision;
+        setServerDivision(restoredDivision);
         const restoredCareer = snapshot.career ? normalizeCareer(snapshot.career) : createCareer();
         let xp = Math.max(0, Math.floor(Number(snapshot.managerXp ?? remote.xp) || 0));
         if (progressRestore) xp = Math.max(xp, RESTORE_MANAGER_XP);
@@ -3565,7 +3563,6 @@ function App() {
         setCoins(Math.max(0, Math.floor(Number(snapshot.coins ?? remote.coins) || 0)));
         setOwned(cards);
         setPullsRestored(Boolean(snapshot.pullsRestored) || playerNameKey(savedProfile.teamName || remote.clubName || '') === RESTORE_CLUB_KEY);
-        setDivisionRestored(Boolean(snapshot.divisionRestored) || playerNameKey(savedProfile.teamName || remote.clubName || '') === RESTORE_CLUB_KEY);
         setProgressRestored(Boolean(snapshot.progressRestored) || playerNameKey(savedProfile.teamName || remote.clubName || '') === RESTORE_CLUB_KEY);
         setAlbumLocks(restoredLocks);
         setAlbumBonusClubs(Array.isArray(snapshot.albumBonusClubs) ? snapshot.albumBonusClubs.filter((club): club is string => typeof club === 'string') : []);
@@ -3629,9 +3626,11 @@ function App() {
       const restoredCareer = cloudCareer ? normalizeCareer(cloudCareer) : createCareer();
       const savedPerks = remote.perks.map(legacyPerk).filter((perk): perk is Perk => Boolean(perk));
       const avatar = (Object.keys(avatarDetails) as Avatar[]).includes(remote.avatar as Avatar) ? remote.avatar as Avatar : 'falcon';
-      const division = Math.min(divisions.length - 1, Math.max(0, Math.floor(Number(remote.division) || 0)));
+      // A row without save_data: the server seat is still the division to use.
+      const division = Math.min(divisions.length - 1, Math.max(0, Math.floor(Number(seatDivision ?? remote.division) || 0)));
       let restoredLeague: LeagueState = { ...createSeason(division, 0, []), zone: 0, zoneCount: 1 };
-      if (playerNameKey(remote.clubName || '') === RESTORE_CLUB_KEY) restoredLeague = withRestoredDivision(restoredLeague, remote.clubName);
+      serverDivisionRef.current = division;
+      setServerDivision(division);
       const restoredCards = withStarterRoles((Array.isArray(remote.ownedCards) ? remote.ownedCards : [])
         .filter((card): card is OwnedCard => Boolean(card) && typeof (card as OwnedCard).instanceId === 'string')
         .map((card) => refreshOwnedCard({ ...card, level: cardLevel(card.level) })));
@@ -3650,7 +3649,6 @@ function App() {
       setCoins(Math.max(0, Math.floor(remote.coins)));
       setOwned(cards);
       setPullsRestored(playerNameKey(remote.clubName || '') === RESTORE_CLUB_KEY);
-      setDivisionRestored(playerNameKey(remote.clubName || '') === RESTORE_CLUB_KEY);
       setProgressRestored(progressRestore);
       setSquad(restoredSquad);
       const restoredCoachList = readOwnedCoaches(progressRestore ? [RESTORE_COACH_ID] : [STARTER_COACH_ID]);
@@ -3790,19 +3788,33 @@ function App() {
       .catch(() => { /* table not installed yet: keep the local AI walk */ });
     return () => { active = false; };
   }, [hydrated, showCreation, session?.userId, league.season, syncEcosystem]);
-  // If this save missed a midnight move (the manager was offline while another
-  // client finalized the day), adopt the seat the server wrote — even when the
-  // new day's rounds have already started, so the club never plays a whole day
-  // in the division it was just moved out of.
+  /**
+   * Records the server's division and moves the room to it.
+   *
+   * `profiles.division` / `league_teams.division` are the only division a club
+   * has. A browser save that disagrees is a stale copy: the server value wins,
+   * and the room is rebuilt from that division so the standings, the fixtures
+   * and the AI seats all point at the same table.
+   */
+  const applyServerDivision = useCallback((division: number | null): void => {
+    if (division === null || !Number.isFinite(division)) return;
+    const next = Math.max(0, Math.min(divisions.length - 1, Math.floor(division)));
+    serverDivisionRef.current = next;
+    setServerDivision((current) => (current === next ? current : next));
+    adoptServerDivision(next);
+  }, [adoptServerDivision]);
+  // Read the server seat on load, so a save made in another division cannot
+  // keep the club in a room the server no longer places it in.
   useEffect(() => {
     if (!hydrated || showCreation || !session?.userId) return;
     let active = true;
-    void leagueService.fetchMyTeam(session.userId).then((seat) => {
-      if (!active || !seat) return;
-      adoptServerDivision(Math.max(0, Math.min(divisions.length - 1, seat.division)));
-    }).catch(() => { /* the local seat remains authoritative offline */ });
+    void leagueService.fetchMyDivision(session.userId)
+      // No server row yet (or the read failed): the local division stays usable
+      // until the server answers, and the next pass reads it again.
+      .then((division) => { if (active) applyServerDivision(division ?? leagueRef.current.division); })
+      .catch(() => { if (active) applyServerDivision(leagueRef.current.division); });
     return () => { active = false; };
-  }, [hydrated, showCreation, session?.userId, league.season, adoptServerDivision]);
+  }, [hydrated, showCreation, session?.userId, league.season, applyServerDivision]);
   const settleLeagueClockLocked = useCallback(async (now: number): Promise<void> => {
     const opening = leagueRef.current;
     const todayKey = dayKeyOf(now);
@@ -3953,10 +3965,8 @@ function App() {
             // Follow the seat the same pass wrote for this club, so the local
             // room can never celebrate a promotion the server did not apply.
             const userId = sessionRef.current;
-            return userId ? leagueService.fetchMyTeam(userId) : null;
-          }).then((seat) => {
-            if (seat) adoptServerDivision(seat.division);
-          });
+            return userId ? leagueService.fetchMyDivision(userId) : null;
+          }).then((division) => applyServerDivision(division));
         })
         .catch((error) => console.warn('[league_standings] Could not finalize the closed day.', error)),
     );
@@ -3984,10 +3994,10 @@ function App() {
         aiDivisionsRef.current = snapshot.divisions;
         syncEcosystem(Date.now());
       }
-      const seat = await leagueService.fetchMyTeam(sessionRef.current);
-      if (seat) adoptServerDivision(seat.division);
+      const division = await leagueService.fetchMyDivision(sessionRef.current);
+      applyServerDivision(division);
     });
-  }, [syncEcosystem, adoptServerDivision]);
+  }, [syncEcosystem, adoptServerDivision, applyServerDivision]);
   /** Serializes the async league-clock pass so a slow read cannot double-advance. */
   const settleLeagueClock = useCallback(async (now: number): Promise<void> => {
     if (settleBusyRef.current) return;
@@ -4007,6 +4017,9 @@ function App() {
 
   useEffect(() => {
     if (!hydrated || showCreation) return;
+    // A remote club waits for its server division before the clock can close a
+    // round: a day closed in the wrong room would move every seat in it.
+    if (leagueService.isRemote && session?.userId && serverDivision === null) return;
     settleLeagueClock(Date.now());
     const timer = window.setInterval(() => { setLastActiveAt(Date.now()); settleLeagueClock(Date.now()); }, 15000);
     const mark = (): void => { setLastActiveAt(Date.now()); settleLeagueClock(Date.now()); };
@@ -4014,7 +4027,7 @@ function App() {
     window.addEventListener('focus', mark);
     window.addEventListener('beforeunload', mark);
     return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', mark); window.removeEventListener('focus', mark); window.removeEventListener('beforeunload', mark); };
-  }, [hydrated, showCreation, settleLeagueClock]);
+  }, [hydrated, showCreation, settleLeagueClock, serverDivision, session?.userId]);
 
   useEffect(() => { if (!toast) return; const timeout = window.setTimeout(() => setToast(''), 2600); return () => window.clearTimeout(timeout); }, [toast]);
 
@@ -4373,7 +4386,7 @@ function App() {
     const record = seat
       ? { wins: seat.wins, losses: seat.losses + seat.draws, roundDiff: seat.roundDiff, points: seat.points }
       : { wins: localWins, losses: localLosses, roundDiff: userRow?.roundDiff ?? 0, points: userRow?.points ?? 0 };
-    const saveData: SaveData = { profile, coins, owned, squad, albumLocks, albumBonusClubs, albumCoachBonusClubs, albumMilestoneClaims, freePacks, coachCard, ownedCoaches, savedCoaches, coachPulls, coachStars: coachStarSave(ownedCoaches, coachStars), coachId: equippedCoachId, coachWins, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, lastActiveAt, quests, dailyQuiz: quiz, claimedClubs, career, myProCard: owned.find((card) => card.myPro) ?? null, seasonZero: true, seasonEpoch, pullsRestored, divisionRestored, progressRestored,
+    const saveData: SaveData = { profile, coins, owned, squad, albumLocks, albumBonusClubs, albumCoachBonusClubs, albumMilestoneClaims, freePacks, coachCard, ownedCoaches, savedCoaches, coachPulls, coachStars: coachStarSave(ownedCoaches, coachStars), coachId: equippedCoachId, coachWins, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, lastActiveAt, quests, dailyQuiz: quiz, claimedClubs, career, myProCard: owned.find((card) => card.myPro) ?? null, seasonZero: true, seasonEpoch, pullsRestored, progressRestored,
 streak, achievements, marketListings: savedMarketListings, lastMatchReport, matchHistory, savedAt: Date.now() };
     const snapshot = {
       clubName: clubLabel(profile.teamName),
@@ -4421,7 +4434,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
       })();
     }, 1000);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [hydrated, showCreation, cloudUserId, cloudReadyFor, canonicalSeat, profile, managerXp, perks, coins, level, teamRating, league, page, newCardIds, dailyClaimAt, rewardedLevel, owned, squad, albumLocks, albumBonusClubs, albumCoachBonusClubs, albumMilestoneClaims, freePacks, coachCard, ownedCoaches, savedCoaches, coachPulls, coachStars, coachWins, tactic, quests, quiz, claimedClubs, career, streak, achievements, savedMarketListings, lastMatchReport, matchHistory, pullsRestored, divisionRestored, progressRestored]);
+  }, [hydrated, showCreation, cloudUserId, cloudReadyFor, canonicalSeat, profile, managerXp, perks, coins, level, teamRating, league, page, newCardIds, dailyClaimAt, rewardedLevel, owned, squad, albumLocks, albumBonusClubs, albumCoachBonusClubs, albumMilestoneClaims, freePacks, coachCard, ownedCoaches, savedCoaches, coachPulls, coachStars, coachWins, tactic, quests, quiz, claimedClubs, career, streak, achievements, savedMarketListings, lastMatchReport, matchHistory, pullsRestored, progressRestored]);
 
   // Live division: every real manager registered in this division shares one
   // 16-seat table (PLAYER rows) and only the remaining seats are AI clubs.
@@ -4519,7 +4532,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     const freshQuests = createQuestState();
     leagueRef.current = freshLeague;
     questsRef.current = freshQuests;
-    setProfile(createProfile()); setClaimedClubs([]); setSeasonEpoch(0); setPullsRestored(false); setDivisionRestored(false); setProgressRestored(false); setCoins(startingCoins()); setStreak(createStreak()); setAchievements(createAchievements()); setSavedMarketListings([]); setOwned([]); setAlbumLocks({}); setAlbumBonusClubs([]); setAlbumCoachBonusClubs([]); setAlbumMilestoneClaims([]); setFreePacks([]); setSquad(emptySquad); const freshCoaches = [starterCoachCopy()]; setCoachCard(freshCoaches[0].instanceId); setOwnedCoaches(freshCoaches); setSavedCoaches([]); setCoachStars({ [freshCoaches[0].instanceId]: 1 }); setCoachWins({}); setTactic('Balanced'); setPage('squad'); setShowCreation(false); setNewCardIds([]); setManagerXp(0); setRewardedLevel(managerLevel(0)); setDailyClaimAt(0); setLevelUp(null); setLeague(freshLeague); setQuests(freshQuests); setQuiz(createQuizState(dayKeyOf(Date.now()))); setQuizOpen(false); setPack(null); setPackCoaches([]); setRecap(null); setSeasonNotice(null); setCareer(createCareer()); setLastActiveAt(Date.now());
+    setProfile(createProfile()); setClaimedClubs([]); setSeasonEpoch(0); setPullsRestored(false); setProgressRestored(false); setCoins(startingCoins()); setStreak(createStreak()); setAchievements(createAchievements()); setSavedMarketListings([]); setOwned([]); setAlbumLocks({}); setAlbumBonusClubs([]); setAlbumCoachBonusClubs([]); setAlbumMilestoneClaims([]); setFreePacks([]); setSquad(emptySquad); const freshCoaches = [starterCoachCopy()]; setCoachCard(freshCoaches[0].instanceId); setOwnedCoaches(freshCoaches); setSavedCoaches([]); setCoachStars({ [freshCoaches[0].instanceId]: 1 }); setCoachWins({}); setTactic('Balanced'); setPage('squad'); setShowCreation(false); setNewCardIds([]); setManagerXp(0); setRewardedLevel(managerLevel(0)); setDailyClaimAt(0); setLevelUp(null); setLeague(freshLeague); setQuests(freshQuests); setQuiz(createQuizState(dayKeyOf(Date.now()))); setQuizOpen(false); setPack(null); setPackCoaches([]); setRecap(null); setSeasonNotice(null); setCareer(createCareer()); setLastActiveAt(Date.now());
   }
   const handleLogout = (): void => {
     setSession(null);
@@ -5142,7 +5155,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
         {page === 'store' && <StorePage coins={coins} level={level} dailyReadyAt={dailyReadyAt} onBuyPack={purchasePack} rosterSync={rosterSync} streak={streak} onClaimStreak={claimDailyStreak} />}
         {page === 'club' && <ClubPage coins={coins} owned={owned} albumLocks={albumLocks} albumBonusClubs={albumBonusClubs} onToggleAlbumLock={toggleAlbumLock} squad={squad} coachCard={coachCard} ownedCoaches={ownedCoachCards} savedCoaches={savedCoaches} onToggleCoachSave={toggleCoachSave} coachStars={coachStars} coachWins={coachWins} onEvolveCoach={evolveCoachCard} onEquipCoach={setCoachCard} setSquad={updateSquad} newCardIds={newCardIds} badge={profile.badge} albumCoachBonusClubs={albumCoachBonusClubs} albumMilestoneClaims={albumMilestoneClaims} onClaimAlbumMilestone={claimAlbumMilestone} onEquipBadge={equipClubBadge} onSell={quickSell} onSellCoach={quickSellCoach} onUpgrade={upgradeCard} onTradeUp={tradeUpCards} />}
         {page === 'market' && <MarketPage userId={cloudUserId} coins={coins} owned={inventory} ownedCoaches={ownedCoachCards} coachCard={coachCard} squad={squad} saved={savedMarketListings} savedCoaches={savedCoaches} quickSellPct={perkValues.quickSellPct} onList={listOnMarket} onListCoach={listCoachOnMarket} onBuy={buyMarketCard} onCancel={cancelMarketListing} onClaim={claimMarketSale} />}
-        {page === 'arena' && <ArenaPage managerTitle={profile.title} managerName={profile.nickname || 'NEW MANAGER'} displayOvr={displayTeamOvr} userId={cloudUserId} teamRating={teamRating} chemistry={chemistry} perks={perks} teamName={profile.teamName} emblem={profile.emblem} accent={profile.accent} league={league} setLeague={applyLeague} onWin={awardArenaWin} onMvpBonus={awardMvpBonus} squad={squadDuelists} ecosystem={ecosystem.teams} scrimWins={quests.day === dayKeyOf(Date.now()) ? quests.scrimWins : 0} scrimsPlayed={quests.day === dayKeyOf(Date.now()) ? quests.scrims : 0} onScrimmage={resolveScrimmage} onCareerMatch={recordCareerMatch} recentForm={career.recent} liveSlotRef={liveSlotRef} tactic={tactic} setTactic={setTactic} coachTactical={coachTacticalBonus} onTrade={openTradeWith} lastMatchReport={lastMatchReport} onSaveMatchReport={recordMatchReport} />}
+        {page === 'arena' && <ArenaPage managerTitle={profile.title} managerName={profile.nickname || 'NEW MANAGER'} displayOvr={displayTeamOvr} userId={cloudUserId} serverDivision={serverDivision} teamRating={teamRating} chemistry={chemistry} perks={perks} teamName={profile.teamName} emblem={profile.emblem} accent={profile.accent} league={league} setLeague={applyLeague} onWin={awardArenaWin} onMvpBonus={awardMvpBonus} squad={squadDuelists} ecosystem={ecosystem.teams} scrimWins={quests.day === dayKeyOf(Date.now()) ? quests.scrimWins : 0} scrimsPlayed={quests.day === dayKeyOf(Date.now()) ? quests.scrims : 0} onScrimmage={resolveScrimmage} onCareerMatch={recordCareerMatch} recentForm={career.recent} liveSlotRef={liveSlotRef} tactic={tactic} setTactic={setTactic} coachTactical={coachTacticalBonus} onTrade={openTradeWith} lastMatchReport={lastMatchReport} onSaveMatchReport={recordMatchReport} />}
         {page === 'profile' && <ErrorBoundary
           title={t('Profile could not load')}
           message={t('Your club data is safe. Retry the page, or head back to My Squad.')}
@@ -7436,7 +7449,7 @@ function LeagueStandings({ teams, division, divisionName, zone, teamName, emblem
     </div>
   </div>;
 }
-function ArenaPage({ managerTitle, managerName, displayOvr, userId, teamRating, chemistry, perks, league, setLeague, onWin, onMvpBonus, squad, scrimWins, scrimsPlayed, onScrimmage, onCareerMatch, recentForm, ecosystem, teamName, emblem, accent, liveSlotRef, tactic, setTactic, coachTactical, onTrade, lastMatchReport, onSaveMatchReport }: { managerTitle?: string; managerName?: string; displayOvr?: number; teamRating: number; chemistry: number; perks: Perk[]; teamName: string; emblem?: EmblemId; accent?: string; league: LeagueState; setLeague: (next: LeagueState) => void; onWin: (reward: number, xp: number, message?: string) => void; onMvpBonus: (amount: number) => void; squad: Duelist[]; scrimWins: number; onScrimmage: (won: boolean, asScrim?: boolean) => void;   onCareerMatch: (won: boolean, map: RadarMapId, score: { us: number; them: number }, opponent: string, board?: MatchScoreboard, asScrim?: boolean, draw?: boolean) => void; recentForm: MatchForm[]; scrimsPlayed: number; ecosystem: EcoTeam[]; userId: string | null; liveSlotRef: { current: number | null }; tactic: Tactic; setTactic: (tactic: Tactic) => void; coachTactical: number; onTrade: (target: TradeTarget) => void; lastMatchReport: SavedMatchReport | null; onSaveMatchReport: (report: SavedMatchReport) => void }) {
+function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivision, teamRating, chemistry, perks, league, setLeague, onWin, onMvpBonus, squad, scrimWins, scrimsPlayed, onScrimmage, onCareerMatch, recentForm, ecosystem, teamName, emblem, accent, liveSlotRef, tactic, setTactic, coachTactical, onTrade, lastMatchReport, onSaveMatchReport }: { managerTitle?: string; managerName?: string; displayOvr?: number; teamRating: number; chemistry: number; perks: Perk[]; teamName: string; emblem?: EmblemId; accent?: string; league: LeagueState; setLeague: (next: LeagueState) => void; onWin: (reward: number, xp: number, message?: string) => void; onMvpBonus: (amount: number) => void; squad: Duelist[]; scrimWins: number; onScrimmage: (won: boolean, asScrim?: boolean) => void;   onCareerMatch: (won: boolean, map: RadarMapId, score: { us: number; them: number }, opponent: string, board?: MatchScoreboard, asScrim?: boolean, draw?: boolean) => void; recentForm: MatchForm[]; scrimsPlayed: number; ecosystem: EcoTeam[]; userId: string | null; liveSlotRef: { current: number | null }; tactic: Tactic; setTactic: (tactic: Tactic) => void; coachTactical: number; onTrade: (target: TradeTarget) => void; lastMatchReport: SavedMatchReport | null; onSaveMatchReport: (report: SavedMatchReport) => void; serverDivision?: number | null }) {
   const { t } = useI18n();
   // A refresh in the middle of a live map resumes exactly that map.
   const restoredLive = useMemo<LiveMatchSnapshot | null>(() => readLiveMatch(userId), [userId]);
@@ -7667,6 +7680,10 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, teamRating, 
   // division is never mixed with another: seats come from that division only.
   useEffect(() => {
     if (!userId) return;
+    // `league_standings` may only hold the server's division. While the browser
+    // still shows another one, neither read nor write runs: a stale room can
+    // never publish a table the server does not place this club in.
+    if (serverDivision !== null && league.division !== serverDivision) return;
     let active = true;
     const ownTeam = league.teams.find((team) => team.id === 'user');
     const botsByDivision = standingsBots;
@@ -7741,7 +7758,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, teamRating, 
     pull();
     const timer = window.setInterval(pull, 60000);
     return () => { active = false; window.clearInterval(timer); };
-  }, [userId, managerName, teamName, displayOvr, teamRating, league, standingsBots, standingsDivision]);
+  }, [userId, managerName, teamName, displayOvr, teamRating, league, standingsBots, standingsDivision, serverDivision]);
   const standingsTeams = standingsDivision === league.division
     ? sortedTeams
     : sharedStandings[standingsDivision]?.length === ZONE_SIZE

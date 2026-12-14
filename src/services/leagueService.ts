@@ -198,23 +198,30 @@ export const leagueService = {
       .slice(0, 16);
   },
 
-  /** The signed-in manager's own seat, so a save can adopt a server-side move. */
-  async fetchMyTeam(userId: string): Promise<{ division: number } | null> {
+  /**
+   * The signed-in manager's division, as the server records it.
+   *
+   * `league_teams` is the live seat and `profiles` mirrors it, so the seat wins
+   * and the profile is read only when no seat row exists yet. A browser save is
+   * never consulted here: the server value is the only division a client shows.
+   */
+  async fetchMyDivision(userId: string): Promise<number | null> {
     const client = getSupabase();
     if (!client || !userId) return null;
-    try {
-      const { data, error } = await client
-        .from('league_teams')
-        .select('division')
-        .eq('user_id', userId)
-        .maybeSingle();
-      if (error) throw error;
-      if (!data) return null;
-      return { division: Math.max(0, Math.floor(Number((data as { division?: number | null }).division) || 0)) };
-    } catch (error) {
-      report('[league_teams] Could not read your league seat.', error);
-      return null;
-    }
+    const read = async (table: 'league_teams' | 'profiles', column: string): Promise<number | null> => {
+      try {
+        const { data, error } = await client.from(table).select('division').eq(column, userId).maybeSingle();
+        if (error) throw error;
+        const value = Number((data as { division?: number | null } | null)?.division);
+        return Number.isFinite(value) ? Math.max(0, Math.floor(value)) : null;
+      } catch (error) {
+        report(`[${table}] Could not read your league division.`, error);
+        return null;
+      }
+    };
+    const seat = await read('league_teams', 'user_id');
+    if (seat !== null) return seat;
+    return read('profiles', 'id');
   },
 
   /**
