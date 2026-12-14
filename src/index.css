@@ -654,6 +654,111 @@
 .fut-card.tier-star .card-stats, .fut-card.tier-icon .card-stats { border-color: rgba(255,255,255,.25); }
 .fut-card.tier-icon::before { border-color: rgba(255,255,255,.6); }
 .fut-card.tier-icon .card-top::after { content:""; position:absolute; left:50%; top:-5px; width:32px; height:5px; border-radius:999px; transform:translateX(-50%); background:linear-gradient(90deg,#93c5fd,#fff6c9,#93c5fd); opacity:.86; }
+
+/*
+ * One grade palette. A card's name, frame and glow come from its OVR band and
+ * nothing else, so an edition can never repaint it: 45–54 Common grey,
+ * 55–67 Uncommon silver, 68–79 Rare gold, 80–86 Epic pink, 87–89 Legendary
+ * blue, 90–94 Mythic violet, 95+ 1 OF 1 white.
+ */
+.fut-card.grade-epic .card-name, .fut-card.grade-epic .card-team,
+.fut-card.grade-legendary .card-name, .fut-card.grade-legendary .card-team,
+.fut-card.grade-mythic .card-name, .fut-card.grade-mythic .card-team { color:#ffffff; text-shadow:0 1px 2px rgba(2,6,23,.8); }
+.fut-card.grade-epic .card-stats, .fut-card.grade-legendary .card-stats, .fut-card.grade-mythic .card-stats { border-top-color: rgba(255,255,255,.32); color:#f8fafc; }
+.fut-card.grade-epic .card-stats > span + span, .fut-card.grade-legendary .card-stats > span + span, .fut-card.grade-mythic .card-stats > span + span { border-left-color: rgba(255,255,255,.24); }
+.fut-card.grade-epic .card-stats b, .fut-card.grade-legendary .card-stats b, .fut-card.grade-mythic .card-stats b { color:#ffffff; }
+.fut-card.grade-epic .card-portrait, .fut-card.grade-legendary .card-portrait, .fut-card.grade-mythic .card-portrait { border-color: rgba(255,255,255,.55); background: rgba(2,6,23,.3); }
+.fut-card.grade-epic .player-silhouette, .fut-card.grade-legendary .player-silhouette, .fut-card.grade-mythic .player-silhouette { color: rgba(255,255,255,.35); }
+
+/* An edition is a tag on the card's foot: 10px, dim border, never a grade. */
+.card-edition-chip {
+  display: inline-block;
+  align-self: center;
+  margin-top: 3px;
+  padding: 1px 6px;
+  border: 1px solid rgba(255, 255, 255, .28);
+  border-radius: 999px;
+  font-size: 10px;
+  line-height: 1.35;
+  letter-spacing: .06em;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: rgba(248, 250, 252, .78);
+  background: rgba(2, 6, 23, .3);
+}
+.walkout.grade-epic { border-color:#ec4899; box-shadow:0 0 70px rgba(236,72,153,.4); }
+.walkout.grade-legendary { border-color:#3b82f6; box-shadow:0 0 70px rgba(59,130,246,.4); }
+.walkout.grade-mythic { border-color:#8b5cf6; box-shadow:0 0 70px rgba(139,92,246,.42); }
+.walkout.grade-one-of-one { border-color:#f8fafc; box-shadow:0 0 80px rgba(248,250,252,.45); }
+
+/*
+ * The grade owns the frame variables of the master card. This block sits last
+ * and is scoped to `.master-card`, so neither `.tier-*` nor `.is-era` (which
+ * come earlier) can repaint a card by its edition.
+ */
+.fut-card.master-card.grade-common {
+  --frame-metal: linear-gradient(135deg, #eef2f7 0%, #94a3b8 24%, #dfe6ee 48%, #4b5563 72%, #b7c1cf 100%);
+  --frame-edge: rgba(203, 213, 225, .94);
+  --frame-line: rgba(226, 232, 240, .94);
+  --frame-line-2: rgba(30, 41, 59, .5);
+  --frame-glow: rgba(148, 163, 184, .32);
+  --frame-glow-strong: rgba(203, 213, 225, .55);
+  --card-surface: linear-gradient(160deg, #f1f5f9 0%, #cbd5e1 48%, #94a3b8 100%);
+}
+.fut-card.master-card.grade-uncommon {
+  --frame-metal: linear-gradient(135deg, #ffffff 0%, #c3cbd9 24%, #f8fafc 48%, #7c8798 72%, #e2e8f0 100%);
+  --frame-edge: rgba(226, 232, 240, .96);
+  --frame-line: rgba(248, 250, 252, .96);
+  --frame-line-2: rgba(71, 85, 105, .44);
+  --frame-glow: rgba(195, 203, 217, .36);
+  --frame-glow-strong: rgba(241, 245, 249, .6);
+  --card-surface: linear-gradient(160deg, #f8fafc 0%, #dde3ec 48%, #aab5c4 100%);
+}
+.fut-card.master-card.grade-rare {
+  --frame-metal: linear-gradient(135deg, #fff6c9 0%, #f5c451 20%, #fffbe6 44%, #a16207 70%, #f5d97a 100%);
+  --frame-edge: rgba(255, 239, 178, .98);
+  --frame-line: rgba(255, 248, 214, .98);
+  --frame-line-2: rgba(120, 86, 8, .72);
+  --frame-glow: rgba(245, 196, 81, .5);
+  --frame-glow-strong: rgba(255, 215, 106, .82);
+  --card-surface: linear-gradient(160deg, #fffdf2 0%, #ffe9a8 46%, #e0b84c 100%);
+}
+.fut-card.master-card.grade-epic {
+  --frame-metal: linear-gradient(135deg, #fce7f3 0%, #ec4899 23%, #fdf2f8 47%, #9d174d 72%, #f472b6 100%);
+  --frame-edge: rgba(251, 207, 232, .98);
+  --frame-line: rgba(253, 242, 248, .98);
+  --frame-line-2: rgba(131, 24, 67, .64);
+  --frame-glow: rgba(236, 72, 153, .5);
+  --frame-glow-strong: rgba(249, 168, 212, .8);
+  --card-surface: linear-gradient(160deg, #fff1f2 0%, #fbcfe8 46%, #ec4899 100%);
+}
+.fut-card.master-card.grade-legendary {
+  --frame-metal: linear-gradient(135deg, #dbeafe 0%, #3b82f6 22%, #eff6ff 46%, #1d4ed8 72%, #93c5fd 100%);
+  --frame-edge: rgba(191, 219, 254, .98);
+  --frame-line: rgba(219, 234, 254, .98);
+  --frame-line-2: rgba(30, 64, 175, .7);
+  --frame-glow: rgba(59, 130, 246, .5);
+  --frame-glow-strong: rgba(147, 197, 253, .82);
+  --card-surface: linear-gradient(160deg, #eff6ff 0%, #bfdbfe 48%, #3b82f6 100%);
+}
+.fut-card.master-card.grade-mythic {
+  --frame-metal: linear-gradient(135deg, #ede9fe 0%, #8b5cf6 22%, #f5f3ff 46%, #5b21b6 72%, #c4b5fd 100%);
+  --frame-edge: rgba(221, 214, 254, .98);
+  --frame-line: rgba(237, 233, 254, .98);
+  --frame-line-2: rgba(76, 29, 149, .68);
+  --frame-glow: rgba(139, 92, 246, .52);
+  --frame-glow-strong: rgba(196, 181, 253, .84);
+  --card-surface: linear-gradient(160deg, #faf5ff 0%, #ddd6fe 48%, #8b5cf6 100%);
+}
+.fut-card.master-card.grade-one-of-one {
+  --frame-metal: linear-gradient(135deg, #ffffff 0%, #f8fafc 26%, #e2e8f0 48%, #cbd5e1 72%, #ffffff 100%);
+  --frame-edge: rgba(255, 255, 255, .99);
+  --frame-line: rgba(255, 255, 255, .99);
+  --frame-line-2: rgba(148, 163, 184, .55);
+  --frame-glow: rgba(248, 250, 252, .45);
+  --frame-glow-strong: rgba(255, 255, 255, .85);
+  --card-surface: linear-gradient(160deg, #ffffff 0%, #f8fafc 48%, #cbd5e1 100%);
+}
 .fut-card.maxed { box-shadow: 0 0 0 2px rgba(255,255,255,.5), 0 0 34px 6px rgba(250,204,21,.55), 0 0 70px rgba(59,130,246,.4) !important; }
 .fut-card.maxed::after { background: linear-gradient(115deg, transparent 30%, rgba(255,255,255,.85) 50%, transparent 70%); animation: cardShimmer 2.4s linear infinite; }
 @keyframes starAura { 0%,100% { box-shadow: inset 0 0 0 1px rgba(255,255,255,.4), 0 0 20px rgba(236,72,153,.4), 0 14px 30px rgba(0,0,0,.45); } 50% { box-shadow: inset 0 0 0 1px rgba(255,255,255,.55), 0 0 38px rgba(244,114,182,.75), 0 14px 30px rgba(0,0,0,.45); } }

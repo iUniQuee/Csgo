@@ -5,7 +5,41 @@
  * expected at runtime: FutCard falls back to the built-in silhouette + team
  * emblem instead of showing a broken image.
  */
-export type RarityBand = 'Common' | 'Uncommon' | 'Rare' | 'Epic' | 'Wonderkid' | 'Era' | 'Legendary' | 'TOTW' | 'Mythic' | 'Major MVP' | '1 of 1';
+/**
+ * The one place a card's grade comes from: its OVR.
+ *
+ * `name` is the label a card shows and `color` is the only color a card may
+ * take, so an edition (TOTW, Era, Wonderkid, Major MVP) can never repaint a
+ * card or rename its band. Editions are printed as a separate small tag.
+ */
+export type RarityName = 'Common' | 'Uncommon' | 'Rare' | 'Epic' | 'Legendary' | 'Mythic' | '1 of 1';
+/** Edition labels: a tag on the card, never a grade or a color. */
+export type EditionName = 'Wonderkid' | 'Era' | 'TOTW' | 'Major MVP';
+export type RarityBand = RarityName | EditionName;
+export type OvGrade = { name: RarityName; color: string; soft: string; slug: string; min: number };
+
+const grade = (name: RarityName, color: string, min: number): OvGrade => ({
+  name, color, min, slug: name.toLowerCase().replace(/[^a-z0-9]+/g, '-'), soft: `${color}26`,
+});
+
+/** Lowest OVR first. `forOvr` walks this list from the top. */
+export const OVR_GRADES: readonly OvGrade[] = [
+  grade('Common', '#94a3b8', 45),
+  grade('Uncommon', '#c3cbd9', 55),
+  grade('Rare', '#f5c451', 68),
+  grade('Epic', '#ec4899', 80),
+  grade('Legendary', '#3b82f6', 87),
+  grade('Mythic', '#8b5cf6', 90),
+  grade('1 of 1', '#f8fafc', 95),
+];
+
+/** The grade of a rating. Name and color both come from here, nowhere else. */
+export const forOvr = (ovr: number): OvGrade => {
+  const rating = Number.isFinite(ovr) ? Math.round(ovr) : 45;
+  let found = OVR_GRADES[0];
+  OVR_GRADES.forEach((entry) => { if (rating >= entry.min) found = entry; });
+  return found;
+};
 
 export type ProPlayer2026 = {
   name: string;
@@ -1398,15 +1432,7 @@ export const scaleLegacyOvr = (ovr: number): number => {
   return Math.min(54, 40 + Math.round(((value - 50) / 7) * 14));
 };
 
-export const rarityForOvr = (ovr: number): RarityBand => {
-  if (ovr >= 95) return '1 of 1';
-  if (ovr >= 90) return 'Mythic';
-  if (ovr >= 85) return 'Legendary';
-  if (ovr >= 80) return 'Epic';
-  if (ovr >= 68) return 'Rare';
-  if (ovr >= 55) return 'Uncommon';
-  return 'Common';
-};
+export const rarityForOvr = (ovr: number): RarityName => forOvr(ovr).name;
 
 /**
  * Stable serial stamp for the twenty Mythic (90–96 OVR) stars only.
