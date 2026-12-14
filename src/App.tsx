@@ -654,6 +654,19 @@ type QuestState = { day: string; packs: number; scrim: number; train: number; cl
 const monthKeyOf = (timestamp: number): string => { const date = new Date(timestamp); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`; };
 const monthEndAt = (timestamp: number): number => { const date = new Date(timestamp); return new Date(date.getFullYear(), date.getMonth() + 1, 1).getTime(); };
 const monthIndex = (key: string): number => { const [year, month] = key.split('-').map(Number); return Number.isFinite(year) && Number.isFinite(month) ? year * 12 + month - 1 : Number.NaN; };
+/**
+ * The league clock is UTC+8, exactly like the SQL function
+ * `apply_monthly_human_relegation`, so a browser in another time zone cannot
+ * open a month on the wrong day.
+ */
+const leagueClockUtc8 = (timestamp: number): { dayKey: string; monthKey: string; day: number } => {
+  const date = new Date(timestamp + 8 * 60 * 60 * 1000);
+  const year = date.getUTCFullYear();
+  const month = date.getUTCMonth() + 1;
+  const day = date.getUTCDate();
+  const pad = (value: number): string => String(value).padStart(2, '0');
+  return { dayKey: `${year}-${pad(month)}-${pad(day)}`, monthKey: `${year}-${pad(month)}`, day };
+};
 /** The `YYYY-MM` key of a month index from `monthIndex`. */
 const monthKeyOfIndex = (index: number): string => (Number.isFinite(index) ? `${Math.floor(index / 12)}-${String((index % 12) + 1).padStart(2, '0')}` : '');
 const monthsBetween = (from: string, to: string): number => { const diff = monthIndex(to) - monthIndex(from); return Number.isFinite(diff) ? Math.min(12, Math.max(0, diff)) : 0; };
@@ -3926,9 +3939,17 @@ function App() {
     // Div 5 → 1), whatever their rank; AI clubs do not move.
     // It runs after the closed day's pass, so a daily move and the month drop
     // stack in that order and every browser adopts the same seat.
-    const closedMonth = monthKeyOfIndex(monthIndex(monthKeyOf(now)) - 1);
-    const applyMonthly = Boolean(sessionRef.current) && monthlyDropMonthRef.current !== closedMonth;
-    if (applyMonthly) monthlyDropMonthRef.current = closedMonth;
+    //
+    // The drop may run on the first day of a month only (UTC+8). That is the
+    // one pass where the previous day — the last day of the closed month — has
+    // just closed. On any other day the month is only marked as seen, so a
+    // late pass calls nothing and nobody sinks 4 divisions mid-month.
+    const clock = leagueClockUtc8(now);
+    const closedMonth = monthKeyOfIndex(monthIndex(clock.monthKey) - 1);
+    const monthStart = clock.day === 1;
+    const monthUnseen = monthlyDropMonthRef.current !== closedMonth;
+    const applyMonthly = Boolean(sessionRef.current) && monthUnseen && monthStart;
+    if (monthUnseen) monthlyDropMonthRef.current = closedMonth;
     void Promise.allSettled(finalizeTasks).then(async () => {
       if (!applyMonthly || !sessionRef.current) return;
       const done = await leagueService.applyMonthlyHumanRelegation(closedMonth);

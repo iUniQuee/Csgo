@@ -4,6 +4,11 @@
 -- It is idempotent: re-running only replaces the same objects.
 --
 -- The rule:
+--   * The drop runs on the first day of a month only (UTC+8, the league
+--     clock). That is the one pass where the previous day — the last day of
+--     the closed month — has just closed. On any other day the function writes
+--     a `skipped` receipt and moves nobody: a late or repeated call must never
+--     sink a manager in the middle of a month.
 --   * When a calendar month closes, every real manager drops 4 divisions, in
 --     every division. Division 15 → 11, Division 5 → 1.
 --   * Rank does not matter: a manager in the top 3 also takes the drop. Only
@@ -33,8 +38,16 @@
 create table if not exists public.league_monthly_relegation (
   month_key  text        primary key,
   moved      integer     not null default 0,
+  -- 'applied' means the rows moved; 'skipped' means the call arrived on a day
+  -- that is not the first of a month, so the month stays closed but nobody
+  -- moves. Only the security-definer RPC writes here.
+  status     text        not null default 'applied',
   applied_at timestamptz not null default now()
 );
+
+-- Older deployments already have the table, so add the column in place.
+alter table public.league_monthly_relegation
+  add column if not exists status text not null default 'applied';
 
 alter table public.league_monthly_relegation enable row level security;
 
@@ -73,6 +86,9 @@ declare
   v_current text := to_char((now() at time zone 'UTC') + interval '8 hours', 'YYYY-MM');
   v_oldest  text := to_char(((now() at time zone 'UTC') + interval '8 hours') - interval '12 months', 'YYYY-MM');
   v_moved   integer := 0;
+  -- The drop may only run on the first day of a month. `v_today` is the
+  -- league day (UTC+8), so the check does not depend on the caller's clock.
+  v_month_start boolean := right(v_today, 2) = '01';
 begin
   if auth.uid() is null then
     raise exception 'Sign in before applying the monthly relegation.' using errcode = '42501';
@@ -90,10 +106,23 @@ begin
     );
   end if;
 
+  -- Not the first of the month: leave a `skipped` receipt and move nobody.
+  -- A missed month stays missed on purpose — a catch-up call days later must
+  -- not drop every manager 4 divisions.
+  if not v_month_start then
+    insert into public.league_monthly_relegation (month_key, moved, status, applied_at)
+    values (p_month_key, 0, 'skipped', now())
+    on conflict (month_key) do nothing;
+    return jsonb_build_object(
+      'ok', true, 'reason', 'not-month-start', 'month_key', p_month_key,
+      'moved', 0, 'skipped', true, 'day', v_today
+    );
+  end if;
+
   -- Reserve the month first. Two clients finishing at the same moment cannot
   -- both pass: the second insert conflicts and only reads the receipt back.
-  insert into public.league_monthly_relegation (month_key, moved, applied_at)
-  values (p_month_key, 0, now())
+  insert into public.league_monthly_relegation (month_key, moved, status, applied_at)
+  values (p_month_key, 0, 'applied', now())
   on conflict (month_key) do nothing;
 
   if not found then
@@ -144,6 +173,7 @@ begin
 
   update public.league_monthly_relegation r
   set moved = v_moved,
+      status = 'applied',
       applied_at = now()
   where r.month_key = p_month_key;
 
