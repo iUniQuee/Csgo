@@ -39,8 +39,8 @@ import type { TopClubRow } from './leagueService';
 import {
   fixtureLookup,
   leagueDayKey,
-  leagueRoundFixtures,
   leagueRoundsElapsed,
+  planLeagueRoundFixtures,
   INITIAL_SEASON,
   simulateLeagueTable,
   SLOTS_PER_DAY,
@@ -606,6 +606,8 @@ export function buildDivisionStandings(opts: {
   season?: number;
   /** Results Supabase already locked for this division. */
   locked?: FixtureLookup;
+  /** Exact fixtures recorded for this division day, replayed as-is. */
+  lockedFixtures?: LeagueFixture[];
   /** The division's persisted 16 clubs for this league day (see `divisionSeats`). */
   roster?: SharedStanding[] | null;
   /**
@@ -628,7 +630,7 @@ export function buildDivisionStandings(opts: {
   // pairs all 16 seats exactly once, so total wins equal total losses and every
   // 12:12 draw is shared by the two opposing clubs. Stored per-seat records are
   // never patched in: a filled-in seat used to re-roll and unbalance the table.
-  const table = simulateLeagueTable(seats, opts.round, opts.dayKey, division, season, opts.locked);
+  const table = simulateLeagueTable(seats, opts.round, opts.dayKey, division, season, opts.locked, opts.lockedFixtures);
   return table
     .map((team) => rowFromTeam(team, division, opts.dayKey, managerNames.get(team.id) ?? (team.userId ? '' : 'AI MANAGER'), season))
     .map((row) => (row.managerName ? row : { ...row, managerName: 'MANAGER' }));
@@ -979,10 +981,22 @@ export const standingsService = {
       })));
     }
     const lockedByDivision = new Map<number, LockedFixture[]>();
+    const fullRoundsByDivision = new Map<number, Set<number>>();
+    const rawCounts = new Map<string, { division: number; slot: number; count: number }>();
     rawLocked.forEach((fixture) => {
+      const key = `${fixture.division}|${fixture.round}`;
+      const entry = rawCounts.get(key);
+      if (entry) entry.count += 1; else rawCounts.set(key, { division: fixture.division, slot: fixture.round, count: 1 });
       if (!fixtureBelongsToDivision(fixture, fixture.division, currentDivision)) return;
       const group = lockedByDivision.get(fixture.division);
       if (group) group.push(fixture); else lockedByDivision.set(fixture.division, [fixture]);
+    });
+    // A round that was already full before stale rows were filtered stays
+    // frozen, even if one of its fixtures belonged to a club that moved out.
+    rawCounts.forEach(({ division, slot, count }) => {
+      if (count < 8) return;
+      const rounds = fullRoundsByDivision.get(division);
+      if (rounds) rounds.add(slot); else fullRoundsByDivision.set(division, new Set([slot]));
     });
     const seatsByDivision = new Map<number, LeagueTeam[]>();
     const usableByDivision = new Map<number, LockedFixture[]>();
@@ -1004,26 +1018,23 @@ export const standingsService = {
         continue;
       }
       const existing = lockedByDivision.get(division) ?? [];
-      const alreadyLocked = fixtureLookup(existing);
-      const usable: LockedFixture[] = [];
-      const missing: LockedFixture[] = [];
-      for (let slot = 0; slot < round; slot += 1) {
-        const scheduled = leagueRoundFixtures(seats, slot, dayKey, division, season);
-        const scheduledPairs = new Set(scheduled.map((fixture) => `${fixture.homeId}|${fixture.awayId}`));
-        // Only this division's current schedule counts: a stale pairing from
-        // another division or an older roster is ignored, even when both clubs
-        // now happen to be in this division.
-        existing.forEach((fixture) => {
-          if (fixture.round === slot && scheduledPairs.has(`${fixture.homeId}|${fixture.awayId}`)) usable.push(fixture);
-        });
-        scheduled.forEach((fixture) => {
-          if (alreadyLocked(fixture.round, fixture.homeId, fixture.awayId)) return;
-          missing.push({ ...fixture, division });
-        });
-      }
+      // A full recorded round is frozen: keep every recorded fixture and add
+      // nothing, even if the seat list changed mid-day. A round with no
+      // fixture is generated from the current seats; a partial live-locked
+      // round only gets fixtures for clubs that have not played yet.
+      const plan = planLeagueRoundFixtures({
+        teams: seats,
+        round,
+        dayKey,
+        division,
+        season,
+        existing,
+        frozenRounds: fullRoundsByDivision.get(division),
+      });
+      const usable: LockedFixture[] = plan.fixtures.map((fixture) => ({ ...fixture, division }));
+      const missing: LockedFixture[] = plan.missing.map((fixture) => ({ ...fixture, division }));
       if (missing.length) {
         added.push(...missing);
-        usable.push(...missing);
         if (!(await this.lockFixtures(missing, dayKey, season))) ok = false;
       }
       usableByDivision.set(division, usable);
@@ -1102,14 +1113,31 @@ export const standingsService = {
     // like the `league_rounds_score_shape` constraint in the SQL.
     const legal = (homeScore === 12 && awayScore === 12) || ((homeScore === 13 || awayScore === 13) && homeScore !== awayScore);
     if (!legal) return false;
+    const dayKey = opts.dayKey ?? leagueDayKey();
+    const division = clampDivision(opts.division);
+    // A club may only play once in a round. A played match may refresh its own
+    // locked pairing, but it must never add a second fixture for a club that
+    // already played that round after the seat list changed.
+    const existing = await this.fetchLockedFixtures(dayKey, division, opts.season);
+    const roundRows = existing.filter((fixture) => fixture.round === round);
+    if (roundRows.length && !roundRows.some((fixture) => (
+      fixture.homeId === opts.homeId && fixture.awayId === opts.awayId
+    ))) {
+      const played = new Set<string>();
+      roundRows.forEach((fixture) => {
+        played.add(fixture.homeId);
+        played.add(fixture.awayId);
+      });
+      if (played.has(opts.homeId) || played.has(opts.awayId)) return false;
+    }
     return this.lockFixtures([{
       round,
-      division: clampDivision(opts.division),
+      division,
       homeId: opts.homeId,
       awayId: opts.awayId,
       homeScore,
       awayScore,
-    }], opts.dayKey ?? leagueDayKey(), opts.season);
+    }], dayKey, opts.season);
   },
 
   /**
@@ -1567,6 +1595,7 @@ export const standingsService = {
               points: 0,
             } : null,
             locked: fixtureLookup(lockedByDivision.get(division) ?? []),
+            lockedFixtures: lockedByDivision.get(division) ?? [],
           });
           // The recompute *is* the live Division Standings table, so it wins over
           // the persisted row instead of the other way round: a club that has not
@@ -1674,6 +1703,7 @@ export const standingsService = {
         managers: divisionManagers,
         own,
         locked: fixtureLookup(lockedByDivision.get(division) ?? []),
+        lockedFixtures: lockedByDivision.get(division) ?? [],
         // Exactly the clubs the locked fixtures were computed with: the day's
         // persisted 16, so every table ranks the same clubs all day.
         seats: lock.seats.get(division) ?? null,

@@ -330,6 +330,89 @@ export function leagueRoundFixtures(teams: LeagueTeam[], round: number, dayKey: 
   });
 }
 
+/** Resolved fixtures of one division day's elapsed rounds. */
+export type LeagueRoundPlan = {
+  /** Every fixture that counts for the elapsed rounds. */
+  fixtures: LeagueFixture[];
+  /** Fixtures that have no recorded round yet and must be inserted. */
+  missing: LeagueFixture[];
+};
+
+/**
+ * Resolve the elapsed fixtures of one division day.
+ *
+ * A round that already has a full set of recorded fixtures is frozen: its
+ * fixtures stay as they are and no new pair is added, even when the seat list
+ * changed later. A partial round (one fixture locked early from a live match)
+ * is completed only for the clubs that have not played yet, so no club can
+ * appear twice in the same round. A round without any fixture is generated from
+ * the current seats, so new seats only reach rounds not played yet.
+ */
+export function planLeagueRoundFixtures(opts: {
+  teams: LeagueTeam[];
+  round: number;
+  dayKey: string;
+  division: number;
+  season?: number;
+  existing?: Iterable<LeagueFixture>;
+  /** Rounds that were already recorded in full before stale-division rows were filtered. */
+  frozenRounds?: Iterable<number>;
+}): LeagueRoundPlan {
+  const rounds = clampInt(opts.round, 0, SLOTS_PER_DAY);
+  const division = clampInt(opts.division, 0, 14);
+  const season = opts.season ?? INITIAL_SEASON;
+  const frozen = new Set<number>();
+  if (opts.frozenRounds) {
+    for (const slot of opts.frozenRounds) {
+      const round = clampInt(slot, 0, SLOTS_PER_DAY - 1);
+      if (round === slot && round < rounds) frozen.add(round);
+    }
+  }
+  const existingByRound = new Map<number, LeagueFixture[]>();
+  if (opts.existing) {
+    for (const fixture of opts.existing) {
+      const slot = clampInt(fixture.round, 0, SLOTS_PER_DAY - 1);
+      if (slot !== fixture.round || slot >= rounds) continue;
+      const group = existingByRound.get(slot);
+      if (group) group.push(fixture); else existingByRound.set(slot, [fixture]);
+    }
+  }
+  const fixtures: LeagueFixture[] = [];
+  const missing: LeagueFixture[] = [];
+  const fullRoundFixtures = Math.max(1, Math.floor(Math.min(16, opts.teams.length) / 2));
+  for (let slot = 0; slot < rounds; slot += 1) {
+    const recorded = existingByRound.get(slot);
+    if (recorded && recorded.length) {
+      fixtures.push(...recorded);
+      const used = new Set<string>();
+      recorded.forEach((fixture) => {
+        if (fixture.homeId !== 'bye') used.add(fixture.homeId);
+        if (fixture.awayId !== 'bye') used.add(fixture.awayId);
+      });
+      // The whole round is already recorded (or all 16 clubs have played):
+      // freeze it completely.
+      if (frozen.has(slot) || recorded.length >= fullRoundFixtures || used.size >= 16) continue;
+      // Only a partial live-locked round reaches here. Fill it with fixtures
+      // whose clubs have not played yet; never add a second fixture for a club.
+      const scheduled = leagueRoundFixtures(opts.teams, slot, opts.dayKey, division, season);
+      const additions = scheduled.filter((fixture) => (
+        fixture.homeId !== 'bye'
+        && fixture.awayId !== 'bye'
+        && !used.has(fixture.homeId)
+        && !used.has(fixture.awayId)
+      ));
+      fixtures.push(...additions);
+      missing.push(...additions);
+      continue;
+    }
+    if (frozen.has(slot)) continue;
+    const generated = leagueRoundFixtures(opts.teams, slot, opts.dayKey, division, season);
+    fixtures.push(...generated);
+    missing.push(...generated);
+  }
+  return { fixtures, missing };
+}
+
 /** Applies one fixture to the two seats of a table. */
 const applyFixture = (home: LeagueTeam, away: LeagueTeam, homeScore: number, awayScore: number): void => {
   const drew = homeScore === awayScore;
@@ -356,12 +439,54 @@ const applyFixture = (home: LeagueTeam, away: LeagueTeam, homeScore: number, awa
  * was recorded, whatever the clubs' ratings are today; only rounds without a
  * locked record are scored from the OVR-weighted seed.
  */
-export function simulateLeagueTable(teams: LeagueTeam[], round: number, dayKey: string, division: number, season = INITIAL_SEASON, locked?: FixtureLookup): LeagueTeam[] {
+export function simulateLeagueTable(
+  teams: LeagueTeam[],
+  round: number,
+  dayKey: string,
+  division: number,
+  season = INITIAL_SEASON,
+  locked?: FixtureLookup,
+  /**
+   * Exact fixtures already recorded for this division day. When supplied, a
+   * round with recorded fixtures is replayed from this list instead of today's
+   * seat schedule, so a later seat change cannot rewrite or duplicate it.
+   */
+  recordedFixtures?: Iterable<LeagueFixture>,
+): LeagueTeam[] {
   const table = teams.map(emptyTeamStats);
   const byId = new Map(table.map((team) => [team.id, team]));
   const schedule = buildSchedule(table.map((team) => team.id));
   const rounds = clampInt(round, 0, SLOTS_PER_DAY);
+  const recordedByRound = new Map<number, LeagueFixture[]>();
+  if (recordedFixtures) {
+    for (const fixture of recordedFixtures) {
+      const slot = clampInt(fixture.round, 0, SLOTS_PER_DAY - 1);
+      if (slot !== fixture.round || slot >= rounds) continue;
+      const group = recordedByRound.get(slot);
+      if (group) group.push(fixture); else recordedByRound.set(slot, [fixture]);
+    }
+  }
   for (let slot = 0; slot < rounds; slot += 1) {
+    const recordedRound = recordedByRound.get(slot);
+    if (recordedRound && recordedRound.length) {
+      // One club may play only once in a round. Keep the first recorded fixture
+      // of each club even if an older un-cleaned table holds duplicates.
+      const used = new Set<string>();
+      recordedRound.forEach((fixture) => {
+        if (fixture.homeId === 'bye' || fixture.awayId === 'bye') return;
+        if (used.has(fixture.homeId) || used.has(fixture.awayId)) return;
+        const home = byId.get(fixture.homeId);
+        const away = byId.get(fixture.awayId);
+        if (!home || !away || home === away) return;
+        used.add(fixture.homeId);
+        used.add(fixture.awayId);
+        const recorded = locked?.(slot, fixture.homeId, fixture.awayId) ?? {
+          homeScore: fixture.homeScore, awayScore: fixture.awayScore,
+        };
+        applyFixture(home, away, recorded.homeScore, recorded.awayScore);
+      });
+      continue;
+    }
     const pairs = schedule[slot % schedule.length] ?? [];
     pairs.forEach(([homeId, awayId]) => {
       if (homeId === 'bye' || awayId === 'bye') return;
