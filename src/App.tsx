@@ -42,6 +42,7 @@ import { roleSubStats } from './utils/cardStats';
 import { radarRoundPlan } from './utils/radarSeries';
 import { isSoundMuted, playSound, setSoundMuted, subscribeSoundMuted } from './utils/sound';
 import { playRadarDefeatChime, playRadarFanfare, playRadarRoundWin, stopRadarAudio } from './utils/radarSound';
+import { repairSeasonNumber } from './utils/seasonNumber';
 import { broadcastMarketEvent, buyListing, cancelListing, claimSale, createListing, fetchMyListings, fetchOpenListings, fetchSavedListings, makeLocalListing, marketPayout, normalizeSavedListings, subscribeMarket, MARKET_TAX, type MarketEvent, type MarketListing } from './services/marketService';
 import { broadcastMatchEvent, subscribeMatchSync, type MatchSyncEvent } from './services/matchSyncService';
 import { challengeService, fetchClubPreview, type ChallengeManager, type ClubPreview, type ClubPreviewPlayer } from './services/challengeService';
@@ -3355,7 +3356,11 @@ function App() {
       }
       nextLeague = {
         ...data.league,
-        season: normalizeSavedSeason(Number(data.league.season) || 0, data.seasonZero === true),
+        season: repairSeasonNumber(
+          normalizeSavedSeason(Number(data.league.season) || 0, data.seasonZero === true),
+          Number(data.seasonEpoch) || 0,
+          seasonOneIsLive(now),
+        ),
         division: Math.max(0, Math.min(divisions.length - 1, Math.floor(Number(data.league.division) || 0))),
         teams: savedTeams,
         trophies: normalizeTrophies(data.league.trophies),
@@ -3541,7 +3546,11 @@ function App() {
         const restoredDivision = seatDivision !== null
           ? clampDivision(seatDivision, savedDivision)
           : (savedLeague && (savedLeague.teams?.length ?? 0) >= 16 ? savedDivision : clampDivision(remote.division, 0));
-        const seasonNumber = normalizeSavedSeason(Number(savedLeague?.season) || 0, snapshot.seasonZero === true);
+        const seasonNumber = repairSeasonNumber(
+          normalizeSavedSeason(Number(savedLeague?.season) || 0, snapshot.seasonZero === true),
+          Number(snapshot.seasonEpoch) || 0,
+          seasonOneIsLive(now),
+        );
         let restoredLeague: LeagueState = savedLeague && (savedLeague.teams?.length ?? 0) >= 16 && restoredDivision === savedDivision
           ? {
             ...savedLeague,

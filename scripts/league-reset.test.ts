@@ -6,6 +6,7 @@ import {
   type LeagueFixture,
 } from '../src/utils/leagueTable';
 import { dayClubDivisions, divisionSeats, type SharedStanding } from '../src/services/standingsService';
+import { repairSeasonNumber } from '../src/utils/seasonNumber';
 import type { LeagueTeam } from '../src/utils/matchmakingEngine';
 
 const dayKey = '2026-12-15';
@@ -214,6 +215,46 @@ const makeTeams = (): LeagueTeam[] => Array.from({ length: 16 }, (_, index) => (
   });
   assert.equal(divisions.get('eco-teamsolid'), 7, 'TeamSolid stays in the roster division');
   assert.equal(divisions.get(monque), 7, 'MonQue stays in the roster division');
+}
+
+// 8. Live Season 1 save with a stale Season 0 number is repaired to 1.
+//    Pre-season saves (epoch 0) stay 0, and no other field changes.
+{
+  assert.equal(repairSeasonNumber(0, 1, true), 1, 'live Season 1 with season 0 becomes 1');
+  assert.equal(repairSeasonNumber(0, 0, true), 0, 'pre-season save stays at 0');
+  assert.equal(repairSeasonNumber(1, 1, true), 1, 'Season 1 save stays at 1');
+  assert.equal(repairSeasonNumber(0, 1, false), 0, 'Season 1 not live yet stays at 0');
+  assert.equal(repairSeasonNumber(2, 1, true), 2, 'later seasons are unchanged');
+
+  const save = {
+    coins: 1500,
+    managerXp: 42,
+    seasonZero: true,
+    seasonEpoch: 1,
+    league: {
+      season: 0,
+      division: 6,
+      slot: 17,
+      dayKey: '2026-12-15',
+      monthKey: '2026-12',
+      lastSlotAt: 1700000000000,
+      teams: [{ id: 'user', wins: 3, losses: 2 }],
+    },
+  };
+  const repaired = {
+    ...save,
+    league: {
+      ...save.league,
+      season: repairSeasonNumber(save.league.season, save.seasonEpoch, true),
+    },
+  };
+  assert.equal(repaired.league.season, 1);
+  assert.deepEqual(
+    repaired,
+    { ...save, league: { ...save.league, season: 1 } },
+    'only league.season changes; cards, coins, clock, day and records stay',
+  );
+  assert.deepEqual(repaired.league.teams, save.league.teams, 'league records stay unchanged');
 }
 
 console.log('league reset tests passed');
