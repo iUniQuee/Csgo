@@ -358,10 +358,17 @@ export function planLeagueRoundFixtures(opts: {
   existing?: Iterable<LeagueFixture>;
   /** Rounds that already had a row in `league_rounds` before stale rows were filtered. */
   frozenRounds?: Iterable<number>;
+  /**
+   * First round the day counts (default 0). A reset day starts at a later
+   * round: rounds before it are not generated, so they can never appear in
+   * the table or be written to `league_rounds`.
+   */
+  fromRound?: number;
 }): LeagueRoundPlan {
   const rounds = clampInt(opts.round, 0, SLOTS_PER_DAY);
   const division = clampInt(opts.division, 0, 14);
   const season = opts.season ?? INITIAL_SEASON;
+  const fromRound = clampInt(opts.fromRound ?? 0, 0, SLOTS_PER_DAY);
   const frozen = new Set<number>();
   if (opts.frozenRounds) {
     for (const slot of opts.frozenRounds) {
@@ -373,14 +380,14 @@ export function planLeagueRoundFixtures(opts: {
   if (opts.existing) {
     for (const fixture of opts.existing) {
       const slot = clampInt(fixture.round, 0, SLOTS_PER_DAY - 1);
-      if (slot !== fixture.round || slot >= rounds) continue;
+      if (slot !== fixture.round || slot >= rounds || slot < fromRound) continue;
       const group = existingByRound.get(slot);
       if (group) group.push(fixture); else existingByRound.set(slot, [fixture]);
     }
   }
   const fixtures: LeagueFixture[] = [];
   const missing: LeagueFixture[] = [];
-  for (let slot = 0; slot < rounds; slot += 1) {
+  for (let slot = fromRound; slot < rounds; slot += 1) {
     const recorded = existingByRound.get(slot);
     if (recorded && recorded.length) {
       // Any recorded fixture freezes the whole round. Never add a pair to a
@@ -435,21 +442,24 @@ export function simulateLeagueTable(
    * seat schedule, so a later seat change cannot rewrite or duplicate it.
    */
   recordedFixtures?: Iterable<LeagueFixture>,
+  /** First round that counts (default 0); a reset day skips earlier rounds. */
+  fromRound = 0,
 ): LeagueTeam[] {
   const table = teams.map(emptyTeamStats);
   const byId = new Map(table.map((team) => [team.id, team]));
   const schedule = buildSchedule(table.map((team) => team.id));
   const rounds = clampInt(round, 0, SLOTS_PER_DAY);
+  const firstRound = clampInt(fromRound, 0, SLOTS_PER_DAY);
   const recordedByRound = new Map<number, LeagueFixture[]>();
   if (recordedFixtures) {
     for (const fixture of recordedFixtures) {
       const slot = clampInt(fixture.round, 0, SLOTS_PER_DAY - 1);
-      if (slot !== fixture.round || slot >= rounds) continue;
+      if (slot !== fixture.round || slot >= rounds || slot < firstRound) continue;
       const group = recordedByRound.get(slot);
       if (group) group.push(fixture); else recordedByRound.set(slot, [fixture]);
     }
   }
-  for (let slot = 0; slot < rounds; slot += 1) {
+  for (let slot = firstRound; slot < rounds; slot += 1) {
     const recordedRound = recordedByRound.get(slot);
     if (recordedRound && recordedRound.length) {
       // One club may play only once in a round. Keep the first recorded fixture
@@ -541,8 +551,9 @@ export const alignDivisionTable = (
   season = INITIAL_SEASON,
   locked?: FixtureLookup,
   recordedFixtures?: Iterable<LeagueFixture>,
+  fromRound = 0,
 ): LeagueTeam[] => {
   const recorded = recordedFixtures ? [...recordedFixtures] : [];
-  if (recorded.length) return simulateLeagueTable(teams, round, dayKey, division, season, locked, recorded);
-  return isBalancedDivisionTable(teams) ? teams : simulateLeagueTable(teams, round, dayKey, division, season, locked);
+  if (recorded.length) return simulateLeagueTable(teams, round, dayKey, division, season, locked, recorded, fromRound);
+  return isBalancedDivisionTable(teams) ? teams : simulateLeagueTable(teams, round, dayKey, division, season, locked, undefined, fromRound);
 };

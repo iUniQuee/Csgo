@@ -1,0 +1,176 @@
+import assert from 'node:assert/strict';
+import {
+  planLeagueRoundFixtures,
+  simulateLeagueTable,
+  buildSchedule,
+  type LeagueFixture,
+} from '../src/utils/leagueTable';
+import { divisionSeats, type SharedStanding } from '../src/services/standingsService';
+import type { LeagueTeam } from '../src/utils/matchmakingEngine';
+
+const dayKey = '2026-12-15';
+const season = 1;
+
+const makeTeams = (): LeagueTeam[] => Array.from({ length: 16 }, (_, index) => ({
+  id: index === 14 ? 'eco-teamsolid' : `eco-club-${String(index + 1).padStart(2, '0')}`,
+  name: index === 14 ? 'TeamSolid' : `Club ${index + 1}`,
+  ovr: 58 + index,
+  played: 0,
+  wins: 0,
+  losses: 0,
+  draws: 0,
+  roundDiff: 0,
+  points: 0,
+  form: [],
+  kind: 'bot' as const,
+}));
+
+// 1. Reset day: rounds 16-23 only, 8 fixtures per round, every club plays 8.
+{
+  const teams = makeTeams();
+  const plan = planLeagueRoundFixtures({
+    teams,
+    round: 24,
+    dayKey,
+    division: 7,
+    season,
+    fromRound: 16,
+  });
+  assert.equal(plan.fixtures.length, 64, '8 rounds x 8 fixtures');
+  assert.equal(plan.missing.length, 64, 'all reset-day fixtures are new');
+  const byRound = new Map<number, LeagueFixture[]>();
+  for (const fixture of plan.fixtures) {
+    assert.ok(fixture.round >= 16 && fixture.round <= 23, `round ${fixture.round} must be in 16-23`);
+    assert.notEqual(fixture.homeId, fixture.awayId, 'a club cannot play itself');
+    byRound.set(fixture.round, [...(byRound.get(fixture.round) ?? []), fixture]);
+  }
+  assert.deepEqual([...byRound.keys()].sort((a, b) => a - b), [16, 17, 18, 19, 20, 21, 22, 23]);
+  for (let round = 16; round <= 23; round += 1) {
+    const fixtures = byRound.get(round) ?? [];
+    assert.equal(fixtures.length, 8, `round ${round} has 8 fixtures for 16 clubs`);
+    const clubs = new Set(fixtures.flatMap((fixture) => [fixture.homeId, fixture.awayId]));
+    assert.equal(clubs.size, 16, `round ${round} uses all 16 clubs exactly once`);
+  }
+  const played = new Map<string, number>();
+  for (const fixture of plan.fixtures) {
+    played.set(fixture.homeId, (played.get(fixture.homeId) ?? 0) + 1);
+    played.set(fixture.awayId, (played.get(fixture.awayId) ?? 0) + 1);
+  }
+  for (const team of teams) {
+    assert.equal(played.get(team.id), 8, `${team.id} plays 8 fixtures`);
+  }
+  assert.ok(played.has('eco-teamsolid'), 'TeamSolid is part of the 16-club reset day');
+
+  // No round before 16 is generated at all.
+  const early = planLeagueRoundFixtures({
+    teams,
+    round: 16,
+    dayKey,
+    division: 7,
+    season,
+    fromRound: 16,
+  });
+  assert.equal(early.fixtures.length, 0, 'round 16 elapsed count generates nothing before round 16');
+  assert.equal(early.missing.length, 0, 'no missing fixture before round 16');
+}
+
+// 2. Table after the reset day: every club 8 played, total wins = total losses.
+{
+  const teams = makeTeams();
+  const plan = planLeagueRoundFixtures({
+    teams, round: 24, dayKey, division: 7, season, fromRound: 16,
+  });
+  const table = simulateLeagueTable(teams, 24, dayKey, 7, season, undefined, plan.fixtures, 16);
+  assert.equal(table.length, 16);
+  for (const team of table) {
+    assert.equal(team.played, 8, `${team.id} has 8 played`);
+    assert.equal(team.played, team.wins + team.losses + (team.draws ?? 0));
+    assert.equal(team.points, team.wins * 3 + (team.draws ?? 0));
+  }
+  const wins = table.reduce((sum, team) => sum + team.wins, 0);
+  const losses = table.reduce((sum, team) => sum + team.losses, 0);
+  assert.equal(wins, losses, 'total wins equals total losses');
+  assert.equal(wins, 64, '64 fixtures give 64 wins');
+  assert.equal(losses, 64, '64 fixtures give 64 losses');
+  assert.equal(table.reduce((sum, team) => sum + team.roundDiff, 0), 0, 'total round diff is 0');
+
+  // At round 16 (nothing elapsed in the reset window yet) the table is all 0.
+  const zero = simulateLeagueTable(teams, 16, dayKey, 7, season, undefined, [], 16);
+  for (const team of zero) {
+    assert.equal(team.played, 0);
+    assert.equal(team.wins, 0);
+    assert.equal(team.losses, 0);
+    assert.equal(team.points, 0);
+  }
+}
+
+// 3. Old recorded rows before the reset marker can never count or reappear.
+{
+  const teams = makeTeams();
+  const schedule = buildSchedule(teams.map((team) => team.id));
+  const staleRound0: LeagueFixture[] = schedule[0].map(([homeId, awayId]) => ({
+    round: 0, homeId, awayId, homeScore: 13, awayScore: 5,
+  }));
+  const plan = planLeagueRoundFixtures({
+    teams,
+    round: 24,
+    dayKey,
+    division: 7,
+    season,
+    existing: staleRound0,
+    frozenRounds: [0],
+    fromRound: 16,
+  });
+  assert.ok(plan.fixtures.every((fixture) => fixture.round >= 16), 'round 0 is ignored');
+  assert.equal(plan.fixtures.length, 64);
+  const table = simulateLeagueTable(teams, 24, dayKey, 7, season, undefined, [...staleRound0, ...plan.fixtures], 16);
+  for (const team of table) assert.equal(team.played, 8, 'stale round 0 does not add a 9th match');
+}
+
+// 4. Other days/divisions stay normal: no marker means round 0 is generated.
+{
+  const teams = makeTeams();
+  const plan = planLeagueRoundFixtures({ teams, round: 5, dayKey: '2026-12-16', division: 3, season });
+  assert.equal(plan.fixtures.length, 40, 'normal day: 5 rounds x 8 fixtures');
+  assert.equal(plan.missing.length, 40);
+  assert.ok(plan.fixtures.some((fixture) => fixture.round === 0));
+  const table = simulateLeagueTable(teams, 5, '2026-12-16', 3, season, undefined, plan.fixtures);
+  for (const team of table) assert.equal(team.played, 5);
+}
+
+// 5. A partial day roster is no longer discarded; it supplies the day's clubs
+//    (TeamSolid enters) and the local pool fills only the remaining seats.
+{
+  const teams = makeTeams();
+  const roster: SharedStanding[] = teams.slice(0, 14).map((team, index) => ({
+    season,
+    dayKey,
+    division: 7,
+    clubId: team.id,
+    userId: null,
+    clubName: team.name,
+    managerName: 'AI MANAGER',
+    kind: 'bot',
+    ovr: team.ovr,
+    played: index === 0 ? 7 : 0,
+    wins: 0,
+    draws: 0,
+    losses: 0,
+    roundDiff: 0,
+    points: 0,
+    form: [],
+    updatedAt: 0,
+  }));
+  const seats = divisionSeats({
+    division: 7,
+    bots: teams.map((team) => ({ id: team.id, name: team.name, ovr: team.ovr })),
+    managers: [],
+    roster,
+  });
+  assert.equal(seats.length, 16);
+  const ids = new Set(seats.map((seat) => seat.id));
+  for (const row of roster) assert.ok(ids.has(row.clubId), `${row.clubId} stays seated`);
+  assert.ok(ids.has('eco-teamsolid'), 'TeamSolid from the registry roster is seated');
+}
+
+console.log('league reset tests passed');

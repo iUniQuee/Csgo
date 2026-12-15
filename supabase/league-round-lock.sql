@@ -50,16 +50,15 @@ create policy "league rounds are public"
   on public.league_rounds for select
   using (true);
 
--- Any signed-in manager may record a not-yet-locked fixture. The engine is
--- deterministic for the strengths in play, so every client writes the same
--- values and the primary key makes the first writer win.
+-- Rounds are written only by the server function `lock_league_round_fixtures`
+-- (see supabase/league-day-2026-12-15-div7-reset.sql). It takes an advisory
+-- lock per (season, day, division, round) and writes the whole round once, so
+-- two tabs can never write the same round twice. Direct client INSERT is
+-- revoked on purpose: an old tab trying to insert a round is refused.
 drop policy if exists "insert league rounds" on public.league_rounds;
-create policy "insert league rounds"
-  on public.league_rounds for insert to authenticated
-  with check (true);
 
--- No UPDATE and no DELETE policy on purpose: a locked round is permanent.
+-- No INSERT, UPDATE and no DELETE policy on purpose: a locked round is permanent.
 
 grant select on public.league_rounds to anon, authenticated;
-grant insert on public.league_rounds to authenticated;
+revoke insert, update, delete, truncate on public.league_rounds from anon, authenticated;
 grant all on public.league_rounds to service_role;
