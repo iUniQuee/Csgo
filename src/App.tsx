@@ -2934,7 +2934,7 @@ const PACK_DESCRIPTIONS: Record<PackId, { description: string; odds: string }> =
     odds: '52.0% Legendary (80–84 OVR) · 45.0% Epic (85–89 OVR) · 2.1% Mythic (90–92 OVR) · 0.5% Wonderkid (93–94 OVR) · 0.3% OTW (95–96 OVR) · 0.1% 1 of 1 (99 OVR · 7 official champions) · Serial chance: Epic 25%, Mythic 20%, Wonderkid 15%, OTW 10% (Standard unnumbered base; 1 of 1 one copy per champion)',
   },
 
-
+};
 const packDefinitions: PackDefinition[] = [
   { id: 'daily', name: 'Daily Free Pack', price: 0, tier: 'Common', art: 'FREE', tagline: 'Every day at 00:00', ...PACK_DESCRIPTIONS.daily, count: 3, badge: 'FREE DAILY', color: '#34d399', soft: 'rgba(52,211,153,.14)' },
   { id: 'starter', name: 'Starter Pack', price: 550, tier: 'Common', art: 'STARTER', tagline: 'Build the base', ...PACK_DESCRIPTIONS.starter, count: 3, badge: 'BEST VALUE', color: '#cbd5e1', soft: 'rgba(203,213,225,.14)' },
