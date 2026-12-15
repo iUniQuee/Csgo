@@ -326,6 +326,12 @@ const MAPS: Record<RadarMapId, RadarMap> = {
 
 type Agent = {
   id: string;
+  /**
+   * The team slot this agent plays for the whole match (`us#0` … `them#4`).
+   * It never changes when the sides swap or a player's name changes, so the
+   * Tab scoreboard keys on it instead of on a name.
+   */
+  slotId?: string;
   side: Side;
   name: string;
   role: string;
@@ -380,10 +386,13 @@ type Kill = {
   victim: string;
   killerSide: Side;
   victimSide: Side;
+  /** Team slot of the killer and the victim, so the Tab table never keys on a name. */
+  killerSlot?: string;
+  victimSlot?: string;
   weapon: Weapon;
   at: number;
   /** The teammate whose flash/molly set up this kill, read from the round state. */
-  assist?: { name: string; side: Side };
+  assist?: { name: string; side: Side; slot?: string };
 };
 export type RadarRoundResult = {
   round: number;
@@ -667,7 +676,7 @@ const ctHoldPath = (route: Point[]): Point[] => {
   return path;
 };
 
-const createAgent = (player: RadarDuelist, side: Side, map: RadarMap, index: number): Agent => {
+const createAgent = (player: RadarDuelist, side: Side, map: RadarMap, index: number, slotId: string): Agent => {
   const lane = laneForRole(player.role, map.name, side);
   const rawPath = (side === 'ct' ? map.ctRoutes : map.tRoutes)[lane];
   const path = side === 'ct' ? ctHoldPath(rawPath) : rawPath;
@@ -687,6 +696,7 @@ const createAgent = (player: RadarDuelist, side: Side, map: RadarMap, index: num
   const entry = player.role === 'Entry';
   return {
     id: `${side}-${index}`,
+    slotId,
     side,
     name: player.name,
     role: player.role,
@@ -727,6 +737,12 @@ const createAgent = (player: RadarDuelist, side: Side, map: RadarMap, index: num
 };
 
 const RADAR_ROLES = ['Entry', 'AWPer', 'IGL', 'Rifler', 'Lurker'];
+/**
+ * The Tab scoreboard key of one player: the team he plays for plus his board
+ * slot. A name is only a label, so a late roster fetch, a sold card or a
+ * half-time side swap cannot move a player's line to another row.
+ */
+const slotKey = (team: 'us' | 'them', index: number): string => `${team}#${index}`;
 /** Always start a complete five-a-side round, even when a lineup is missing a role. */
 const padRoster = (roster: RadarDuelist[]): RadarDuelist[] => {
   const players = roster.filter(Boolean).slice(0, 5);
@@ -743,8 +759,8 @@ const createRadarRound = (map: RadarMap, ours: RadarDuelist[], theirs: RadarDuel
   // Stable CT-first ordering keeps both managers' seeded RNG consumption and
   // event order identical even when one client is the home or away side.
   const agents = [
-    ...padRoster(ours).map((player, index) => createAgent(player, ourSide, map, index)),
-    ...padRoster(theirs).map((player, index) => createAgent(player, theirSide, map, index)),
+    ...padRoster(ours).map((player, index) => createAgent(player, ourSide, map, index, slotKey('us', index))),
+    ...padRoster(theirs).map((player, index) => createAgent(player, theirSide, map, index, slotKey('them', index))),
   ].sort((first, second) => first.side === second.side ? first.id.localeCompare(second.id) : first.side === 'ct' ? -1 : 1);
   // Exactly one T carries the C4 — the support/lurker first, then the IGL. He
   // starts parked at the site standoff: the entry has to open the site before
@@ -860,7 +876,7 @@ const utilityAssist = (
   loser: Agent,
   fires: Fire[],
   clock: number,
-): { name: string; side: Side } | undefined => {
+): { name: string; side: Side; slot?: string } | undefined => {
   const mateOf = (ownerId: string | undefined): Agent | undefined => {
     if (!ownerId) return undefined;
     const owner = agents.find((agent) => agent.id === ownerId);
@@ -868,10 +884,10 @@ const utilityAssist = (
   };
   const burn = fires.find((fire) => distance(fire, loser) <= fire.radius);
   const burned = mateOf(burn?.owner);
-  if (burned) return { name: burned.name, side: burned.side };
+  if (burned) return { name: burned.name, side: burned.side, slot: burned.slotId };
   if (clock < loser.blindUntil) {
     const flashed = mateOf(loser.blindedBy);
-    if (flashed) return { name: flashed.name, side: flashed.side };
+    if (flashed) return { name: flashed.name, side: flashed.side, slot: flashed.slotId };
   }
   return undefined;
 };
@@ -1468,6 +1484,8 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
         victim: loser.name,
         killerSide: winner.side,
         victimSide: loser.side,
+        killerSlot: winner.slotId,
+        victimSlot: loser.slotId,
         weapon,
         at: now,
         assist,
@@ -1567,6 +1585,40 @@ const parseSavedTab = (raw: unknown): Map<string, TabStatLine> | null => {
   return lines.size ? lines : null;
 };
 
+/**
+ * Older saves keyed the table by player name. A name can change in the middle of
+ * a match, which is exactly how a whole early period of kills went missing, so
+ * every line is moved onto its team slot here. A name that is on neither roster
+ * anymore is dropped, the same way the live table cannot show it.
+ */
+const migrateSavedTab = (tab: Map<string, TabStatLine> | null, ours: RadarDuelist[], theirs: RadarDuelist[]): Map<string, TabStatLine> | null => {
+  if (!tab) return null;
+  const slotOf = (team: 'us' | 'them', name: string): string | null => {
+    const index = padRoster(team === 'us' ? ours : theirs).findIndex((player) => player.name === name);
+    return index >= 0 ? slotKey(team, index) : null;
+  };
+  const next = new Map<string, TabStatLine>();
+  tab.forEach((line, key) => {
+    if (/^(us|them)#[0-4]$/.test(key)) {
+      next.set(key, line);
+      return;
+    }
+    const split = key.indexOf(':');
+    if (split < 0) return;
+    const team = key.slice(0, split);
+    if (team !== 'us' && team !== 'them') return;
+    const slot = slotOf(team, key.slice(split + 1));
+    if (!slot) return;
+    const existing = next.get(slot);
+    next.set(slot, existing ? {
+      kills: existing.kills + line.kills,
+      deaths: existing.deaths + line.deaths,
+      assists: existing.assists + line.assists,
+    } : line);
+  });
+  return next;
+};
+
 const readSavedRadarState = (key: string | undefined, mapId: RadarMapId, round: number): { state: RadarState; tab: Map<string, TabStatLine> | null } | null => {
   if (!key || typeof window === 'undefined') return null;
   try {
@@ -1642,8 +1694,10 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
   // match's K/D/A instead of only the round that is still live.
   const initial = useRef<{ state: RadarState; tab: Map<string, TabStatLine> | null } | null>(null);
   if (!initial.current) {
-    initial.current = readSavedRadarState(storageKey, mapId, round)
-      ?? { state: createRadarRound(map, ourRoster, theirRoster, swapSides, round), tab: null };
+    const saved = readSavedRadarState(storageKey, mapId, round);
+    initial.current = saved
+      ? { state: saved.state, tab: migrateSavedTab(saved.tab, ourRoster, theirRoster) }
+      : { state: createRadarRound(map, ourRoster, theirRoster, swapSides, round), tab: null };
   }
   const [state, setState] = useState<RadarState>(() => (initial.current as { state: RadarState }).state);
   const stateRef = useRef(state);
@@ -1708,7 +1762,10 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
   // Live Tab scoreboard: K/D/A come from the radar's own kill feed, one kill =
   // one K + one D, plus the utility assist carried by the kill event. Nothing
   // here reads a clock or invents a number, so the table only ever moves when
-  // something actually happens on the map.
+  // something actually happens on the map. Every number is keyed on the team
+  // slot, never on a name: the opponent roster arrives a moment after the
+  // match starts, sides swap at half-time and cards can change, and none of
+  // that may move a line or leave a kill uncounted.
   const tabStatsRef = useRef<Map<string, TabStatLine>>(initial.current?.tab ?? new Map());
   // Every kill already inside the restored totals is marked as counted, so the
   // first effect pass can never count the restored round twice.
@@ -1726,18 +1783,28 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
   }, [round]);
   useEffect(() => {
     const lines = tabStatsRef.current;
-    const bump = (team: 'us' | 'them', name: string, metric: keyof TabStatLine): void => {
-      const key = `${team}:${name}`;
-      const line = lines.get(key) ?? { kills: 0, deaths: 0, assists: 0 };
+    const bump = (slot: string, metric: keyof TabStatLine): void => {
+      const line = lines.get(slot) ?? { kills: 0, deaths: 0, assists: 0 };
       line[metric] += 1;
-      lines.set(key, line);
+      lines.set(slot, line);
+    };
+    // A kill arrives with the two slots that own it. An older saved round has no
+    // slot on its kills, so the name on the kill is matched against that team's
+    // roster instead. Both rows always resolve, so the table's total kills and
+    // total deaths stay exactly equal.
+    const slotOf = (side: Side, slot: string | undefined, name: string): string => {
+      if (slot) return slot;
+      const team = teamForSide(side);
+      const roster = padRoster(team === 'us' ? rosterRef.current.ours : rosterRef.current.theirs);
+      const index = roster.findIndex((player) => player.name === name);
+      return slotKey(team, index >= 0 ? index : 0);
     };
     state.kills.forEach((kill) => {
       if (seenKillsRef.current.has(kill.id)) return;
       seenKillsRef.current.add(kill.id);
-      bump(teamForSide(kill.killerSide), kill.killer, 'kills');
-      bump(teamForSide(kill.victimSide), kill.victim, 'deaths');
-      if (kill.assist) bump(teamForSide(kill.assist.side), kill.assist.name, 'assists');
+      bump(slotOf(kill.killerSide, kill.killerSlot, kill.killer), 'kills');
+      bump(slotOf(kill.victimSide, kill.victimSlot, kill.victim), 'deaths');
+      if (kill.assist) bump(slotOf(kill.assist.side, kill.assist.slot, kill.assist.name), 'assists');
     });
   }, [state.kills, ourSide]);
 
@@ -1879,14 +1946,20 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
   // utility assist) by the rounds completed so far — the same function the
   // post-match report uses, so the two tables always agree.
   const roundsPlayed = Math.max(1, round - 1);
-  const aliveBySide = new Map(state.agents.map((agent) => [`${agent.side}:${agent.name}`, agent.alive]));
-  const tabRows = (roster: RadarDuelist[], side: Side): Array<{ name: string; role: string; alive: boolean; line: TabStatLine; adr: number }> =>
-    padRoster(roster).map((player) => {
-      const line = tabStatsRef.current.get(`${teamForSide(side)}:${player.name}`) ?? { kills: 0, deaths: 0, assists: 0 };
+  const aliveBySlot = new Map<string, boolean>();
+  const aliveByName = new Map(state.agents.map((agent) => [`${agent.side}:${agent.name}`, agent.alive]));
+  state.agents.forEach((agent) => {
+    if (agent.slotId) aliveBySlot.set(agent.slotId, agent.alive);
+  });
+  const tabRows = (roster: RadarDuelist[], side: Side): Array<{ slot: string; name: string; role: string; alive: boolean; line: TabStatLine; adr: number }> =>
+    padRoster(roster).map((player, index) => {
+      const slot = slotKey(teamForSide(side), index);
+      const line = tabStatsRef.current.get(slot) ?? { kills: 0, deaths: 0, assists: 0 };
       return {
+        slot,
         name: player.name,
         role: player.role,
-        alive: aliveBySide.get(`${side}:${player.name}`) ?? true,
+        alive: aliveBySlot.get(slot) ?? aliveByName.get(`${side}:${player.name}`) ?? true,
         line,
         adr: adrFromDamage(line.kills, line.assists, roundsPlayed),
       };
@@ -2106,7 +2179,7 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
               <span>ADR</span>
             </div>
             {team.rows.map((row) => (
-              <div key={`${team.side}-${row.name}`} className={`radar-tab-row${row.alive ? '' : ' is-dead'}`}>
+              <div key={`${team.side}-${row.slot}`} className={`radar-tab-row${row.alive ? '' : ' is-dead'}`}>
                 <span
                   className={`radar-tab-state ${row.alive ? 'is-alive' : 'is-down'}`}
                   title={row.alive ? 'Alive' : 'Eliminated'}
