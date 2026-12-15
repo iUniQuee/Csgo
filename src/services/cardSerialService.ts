@@ -152,63 +152,99 @@ export async function claimNumberedSerial(input: {
   }
 }
 
-export type ExistingSerialClaim = {
-  cardKey: string;
-  cardName: string;
-  serial: string;
-  puller: string;
-  clubName: string;
-  card: Record<string, unknown>;
+/**
+ * Stable lookup key for one server claim: the card key and its serial, with
+ * the serial trimmed and compared without case.
+ */
+export const serialClaimKey = (cardKey: string, serial: string): string =>
+  `${cardKey}\u0000${serial.trim().toLowerCase()}`;
+
+export type SerialCardLike = {
+  id: string;
+  ovr: number;
+  serial?: string;
+  myPro?: boolean;
+  oneOfOne?: boolean;
+  rarity?: string;
+};
+
+/** A normal numbered serial on this card, or undefined for unnumbered cards. */
+const numberedSerialOf = (card: SerialCardLike): string | undefined => {
+  if (card.myPro) return undefined;
+  if (card.oneOfOne || card.rarity === '1 of 1' || card.serial === ONE_OF_ONE_SERIAL) return undefined;
+  const serial = card.serial?.trim();
+  if (!serial || !isCardSerial(serial, card.ovr)) return undefined;
+  return serial;
 };
 
 /**
- * Registers already-owned numbered cards so a future pull can never reuse
- * their serial. Existing rows are left untouched; duplicate rows are ignored.
+ * Keeps a numbered card only when its (card key, serial) exists in the server
+ * registry. An unclaimed serial is removed so the card becomes Standard.
+ *
+ * If the save holds the same card id more than once and at least one copy is
+ * registered, the unregistered copies are dropped instead. This resolves the
+ * duplicate kyousuke (25/149 kept, 26/149 removed). Other cards are untouched.
  */
-export async function registerExistingSerials(season: number, items: ExistingSerialClaim[]): Promise<void> {
-  if (!items.length) return;
+export function reconcileSerialCards<T extends SerialCardLike>(cards: T[], claimed: ReadonlySet<string>): T[] {
+  const verifiedCardIds = new Set<string>();
+  cards.forEach((card) => {
+    const serial = numberedSerialOf(card);
+    if (serial && claimed.has(serialClaimKey(card.id, serial))) verifiedCardIds.add(card.id);
+  });
+
+  let changed = false;
+  const next: T[] = [];
+  cards.forEach((card) => {
+    const serial = numberedSerialOf(card);
+    if (!serial || claimed.has(serialClaimKey(card.id, serial))) {
+      next.push(card);
+      return;
+    }
+    changed = true;
+    if (verifiedCardIds.has(card.id)) return;
+    const { serial: _serial, ...standard } = card;
+    next.push(standard as T);
+  });
+  return changed ? next : cards;
+}
+
+/**
+ * Reads this season's claims for the given card keys. Returns null when the
+ * registry cannot be read, so the caller leaves the collection unchanged
+ * instead of stripping serials on a network error.
+ */
+export async function fetchSerialClaims(season: number, cardKeys: string[]): Promise<Set<string> | null> {
+  const keys = [...new Set(cardKeys.filter((key) => Boolean(key)))];
+  if (!keys.length) return new Set();
   const client = getSupabase();
-  if (!client) return;
+  if (!client) return null;
   try {
-    const user = await client.auth.getUser();
-    const userId = user.data.user?.id;
-    if (!userId) return;
-    const keyOf = (cardKey: string, serial: string): string => `${cardKey}\u0000${serial.trim().toLowerCase()}`;
-    const unique = new Map<string, ExistingSerialClaim>();
-    items.forEach((item) => {
-      if (!item.cardKey || !item.serial) return;
-      unique.set(keyOf(item.cardKey, item.serial), item);
-    });
-    const entries = [...unique.values()];
-    const keys = [...new Set(entries.map((entry) => entry.cardKey))];
-    const existing = new Set<string>();
-    for (let index = 0; index < keys.length; index += 40) {
-      const { data, error } = await client
-        .from('card_serial_claims')
-        .select('card_key, serial')
-        .eq('season', seasonOf(season))
-        .in('card_key', keys.slice(index, index + 40));
-      if (error) throw error;
-      (Array.isArray(data) ? data : []).forEach((row) => {
-        const typed = row as { card_key?: unknown; serial?: unknown };
-        existing.add(keyOf(String(typed.card_key ?? ''), String(typed.serial ?? '')));
-      });
+    const claimed = new Set<string>();
+    const pageSize = 1000;
+    for (let index = 0; index < keys.length; index += 20) {
+      const batch = keys.slice(index, index + 20);
+      for (let from = 0; ; from += pageSize) {
+        const { data, error } = await client
+          .from('card_serial_claims')
+          .select('card_key, serial')
+          .eq('season', seasonOf(season))
+          .in('card_key', batch)
+          .order('id', { ascending: true })
+          .range(from, from + pageSize - 1);
+        if (error) throw error;
+        const rows = Array.isArray(data) ? data : [];
+        rows.forEach((row) => {
+          const typed = row as { card_key?: unknown; serial?: unknown };
+          const cardKey = String(typed.card_key ?? '');
+          const serial = String(typed.serial ?? '');
+          if (cardKey && serial) claimed.add(serialClaimKey(cardKey, serial));
+        });
+        if (rows.length < pageSize) break;
+      }
     }
-    for (const item of entries) {
-      if (existing.has(keyOf(item.cardKey, item.serial))) continue;
-      const { error } = await client.from('card_serial_claims').insert({
-        season: seasonOf(season),
-        card_key: item.cardKey,
-        card_name: item.cardName,
-        serial: item.serial,
-        user_id: userId,
-        puller: item.puller,
-        club_name: item.clubName,
-        card_snapshot: item.card,
-      });
-      if (error && error.code !== '23505') throw error;
-    }
+    return claimed;
   } catch (error) {
     warnUnavailable(error);
+    return null;
   }
 }

@@ -85,7 +85,7 @@ import { CountryFlag, PlayerSilhouette } from './components/CountryFlag';
 import { LiveDropsTicker } from './components/LiveDropsTicker';
 import { GlobalChat } from './components/GlobalChat';
 import { isServerRareDrop, isTickerRareDrop, publishLiveDrop, type LiveDrop } from './services/liveSocialService';
-import { claimCardSerial, claimNumberedSerial, isCardSerial, ONE_OF_ONE_SERIAL, registerExistingSerials } from './services/cardSerialService';
+import { claimCardSerial, claimNumberedSerial, fetchSerialClaims, ONE_OF_ONE_SERIAL, reconcileSerialCards } from './services/cardSerialService';
 import { PACK_ODDS, rollPackBand, type PackId } from './data/packOdds';
 import { useI18n } from './i18n';
 const RARITY_RANK = Object.fromEntries(CARD_TAGS.map((tag, index) => [tag.name, index])) as Record<Tier, number>;
@@ -3204,7 +3204,6 @@ function App() {
   // Trades whose half this client already applied this session.
   const tradeSettledRef = useRef<Set<string>>(new Set());
   const achievementClaimRef = useRef<Set<string>>(new Set());
-  const registeredSerialsRef = useRef<Set<string>>(new Set());
   const streakLockRef = useRef('');
   const [seasonNotice, setSeasonNotice] = useState<{ season: number; from: number; to: number; coins: number; packs: number } | null>(null);
   const [lastActiveAt, setLastActiveAt] = useState(() => Date.now());
@@ -3699,31 +3698,20 @@ function App() {
     return () => { active = false; };
   }, [hydrated, cloudUserId]);
 
-  // Register every numbered card the club already owns, so future pulls never
-  // reuse its serial (or its champion's 1 OF 1). Each card is attempted once.
+  // Verify owned numbered cards against the server registry. An unclaimed
+  // serial is removed so the card becomes Standard; an unclaimed duplicate of
+  // a card that has a verified copy is dropped. A fresh lucky pull claims its
+  // serial before it enters the collection, so a valid pull stays numbered.
   useEffect(() => {
-    if (!hydrated || showCreation || !cloudUserId) return;
+    if (!hydrated || showCreation || !cloudUserId || !owned.length) return;
+    let active = true;
     const season = seasonOneIsLive() ? SEASON_1 : 0;
-    const items = owned.flatMap((card) => {
-      if (card.myPro) return [];
-      const serial = card.serial?.trim();
-      if (!serial) return [];
-      const oneOfOne = Boolean(card.oneOfOne) || card.rarity === '1 of 1' || serial === ONE_OF_ONE_SERIAL;
-      if (!oneOfOne && !isCardSerial(serial, card.ovr)) return [];
-      const key = `${cloudUserId}|${season}|${card.id}|${serial}`;
-      if (registeredSerialsRef.current.has(key)) return [];
-      registeredSerialsRef.current.add(key);
-      return [{
-        cardKey: card.id,
-        cardName: card.name,
-        serial: oneOfOne ? ONE_OF_ONE_SERIAL : serial,
-        puller: card.pulledBy || profile.nickname || t('Manager'),
-        clubName: clubLabel(profile.teamName),
-        card: { ...card, level: cardLevel(card.level) } as unknown as Record<string, unknown>,
-      }];
+    void fetchSerialClaims(season, owned.map((card) => card.id)).then((claimed) => {
+      if (!active || !claimed) return;
+      setOwned((current) => reconcileSerialCards(current, claimed));
     });
-    if (items.length) void registerExistingSerials(season, items);
-  }, [hydrated, showCreation, cloudUserId, owned, profile.nickname, profile.teamName]);
+    return () => { active = false; };
+  }, [hydrated, showCreation, cloudUserId, owned]);
 
   useEffect(() => {
     if (!hydrated) return;

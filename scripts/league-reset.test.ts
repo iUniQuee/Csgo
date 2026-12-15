@@ -7,6 +7,7 @@ import {
 } from '../src/utils/leagueTable';
 import { dayClubDivisions, divisionSeats, type SharedStanding } from '../src/services/standingsService';
 import { repairSeasonNumber } from '../src/utils/seasonNumber';
+import { reconcileSerialCards, serialClaimKey } from '../src/services/cardSerialService';
 import type { LeagueTeam } from '../src/utils/matchmakingEngine';
 
 const dayKey = '2026-12-15';
@@ -255,6 +256,38 @@ const makeTeams = (): LeagueTeam[] => Array.from({ length: 16 }, (_, index) => (
     'only league.season changes; cards, coins, clock, day and records stay',
   );
   assert.deepEqual(repaired.league.teams, save.league.teams, 'league records stay unchanged');
+}
+
+// 9. Owned serials must exist in the server registry: an unclaimed serial is
+//    stripped to Standard, a claimed one stays, and an unclaimed duplicate of
+//    a card with a claimed copy is removed.
+{
+  const claimed = new Set([
+    serialClaimKey('player-23', '25/149'),
+    serialClaimKey('player-12', '64/75'),
+  ]);
+  const cards = [
+    { id: 'player-23', name: 'kyousuke', ovr: 86, serial: '25/149', instanceId: 'k-25', level: 1 },
+    { id: 'player-23', name: 'kyousuke', ovr: 86, serial: '26/149', instanceId: 'k-26', level: 1 },
+    { id: 'player-72', name: 'nafany', ovr: 85, serial: '133/149', instanceId: 'n-1', level: 3, xp: 40 },
+    { id: 'player-12', name: 'ropz', ovr: 94, serial: '64/75', instanceId: 'r-1', level: 2 },
+    { id: 'player-99', name: 'standard', ovr: 86, instanceId: 's-1', level: 1 },
+  ];
+  const verified = reconcileSerialCards(cards, claimed);
+
+  assert.equal(verified.length, 4, 'unclaimed duplicate kyousuke 26/149 is removed');
+  assert.deepEqual(verified.map((card) => card.instanceId), ['k-25', 'n-1', 'r-1', 's-1']);
+  assert.equal(verified.find((card) => card.instanceId === 'k-25')?.serial, '25/149', 'registered kyousuke 25/149 stays');
+  assert.equal(verified.find((card) => card.instanceId === 'r-1')?.serial, '64/75', 'registered serial stays');
+  const nafany = verified.find((card) => card.instanceId === 'n-1');
+  assert.ok(nafany, 'unclaimed single card stays in the collection');
+  assert.equal('serial' in (nafany ?? {}), false, 'unclaimed serial is removed');
+  assert.equal(nafany?.id, 'player-72', 'card identity is unchanged');
+  assert.equal(nafany?.level, 3, 'card level is unchanged');
+  assert.equal(nafany?.xp, 40, 'card xp is unchanged');
+  assert.equal(verified.find((card) => card.instanceId === 's-1')?.serial, undefined, 'Standard card is unchanged');
+  assert.equal(reconcileSerialCards(verified, claimed), verified, 'a verified collection is not rebuilt');
+  assert.equal(verified.filter((card) => card.id === 'player-23').length, 1, 'only verified kyousuke remains');
 }
 
 console.log('league reset tests passed');
