@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { Radio, Sparkles } from 'lucide-react';
 import { cardTagForCard } from '../data/cardTags';
+import { mergeUniqueLiveDrops } from '../utils/liveDropDedupe';
 import {
   fetchLiveDropsFeed,
   isSeasonOneDrop,
@@ -37,25 +38,23 @@ const dropTag = (drop: LiveDrop) => {
 
 const dropLabel = (drop: LiveDrop): string => dropTag(drop).name.toUpperCase();
 
-/** Local pulls and their server echo are the same event: collapse them by content. */
-const dropKey = (drop: LiveDrop): string => `${drop.puller}|${drop.cardName}|${drop.serial}`;
+/** One row per saved card copy, or the server row id when no copy exists. */
+const dropKey = (drop: LiveDrop): string => {
+  const card = (drop.card ?? {}) as { instanceId?: unknown };
+  const instance = typeof card.instanceId === 'string' ? card.instanceId.trim() : '';
+  return instance ? `instance:${instance}` : drop.id || `${drop.puller}|${drop.playerName}|${drop.serial}`;
+};
 
 /** Newest first, one row per pull, capped to the ticker length. */
 const mergeDrops = (incoming: LiveDrop[], current: LiveDrop[]): LiveDrop[] => {
-  const seen = new Set<string>();
-  return [...incoming, ...current]
-    .filter(isSeasonOneDrop)
-    // A club-made MY PRO card is never a pack pull: keep it out of the feed and
-    // out of the cache that older builds already wrote.
-    .filter((drop) => String(drop.serial ?? '').toUpperCase() !== 'MY PRO' && !drop.card?.myPro)
-    .filter((drop) => {
-      const key = dropKey(drop);
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    })
-    .sort((left, right) => right.createdAt - left.createdAt)
-    .slice(0, FEED_LIMIT);
+  return mergeUniqueLiveDrops(
+    [...incoming, ...current]
+      .filter(isSeasonOneDrop)
+      // A club-made MY PRO card is never a pack pull: keep it out of the feed and
+      // out of the cache that older builds already wrote.
+      .filter((drop) => String(drop.serial ?? '').toUpperCase() !== 'MY PRO' && !drop.card?.myPro),
+    FEED_LIMIT,
+  );
 };
 
 /**

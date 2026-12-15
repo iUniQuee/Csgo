@@ -43,6 +43,7 @@ import { radarRoundPlan } from './utils/radarSeries';
 import { isSoundMuted, playSound, setSoundMuted, subscribeSoundMuted } from './utils/sound';
 import { playRadarDefeatChime, playRadarFanfare, playRadarRoundWin, stopRadarAudio } from './utils/radarSound';
 import { repairSeasonNumber } from './utils/seasonNumber';
+import { dedupeOwnedCards } from './utils/cardCollection';
 import { broadcastMarketEvent, buyListing, cancelListing, claimSale, createListing, fetchMyListings, fetchOpenListings, fetchSavedListings, makeLocalListing, marketPayout, normalizeSavedListings, subscribeMarket, MARKET_TAX, type MarketEvent, type MarketListing } from './services/marketService';
 import { broadcastMatchEvent, subscribeMatchSync, type MatchSyncEvent } from './services/matchSyncService';
 import { challengeService, fetchClubPreview, type ChallengeManager, type ClubPreview, type ClubPreviewPlayer } from './services/challengeService';
@@ -3329,7 +3330,7 @@ function App() {
     let nextCoins = data.coins ?? 2500;
     let nextXp = savedXp;
     // Saved cards are restored untouched; only a role with no owned card gets a starter.
-    let nextOwned = withStarterRoles(withMyProCards((data.owned ?? []).map((card) => refreshOwnedCard({ ...card, level: cardLevel(card.level) })), data.myProCard));
+    let nextOwned = dedupeOwnedCards(withStarterRoles(withMyProCards((data.owned ?? []).map((card) => refreshOwnedCard({ ...card, level: cardLevel(card.level) })), data.myProCard)));
     // Existing cards pulled before the certificate existed get a clean origin.
     nextOwned = backfillCardOrigins(nextOwned, data.profile?.nickname || 'Manager', Number(data.lastActiveAt) || now);
     // One-time pull restore: only the club's own lost list, and only until the save marks it done.
@@ -3519,12 +3520,12 @@ function App() {
         const savedProfile = snapshot.profile;
         const avatar = (Object.keys(avatarDetails) as Avatar[]).includes(savedProfile.avatar) ? savedProfile.avatar : 'falcon';
         const restoredEmblem = EMBLEMS.find((item) => item.id === savedProfile.emblem)?.id ?? 'shield';
-        const restoredCards = backfillCardOrigins(withStarterRoles(withMyProCards(
+        const restoredCards = dedupeOwnedCards(backfillCardOrigins(withStarterRoles(withMyProCards(
           snapshot.owned
             .filter((card): card is OwnedCard => Boolean(card) && typeof (card as OwnedCard).instanceId === 'string')
             .map((card) => refreshOwnedCard({ ...card, level: cardLevel(card.level) })),
           snapshot.myProCard,
-        )), savedProfile.nickname || remote.managerName || 'Manager', now);
+        )), savedProfile.nickname || remote.managerName || 'Manager', now));
         let cards = snapshot.pullsRestored ? restoredCards : withRestoredPulls(restoredCards, savedProfile.teamName || remote.clubName, savedProfile.nickname || remote.managerName);
         cards = withRestoredPullDates(cards);
         // One-time progress restore: LV 15, MY PRO at 60 OVR and the coolio coach.
@@ -3656,9 +3657,9 @@ function App() {
       let restoredLeague: LeagueState = { ...createSeason(division, 0, []), zone: 0, zoneCount: 1 };
       serverDivisionRef.current = division;
       setServerDivision(division);
-      const restoredCards = withStarterRoles((Array.isArray(remote.ownedCards) ? remote.ownedCards : [])
+      const restoredCards = dedupeOwnedCards(withStarterRoles((Array.isArray(remote.ownedCards) ? remote.ownedCards : [])
         .filter((card): card is OwnedCard => Boolean(card) && typeof (card as OwnedCard).instanceId === 'string')
-        .map((card) => refreshOwnedCard({ ...card, level: cardLevel(card.level) })));
+        .map((card) => refreshOwnedCard({ ...card, level: cardLevel(card.level) }))));
       let cards = seasonOneIsLive() ? withRestoredPulls(restoredCards, remote.clubName, remote.managerName) : restoredCards;
       cards = withRestoredPullDates(cards);
       // One-time progress restore for a row without save_data: LV 15, MY PRO 60, coolio.
@@ -3697,6 +3698,13 @@ function App() {
     });
     return () => { active = false; };
   }, [hydrated, cloudUserId]);
+
+  // One instanceId is one saved card: keep the first row and drop accidental
+  // copies, so the collection and drop history cannot show the same card twice.
+  useEffect(() => {
+    if (!hydrated) return;
+    setOwned((current) => dedupeOwnedCards(current));
+  }, [hydrated, owned]);
 
   // Verify owned numbered cards against the server registry. An unclaimed
   // serial is removed so the card becomes Standard; an unclaimed duplicate of
@@ -4348,7 +4356,7 @@ function App() {
   // rebuilt from the save (certificate dates) until the server feed catches up.
   const ownedRareDrops = useMemo<LiveDrop[]>(() => {
     if (!hydrated) return [];
-    return owned
+    return dedupeOwnedCards(owned)
       // A club-made MY PRO card is not a pack pull, so it never joins the feed.
       .filter((card) => !card.myPro && isTickerRareDrop(card))
       .map((card) => ({

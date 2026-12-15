@@ -8,6 +8,9 @@ import {
 import { dayClubDivisions, divisionSeats, type SharedStanding } from '../src/services/standingsService';
 import { repairSeasonNumber } from '../src/utils/seasonNumber';
 import { reconcileSerialCards, serialClaimKey } from '../src/services/cardSerialService';
+import { dedupeOwnedCards } from '../src/utils/cardCollection';
+import { mergeUniqueLiveDrops } from '../src/utils/liveDropDedupe';
+import type { LiveDrop } from '../src/services/liveSocialService';
 import type { LeagueTeam } from '../src/utils/matchmakingEngine';
 
 const dayKey = '2026-12-15';
@@ -288,6 +291,88 @@ const makeTeams = (): LeagueTeam[] => Array.from({ length: 16 }, (_, index) => (
   assert.equal(verified.find((card) => card.instanceId === 's-1')?.serial, undefined, 'Standard card is unchanged');
   assert.equal(reconcileSerialCards(verified, claimed), verified, 'a verified collection is not rebuilt');
   assert.equal(verified.filter((card) => card.id === 'player-23').length, 1, 'only verified kyousuke remains');
+}
+
+// 10. Duplicate owned cards and duplicate drop-history rows collapse to one.
+{
+  const first = { instanceId: 'k-25', name: 'kyousuke', serial: '25/149', level: 1 };
+  const sameInstance = { instanceId: 'k-25', name: 'kyousuke', serial: '25/149', level: 9 };
+  const otherCopy = { instanceId: 'k-26', name: 'kyousuke', serial: '26/149', level: 1 };
+  const owned = dedupeOwnedCards([first, sameInstance, otherCopy]);
+  assert.equal(owned.length, 2, 'duplicate instanceId is removed');
+  assert.equal(owned[0], first, 'the first copy is kept');
+  assert.equal(owned[1], otherCopy, 'a different card copy stays');
+  assert.equal(dedupeOwnedCards(owned), owned, 'a clean collection is not rebuilt');
+
+  const baseDrop = (overrides: Partial<LiveDrop>): LiveDrop => ({
+    id: 'owned-k-25',
+    playerName: 'kyousuke',
+    cardName: 'kyousuke',
+    puller: 'MONQUE',
+    clubName: 'MonQue',
+    serial: '25/149',
+    tier: 'Epic',
+    rarity: 'Epic',
+    ovr: 86,
+    card: { instanceId: 'k-25', ovr: 86 },
+    createdAt: 1_000_000,
+    ...overrides,
+  });
+  const localDrop = baseDrop({});
+  const duplicateLocal = baseDrop({ id: 'drop-copy' });
+  const serverEcho = baseDrop({
+    id: 'remote-echo',
+    puller: 'A manager',
+    clubName: 'Club',
+    card: { ovr: 86 },
+    createdAt: 1_001_000,
+  });
+  const anotherCard = baseDrop({
+    id: 'owned-r-1',
+    playerName: 'ropz',
+    cardName: 'ropz',
+    serial: '64/75',
+    card: { instanceId: 'r-1', ovr: 94 },
+  });
+  const merged = mergeUniqueLiveDrops([localDrop, duplicateLocal, serverEcho, anotherCard], 10);
+  assert.equal(merged.length, 2, 'the same pull appears once; another card stays');
+  assert.equal(merged.find((drop) => drop.playerName === 'kyousuke')?.id, 'owned-k-25', 'the saved copy wins over its server echo');
+
+  const standardLocal = baseDrop({
+    id: 'owned-n-1',
+    playerName: 'nafany',
+    cardName: 'nafany',
+    serial: '',
+    card: { instanceId: 'n-1', ovr: 85 },
+    createdAt: 2_000_000,
+  });
+  const standardEcho = baseDrop({
+    id: 'remote-n-1',
+    playerName: 'nafany',
+    cardName: 'Unknown card',
+    serial: '',
+    puller: 'A manager',
+    clubName: 'Club',
+    card: { ovr: 85 },
+    createdAt: 2_001_000,
+  });
+  const standardMerged = mergeUniqueLiveDrops([standardLocal, standardEcho], 10);
+  assert.equal(standardMerged.length, 1, 'a Standard pull and its server echo collapse');
+  assert.equal(standardMerged[0].id, 'owned-n-1', 'the saved Standard pull is kept');
+
+  const secondStandard = baseDrop({
+    id: 'owned-n-2',
+    playerName: 'nafany',
+    cardName: 'nafany',
+    serial: '',
+    card: { instanceId: 'n-2', ovr: 85 },
+    createdAt: 2_100_000,
+  });
+  assert.equal(
+    mergeUniqueLiveDrops([standardLocal, secondStandard], 10).length,
+    2,
+    'two distinct saved Standard copies stay separate pulls',
+  );
 }
 
 console.log('league reset tests passed');
