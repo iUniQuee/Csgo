@@ -1,40 +1,47 @@
 /**
  * Global numbered-edition registry.
  *
- * Every Mythic (#01/50 – #50/50) and every 1 OF 1 edition is claimed here so a
- * server-wide supply cap can never be exceeded: once all fifty numbered copies
- * of a player (or its single 1 OF 1 edition) are taken, the next pull cannot
- * mint another one. Claims are scoped by season, so the Season 1 launch starts a
- * fresh registry while Season 2+ keeps every earlier claim locked.
+ * Every 85+ card is numbered: 85–89 /149, 90–92 /99, 93–94 /75 and 95–96 /25.
+ * A serial is claimed here so a server-wide print run can never be exceeded;
+ * 1 OF 1 remains the single champion edition per player. Claims are scoped by
+ * season, so Season 1 starts a clean registry while later seasons keep every
+ * earlier claim locked.
  *
  * The table is optional. Without Supabase the app still works: local/offline
  * pulls keep their serial, exactly like the previous 1 OF 1 behaviour.
  */
+import { formatSerial, serialTotalForOvr } from '../data/cardTags';
 import { getSupabase } from './supabase';
 
 export type SerialClaimResult = 'claimed' | 'taken' | 'unavailable';
 
-export const MYTHIC_SERIAL_TOTAL = 50;
 export const ONE_OF_ONE_SERIAL = '1 OF 1';
 
 let reported = false;
 
-const serialNumber = (serial: string): number => {
-  const match = /^#(\d{2})\/50$/.exec(serial.toUpperCase());
-  return match ? Number(match[1]) : 0;
+/** True when the serial is in the new NN/total format and matches the OVR run. */
+export const isCardSerial = (serial?: string, ovr?: number): boolean => {
+  const match = /^(\d{2,3})\/(\d{2,3})$/.exec(String(serial ?? '').trim());
+  if (!match) return false;
+  const value = Number(match[1]);
+  const total = Number(match[2]);
+  if (!Number.isFinite(value) || !Number.isFinite(total) || value < 1 || value > total) return false;
+  const expected = ovr === undefined ? undefined : serialTotalForOvr(ovr);
+  return expected === undefined ? [149, 99, 75, 25].includes(total) : expected === total;
 };
 
-/** `#01/50` – `#50/50`; zero for anything that is not a Mythic serial. */
-export const isMythicSerial = (serial?: string): boolean => {
-  const value = serialNumber(String(serial ?? ''));
-  return value >= 1 && value <= MYTHIC_SERIAL_TOTAL;
+/** `01/149` … for the OVR's print run. */
+export const serialLabelForOvr = (ovr: number, value: number): string | undefined => {
+  const total = serialTotalForOvr(ovr);
+  return total ? formatSerial(value, total) : undefined;
 };
 
-export const mythicSerialLabel = (value: number): string =>
-  `#${String(Math.max(1, Math.min(MYTHIC_SERIAL_TOTAL, Math.floor(value)))).padStart(2, '0')}/50`;
-
-/** A fresh, random numbered edition for a Mythic pull. */
-export const randomMythicSerial = (): string => mythicSerialLabel(Math.floor(Math.random() * MYTHIC_SERIAL_TOTAL) + 1);
+/** A fresh, random numbered edition for an 85–96 OVR pull. */
+export const randomSerialForOvr = (ovr: number): string | undefined => {
+  const total = serialTotalForOvr(ovr);
+  if (!total) return undefined;
+  return formatSerial(Math.floor(Math.random() * total) + 1, total);
+};
 
 export async function claimCardSerial(input: {
   season: number;
@@ -70,35 +77,42 @@ export async function claimCardSerial(input: {
   } catch (error) {
     if (!reported) {
       reported = true;
-      console.warn('[card_serial_claims] Could not claim the numbered edition. Run supabase/card-serials.sql to enforce server-wide /50 and 1 OF 1 caps.', error);
+      console.warn('[card_serial_claims] Could not claim the numbered edition. Run supabase/card-serials.sql to enforce server-wide print runs and 1 OF 1 caps.', error);
     }
     return 'unavailable';
   }
 }
 
 /**
- * Claims a Mythic serial, retrying other numbers when the first pick is already
- * taken.
+ * Claims a numbered serial for an 85–96 card, retrying other numbers when the
+ * first pick is taken.
  *
- * Returns the claimed serial, `undefined` when all fifty copies of this player
- * are gone (the card then drops clean and unnumbered), or `null` when the
- * registry is unavailable (offline/local play keeps its rolled serial).
+ * Returns the claimed serial, `undefined` when the whole print run of this
+ * player is gone, or `null` when the registry is unavailable (offline/local
+ * play keeps its rolled serial).
  */
-export async function claimMythicSerial(input: {
+export async function claimNumberedSerial(input: {
   season: number;
   cardKey: string;
   cardName: string;
   puller: string;
   clubName: string;
   card: Record<string, unknown>;
+  ovr: number;
   preferred?: string;
 }): Promise<string | undefined | null> {
+  const total = serialTotalForOvr(input.ovr);
+  if (!total) return undefined;
   const tried = new Set<string>();
   const preferred = input.preferred;
-  if (preferred && isMythicSerial(preferred)) tried.add(preferred);
-  for (let attempt = 0; attempt < MYTHIC_SERIAL_TOTAL; attempt += 1) {
-    let serial = attempt === 0 && preferred && isMythicSerial(preferred) ? preferred : randomMythicSerial();
-    while (tried.has(serial) && tried.size < MYTHIC_SERIAL_TOTAL) serial = randomMythicSerial();
+  if (preferred && isCardSerial(preferred, input.ovr)) tried.add(preferred);
+  for (let attempt = 0; attempt < total; attempt += 1) {
+    let serial = attempt === 0 && preferred && isCardSerial(preferred, input.ovr)
+      ? preferred
+      : serialLabelForOvr(input.ovr, Math.floor(Math.random() * total) + 1) as string;
+    while (tried.has(serial) && tried.size < total) {
+      serial = serialLabelForOvr(input.ovr, Math.floor(Math.random() * total) + 1) as string;
+    }
     if (tried.has(serial)) break;
     tried.add(serial);
     const result = await claimCardSerial({ ...input, serial });

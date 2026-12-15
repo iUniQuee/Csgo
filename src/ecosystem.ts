@@ -423,12 +423,16 @@ const monthKey = (now: number): string => {
 /* Rosters & scouting                                                  */
 /* ------------------------------------------------------------------ */
 
-export const teamTier = (ovr: number): 'Icon' | 'Star' | 'Gold' | 'Silver' | 'Bronze' => {
-  if (ovr >= 90) return 'Icon';
-  if (ovr >= 85) return 'Star';
-  if (ovr >= 75) return 'Gold';
-  if (ovr >= 65) return 'Silver';
-  return 'Bronze';
+export const teamTier = (ovr: number): 'Common' | 'Uncommon' | 'Rare' | 'Legendary' | 'Epic' | 'Mythic' | 'Wonderkid' | 'OTW' | '1 of 1' => {
+  if (ovr >= 99) return '1 of 1';
+  if (ovr >= 95) return 'OTW';
+  if (ovr >= 93) return 'Wonderkid';
+  if (ovr >= 90) return 'Mythic';
+  if (ovr >= 85) return 'Epic';
+  if (ovr >= 80) return 'Legendary';
+  if (ovr >= 70) return 'Rare';
+  if (ovr >= 55) return 'Uncommon';
+  return 'Common';
 };
 
 const ROLE_ORDER: EcoRole[] = ['AWPer', 'Entry', 'IGL', 'Rifler', 'Support'];

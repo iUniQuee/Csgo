@@ -47,14 +47,15 @@ function tone(ctx: AudioContext, frequency: number, start: number, duration: num
 }
 
 const RARITY_NOTES: Record<string, number[]> = {
-  Bronze: [523.25, 659.25],
-  Silver: [523.25, 659.25, 783.99],
-  Gold: [523.25, 659.25, 783.99, 1046.5],
-  Star: [523.25, 659.25, 783.99, 1046.5],
-  Icon: [523.25, 659.25, 783.99, 1046.5],
+  Common: [523.25, 659.25],
+  Uncommon: [523.25, 659.25, 783.99],
+  Rare: [523.25, 659.25, 783.99, 1046.5],
+  Legendary: [523.25, 659.25, 783.99, 1046.5],
+  Epic: [587.33, 739.99, 880, 1046.5],
+  Mythic: [659.25, 783.99, 987.77, 1174.66],
   Wonderkid: [659.25, 830.61, 987.77, 1318.51],
-  TOTW: [587.33, 739.99, 880, 1174.66],
-  'Major MVP': [523.25, 659.25, 783.99, 1046.5, 1318.51],
+  OTW: [587.33, 739.99, 880, 1174.66],
+  '1 of 1': [523.25, 659.25, 783.99, 1046.5, 1318.51],
 };
 
 /** Crisp, short tick for buttons and coin claims. */
@@ -66,12 +67,12 @@ function playClick(ctx: AudioContext): void {
 
 /** Ascending chime; the higher the rarity, the more notes and a rich top chord. */
 function playReveal(ctx: AudioContext, rarity: string): void {
-  const notes = RARITY_NOTES[rarity] ?? RARITY_NOTES.Bronze;
+  const notes = RARITY_NOTES[rarity] ?? RARITY_NOTES.Common;
   const now = ctx.currentTime;
   notes.forEach((frequency, index) => {
     tone(ctx, frequency, now + index * 0.09, 0.45, 0.14, 'sine');
   });
-  if (rarity === 'Gold' || rarity === 'Icon' || rarity === 'Star') {
+  if (['Legendary', 'Epic', 'Mythic', 'Wonderkid', 'OTW', '1 of 1'].includes(rarity)) {
     const chordStart = now + notes.length * 0.09;
     [1046.5, 1318.5, 1568].forEach((frequency) => tone(ctx, frequency, chordStart, 0.8, 0.09, 'triangle'));
   }
@@ -90,7 +91,7 @@ function playWin(ctx: AudioContext): void {
  * Play a named sound. `rarity` only affects 'reveal'. Does nothing when muted
  * or when Web Audio is unavailable.
  */
-export function playSound(name: SoundName, rarity = 'Bronze'): void {
+export function playSound(name: SoundName, rarity = 'Common'): void {
   if (muted) return;
   const ctx = getContext();
   if (!ctx) return;

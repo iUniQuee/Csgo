@@ -84,9 +84,10 @@ import { CountryFlag, PlayerSilhouette } from './components/CountryFlag';
 import { LiveDropsTicker } from './components/LiveDropsTicker';
 import { GlobalChat } from './components/GlobalChat';
 import { isServerRareDrop, isTickerRareDrop, publishLiveDrop, type LiveDrop } from './services/liveSocialService';
-import { claimCardSerial, claimMythicSerial, isMythicSerial, randomMythicSerial, ONE_OF_ONE_SERIAL } from './services/cardSerialService';
+import { claimCardSerial, claimNumberedSerial, isCardSerial, ONE_OF_ONE_SERIAL } from './services/cardSerialService';
+import { PACK_ODDS, rollPackBand, type PackId } from './data/packOdds';
 import { useI18n } from './i18n';
-const RARITY_RANK: Record<Tier, number> = { Bronze: 0, Silver: 1, Gold: 2, Star: 3, Icon: 4, Wonderkid: 5, TOTW: 6, 'Major MVP': 7 };
+const RARITY_RANK = Object.fromEntries(CARD_TAGS.map((tag, index) => [tag.name, index])) as Record<Tier, number>;
 // Only the four authentic CS2 minimap artworks are played; the legacy vector
 // Inferno floorplan is gone.
 const RADAR_MAPS: RadarMapId[] = ['Mirage', 'Dust2', 'Ancient', 'Anubis'];
@@ -214,8 +215,8 @@ import { isSupabaseConfigured } from './services/supabase';
 import { fetchMonthlyRoster, fallbackRosterSync, monthYearLabel, syncStateFromRoster, type MonthlyRoster, type RosterSyncState } from './services/rosterService';
 import { authErrorMessage, authService, type AuthSession } from './services/authService';
 import { advanceEcoState, BRONZE_DB, ecoCoachTactical, ecoLineup, ecoTeamById, ecoTeamsInDivision, ECO_CHEMISTRY, REAL_DB, readEcoState, saveEcoState, SILVER_DB, teamAvgOvr, teamRoster, teamTier, WORLD_PLAYERS, type EcoState, type EcoPlayer, type EcoTeam, type OvrRange } from './ecosystem';
-import { HLTV_NUMBER_ONE_CHAMPIONS, MYTHIC_TOP20, PRO_PLAYERS_2026, championPortraitFor, coachPortraitFor, forOvr, hltvChampionFor, hltvChampionYear, isMythicTop20, isTier1Star, proOverrideFor, proPortraitFor, rarityForOvr, scaleLegacyOvr, serialFor, type RarityBand } from './data/playerPhotos';
-import { CARD_TAGS, CARD_TAG_FILTER_ORDER, CARD_VARIANTS, cardTagFor, cardTagForCard, isCardVariant, type CardTag, type CardTagName, type CardVariant } from './data/cardTags';
+import { HLTV_NUMBER_ONE_CHAMPIONS, PRO_PLAYERS_2026, championPortraitFor, coachPortraitFor, forOvr, hltvChampionFor, hltvChampionYear, isTier1Star, proOverrideFor, proPortraitFor, rarityForOvr, scaleLegacyOvr, type RarityBand } from './data/playerPhotos';
+import { CARD_TAGS, CARD_TAG_FILTER_ORDER, cardTagFor, cardTagForCard, cardTagNamed, isOneOfOneCard, normalizeSerialForOvr, serialForOvr, type CardTag, type CardTagName } from './data/cardTags';
 import {
   ArrowLeftRight,
   BadgeCheck,
@@ -268,11 +269,8 @@ import {
 } from 'lucide-react';
 
 type Page = 'squad' | 'store' | 'club' | 'market' | 'arena' | 'profile';
-type Tier = 'Bronze' | 'Silver' | 'Gold' | 'Star' | 'Icon' | 'Wonderkid' | 'TOTW' | 'Major MVP';
-type SpecialTier = 'Major MVP' | 'TOTW' | 'Wonderkid';
-const isSpecialTier = (tier: Tier): tier is SpecialTier => tier === 'Major MVP' || tier === 'TOTW' || tier === 'Wonderkid';
-/** CSS class slug for a tier: "Major MVP" becomes "major-mvp". */
-const tierSlug = (tier: Tier): string => tier === 'Major MVP' ? 'major-mvp' : tier.toLowerCase();
+/** The nine OVR-only tiers of `cardTags.ts`; no edition or variant exists. */
+type Tier = CardTagName;
 type Role = 'AWPer' | 'Entry' | 'IGL' | 'Rifler' | 'Lurker';
 type Perk = 'Tactical Genius' | 'Aim Coach' | 'Scout Master' | 'Clutch Master' | 'Match Prize Booster' | 'Coin Boost';
 type Avatar = 'falcon' | 'wolf' | 'visor' | 'tiger' | 'ghost' | 'sentinel';
@@ -290,13 +288,10 @@ type PlayerCard = {
   tier: Tier;
   /** Verified pro portrait; the card falls back to its silhouette when absent. */
   portrait?: string;
-  /** Collectible stamp such as #042/100, #07/50 or 1 OF 1. */
+  /** Collectible stamp such as 42/149, 07/99 or 1 OF 1. */
   serial?: string;
   rarity?: RarityBand;
-  /** 90–96 cards print one of three editions: Mythic, Wonderkid or OTW. */
-  variant?: CardVariant;
   oneOfOne?: boolean;
-  era?: boolean;
   /** Marks the exclusive 1 OF 1 HLTV #1 champion edition. */
   champion?: 'HLTV #1';
   /** Certificate: the manager who originally pulled the card (kept through trades). */
@@ -369,8 +364,7 @@ const cardKills = (kills?: number): number => Math.max(0, Math.floor(kills || 0)
 const cardWins = (wins?: number): number => Math.max(0, Math.floor(wins || 0));
 /** Match XP is now a lifetime record only; stars are earned through career milestones. */
 const grantCardXp = (card: OwnedCard, amount: number): OwnedCard => {
-  const earned = card.tier === 'Wonderkid' ? amount * 2 : amount;
-  return { ...card, xp: cardXp(card.xp) + Math.max(0, Math.floor(earned)) };
+  return { ...card, xp: cardXp(card.xp) + Math.max(0, Math.floor(amount)) };
 };
 /** ★1 is the base card and adds no OVR; each further star adds +1 (★5 = +4). */
 const cardBonus = (level?: number): number => cardLevel(level) - 1;
@@ -391,7 +385,7 @@ const cardPower = (card: { ovr: number; aim: number; rfl: number; sns: number; c
 };
 /** The tag an owned card shows, read from the rating on its face. */
 const ownedCardTag = (card: OwnedCard): CardTag =>
-  cardTagForCard({ ovr: card.myPro ? card.ovr : cardPower(card).ovr, variant: card.variant, oneOfOne: card.oneOfOne, rarity: card.rarity, serial: card.serial });
+  cardTagForCard({ ovr: card.myPro ? card.ovr : cardPower(card).ovr, myPro: card.myPro, oneOfOne: card.oneOfOne, rarity: card.rarity, serial: card.serial });
 const MY_PRO_MIN_LEVEL = 5;
 const MY_PRO_MAX_RANK = 49;
 const MY_PRO_COUNTRIES = ['MN', 'SE', 'DK', 'FI', 'NO', 'GB', 'FR', 'DE', 'PL', 'CZ', 'SK', 'UA', 'RU', 'KZ', 'TR', 'ES', 'PT', 'BR', 'US', 'CA', 'AU', 'CN'];
@@ -549,8 +543,7 @@ const evolutionProfileFor = (card?: EvolutionCardLike): EvolutionProfile => {
   const serial = String(card.serial ?? '').toUpperCase();
   if (card.oneOfOne || card.rarity === '1 of 1' || serial === '1 OF 1') return 'oneOfOne';
   const ovr = Number.isFinite(Number(card.ovr)) ? Number(card.ovr) : 70;
-  if (ovr >= 99) return 'oneOfOne';
-  if (ovr >= 90 || serial.endsWith('/50')) return 'mythic';
+  if (ovr >= 90) return 'mythic';
   if (ovr >= 87) return 'legendary';
   if (ovr >= 80) return 'epic';
   return 'standard';
@@ -636,8 +629,6 @@ const economyForRound = (round: number): RoundEconomy => {
 };
 const economyPower = (round: EconomyRound): number => round === 'Eco' ? -8 : round === 'Force Buy' ? -3 : round === 'Pistol' ? -2 : 0;
 const withEconomy = (value: number, delta: number): number => Math.max(50, Math.min(99, value + delta));
-type PackId = 'daily' | 'starter' | 'prime' | 'wonderkid' | 'legend';
-type DropKey = Tier | 'Era' | 'One of One';
 type PackDefinition = { id: PackId; name: string; price: number; tier: Tier; art: string; tagline: string; description: string; odds: string; count: number; badge?: string; color?: string; soft?: string; bulk?: boolean };
 type MatchForm = { result: 'W' | 'L' | 'D'; us: number; them: number; opponent: string };
 type CareerStats = { matches: number; wins: number; mapCounts: Record<string, number>; recent: MatchForm[] };
@@ -1556,19 +1547,16 @@ function settleLiveLeagueSlot(league: LeagueState, slotStart: number, teamRating
 }
 
 const roles: Role[] = ['Entry', 'AWPer', 'IGL', 'Rifler', 'Lurker'];
-const tiers: Tier[] = ['Bronze', 'Silver', 'Gold', 'Star', 'Icon', 'Wonderkid', 'TOTW', 'Major MVP'];
-const TRADE_RARITIES = ['Common', 'Uncommon', 'Rare', 'Legendary', 'Mythic', '1 of 1'] as const;
-type TradeRarity = typeof TRADE_RARITIES[number];
-/** Trade-Up reads the OVR grade only; an edition never lifts a card's band. */
-const tradeRarityFor = (card: OwnedCard): TradeRarity => {
-  const name = cardTagFor(card.ovr).name;
-  return (TRADE_RARITIES as readonly string[]).includes(name) ? name as TradeRarity : 'Mythic';
-};
+const tiers: Tier[] = CARD_TAGS.map((tag) => tag.name);
+/** The Trade-Up ladder follows the nine tiers; it stops at OTW. 1 OF 1 comes only from packs. */
+const TRADE_RARITIES: readonly Tier[] = CARD_TAGS.map((tag) => tag.name);
+type TradeRarity = Tier;
+/** Trade-Up reads the OVR tier only. */
+const tradeRarityFor = (card: OwnedCard): TradeRarity => cardTagForCard({ ...card, ovr: card.ovr }).name;
 const nextTradeRarity = (rarity: TradeRarity): TradeRarity | null => {
   const index = TRADE_RARITIES.indexOf(rarity);
-  // Trade-Up stops at Mythic. A 1 OF 1 is reserved for a real human pack pull.
-  const maxIndex = TRADE_RARITIES.indexOf('Mythic');
-  return index < 0 || index >= maxIndex ? null : TRADE_RARITIES[index + 1];
+  const topIndex = TRADE_RARITIES.indexOf('OTW');
+  return index < 0 || index >= topIndex ? null : TRADE_RARITIES[index + 1];
 };
 /**
  * The legacy `Tier` is now a pure data bucket: it keeps packs, filters and
@@ -1577,7 +1565,7 @@ const nextTradeRarity = (rarity: TradeRarity): TradeRarity | null => {
  */
 type TierLook = { color: string; soft: string; subtitle: string };
 const tierLook = (tier: Tier): TierLook => {
-  const entry = forOvr(TIER_SAMPLE_OVR[tier]);
+  const entry = cardTagNamed(tier);
   return { color: entry.color, soft: entry.soft, subtitle: entry.name };
 };
 /** Ceilings kept for the premium collectibles, independent of the quick-sell band. */
@@ -1598,11 +1586,11 @@ const ECONOMY_BANDS = {
   ovr50: { rarity: 'Common', quickSell: 230, min: 300, max: 800 },
   ovr55: { rarity: 'Uncommon', quickSell: 600, min: 800, max: 1_500 },
   ovr60: { rarity: 'Uncommon', quickSell: 1_150, min: 1_500, max: 3_000 },
-  ovr65: { rarity: 'Rare', quickSell: 2_250, min: 3_000, max: 6_000 },
+  ovr65: { rarity: 'Uncommon', quickSell: 2_250, min: 3_000, max: 6_000 },
   ovr70: { rarity: 'Rare', quickSell: 4_500, min: 6_000, max: 12_000 },
-  ovr75: { rarity: 'Legendary', quickSell: 8_500, min: 12_000, max: 22_000 },
+  ovr75: { rarity: 'Rare', quickSell: 8_500, min: 12_000, max: 22_000 },
   ovr80: { rarity: 'Legendary', quickSell: 16_500, min: 22_000, max: 45_000 },
-  ovr85: { rarity: 'Legendary', quickSell: 33_500, min: 45_000, max: 90_000 },
+  ovr85: { rarity: 'Epic', quickSell: 33_500, min: 45_000, max: 90_000 },
   ovr90: { rarity: 'Mythic', quickSell: 70_000, min: 90_000, max: 400_000 },
 } satisfies Record<string, EconomyBand>;
 const economyBandForOvr = (ovr: number): EconomyBand =>
@@ -1617,7 +1605,7 @@ const economyBandForOvr = (ovr: number): EconomyBand =>
                   : ovr >= 50 ? ECONOMY_BANDS.ovr50
                     : ECONOMY_BANDS.ovr45;
 /** Cards without an OVR (coach-style listings) use their tier's mid-band value. */
-const TIER_SAMPLE_OVR: Record<Tier, number> = { Bronze: 50, Silver: 64, Gold: 74, Star: 82, Icon: 88, Wonderkid: 84, TOTW: 88, 'Major MVP': 92 };
+const TIER_SAMPLE_OVR: Record<Tier, number> = { Common: 50, Uncommon: 62, Rare: 75, Legendary: 82, Epic: 87, Mythic: 91, Wonderkid: 93, OTW: 95, '1 of 1': 99 };
 const cardEconomyOvr = (card: PriceableCard): number =>
   card.ovr ?? (card.oneOfOne ? 96 : TIER_SAMPLE_OVR[card.tier]);
 /** The exact Quick Sell value a manager would receive, including Scout Master. */
@@ -1667,23 +1655,14 @@ const avatarDetails: Record<Avatar, { label: string; icon: ReactNode; color: str
   visor: { label: 'Crosshair', icon: <Crosshair />, color: '#22d3ee' },
   tiger: { label: 'Dragon', icon: <Flame />, color: '#fbbf24' },
   ghost: { label: 'Trophy Crown', icon: <Crown />, color: '#94a3b8' },
-  sentinel: { label: 'MVP Star', icon: <Star />, color: '#34d399' },
+  sentinel: { label: 'MVP Trophy', icon: <Star />, color: '#34d399' },
 };
 
 const roleFromEco = (role: string): Role => (role === 'Support' ? 'Lurker' : role) as Role;
-/** Data bucket only: the grade name and color come from `forOvr`. */
-const TIER_BY_GRADE: Record<string, Tier> = {
-  Common: 'Bronze', Uncommon: 'Silver', Rare: 'Gold', Epic: 'Star', Legendary: 'Icon', Mythic: 'Major MVP', '1 of 1': 'Major MVP',
-};
-const tierFromOvr = (ovr: number): Tier => TIER_BY_GRADE[forOvr(ovr).name] ?? 'Bronze';
-/** The edition tag a card prints under its stats. Never a grade, never a color. */
-const editionLabel = (card: { tier?: Tier; era?: boolean; myPro?: boolean }): string | undefined => {
-  if (card.myPro) return undefined;
-  if (card.era) return 'ERA';
-  // The 90–96 editions and 1 OF 1 print once, in the top tag plate.
-  if (card.tier === 'TOTW' || card.tier === 'Wonderkid') return card.tier.toUpperCase();
-  return undefined;
-};
+/** The tier is the OVR; no lookup table can override it. */
+const tierFromOvr = (ovr: number): Tier => cardTagFor(ovr).name;
+/** Edition plates are gone: only the nine OVR tags remain. */
+const editionLabel = (_card: { tier?: Tier; myPro?: boolean }): string | undefined => undefined;
 /**
  * `src/ecosystem.ts` is deliberately read-only, so the one Nov-2026 roster
  * correction lives here: Team Vitality field apEX instead of jL in the fifth
@@ -1774,8 +1753,8 @@ const seedCards: PlayerCard[] = [...seededDatabase, ...extraPros].map((card) => 
     ...roleSubStats(ovr, role, card.name),
     portrait: proPortraitFor(card.name),
     rarity: rarityForOvr(ovr),
-    // 1 OF 1 is minted only by its dedicated pack slot, and numbered /50
-    // editions are rolled per pull — the base catalog itself is unnumbered.
+    // 1 OF 1 is minted only by its dedicated pack slot; every 85+ pull gets
+    // its serial in toPackCard, so the base catalog itself is unnumbered.
     oneOfOne: false,
     serial: undefined,
   };
@@ -1805,8 +1784,7 @@ const emptySquad: Record<Role, string> = { Entry: '', AWPer: '', IGL: '', Rifler
 
 /**
  * Free and Starter packs are academy-only: Tier-2/Tier-3 names capped at base
- * 79 OVR, with a rare 80–82 regional Epic. No 2026 pro or Tier-1 star may
- * appear, even through the Epic slot or a pity guarantee.
+ * 79 OVR. No 2026 pro or Tier-1 star may appear in these pools.
  */
 const isFreeOrStarterPack = (id: PackId): boolean => id === 'daily' || id === 'starter';
 const PRO_2026_NAMES = new Set(PRO_PLAYERS_2026.map((player) => player.name.trim().toLowerCase()));
@@ -1814,8 +1792,6 @@ const ACADEMY_DB_NAMES = new Set([
   ...Object.values(BRONZE_DB).flat(),
   ...Object.values(SILVER_DB).flat(),
 ].map(([name]) => name.trim().toLowerCase()));
-const FREE_STARTER_EPIC_MIN = 80;
-const FREE_STARTER_EPIC_MAX = 82;
 const freeStarterPool: PlayerCard[] = database.filter((card) => {
   const name = card.name.trim().toLowerCase();
   return ACADEMY_DB_NAMES.has(name)
@@ -1824,15 +1800,6 @@ const freeStarterPool: PlayerCard[] = database.filter((card) => {
     && !card.oneOfOne
     && card.ovr <= 79;
 });
-const freeStarterEpicPool: PlayerCard[] = database.filter((card) => {
-  const name = card.name.trim().toLowerCase();
-  return !PRO_2026_NAMES.has(name)
-    && !isTier1Star(card.name)
-    && !card.oneOfOne
-    && card.ovr >= FREE_STARTER_EPIC_MIN
-    && card.ovr <= FREE_STARTER_EPIC_MAX;
-});
-
 /**
  * Sticker Album vault: one specific owned copy per catalog slot, keyed by the
  * base card id. Locked copies stay in `owned` (they hold the album slot and
@@ -1885,7 +1852,7 @@ const STARTER_COACH_ID = 'coach-starter';
 type CoachTier = CardTagName;
 /** A coach shows the same OVR grade as a player card. */
 const coachTierFor = (ovr: number): CoachTier => forOvr(ovr).name;
-const coachTierClass = (coach: CoachCard): string => `coach-tier-${coachTierFor(coach.ovr).toLowerCase()}`;
+const coachTierClass = (coach: CoachCard): string => `coach-tier-${forOvr(coach.ovr).slug}`;
 const coachBonusesFor = (ovr: number): { chemBonus: number; tacticalBonus: number } => ovr <= 54
   ? { chemBonus: 1, tacticalBonus: 0 }
   : ovr <= 64 ? { chemBonus: 2, tacticalBonus: 0 }
@@ -2437,19 +2404,22 @@ const repairedMyProRole = (card: OwnedCard, role: Role): Role => {
   const key = card.name.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
   return key === MY_PRO_ROLE_REPAIR.name && role === MY_PRO_ROLE_REPAIR.saved ? MY_PRO_ROLE_REPAIR.created : role;
 };
-/** Keeps owned base cards on the latest synced ratings and team; editions keep their boosts. */
+/** Keeps owned base cards on the latest synced ratings and team; no variant survives. */
 const normalizeMyProCard = (card: OwnedCard): OwnedCard => {
   const role = repairedMyProRole(card, myProRoleFor(card));
   const xp = Math.max(0, Math.floor(Number(card.myProXp ?? card.xp) || 0));
   const rank = myProRankForXp(xp);
+  const { variant: _legacyVariant, era: _legacyEra, ...rest } = card as OwnedCard & { variant?: unknown; era?: unknown };
   const counters = {
     wins: cardWins(card.wins),
     kills: cardKills(card.kills),
     myProClutches: Math.max(0, Math.floor(Number(card.myProClutches) || 0)),
     myProPicks: Math.max(0, Math.floor(Number(card.myProPicks) || 0)),
   };
+  const ovr = 50 + rank;
+  const myProSerial = ovr >= 85 ? serialForOvr(Math.min(96, ovr), `my-pro-${card.instanceId || card.id || card.name}`) : 'MY PRO';
   return {
-    ...card,
+    ...rest,
     ...counters,
     role,
     myPro: true,
@@ -2457,14 +2427,13 @@ const normalizeMyProCard = (card: OwnedCard): OwnedCard => {
     myProDrill: myProDrillFor(card),
     myProTraits: [...new Set([...(Array.isArray(card.myProTraits) ? card.myProTraits : []), ...myProTraitsFor(counters)])],
     level: 1,
-    ovr: 50 + rank,
+    ovr,
     ...myProStatsFor(role, rank),
-    tier: 'Gold',
-    serial: 'MY PRO',
+    tier: cardTagFor(ovr).name,
+    serial: myProSerial,
     // A MY PRO card takes its tag from the rating it grows into.
     rarity: undefined,
     oneOfOne: false,
-    era: false,
     portrait: undefined,
     // A club-created card is certified as such, never as a legacy pack pull.
     packSource: MY_PRO_PACK_SOURCE,
@@ -2477,28 +2446,72 @@ const withMyProCards = (cards: OwnedCard[], saved?: OwnedCard | null): OwnedCard
   return source?.myPro ? [...regular, normalizeMyProCard(source)] : regular;
 };
 
+/**
+ * Rebuilds a stored card against the current rules: the tier, rarity and serial
+ * come from its OVR, legacy special editions and variants collapse back to the
+ * catalog base card, and a serial keeps its number while moving to the new
+ * print run format (85–89 /149, 90–92 /99, 93–94 /75, 95–96 /25, 1 OF 1).
+ * A serial already in the new format for its band never changes.
+ */
 const refreshOwnedCard = (card: OwnedCard): OwnedCard => {
-  // MY PRO is user-created and starter cards carry a deliberate low OVR.
-  if (card.myPro || card.starter) return card;
-  // Special editions are not rebuilt from the catalog, but a card printed above
-  // its player's catalog OVR (legacy Mythic/Wonderkid boosts) is lowered to the
-  // catalog row. 1 OF 1 keeps its own champion rating.
-  if (isSpecialTier(card.tier)) {
-    if (card.oneOfOne) return card;
-    const base = canonicalCardFor(card.name);
-    if (!base || card.ovr <= base.ovr) return card;
-    return { ...card, ovr: base.ovr, ...roleSubStats(base.ovr, card.role, card.name) };
+  if (card.myPro) return normalizeMyProCard(card);
+  const { variant: _legacyVariant, era: _legacyEra, ...rest } = card as OwnedCard & { variant?: unknown; era?: unknown };
+  const serialSeed = card.instanceId || `${card.id}-${card.name}-${card.pulledAt ?? 0}`;
+  // The seven champion 1 OF 1 cards are the only 99 OVR editions that survive.
+  if (card.oneOfOne || card.serial === '1 OF 1' || card.rarity === '1 of 1') {
+    return {
+      ...rest,
+      tier: '1 of 1',
+      rarity: '1 of 1',
+      ovr: 99,
+      serial: '1 OF 1',
+      oneOfOne: true,
+    };
+  }
+  if (card.starter) {
+    const tag = cardTagFor(card.ovr);
+    return {
+      ...rest,
+      tier: tag.name,
+      rarity: tag.name,
+      serial: undefined,
+      oneOfOne: false,
+    };
   }
   // The player is the identity, never the row number: database ids are row
   // positions, so a later roster edit can move a saved id onto a different
   // player. Follow the name to the one real card of him instead.
   const base = canonicalCardFor(card.name)
     ?? database.find((item) => item.id === card.id && playerNameKey(item.name) === playerNameKey(card.name));
-  if (!base) return card;
-  // A claimed serial is permanent: only fill one in when the card has none.
-  // Legacy Legendary /100 stamps are retired, so those cards load clean.
-  const keptSerial = typeof card.serial === 'string' && card.serial && !card.serial.endsWith('/100') ? card.serial : undefined;
-  return { ...card, id: base.id, name: base.name, team: base.team, country: base.country, role: base.role, tier: base.tier, ovr: base.ovr, aim: base.aim, rfl: base.rfl, sns: base.sns, clt: base.clt, portrait: base.portrait, rarity: base.rarity, serial: keptSerial ?? base.serial, oneOfOne: base.oneOfOne };
+  const ovr = base ? base.ovr : card.ovr;
+  const tag = cardTagFor(ovr);
+  const shared = {
+    ...rest,
+    tier: tag.name,
+    rarity: tag.name,
+    serial: normalizeSerialForOvr(ovr, card.serial, serialSeed),
+    oneOfOne: false,
+  };
+  if (!base) {
+    return {
+      ...shared,
+      ...roleSubStats(ovr, card.role, card.name),
+    };
+  }
+  return {
+    ...shared,
+    id: base.id,
+    name: base.name,
+    team: base.team,
+    country: base.country,
+    role: base.role,
+    ovr: base.ovr,
+    aim: base.aim,
+    rfl: base.rfl,
+    sns: base.sns,
+    clt: base.clt,
+    portrait: base.portrait,
+  };
 };
 
 /**
@@ -2530,7 +2543,7 @@ const createMyProCard = (input: { userId: string; name: string; country: string;
     team: input.club,
     country: input.country.trim().toUpperCase().slice(0, 2) || 'MN',
     role,
-    tier: 'Gold',
+    tier: cardTagFor(50).name,
     ovr: 50,
     ...myProStatsFor(role, 0),
     // A MY PRO card takes its tag from the rating it grows into.
@@ -2554,10 +2567,11 @@ const STARTER_OVR_MIN = 39;
 const STARTER_OVR_MAX = 45;
 const starterOvr = (): number => STARTER_OVR_MIN + Math.floor(Math.random() * (STARTER_OVR_MAX - STARTER_OVR_MIN + 1));
 const createStarterCard = (role: Role): OwnedCard => {
-  const bronze = database.filter((card) => card.tier === 'Bronze');
-  const rolePool = bronze.filter((card) => card.role === role);
-  const card = (rolePool.length ? rolePool : bronze)[Math.floor(Math.random() * (rolePool.length || bronze.length))] ?? database[0];
+  const common = database.filter((card) => card.tier === 'Common');
+  const rolePool = common.filter((card) => card.role === role);
+  const card = (rolePool.length ? rolePool : common)[Math.floor(Math.random() * (rolePool.length || common.length))] ?? database[0];
   const ovr = starterOvr();
+  const tag = cardTagFor(ovr);
   // The role is stamped explicitly, so a thin academy pool can never hand back
   // a card for a different slot than the one being filled.
   return {
@@ -2565,11 +2579,10 @@ const createStarterCard = (role: Role): OwnedCard => {
     role,
     ...roleSubStats(ovr, role, card.name),
     ovr,
-    tier: 'Bronze',
-    rarity: 'Common',
+    tier: tag.name,
+    rarity: tag.name,
     serial: undefined,
     oneOfOne: false,
-    era: false,
     portrait: proPortraitFor(card.name),
     instanceId: `starter-${randomId()}-${card.id}`,
     level: 1,
@@ -2661,15 +2674,16 @@ const cardFromSnapshot = (snapshot: Record<string, unknown>, prefix: string): Ow
   if (!id || !name || !role) return null;
   const stat = (value: unknown, fallback: number): number => Math.min(99, Math.max(1, Math.round(Number(value) || fallback)));
   const ovr = stat(snapshot.ovr, 60);
+  const oneOfOne = Boolean(snapshot.oneOfOne) || snapshot.serial === '1 OF 1' || snapshot.rarity === '1 of 1';
+  const tag = cardTagFor(ovr);
+  const serialSeed = typeof snapshot.instanceId === 'string' && snapshot.instanceId ? snapshot.instanceId : `${id}-${name}`;
   return {
     id, name, team: typeof snapshot.team === 'string' ? snapshot.team : 'Free agent', country: typeof snapshot.country === 'string' ? snapshot.country : '',
-    role, tier: tierFromOvr(ovr), ovr, aim: stat(snapshot.aim, ovr), rfl: stat(snapshot.rfl, ovr), sns: stat(snapshot.sns, ovr), clt: stat(snapshot.clt, ovr),
+    role, tier: oneOfOne ? '1 of 1' : tag.name, ovr, aim: stat(snapshot.aim, ovr), rfl: stat(snapshot.rfl, ovr), sns: stat(snapshot.sns, ovr), clt: stat(snapshot.clt, ovr),
     portrait: typeof snapshot.portrait === 'string' ? snapshot.portrait : proPortraitFor(name),
-    // Legacy Legendary /100 stamps never come back; 1 OF 1 must be explicit.
-    serial: typeof snapshot.serial === 'string' && !snapshot.serial.endsWith('/100') ? snapshot.serial : undefined,
-    rarity: rarityForOvr(ovr),
-    oneOfOne: Boolean(snapshot.oneOfOne) || snapshot.serial === '1 OF 1',
-    era: Boolean(snapshot.era),
+    serial: oneOfOne ? '1 OF 1' : normalizeSerialForOvr(ovr, typeof snapshot.serial === 'string' ? snapshot.serial : undefined, serialSeed),
+    rarity: oneOfOne ? '1 of 1' : tag.name,
+    oneOfOne,
     instanceId: `${prefix}-${randomId()}-${id}`, level: cardLevel(Number(snapshot.level)), xp: cardXp(Number(snapshot.xp)),
     kills: cardKills(Number(snapshot.kills)), wins: cardWins(Number(snapshot.wins)),
     matches: Math.max(0, Math.floor(Number(snapshot.matches) || 0)),
@@ -2896,48 +2910,65 @@ const countdownLabel = (ms: number): string => {
   return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
 };
 
+const PACK_DESCRIPTIONS: Record<PackId, { description: string; odds: string }> = {
+  daily: {
+    description: 'Three free academy cards daily. 97.0% Common 40–54 OVR and 3.0% Uncommon 55–59 OVR. Nothing above 59 OVR can ever drop.',
+    odds: '97.0% Common (40–54 OVR) · 3.0% Uncommon (55–59 OVR) · STRICT CAP: 60+ OVR never drops',
+  },
+  starter: {
+    description: 'Three academy cards. 91.5% Common 40–54 OVR, 8.0% Uncommon 55–64 OVR and 0.5% Uncommon 65–69 OVR. Nothing above 69 OVR can ever drop.',
+    odds: '91.5% Common (40–54 OVR) · 8.0% Uncommon (55–64 OVR) · 0.5% Uncommon (65–69 OVR) · STRICT CAP: 70+ OVR never drops',
+  },
+  prime: {
+    description: 'Three cards. 55.0% Common 50–54 OVR, 36.0% Uncommon 55–69 OVR, 8.0% Rare 70–75 OVR and 1.0% Rare 76–79 OVR. Nothing above 79 OVR can ever drop.',
+    odds: '55.0% Common (50–54 OVR) · 36.0% Uncommon (55–69 OVR) · 8.0% Rare (70–75 OVR) · 1.0% Rare (76–79 OVR) · STRICT CAP: 80+ OVR never drops',
+  },
+  wonderkid: {
+    description: 'Three cards. 65.0% Uncommon 60–69 OVR, 28.0% Rare 70–79 OVR, 6.0% Legendary 80–84 OVR, 0.7% Epic 85–89 OVR and 0.3% Mythic 90–92 OVR. Wonderkid 93–94, OTW 95–96 and 1 of 1 can never drop.',
+    odds: '65.0% Uncommon (60–69 OVR) · 28.0% Rare (70–79 OVR) · 6.0% Legendary (80–84 OVR) · 0.7% Epic (85–89 OVR) · 0.3% Mythic (90–92 OVR) · STRICT CAP: Wonderkid 93–94, OTW 95–96 and 1 of 1 never drop',
+  },
+  legend: {
+    description: 'Three cards. 52.0% Legendary 80–84 OVR, 45.0% Epic 85–89 OVR, 2.1% Mythic 90–92 OVR, 0.5% Wonderkid 93–94 OVR, 0.3% OTW 95–96 OVR and 0.1% 1 of 1 at 99 OVR. Nothing below 80 OVR can ever drop.',
+    odds: '52.0% Legendary (80–84 OVR) · 45.0% Epic (85–89 OVR) · 2.1% Mythic (90–92 OVR) · 0.5% Wonderkid (93–94 OVR) · 0.3% OTW (95–96 OVR) · 0.1% 1 of 1 (99 OVR · 7 official champions) · STRICT CAP: 80+ OVR always — nothing below 80 drops',
+  },
+};
+
 const packDefinitions: PackDefinition[] = [
-  { id: 'daily', name: 'Daily Free Pack', price: 0, tier: 'Gold', art: 'FREE', tagline: 'Every day at 00:00', description: 'Three free academy cards daily. Every card is 97% Bronze at 40–48 OVR and 3% Bronze/Silver at 49–54 OVR — nothing above 54 OVR can ever drop.', odds: '97.0% Bronze (40–48 OVR) · 3.0% Bronze/Silver (49–54 OVR) · STRICT CAP: 55+ OVR never drops', count: 3, badge: 'FREE DAILY', color: '#34d399', soft: 'rgba(52,211,153,.14)' },
-  { id: 'starter', name: 'Starter Pack', price: 550, tier: 'Bronze', art: 'STARTER', tagline: 'Build the base', description: 'Three academy cards with a hard 64 OVR ceiling: 91.5% land at 42–52, 8% at 53–59 and 0.5% at 60–64.', odds: '91.5% (42–52 OVR) · 8.0% (53–59 OVR) · 0.5% (60–64 OVR) · STRICT CAP: 65+ OVR never drops', count: 3, badge: 'BEST VALUE', color: '#cbd5e1', soft: 'rgba(203,213,225,.14)' },
-  { id: 'prime', name: 'Gold Prime Pack', price: 1200, tier: 'Gold', art: 'PRIME', tagline: 'Prime talent', description: 'Three Gold-tier cards with a hard 76 OVR ceiling: 55% at 48–54, 36% at 55–64, 8% at 65–72 and 1% at 73–76.', odds: '55.0% (48–54 OVR) · 36.0% (55–64 OVR) · 8.0% (65–72 OVR) · 1.0% (73–76 OVR) · STRICT CAP: 77+ OVR never drops', count: 3, badge: 'MOST POPULAR', color: '#facc15', soft: 'rgba(250,204,21,.14)' },
-  { id: 'wonderkid', name: 'Wonderkid & Era Pack', price: 3000, tier: 'Wonderkid', art: 'WONDER', tagline: 'Special editions', description: 'Three cards with a hard 85 OVR ceiling: 65% at 58–64, 28% at 65–74, 6% at 75–81 and 1% at 82–85, where Wonderkid and Era editions can appear. Major MVP and 1 OF 1 never drop.', odds: '65.0% (58–64 OVR) · 28.0% (65–74 OVR) · 6.0% (75–81 OVR) · 1.0% (82–85 OVR) · STRICT CAP: 86+ OVR, Major MVP, 1 OF 1 never drop', count: 3, badge: 'SPECIAL EDITION', color: '#2dd4bf', soft: 'rgba(45,212,191,.16)' },
-  { id: 'legend', name: 'Major & 1-of-1 Legend Pack', price: 22000, tier: 'Major MVP', art: 'LEGEND', tagline: 'The summit', description: 'Three cards from the summit only: 52% at 78–83, 45.5% at 84–89, 2% Mythic at 90–95, 0.4% Major MVP at 90–96 and 0.1% a 99 OVR HLTV #1 1 OF 1 — only the seven official champions. Nothing below 78 OVR can drop.', odds: '52.0% (78–83 OVR) · 45.5% (84–89 OVR) · 2.0% Mythic (90–95 OVR) · 0.4% Major MVP (90–96 OVR) · 0.1% HLTV #1 · 1 OF 1 (99 OVR · 7 official champions) · STRICT CAP: 78+ OVR always — nothing below 78 drops', count: 3, badge: 'CHASE PACK', color: '#f43f5e', soft: 'rgba(244,63,94,.16)' },
+  { id: 'daily', name: 'Daily Free Pack', price: 0, tier: 'Common', art: 'FREE', tagline: 'Every day at 00:00', ...PACK_DESCRIPTIONS.daily, count: 3, badge: 'FREE DAILY', color: '#34d399', soft: 'rgba(52,211,153,.14)' },
+  { id: 'starter', name: 'Starter Pack', price: 550, tier: 'Common', art: 'STARTER', tagline: 'Build the base', ...PACK_DESCRIPTIONS.starter, count: 3, badge: 'BEST VALUE', color: '#cbd5e1', soft: 'rgba(203,213,225,.14)' },
+  { id: 'prime', name: 'Prime Pack', price: 1200, tier: 'Rare', art: 'PRIME', tagline: 'Prime talent', ...PACK_DESCRIPTIONS.prime, count: 3, badge: 'MOST POPULAR', color: '#facc15', soft: 'rgba(250,204,21,.14)' },
+  { id: 'wonderkid', name: 'Wonderkid Pack', price: 3000, tier: 'Mythic', art: 'WONDER', tagline: 'Diamond chase', ...PACK_DESCRIPTIONS.wonderkid, count: 3, badge: 'DIAMOND CHASE', color: '#3b82f6', soft: 'rgba(59,130,246,.16)' },
+  { id: 'legend', name: 'Legend Pack', price: 22000, tier: '1 of 1', art: 'LEGEND', tagline: 'The summit', ...PACK_DESCRIPTIONS.legend, count: 3, badge: 'CHASE PACK', color: '#ef4444', soft: 'rgba(239,68,68,.16)' },
 ];
 // Packs are shown cheapest first, so the free daily pack always leads the row.
 const packCatalog: PackDefinition[] = [...packDefinitions].sort((left, right) => left.price - right.price);
 
 const pickCard = (pool: PlayerCard[]): PlayerCard => pool[Math.floor(Math.random() * pool.length)];
 /**
- * Numbered editions are a rare bonus roll, never the default pack result.
- * Only the twenty Mythic (90–96) stars can be numbered (~20% on their drops);
- * Legendary cards drop clean, and 1 OF 1 only exists in its dedicated pack slot.
+ * Every fresh card starts unnumbered, then takes its OVR's serial:
+ * 85–89 /149, 90–92 /99, 93–94 /75, 95–96 /25. 1 OF 1 prints 1 OF 1.
+ * The stamp is derived from the card's own instance id, so it never changes.
  */
-const MYTHIC_SERIAL_CHANCE = 0.2;
-/**
- * Every 90–96 star exists three times: a Mythic, a Wonderkid and an OTW cut of
- * the same rating. A pack rolls which of the three editions it prints.
- */
-const rollCardVariant = (): CardVariant => CARD_VARIANTS[Math.floor(Math.random() * CARD_VARIANTS.length)];
-/**
- * Only the twenty canonical Mythic stars can carry a #01/50–#50/50 edition, and
- * only a 20% bonus roll prints one. 1 OF 1 never comes from this path.
- */
-const rollPackSerial = (ovr: number, name: string): string | undefined =>
-  ovr >= 90 && ovr <= 96 && isMythicTop20(name) && Math.random() < MYTHIC_SERIAL_CHANCE ? randomMythicSerial() : undefined;
-const toPackCard = (card: PlayerCard): PackCard => ({
-  ...card,
-  instanceId: `${randomId()}-${card.id}`,
-  level: 1,
-  revealed: false,
-  // A base card's catalog serial must not leak into a clean Standard Edition.
-  serial: card.oneOfOne ? '1 OF 1' : rollPackSerial(card.ovr, card.name),
-});
+const toPackCard = (card: PlayerCard): PackCard => {
+  const instanceId = `${randomId()}-${card.id}`;
+  const oneOfOne = Boolean(card.oneOfOne);
+  const tag = oneOfOne ? cardTagNamed('1 of 1') : cardTagFor(card.ovr);
+  return {
+    ...card,
+    instanceId,
+    level: 1,
+    revealed: false,
+    tier: tag.name,
+    rarity: tag.name,
+    oneOfOne,
+    serial: oneOfOne ? '1 OF 1' : serialForOvr(card.ovr, instanceId),
+  };
+};
 /** A feed row prints the same tag its card prints, never a stored old name. */
 const serverDropLabel = (drop: LiveDrop): string => {
   if (drop.serial === '1 OF 1' || Boolean(drop.card.oneOfOne) || drop.rarity === '1 of 1') return '1 OF 1';
-  if (drop.serial?.includes('/50')) return 'MYTHIC /50';
-  const snapshot = drop.card as { ovr?: number; variant?: string; oneOfOne?: boolean };
-  return cardTagForCard({ ovr: Number(snapshot.ovr ?? drop.ovr) || 70, variant: snapshot.variant, oneOfOne: snapshot.oneOfOne, serial: drop.serial }).name.toUpperCase();
+  const snapshot = drop.card as { ovr?: number; oneOfOne?: boolean };
+  return cardTagForCard({ ovr: Number(snapshot.ovr ?? drop.ovr) || 70, oneOfOne: snapshot.oneOfOne, serial: drop.serial }).name.toUpperCase();
 };
 const createLiveDrop = (card: PlayerCard, puller: string, clubName: string): LiveDrop => ({
   id: `drop-${randomId()}-${card.id}`,
@@ -2946,108 +2977,62 @@ const createLiveDrop = (card: PlayerCard, puller: string, clubName: string): Liv
   puller,
   clubName,
   serial: card.serial ?? '',
-  tier: tierFromOvr(card.ovr),
+  tier: cardTagForCard(card).name,
   rarity: cardTagForCard(card).name,
   ovr: card.ovr,
   card: { ...card, level: 1, xp: 0, kills: 0, wins: 0 },
   createdAt: Date.now(),
 });
-/** Builds a Special Edition from a base database player, stamping its tier and edition boosts. */
-const specialCard = (tier: SpecialTier | 'Era' | 'One of One'): PackCard => {
+/**
+ * 1 OF 1 belongs exclusively to the seven official HLTV #1 Players of the Year:
+ * each is a 99 OVR champion edition with its own passport.
+ */
+const championCard = (): PackCard => {
   const cap = (value: number): number => Math.min(99, Math.max(1, value));
-  if (tier === 'One of One') {
-    // 1 OF 1 belongs exclusively to the seven official HLTV #1 Players of the
-    // Year (2010–2025): each is a 99 OVR champion edition with its own passport.
-    const champion = HLTV_NUMBER_ONE_CHAMPIONS[Math.floor(Math.random() * HLTV_NUMBER_ONE_CHAMPIONS.length)];
-    const ovr = champion.ovr;
-    return toPackCard({
-      id: `hltv-number-one-${champion.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
-      name: champion.name,
-      team: champion.team,
-      country: champion.country,
-      role: roleFromEco(champion.role),
-      tier: 'Major MVP',
-      ovr,
-      aim: cap(ovr + 2),
-      rfl: cap(ovr + 1),
-      sns: cap(ovr + 1),
-      clt: cap(ovr + 2),
-      // Never replace an existing portrait: reuse the champion/pro portrait and
-      // otherwise fall back to the card's silhouette.
-      portrait: championPortraitFor(champion.name) ?? proPortraitFor(champion.name),
-      rarity: '1 of 1',
-      oneOfOne: true,
-      serial: '1 OF 1',
-      champion: 'HLTV #1',
-      realName: champion.realName,
-      hltvYears: champion.years,
-      hltvAdr: champion.adr,
-      hltvKast: champion.kast,
-      hltvMajors: champion.majors,
-      hltvMajorsNote: champion.majorsNote,
-      hltvTop20: champion.top20,
-      hltvMvps: champion.mvps,
-      careerSummary: champion.summary,
-    });
-  }
-  if (tier === 'Major MVP') {
-    // Mythic /50 is Tier-1 only: a regional pro can never be boosted into this band.
-    // The edition prints the player's own catalog OVR, so it can never rank him
-    // above the catalog (MOLODOY stays 94, never 96).
-    const pool = tierOnePool(90).filter((card) => card.ovr <= 96);
-    const base = pickCard(pool.length ? pool : tierOnePool(90));
-    const ovr = Math.min(96, base.ovr);
-    return toPackCard({ ...base, tier: 'Major MVP', ovr, aim: cap(base.aim + 3), rfl: cap(base.rfl + 2), sns: cap(base.sns + 2), clt: cap(base.clt + 3), rarity: rarityForOvr(ovr), variant: rollCardVariant(), oneOfOne: false, era: false, serial: serialFor(ovr, base.name.length * 13 + 7) });
-  }
-  if (tier === 'TOTW') {
-    // Legendary is Tier-1 only; boosted regional pulls top out at Epic 89.
-    const pool = tierOnePool(87).filter((card) => card.ovr <= 89);
-    const base = pickCard(pool.length ? pool : tierOnePool(87));
-    const ovr = Math.min(89, base.ovr);
-    return toPackCard({ ...base, tier: 'TOTW', ovr, rarity: rarityForOvr(ovr), oneOfOne: false, era: false, aim: cap(base.aim + 7), clt: cap(base.clt + 7), sns: cap(base.sns + 3), serial: serialFor(ovr, base.name.length * 17 + 3) });
-  }
-  // An Era edition also prints its base player's catalog OVR: no random stamp
-  // above the ranking the player already owns.
-  if (tier === 'Era') {
-    const pool = database.filter((card) => card.ovr >= 80 && card.ovr <= 86);
-    const base = pickCard(pool.length ? pool : database);
-    const ovr = base.ovr;
-    return toPackCard({ ...base, tier: 'Star', ovr, aim: cap(ovr + 2), rfl: cap(ovr + 1), sns: cap(ovr + 1), clt: cap(ovr + 2), rarity: rarityForOvr(ovr), era: true, oneOfOne: false, serial: serialFor(ovr, base.name.length * 19 + 5) });
-  }
-  // A Wonderkid edition prints the catalog OVR of a real 80–86 player.
-  const pool = database.filter((card) => card.ovr >= 80 && card.ovr <= 86);
-  const base = pickCard(pool.length ? pool : database);
-  const ovr = base.ovr;
-  return toPackCard({ ...base, tier, ovr, aim: cap(ovr + 3), rfl: cap(ovr + 1), sns: cap(ovr + 2), clt: cap(ovr + 1), rarity: rarityForOvr(ovr), oneOfOne: false, era: false, serial: serialFor(ovr, base.name.length * 23 + 9) });
+  const champion = HLTV_NUMBER_ONE_CHAMPIONS[Math.floor(Math.random() * HLTV_NUMBER_ONE_CHAMPIONS.length)];
+  const ovr = champion.ovr;
+  return toPackCard({
+    id: `hltv-number-one-${champion.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+    name: champion.name,
+    team: champion.team,
+    country: champion.country,
+    role: roleFromEco(champion.role),
+    tier: '1 of 1',
+    ovr,
+    aim: cap(ovr + 2),
+    rfl: cap(ovr + 1),
+    sns: cap(ovr + 1),
+    clt: cap(ovr + 2),
+    // Never replace an existing portrait: reuse the champion/pro portrait and
+    // otherwise fall back to the card's silhouette.
+    portrait: championPortraitFor(champion.name) ?? proPortraitFor(champion.name),
+    rarity: '1 of 1',
+    oneOfOne: true,
+    serial: '1 OF 1',
+    champion: 'HLTV #1',
+    realName: champion.realName,
+    hltvYears: champion.years,
+    hltvAdr: champion.adr,
+    hltvKast: champion.kast,
+    hltvMajors: champion.majors,
+    hltvMajorsNote: champion.majorsNote,
+    hltvTop20: champion.top20,
+    hltvMvps: champion.mvps,
+    careerSummary: champion.summary,
+  });
 };
-/** Tier-1 stars at or above an OVR floor; the only pool allowed to roll Mythic or Legendary. */
-function tierOnePool(minOvr: number): PlayerCard[] {
-  const pool = database.filter((card) => card.ovr >= minOvr && isTier1Star(card.name));
-  return pool.length ? pool : database.filter((card) => isTier1Star(card.name)).sort((a, b) => b.ovr - a.ovr).slice(0, 12);
-}
-const randomTierCard = (tier: DropKey, packId?: PackId): PackCard => {
-  if (packId && isFreeOrStarterPack(packId)) {
-    // The Epic slot is the only way out of the academy band, and it stays 80–82
-    // with no 2026 pros or Tier-1 stars.
-    if (tier === 'Star') return toPackCard(pickCard(freeStarterEpicPool.length ? freeStarterEpicPool : freeStarterPool));
-    const inTier = freeStarterPool.filter((card) => card.tier === tier);
-    return toPackCard(pickCard(inTier.length ? inTier : freeStarterPool));
-  }
-  if (tier === 'Era' || tier === 'One of One' || isSpecialTier(tier as Tier)) return specialCard(tier as SpecialTier | 'Era' | 'One of One');
-  // A Legendary (Icon tier) card may only be a verified Tier-1 star.
-  const options = tier === 'Icon'
-    ? database.filter((card) => card.tier === 'Icon' && isTier1Star(card.name))
-    : database.filter((card) => card.tier === tier);
+/** Trade-Up reward: the next tier's catalog card, printed at its own OVR. */
+const randomTierCard = (tier: Tier): PackCard => {
+  const options = database.filter((card) => card.tier === tier && !card.oneOfOne);
   return toPackCard(pickCard(options.length ? options : database));
 };
-/** Base players inside one OVR slice; special editions have their own slots. */
+/** Base players inside one OVR slice; the 1 OF 1 champions have their own slot. */
 const bandPool = (min: number, max: number): PlayerCard[] =>
-  database.filter((card) => card.ovr >= min && card.ovr <= max && !card.oneOfOne && !isSpecialTier(card.tier));
+  database.filter((card) => card.ovr >= min && card.ovr <= max && !card.oneOfOne);
 /**
  * Every printed band is a hard cap, and the player's own catalog OVR is a hard
  * ceiling on top of it. A card is printed at min(band top, catalog OVR), so a
- * pull can never rank a player above his catalog row — even if the band is
- * higher than his OVR.
+ * pull can never rank a player above his catalog row.
  */
 const pullFromPool = (pool: PlayerCard[], min: number, max: number): PackCard => {
   const inBand = pool.filter((card) => card.ovr >= min && card.ovr <= max);
@@ -3055,7 +3040,11 @@ const pullFromPool = (pool: PlayerCard[], min: number, max: number): PackCard =>
   // No catalog card sits inside the band: take one at or above its floor and
   // print him between the floor and the lower of the band top / his own OVR.
   const reachable = pool.filter((card) => card.ovr >= min);
-  if (!reachable.length) return toPackCard(pickCard(pool));
+  if (!reachable.length) {
+    const base = pool.reduce((best, card) => card.ovr > best.ovr ? card : best, pool[0]);
+    const ovr = Math.min(max, Math.max(min, base.ovr));
+    return toPackCard({ ...base, ovr, ...roleSubStats(ovr, base.role, base.name) });
+  }
   const base = pickCard(reachable);
   const ceiling = Math.min(max, base.ovr);
   const ovr = min + Math.floor(Math.random() * (ceiling - min + 1));
@@ -3064,34 +3053,6 @@ const pullFromPool = (pool: PlayerCard[], min: number, max: number): PackCard =>
 const pullBand = (min: number, max: number): PackCard => pullFromPool(bandPool(0, 99), min, max);
 /** Free/Starter slots only ever read the academy pools (never a 2026 pro). */
 const pullAcademy = (min: number, max: number): PackCard => pullFromPool(freeStarterPool, min, max);
-/** Mythic (90–95) stays Tier-1; only Mythics can be numbered. */
-const pullMythic = (max = 96): PackCard => {
-  const pool = tierOnePool(90).filter((card) => card.ovr >= 90 && card.ovr <= max);
-  const base = pickCard(pool.length ? pool : tierOnePool(90));
-  // Never print above the player's own catalog OVR.
-  const ovr = Math.min(max, base.ovr);
-  return toPackCard({
-    ...base,
-    ...(ovr === base.ovr ? {} : roleSubStats(ovr, base.role, base.name)),
-    ovr,
-    rarity: rarityForOvr(ovr),
-    variant: rollCardVariant(),
-    oneOfOne: false,
-    serial: undefined,
-  });
-};
-/**
- * The 82–85 band prints a Wonderkid or Era edition of a player whose catalog
- * OVR already sits inside that band, so the edition keeps his real ranking.
- */
-const pullSpecialEditionBand = (min: number, max: number): PackCard => {
-  const band = database.filter((card) => card.ovr >= min && card.ovr <= max && !card.oneOfOne && !isSpecialTier(card.tier));
-  if (Math.random() < 0.5 || !band.length) return pullBand(min, max);
-  const base = pickCard(band);
-  const edition: 'Wonderkid' | 'Era' = Math.random() < 0.5 ? 'Wonderkid' : 'Era';
-  const ovr = base.ovr;
-  return toPackCard({ ...base, tier: edition === 'Era' ? 'Star' : 'Wonderkid', rarity: rarityForOvr(ovr), ovr, era: edition === 'Era', oneOfOne: false, serial: serialFor(ovr, base.name.length * 23 + 9) });
-};
 /**
  * Every card in every pack rolls independently from its printed band table.
  * There are no guaranteed slots and no luck-bent odds: each pack's bands add
@@ -3099,39 +3060,19 @@ const pullSpecialEditionBand = (min: number, max: number): PackCard => {
  */
 const generatePack = (id: PackId, forceIcon = false): PackCard[] => {
   const rollCard = (): PackCard => {
-    const roll = Math.random();
-    if (id === 'daily') return roll < 0.97 ? pullAcademy(40, 48) : pullAcademy(49, 54);
-    if (id === 'starter') {
-      return roll < 0.915 ? pullAcademy(42, 52)
-        : roll < 0.995 ? pullAcademy(53, 59)
-          : pullAcademy(60, 64);
-    }
-    if (id === 'prime') {
-      return roll < 0.55 ? pullBand(48, 54)
-        : roll < 0.91 ? pullBand(55, 64)
-          : roll < 0.99 ? pullBand(65, 72)
-            : pullBand(73, 76);
-    }
-    if (id === 'wonderkid') {
-      return roll < 0.65 ? pullBand(58, 64)
-        : roll < 0.93 ? pullBand(65, 74)
-          : roll < 0.99 ? pullBand(75, 81)
-            : pullSpecialEditionBand(82, 85);
-    }
-    // The summit never pays fodder: 78–83 is the floor of the pack. The bands
-    // sum to 100% (52 / 45.5 / 2 / 0.4 / 0.1), so 90+ stays near 2.5% of cards.
-    return roll < 0.52 ? pullBand(78, 83)
-      : roll < 0.975 ? pullBand(84, 89)
-        : roll < 0.995 ? pullMythic(95)
-          : roll < 0.999 ? specialCard('Major MVP')
-            : specialCard('One of One');
+    const band = rollPackBand(id);
+    if (id === 'daily' || id === 'starter') return pullAcademy(band.min, band.max);
+    if (band.min === 99 && band.max === 99) return championCard();
+    return pullBand(band.min, band.max);
   };
   const cards = [rollCard(), rollCard(), rollCard()];
-  // The 30-pack pity always pays the best card the pack may legally drop.
+  // The 30-pack pity always pays the best legal card the pack may drop:
+  // Legend → OTW 95–96 (never the exclusive 1 OF 1), Wonderkid → Mythic 90–92,
+  // Prime → Rare 76–79.
   if (forceIcon) {
-    if (id === 'legend') cards[0] = specialCard('Major MVP');
-    else if (id === 'wonderkid') cards[0] = pullSpecialEditionBand(82, 85);
-    else if (id === 'prime') cards[0] = pullBand(73, 76);
+    if (id === 'legend') cards[0] = pullBand(95, 96);
+    else if (id === 'wonderkid') cards[0] = pullBand(90, 92);
+    else if (id === 'prime') cards[0] = pullBand(76, 79);
   }
   return cards;
 };
@@ -3335,7 +3276,7 @@ function App() {
     return () => window.clearTimeout(timer);
   }, [hydrated, session?.userId]);
 
-  // Server-wide golden banner for Mythic /50 and 1-of-1 pulls.
+  // Server-wide golden banner for Wonderkid, OTW and 1-of-1 pulls.
   useEffect(() => {
     if (!serverAlert) return;
     const timer = window.setTimeout(() => setServerAlert(null), 4000);
@@ -3437,11 +3378,11 @@ function App() {
           // bottom 3 down), so a client cannot invent a second ladder.
           coinsEarned += seasonPayout(divisions[division].reward, place);
           // End-of-season rewards are Top-3 only: 4th–16th keep their match coins.
-          // Season rewards are granted offline, so they never mint an exclusive
-          // 1 OF 1 or numbered /50: those are claimed only through a real pull.
+          // Season rewards are granted offline, so they never mint the exclusive
+          // 1 OF 1: a rolled champion becomes an OTW 95–96 card with its serial.
           if (place <= 3) bonusCards.push(...generatePack('legend').map((card) => (card.oneOfOne
-            ? { ...specialCard('Major MVP'), instanceId: card.instanceId }
-            : { ...card, serial: undefined })));
+            ? { ...pullBand(95, 96), instanceId: card.instanceId }
+            : card)));
           season += 1;
           working = createSeason(division, season, working.trophies);
         }
@@ -4141,7 +4082,7 @@ function App() {
   const divisionRank = useMemo(() => Math.max(1, sortLeague(league.teams).findIndex((team) => team.id === 'user') + 1), [league.teams]);
   const bestOwnedOvr = useMemo(() => owned.reduce((best, card) => Math.max(best, cardPower(card).ovr), 0), [owned]);
   const eliteOwned = useMemo(() => owned.filter((card) => card.ovr >= 85).length, [owned]);
-  const mythicOwned = useMemo(() => owned.filter((card) => card.ovr >= 90 && card.ovr <= 96).length, [owned]);
+  const mythicOwned = useMemo(() => owned.filter((card) => card.ovr >= 90 && card.ovr <= 92).length, [owned]);
   useEffect(() => {
     if (!hydrated || bestOwnedOvr <= 0) return;
     setAchievements((current) => current.stats.bestOvr >= bestOwnedOvr ? current : { ...current, stats: { ...current.stats, bestOvr: bestOwnedOvr } });
@@ -4183,11 +4124,11 @@ function App() {
     setAlbumMilestoneClaims((current) => current.includes(target) ? current : [...current, target]);
     setCoins((current) => current + reward.coins);
     if (reward.pack) setFreePacks((current) => [...current, reward.pack as PackId]);
-    setToast(`📚 ${target === ALBUM_TOTAL_CARDS ? t('FULL ALBUM COMPLETE') : `${target.toLocaleString()} ${t('album cards')}`} · +${reward.coins.toLocaleString()} ${t('coins')}${reward.pack ? ` · 1× ${t(reward.pack === 'legend' ? 'Major Legend Pack' : 'Gold Prime Pack')}` : ''}${reward.title ? ` · ${t('Title unlocked:')} ${GRAND_COLLECTOR_TITLE}` : ''}`);
+    setToast(`📚 ${target === ALBUM_TOTAL_CARDS ? t('FULL ALBUM COMPLETE') : `${target.toLocaleString()} ${t('album cards')}`} · +${reward.coins.toLocaleString()} ${t('coins')}${reward.pack ? ` · 1× ${t(reward.pack === 'legend' ? 'Legend Pack' : 'Prime Pack')}` : ''}${reward.title ? ` · ${t('Title unlocked:')} ${GRAND_COLLECTOR_TITLE}` : ''}`);
     playSound('win');
   };
   // 6/6 = all five album players plus the club's head coach. The reward is
-  // intentionally small: 1,000 coins and one cosmetic Gold Prime pack.
+  // intentionally small: 1,000 coins and one cosmetic Prime Pack.
   useEffect(() => {
     if (!hydrated) return;
     const newly = albumBonusClubs.filter((clubName) => {
@@ -4199,7 +4140,7 @@ function App() {
     setAlbumCoachBonusClubs((current) => [...new Set([...current, ...newly])]);
     setCoins((current) => current + newly.length * ALBUM_COACH_COIN_BONUS);
     setFreePacks((current) => [...current, ...newly.map(() => 'prime' as PackId)]);
-    setToast(`🎧 ${newly.join(', ')} · 6/6 ${t('TEAM + COACH')} · +${(newly.length * ALBUM_COACH_COIN_BONUS).toLocaleString()} ${t('coins')} · 1× ${t('Gold Prime Pack')}`);
+    setToast(`🎧 ${newly.join(', ')} · 6/6 ${t('TEAM + COACH')} · +${(newly.length * ALBUM_COACH_COIN_BONUS).toLocaleString()} ${t('coins')} · 1× ${t('Prime Pack')}`);
     playSound('win');
   }, [hydrated, albumBonusClubs, albumCoachBonusClubs, ownedCoaches]);
 
@@ -4222,7 +4163,7 @@ function App() {
       setPackCoaches([]);
       setPack(cards);
       bumpQuest('packs');
-      setToast(`📅 ${t('Day 7 streak reward')} · +${reward.coins.toLocaleString()} ${t('coins')} + ${t('Gold Prime Pack')}`);
+      setToast(`📅 ${t('Day 7 streak reward')} · +${reward.coins.toLocaleString()} ${t('coins')} + ${t('Prime Pack')}`);
     } else {
       setToast(`📅 ${t('Day')} ${day} ${t('streak reward')} · +${reward.coins.toLocaleString()} ${t('coins')}`);
     }
@@ -4824,7 +4765,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     if (!pro) { setToast(t('Create your MY PRO card first.')); return; }
     const inSquad = new Set(Object.values(squad).filter(Boolean));
     const eligible = cards.filter((card, index, list) => list.findIndex((entry) => entry.instanceId === card.instanceId) === index
-      && !card.myPro && !card.oneOfOne && !isSpecialTier(card.tier)
+      && !card.myPro && !card.oneOfOne
       && card.ovr >= MY_PRO_FODDER_MIN && card.ovr <= MY_PRO_FODDER_MAX
       && !inSquad.has(card.instanceId) && !albumLockedIds.has(card.instanceId));
     if (!eligible.length) { setToast(`${t('Choose spare')} ${MY_PRO_FODDER_MIN}–${MY_PRO_FODDER_MAX} ${t('OVR cards outside your squad.')}`); return; }
@@ -4847,8 +4788,8 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     const rarity = tradeRarityFor(cards[0]);
     if (cards.some((card) => tradeRarityFor(card) !== rarity)) { setToast(t('Trade-Up needs 10 cards of the same rarity.')); return; }
     const next = nextTradeRarity(rarity);
-    if (!next) { setToast(t('Trade-Up stops at Mythic — 1 OF 1 cards only come from packs.')); return; }
-    const reward = withCardOrigin(randomTierCard(({ Common: 'Bronze', Uncommon: 'Silver', Rare: 'Gold', Epic: 'Star', Legendary: 'Icon', Mythic: 'Major MVP' } as Record<string, DropKey>)[next]), profile.nickname || t('Manager'), '10 → 1 Trade-Up');
+    if (!next) { setToast(t('Trade-Up stops at OTW — 1 OF 1 cards only come from packs.')); return; }
+    const reward = withCardOrigin(randomTierCard(next), profile.nickname || t('Manager'), '10 → 1 Trade-Up');
     const consumed = new Set(cards.map((card) => card.instanceId));
     setOwned((current) => [...current.filter((card) => !consumed.has(card.instanceId)), reward]);
     setSquad((current) => Object.fromEntries(Object.entries(current).map(([role, id]) => [role, consumed.has(id) ? '' : id])) as Record<Role, string>);
@@ -5080,14 +5021,14 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
       if (coachDrop) coachDrops.push(coachDrop);
       if (id !== 'daily') {
         if (guarantee) pityHit = true;
-        pity = cards.some((card) => card.tier === 'Major MVP' || card.oneOfOne) ? 0 : pity + 1;
+        pity = cards.some((card) => RARITY_RANK[cardTagForCard(card).name] >= RARITY_RANK.Mythic) ? 0 : pity + 1;
       }
     }
-    // Server-wide supply caps: 1 OF 1 is a single global claim per player and a
-    // Mythic /50 copy is locked once taken. Losing pulls fall back safely — a
-    // second 1 OF 1 becomes a Major MVP, a fully claimed /50 drops unnumbered.
+    // Server-wide supply caps: 1 OF 1 is a single global claim per champion, and
+    // every 85+ numbered edition (85–89 /149, 90–92 /99, 93–94 /75, 95–96 /25) is
+    // claimed once. A taken 1 OF 1 falls back to an OTW 95–96 card; every 85+
+    // card keeps a serial even when the registry is unavailable offline.
     let oneOfOneReplaced = false;
-    let serialReplaced = false;
     const claimSeason = seasonOneIsLive() ? SEASON_1 : 0;
     const claimCard = { puller: profile.nickname || t('Manager'), clubName: clubLabel(profile.teamName) };
     for (let index = 0; index < generated.length; index += 1) {
@@ -5102,28 +5043,22 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
           card: { ...card, level: 1 },
         });
         if (claim === 'taken') {
-          // The replacement is never numbered: it did not go through a claim.
-          generated[index] = { ...specialCard('Major MVP'), serial: undefined };
+          generated[index] = { ...pullBand(95, 96), instanceId: card.instanceId };
           oneOfOneReplaced = true;
         }
         continue;
       }
-      if (!isMythicSerial(card.serial)) continue;
-      const serial = await claimMythicSerial({
+      if (card.ovr < 85) continue;
+      const serial = await claimNumberedSerial({
         season: claimSeason,
         cardKey: card.id,
         cardName: card.name,
         preferred: card.serial,
         ...claimCard,
         card: { ...card, level: 1 },
+        ovr: card.ovr,
       });
-      if (serial === undefined) {
-        // All fifty numbered copies are taken: the Mythic drops unnumbered.
-        generated[index] = { ...card, serial: undefined };
-        serialReplaced = true;
-      } else if (serial) {
-        generated[index] = { ...card, serial };
-      }
+      if (serial) generated[index] = { ...card, serial };
     }
     // Every pulled card carries its certificate: first puller, pack and date.
     const cardsForClub = generated.map((card) => {
@@ -5137,7 +5072,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     else {
       if (!free) setCoins((current) => current - totalPrice);
       setIconPity(pity);
-      setToast(`${free ? `🎁 ${t('Free')} ` : quantity > 1 ? `${quantity}× ` : ''}${t(definition.name)} ${t('secured.')} ${generated.length} ${t('cards added to Collection.')}${coachDrops.length ? ` ${t('Coach pull:')} ${coachDrops.map((coach) => coach.name).join(', ')}!` : ''}${pityHit ? ` ${t('MYTHIC PITY TRIGGERED!')}` : ''}${oneOfOneReplaced ? ` ${t('That 1 OF 1 was already claimed — replaced with a Mythic card.')}` : ''}${serialReplaced ? ` ${t('That Mythic print run is fully claimed — it dropped unnumbered.')}` : ''} · +${packXp} ${t('Manager XP')}`);
+      setToast(`${free ? `🎁 ${t('Free')} ` : quantity > 1 ? `${quantity}× ` : ''}${t(definition.name)} ${t('secured.')} ${generated.length} ${t('cards added to Collection.')}${coachDrops.length ? ` ${t('Coach pull:')} ${coachDrops.map((coach) => coach.name).join(', ')}!` : ''}${pityHit ? ` ${t('MYTHIC PITY TRIGGERED!')}` : ''}${oneOfOneReplaced ? ` ${t('That 1 OF 1 was already claimed — replaced with an OTW card.')}` : ''} · +${packXp} ${t('Manager XP')}`);
     }
     setOwned((current) => [...current, ...cardsForClub]);
     setNewCardIds((current) => [...current, ...cardsForClub.map((card) => card.instanceId)]);
@@ -5154,7 +5089,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     setPackId(id);
     setPack(generated);
     setAchievements((current) => ({ ...current, stats: { ...current.stats, packsOpened: current.stats.packsOpened + quantity } }));
-    playSound('reveal', generated.reduce((best, card) => (RARITY_RANK[card.tier] > RARITY_RANK[best] ? card.tier : best), 'Bronze' as Tier));
+    playSound('reveal', generated.reduce((best, card) => (RARITY_RANK[cardTagForCard(card).name] > RARITY_RANK[best] ? card.tier : best), 'Common' as Tier));
     bumpQuest('packs');
     packPurchaseRef.current = false;
   }; 
@@ -5185,7 +5120,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
       setPackCoaches([]);
       setPack(rewardCards);
       setToast(t('Daily Quiz correct — free Starter Pack unlocked.'));
-      playSound('reveal', rewardCards.reduce((best, card) => (RARITY_RANK[card.tier] > RARITY_RANK[best] ? card.tier : best), 'Bronze' as Tier));
+      playSound('reveal', rewardCards.reduce((best, card) => (RARITY_RANK[cardTagForCard(card).name] > RARITY_RANK[best] ? card.tier : best), 'Common' as Tier));
     } else if (correct) {
       setToast(`${t('Daily Quiz correct —')} +${daily.reward.toLocaleString()} ${t('coins')}.`);
       playSound('win');
@@ -5478,7 +5413,7 @@ function ChemistryLinks({ owned, squad, coach }: { owned: OwnedCard[]; squad: Re
   const cardFor = (role: Role): OwnedCard | undefined => owned.find((card) => card.instanceId === squad[role]);
   const tone = (a?: OwnedCard, b?: OwnedCard): 'green' | 'orange' | 'yellow' | 'red' | 'empty' => {
     if (!a || !b) return 'empty';
-    if (a.tier === 'Major MVP' || b.tier === 'Major MVP' || isUniversalIcon(a) || isUniversalIcon(b) || a.myPro || b.myPro || a.team === b.team) return 'green';
+    if (isUniversalIcon(a) || isUniversalIcon(b) || a.myPro || b.myPro || a.team === b.team) return 'green';
     if (a.country && a.country === b.country) return 'orange';
     const region = chemistryRegion(a.country);
     if (region && region === chemistryRegion(b.country)) return 'yellow';
@@ -5520,8 +5455,7 @@ function ChemistryLinks({ owned, squad, coach }: { owned: OwnedCard[]; squad: Re
 const CHEM_ROLE_POINTS = 24;
 /** Printed link values: a shared pro team is the strongest link. */
 const CHEM_LINK_POINTS = { team: 8, country: 5, region: 2, myPro: 5 } as const;
-const chemistryLink = (a: OwnedCard, b: OwnedCard): { key: 'team' | 'country' | 'region' | 'icon' | 'mvp' | 'none'; points: number } => {
-  const mvp = a.tier === 'Major MVP' || b.tier === 'Major MVP';
+const chemistryLink = (a: OwnedCard, b: OwnedCard): { key: 'team' | 'country' | 'region' | 'icon' | 'none'; points: number } => {
   const universal = isUniversalIcon(a) || isUniversalIcon(b);
   const myPro = Boolean(a.myPro || b.myPro);
   const team = a.team === b.team;
@@ -5529,15 +5463,13 @@ const chemistryLink = (a: OwnedCard, b: OwnedCard): { key: 'team' | 'country' | 
   const region = Boolean(chemistryRegion(a.country) && chemistryRegion(a.country) === chemistryRegion(b.country));
   const base = universal ? CHEM_LINK_POINTS.team : team ? CHEM_LINK_POINTS.team : country ? CHEM_LINK_POINTS.country : region ? CHEM_LINK_POINTS.region : myPro ? CHEM_LINK_POINTS.myPro : 0;
   if (!base) return { key: 'none', points: 0 };
-  // A Major MVP links at full team strength with every teammate, but it never
-  // doubles the link. One MVP card used to add half a squad's chemistry on its
-  // own; now one card, however good, cannot carry the bar to 100.
-  if (mvp) return { key: 'mvp', points: CHEM_LINK_POINTS.team };
+  // A 90+ card links at full team strength with every teammate, but it never
+  // doubles the link. One card, however good, cannot carry the bar to 100.
   return { key: universal ? 'icon' : team || myPro ? 'team' : country ? 'country' : 'region', points: base };
 };
 
 function chemistrySources(cards: OwnedCard[], perks: Perk[], tactChemBonus = 0, coachChemBonus = 0, myProChemBonus = 0): { key: string; label: string; points: number }[] {
-  const counts = { team: 0, country: 0, region: 0, icon: 0, mvp: 0 };
+  const counts = { team: 0, country: 0, region: 0, icon: 0 };
   cards.forEach((card, index) => {
     cards.slice(index + 1).forEach((other) => {
       const link = chemistryLink(card, other);
@@ -5550,8 +5482,7 @@ function chemistrySources(cards: OwnedCard[], perks: Perk[], tactChemBonus = 0, 
     { key: 'team', label: 'Same Pro Team', points: counts.team },
     { key: 'country', label: 'Same Nationality', points: counts.country },
     { key: 'region', label: 'Shared Region', points: counts.region },
-    { key: 'icon', label: 'Mythic / 1 OF 1 Links', points: counts.icon },
-    { key: 'mvp', label: 'Major MVP Links', points: counts.mvp },
+    { key: 'icon', label: '90+ Links', points: counts.icon },
     { key: 'tactics', label: 'Tactical Genius', points: tactical },
     { key: 'coach', label: 'Head Coach', points: coachChemBonus },
     { key: 'mypro', label: 'MY PRO Tactical Genius', points: myProChemBonus },
@@ -5590,11 +5521,10 @@ function TeamChemistryBar({ cards, perks, chemistry, tactChemBonus = 0, coach, m
         <span><i className="chem-dot country" />{t('🟠 Same country')}</span>
         <span><i className="chem-dot region" />{t('🟡 Same region')}</span>
         {hasNoLink && <span><i className="chem-dot red" />{t('🔴 No link')}</span>}
-        <span><i className="chem-dot icon" />{t('👑 90+ Mythic / 1 OF 1 links green with everyone')}</span>
-        <span><i className="chem-dot mvp" />{t('🏆 Major MVP links +8 with every teammate')}</span>
+        <span><i className="chem-dot icon" />{t('👑 90+ cards link green with everyone')}</span>
         <span><i className="chem-dot mypro" />{t('⭐ MY PRO links directly with your club')}</span>
         <span><i className="chem-dot coach" />{t('🎧 Head coach adds chemistry and tactical OVR')}{coach ? ` · +${coach.chemBonus} ${t('CHEM')} / +${coach.tacticalBonus} ${t('TACTICAL')}` : ''}</span>
-        <span>{t('Link values: same team +8 · same country +5 · same region +2 · MY PRO +5 · Major MVP +8 with every teammate. A full five starts at 24.')}</span>
+        <span>{t('Link values: same team +8 · same country +5 · same region +2 · MY PRO +5 · 90+ cards link +8 with every teammate. A full five starts at 24.')}</span>
       </div>
       <span>{t('Chemistry fills to 100/100 and locks at MAX with a gold badge.')}</span>
     </div>}
@@ -5679,7 +5609,7 @@ function CoachSquadSlot({ coach, onOpen, onInspect }: { coach?: CoachCard; onOpe
  */
 type MasterCardStat = { label: string; value: string | number };
 /** The one tag plate a card prints above its role pill. */
-type CardPlaque = { text: string; color?: string; variant?: 'mythic' | 'one-of-one' };
+type CardPlaque = { text: string; color?: string; tone?: 'mythic' | 'one-of-one' };
 
 function MasterCard({ extraClass = '', tierColor, tierSoft, compact = false, locked = false, maxed = false, isNew = false, onClick, ariaLabel, ovr, hideOvr = false, role, crestSeed, showCrest = true, portrait, decor, name, team, stats, statsClass = '', serial, serialClass = '', plaque, edition }: {
   extraClass?: string;
@@ -5724,7 +5654,7 @@ function MasterCard({ extraClass = '', tierColor, tierSoft, compact = false, loc
     <span className="card-shield" aria-hidden="true" />
     {isNew && <span className="new-card-badge">{t('NEW')}</span>}
     {plaque && <span
-      className={`card-plaque ${plaque.variant ? `is-${plaque.variant}` : 'is-tag'}`}
+      className={`card-plaque ${plaque.tone ? `is-${plaque.tone}` : 'is-tag'}`}
       style={plaque.color ? ({ '--tag-color': plaque.color } as React.CSSProperties) : undefined}
     >{plaque.text}</span>}
     {serial && <span className={`card-serial ${serialClass}`}>{serial}</span>}
@@ -5996,8 +5926,7 @@ function SquadPage({ owned, squad, setSquad, coachCard, setCoachCard, ownedCoach
       <span className="chem-key country"><i />{t('SAME COUNTRY')}</span>
       <span className="chem-key region"><i />{t('SAME REGION')}</span>
       <span className="chem-key red"><i />{t('No link')}</span>
-      <span className="chem-key icon"><i />{t('90+ Mythic / 1 OF 1')}</span>
-      <span className="chem-key mvp"><i />{t('Major MVP +8')}</span>
+      <span className="chem-key icon"><i />{t('90+ Cards')}</span>
       <span className="chem-key mypro"><i />{t('MY PRO')}</span>
       <span className="chem-key coach"><i />{t('Head Coach')}</span>
     </div>
@@ -6128,7 +6057,7 @@ function MyProCreationModal({ profile, managerLevel, onCreate, onClose }: { prof
   const stats = myProStatsFor(role, 0);
   const preview: OwnedCard = {
     id: 'my-pro-preview', instanceId: 'my-pro-preview', name: nickname.trim() || t('YOUR NAME'),
-    team: clubLabel(profile.teamName), country, role, tier: 'Gold', ovr: 50, ...stats,
+    team: clubLabel(profile.teamName), country, role, tier: cardTagFor(50).name, ovr: 50, ...stats,
     rarity: 'Legendary', serial: 'MY PRO', level: 1, myPro: true, myProXp: 0, myProStyle: style,
     myProClub: clubLabel(profile.teamName), myProCrest: profile.emblem ?? 'shield',
   };
@@ -6166,7 +6095,7 @@ function MyProAbsorbModal({ owned, squad, onAbsorb, onClose }: { owned: OwnedCar
   const { t } = useI18n();
   const inSquad = new Set(Object.values(squad).filter(Boolean));
   const eligible = owned
-    .filter((card) => !card.myPro && !card.oneOfOne && !isSpecialTier(card.tier) && card.ovr >= MY_PRO_FODDER_MIN && card.ovr <= MY_PRO_FODDER_MAX && !inSquad.has(card.instanceId))
+    .filter((card) => !card.myPro && !card.oneOfOne && card.ovr >= MY_PRO_FODDER_MIN && card.ovr <= MY_PRO_FODDER_MAX && !inSquad.has(card.instanceId))
     .sort((left, right) => left.ovr - right.ovr || left.name.localeCompare(right.name));
   const [selected, setSelected] = useState<string[]>([]);
   const selectedCards = eligible.filter((card) => selected.includes(card.instanceId));
@@ -6228,22 +6157,21 @@ function FutCard({ card, compact = false, onClick, locked = false, isNew = false
     ? { ovr: Math.min(99, card.ovr), aim: Math.min(99, card.aim), rfl: Math.min(99, card.rfl), sns: Math.min(99, card.sns), clt: Math.min(99, card.clt) }
     : power;
   // Name, color and frame all come from the rating the card shows.
-  const config = cardTagForCard({ ovr: shown.ovr, variant: card.variant, oneOfOne: card.oneOfOne, rarity: card.rarity, serial: card.serial });
+  const config = cardTagForCard({ ovr: shown.ovr, myPro: card.myPro, oneOfOne: card.oneOfOne, rarity: card.rarity, serial: card.serial });
   const isMyPro = Boolean(card.myPro);
-  const myProFrame = isMyPro ? power.ovr <= 59 ? 'mypro-frame-bronze' : power.ovr <= 69 ? 'mypro-frame-silver' : power.ovr <= 79 ? 'mypro-frame-sapphire' : power.ovr <= 87 ? 'mypro-frame-amethyst' : power.ovr <= 94 ? 'mypro-frame-gold' : power.ovr <= 98 ? 'mypro-frame-crimson' : 'mypro-frame-prismatic' : '';
+  const myProFrame = isMyPro ? power.ovr <= 59 ? 'mypro-frame-common' : power.ovr <= 69 ? 'mypro-frame-uncommon' : power.ovr <= 79 ? 'mypro-frame-rare' : power.ovr <= 87 ? 'mypro-frame-amethyst' : power.ovr <= 94 ? 'mypro-frame-legendary' : power.ovr <= 98 ? 'mypro-frame-epic' : 'mypro-frame-prismatic' : '';
   const [portraitFailed, setPortraitFailed] = useState(false);
   useEffect(() => { setPortraitFailed(false); }, [card.portrait, card.name, card.myProPhoto]);
   const portraitSrc = cardPortraitSrc(card);
-  const serialFrame = card.oneOfOne || card.rarity === '1 of 1' || card.serial === '1 OF 1' ? 'is-one-of-one' : card.serial?.endsWith('/50') ? 'is-mythic' : '';
+  const serialFrame = card.oneOfOne || card.rarity === '1 of 1' || card.serial === '1 OF 1' ? 'is-one-of-one' : '';
   const hltvChampion = Boolean(card.oneOfOne) && (card.champion === 'HLTV #1' || Boolean(hltvChampionFor(card.name)));
-  const numberedMythic = !card.oneOfOne && isMythicSerial(card.serial);
   const oneOfOneTag = config.name === '1 of 1';
   // One tag per card, in the same spot on every surface. The 1 OF 1 card keeps
   // its single top-right stamp instead.
   const plaque: CardPlaque | undefined = oneOfOneTag
     ? undefined
     : { text: `★ ${config.name.toUpperCase()} ★`, color: config.color };
-  const edition = editionLabel(card);
+  const edition = undefined;
   const teamName = isMyPro ? card.myProClub || card.team : locked ? t('FREE AGENT') : card.team;
   const stats: MasterCardStat[] = [
     { label: 'AIM', value: locked ? '--' : shown.aim },
@@ -6252,7 +6180,7 @@ function FutCard({ card, compact = false, onClick, locked = false, isNew = false
     { label: 'CLT', value: locked ? '--' : shown.clt },
   ];
   return <MasterCard
-    extraClass={`grade-${config.slug} ${card.era ? 'is-era' : ''} ${serialFrame} ${hltvChampion ? 'is-hltv-champion' : ''} ${numberedMythic ? 'is-numbered-mythic' : ''} ${isMyPro ? `is-mypro ${myProFrame}` : ''}`}
+    extraClass={`grade-${config.slug} ${serialFrame} ${hltvChampion ? 'is-hltv-champion' : ''} ${isMyPro ? `is-mypro ${myProFrame}` : ''}`}
     edition={edition}
     tierColor={config.color}
     tierSoft={config.soft}
@@ -6283,7 +6211,7 @@ function FutCard({ card, compact = false, onClick, locked = false, isNew = false
     name={locked ? t('UNOWNED') : card.name}
     team={<><CountryFlag code={card.country} /><span>{teamName}</span></>}
     stats={stats}
-    serial={!locked && !isMyPro && card.serial ? card.serial : undefined}
+    serial={!locked && card.serial && (!isMyPro || card.serial !== 'MY PRO') ? card.serial : undefined}
     serialClass={card.oneOfOne || card.serial === '1 OF 1' ? 'one-of-one' : ''}
     plaque={locked ? undefined : plaque}
   />;
@@ -6295,35 +6223,36 @@ type InspectCard = PlayerCard & { level?: number; xp?: number; kills?: number; w
 const toInspectCard = (value: unknown): InspectCard | null => {
   if (!value || typeof value !== 'object') return null;
   const raw = value as Record<string, unknown>;
-  const tiers: Tier[] = ['Bronze', 'Silver', 'Gold', 'Star', 'Icon', 'Wonderkid', 'TOTW', 'Major MVP'];
   const roles: Role[] = ['AWPer', 'Entry', 'IGL', 'Rifler', 'Lurker'];
   const num = (input: unknown, fallback: number): number => {
     const parsed = Math.round(Number(input));
     return Number.isFinite(parsed) && parsed > 0 ? Math.min(99, parsed) : fallback;
   };
   const ovr = num(raw.ovr, 70);
-  // A stored tier/rarity is recomputed from the rating: editions cannot carry a
-  // grade into an old save.
-  const tier = tierFromOvr(ovr);
+  // A stored tier/rarity is recomputed from the rating; old editions and
+  // variants cannot carry a stale name or serial into a new screen.
+  const oneOfOne = Boolean(raw.oneOfOne) || String(raw.serial ?? '').trim().toUpperCase() === '1 OF 1' || String(raw.rarity ?? '') === '1 of 1';
+  const tag = cardTagFor(ovr);
   const role = roles.includes(raw.role as Role) ? raw.role as Role : 'Rifler';
+  const id = typeof raw.id === 'string' ? raw.id : typeof raw.name === 'string' ? raw.name : 'unknown-player';
+  const name = typeof raw.name === 'string' && raw.name.trim() ? raw.name : 'Unknown player';
+  const serialSeed = typeof raw.instanceId === 'string' && raw.instanceId ? raw.instanceId : `${id}-${name}`;
   return {
-    id: typeof raw.id === 'string' ? raw.id : typeof raw.name === 'string' ? raw.name : 'unknown-player',
-    name: typeof raw.name === 'string' && raw.name.trim() ? raw.name : 'Unknown player',
+    id,
+    name,
     team: typeof raw.team === 'string' ? raw.team : '',
     country: typeof raw.country === 'string' ? raw.country : '',
     role,
-    tier,
+    tier: oneOfOne ? '1 of 1' : tag.name,
     ovr,
     aim: num(raw.aim, ovr),
     rfl: num(raw.rfl, ovr),
     sns: num(raw.sns, ovr),
     clt: num(raw.clt, ovr),
-    portrait: typeof raw.portrait === 'string' ? raw.portrait : proPortraitFor(typeof raw.name === 'string' ? raw.name : ''),
-    serial: typeof raw.serial === 'string' ? raw.serial : undefined,
-    rarity: rarityForOvr(ovr),
-    variant: isCardVariant(raw.variant) ? raw.variant : undefined,
-    oneOfOne: Boolean(raw.oneOfOne) || String(raw.serial ?? '').toUpperCase() === '1 OF 1',
-    era: Boolean(raw.era),
+    portrait: typeof raw.portrait === 'string' ? raw.portrait : proPortraitFor(name),
+    serial: oneOfOne ? '1 OF 1' : normalizeSerialForOvr(ovr, typeof raw.serial === 'string' ? raw.serial : undefined, serialSeed),
+    rarity: oneOfOne ? '1 of 1' : tag.name,
+    oneOfOne,
     level: Math.round(Number(raw.level)) || 1,
     xp: Math.round(Number(raw.xp)) || 0,
     kills: cardKills(Number(raw.kills)),
@@ -6346,14 +6275,15 @@ const toInspectCard = (value: unknown): InspectCard | null => {
 const cardScoutingNote = (card: InspectCard): string => {
   if (card.myPro) return 'Club-crafted prodigy: created at Manager LV 5 and grown inside your own academy — every stat earned on your squad.';
   const tag = cardTagForCard(card);
-  const edition = card.tier === 'TOTW' ? 'Team of the Week edition. ' : card.tier === 'Wonderkid' ? 'Wonderkid edition. ' : card.era ? 'Era edition. ' : '';
-  if (tag.name === '1 of 1') return `${edition}Server-unique 1 OF 1 — a franchise-defining pull no rival club can own.`;
-  if (tag.name === 'Mythic') return `${edition}Tier-1 superstar with a Mythic 90–96 band and a tournament-winning ceiling.`;
-  if (tag.name === 'Wonderkid') return `${edition}Wonderkid cut of a 90–96 star: the same rating, a blue tag, and the ceiling to grow.`;
-  if (tag.name === 'OTW') return `${edition}OTW cut of a 90–96 star: the same rating in the red One To Watch tag.`;
-  if (tag.name === 'Legendary') return `${edition}Verified Tier-1 talent: Legendary band and elite fragging output.`;
-  if (tag.name === 'Rare') return `${edition}Tier-2 starter in the Rare band. A dependable role player.`;
-  return `${edition}Rotation piece: solid utility, best used as evolution fodder.`;
+  if (tag.name === '1 of 1') return 'Server-unique 1 OF 1 — a franchise-defining pull no rival club can own.';
+  if (tag.name === 'Mythic') return 'Mythic 90–92 superstar: amethyst tag and a tournament-winning ceiling.';
+  if (tag.name === 'Wonderkid') return 'Wonderkid 93–94: diamond tag and the ceiling to grow.';
+  if (tag.name === 'OTW') return 'OTW 95–96: One To Watch in the red tag.';
+  if (tag.name === 'Epic') return 'Epic 85–89: ruby tag, an elite starter.';
+  if (tag.name === 'Legendary') return 'Legendary 80–84: gold tag and elite fragging output.';
+  if (tag.name === 'Rare') return 'Rare 70–79: emerald tag, a dependable role player.';
+  if (tag.name === 'Uncommon') return 'Uncommon 55–69: silver tag, a solid rotation piece.';
+  return 'Common 40–54: bronze tag, solid utility.';
 };
 
 /** The one classic card back used by every player, MY PRO, 1 OF 1 and coach card. */
@@ -6419,10 +6349,7 @@ function CardInspectModal({ card, slot, onClose, action, album, inspectOnly = fa
   const packSource = card.packSource || t('Unknown source');
   const matchesPlayed = Math.max(cardWins(card.wins), Math.floor(Number(card.matches) || 0));
   const mvpCount = Math.max(0, Math.floor(Number(card.mvps) || 0));
-  const editionNote = card.tier === 'Major MVP' ? t('+3 OVR · 2× chemistry links on every pair')
-    : card.tier === 'TOTW' ? t('Team of the Week · +7 AIM and +7 CLT')
-      : card.tier === 'Wonderkid' ? t('Wonderkid · 80–86 OVR base · 2× match XP')
-        : card.era ? t('Era edition · proven veteran') : '';
+  const editionNote = '';
   const stats = [
     { key: 'aim', label: 'AIM', value: power.aim },
     { key: 'rfl', label: 'RFL', value: power.rfl },
@@ -6756,7 +6683,7 @@ function TradeUpPanel({ owned, squad, coachCard, onTradeUp }: { owned: OwnedCard
       const tag = CARD_TAGS.find((item) => item.name === entry);
       return <button key={entry} className={`filter-pill is-tag ${rarity === entry ? 'active' : ''}`} style={tag ? ({ '--tag-color': tag.color } as React.CSSProperties) : undefined} onClick={() => changeRarity(entry)}>{t(entry)}<span>{count}</span></button>;
     })}</div>
-    <div className="tradeup-status"><span><b>{selectedCards.length}</b> {t('/ 10 selected')}</span><span>{next ? `${t('Reward: 1 guaranteed')} ${t(next)} ${t('card')}` : rarity === 'Mythic' ? t('Mythic is the Trade-Up summit') : t('1 OF 1 only comes from packs')}</span></div>
+    <div className="tradeup-status"><span><b>{selectedCards.length}</b> {t('/ 10 selected')}</span><span>{next ? `${t('Reward: 1 guaranteed')} ${t(next)} ${t('card')}` : rarity === 'OTW' ? t('OTW is the Trade-Up summit') : t('1 OF 1 only comes from packs')}</span></div>
     {pool.length ? <div className="club-grid tradeup-grid">{pool.map((card) => {
       const picked = selected.includes(card.instanceId);
       return <div className={`club-item tradeup-item ${picked ? 'selected' : ''}`} key={card.instanceId}>
@@ -6935,7 +6862,7 @@ function Catalog({ owned, ownedIds, albumLocks, newCardIds, albumBonusClubs, alb
         return <div key={milestone.target} className={`album-milestone ${claimed ? 'claimed' : unlocked ? 'ready' : ''}`}>
           <div className="album-milestone-head"><strong>{milestone.target.toLocaleString()}</strong><span>{claimed ? <><Check size={12} /> {t('Claimed')}</> : `${albumCards.toLocaleString()}/${milestone.target.toLocaleString()}`}</span></div>
           <div className="album-milestone-bar"><i style={{ width: `${pct}%` }} /></div>
-          <small><Coins size={11} /> +{milestone.coins.toLocaleString()} {t('coins')}{milestone.pack ? ` · 1× ${t(milestone.pack === 'legend' ? 'Major Legend Pack' : 'Gold Prime Pack')}` : ''}{milestone.title ? ` · ${GRAND_COLLECTOR_TITLE}` : ''}</small>
+          <small><Coins size={11} /> +{milestone.coins.toLocaleString()} {t('coins')}{milestone.pack ? ` · 1× ${t(milestone.pack === 'legend' ? 'Legend Pack' : 'Prime Pack')}` : ''}{milestone.title ? ` · ${GRAND_COLLECTOR_TITLE}` : ''}</small>
           <button type="button" className={claimed ? 'album-milestone-done' : 'album-milestone-claim'} disabled={!unlocked || claimed} onClick={() => onClaimAlbumMilestone(milestone.target)}>{claimed ? <><Check size={12} /> {t('Claimed')}</> : unlocked ? <><Gift size={12} /> {t('Claim reward')}</> : <><Lock size={12} /> {t('Locked')}</>}</button>
         </div>;
       })}</div>
@@ -7024,7 +6951,7 @@ function TeamsPanel({ albumLocks, albumBonusClubs, albumCoachBonusClubs, ownedCo
       <div className="teams-stat"><span>{t('CLUBS COMPLETED')}</span><strong>{completed}<small>/{rows.length}</small></strong></div>
       <div className="teams-stat"><span>{t('CRESTS UNLOCKED')}</span><strong>{unlockedCrests}<small>/{rows.length}</small></strong></div>
       <div className="teams-stat"><span>{t('6/6 + COACH')}</span><strong>{sixCompleted}<small>/{rows.length}</small></strong></div>
-      <div className="teams-reward-note"><Gift size={18} /><div><strong>{t('Album 5/5 + 6/6 rewards')}</strong><p>{t('Lock all five players in the Album for')} <b>+1,500 {t('Coins')}</b> {t('and the club crest. Add the head coach for')} <b>+1,000 {t('Coins')} + 1× {t('Gold Prime Pack')}</b>.</p></div></div>
+      <div className="teams-reward-note"><Gift size={18} /><div><strong>{t('Album 5/5 + 6/6 rewards')}</strong><p>{t('Lock all five players in the Album for')} <b>+1,500 {t('Coins')}</b> {t('and the club crest. Add the head coach for')} <b>+1,000 {t('Coins')} + 1× {t('Prime Pack')}</b>.</p></div></div>
       {badge && <div className="teams-equipped"><span className="team-emblem crest-large"><ClubCrest seed={badge} size={30} /></span><div><span>{t('EQUIPPED BADGE')}</span><strong>{badge}</strong></div><button onClick={() => onEquip(undefined)}>{t('Remove')}</button></div>}
     </div>
     <div className="club-toolbar">
@@ -7057,9 +6984,8 @@ function TeamsPanel({ albumLocks, albumBonusClubs, albumCoachBonusClubs, ownedCo
 const BOT_MARKET_CLUBS = CLUB_GROUPS.slice(0, 48).map((club) => club.name);
 /**
  * AI БОТ price bands. A bot listing must sit inside its OVR band — never above
- * the ceiling and never below the floor. Mythic, numbered /50, Major MVP,
- * Wonderkid, Era Icon and 1 OF 1 cards are exclusive to real managers: bots may
- * never list them.
+ * the ceiling and never below the floor. Mythic, Wonderkid, OTW and 1 of 1
+ * cards are exclusive to real managers: bots may never list them.
  */
 /**
  * A bot listing uses the same economy band as a human listing for that OVR, so
@@ -7076,11 +7002,11 @@ const aiBotPrice = (ovr: number): number => {
   const price = floor + (ceiling - floor) * (0.3 + ratio * 0.35 + Math.random() * 0.2);
   return Math.min(ceiling, Math.max(floor, Math.round(price / 50) * 50));
 };
-const AI_BOT_EXCLUSIVE_RARITIES = new Set(['Mythic', '1 of 1', 'Major MVP', 'Wonderkid', 'Era']);
-const AI_BOT_ALLOWED_TIERS = new Set(['Bronze', 'Silver', 'Gold', 'Star', 'Icon']);
+const AI_BOT_EXCLUSIVE_RARITIES = new Set(['Mythic', 'Wonderkid', 'OTW', '1 of 1']);
+const AI_BOT_ALLOWED_TIERS = new Set(['Common', 'Uncommon', 'Rare', 'Legendary', 'Epic']);
 /**
- * A bot may only list a plain card: Bronze/Silver/Gold/Epic/Legendary OVR, no
- * serial, no era/special edition and nothing in the 90+ Mythic band.
+ * A bot may only list a plain card: Common/Uncommon/Rare/Legendary/Epic OVR,
+ * no serial, no 1 of 1 and nothing in the 90+ band.
  */
 const isStandardBotCard = (snapshot: unknown): boolean => {
   if (!snapshot || typeof snapshot !== 'object') return false;
@@ -7139,7 +7065,7 @@ const createBotListing = (): MarketListing => {
   };
 };
 
-const BOT_MARKET_KEY = 'cs2-market-bot-rotation-v5';
+const BOT_MARKET_KEY = 'cs2-market-bot-rotation-v6';
 const BOT_MARKET_MS = 5 * 60 * 1000;
 const BOT_MARKET_SIZE = 10;
 type BotMarketRotation = { at: number; listings: MarketListing[] };
@@ -7274,7 +7200,7 @@ function MarketPage({ userId, coins, owned, ownedCoaches, coachCard, squad, save
       const wanted = roleFilter === 'Support' ? 'Lurker' : roleFilter;
       if (String(card.role ?? 'Rifler') !== wanted) return false;
     }
-    if (rarityFilter !== 'All' && cardTagForCard({ ovr: Number((card as { ovr?: number }).ovr) || 70, variant: (card as { variant?: string }).variant, oneOfOne: (card as { oneOfOne?: boolean }).oneOfOne, serial: (card as { serial?: string }).serial }).name !== rarityFilter) return false;
+    if (rarityFilter !== 'All' && cardTagForCard({ ovr: Number((card as { ovr?: number }).ovr) || 40, oneOfOne: (card as { oneOfOne?: boolean }).oneOfOne, serial: (card as { serial?: string }).serial }).name !== rarityFilter) return false;
     return true;
   };
   const sortListings = (a: MarketListing, b: MarketListing): number => priceSort === 'price-low' ? a.price - b.price : priceSort === 'price-high' ? b.price - a.price : b.createdAt - a.createdAt;
@@ -7430,9 +7356,10 @@ function MarketPage({ userId, coins, owned, ownedCoaches, coachCard, squad, save
       {note && <div className="market-note">{note}</div>}
       {claimable.length > 0 && <div className="market-claims">{claimable.map((listing) => { const card = listing.card as { name?: string }; return <div className="market-claim-row" key={listing.id}><div><strong>{t('Sale')} · {typeof card.name === 'string' ? card.name : t('Card')}</strong><small>{t('Sold for')} {listing.price.toLocaleString()} {t('coins')}</small></div><button className="primary-button" onClick={() => void runClaim(listing)}><Coins size={13} /> {t('Claim')} {marketPayout(listing.price).toLocaleString()}</button></div>; })}</div>}
       {mine.length ? <div className="market-list">{mine.map((listing) => {
-        const card = listing.card as { name?: string; team?: string; tier?: string; ovr?: number };
+        const card = listing.card as { name?: string; team?: string; ovr?: number; oneOfOne?: boolean; serial?: string };
+        const listingTag = cardTagForCard({ ovr: Number(card.ovr) || 40, oneOfOne: Boolean(card.oneOfOne), serial: card.serial });
         return <div className="market-list-row" key={listing.id}>
-          <div className="market-card-top"><span className="team-emblem"><ClubCrest seed={String(card.team ?? '')} size={28} /></span><div><strong>{typeof card.name === 'string' ? card.name : t('Card')}</strong><small>{t(String(card.tier ?? 'Gold'))} · OVR {Number(card.ovr) || 0}</small></div></div>
+          <div className="market-card-top"><span className="team-emblem"><ClubCrest seed={String(card.team ?? '')} size={28} /></span><div><strong>{typeof card.name === 'string' ? card.name : t('Card')}</strong><small>{t(listingTag.name)} · OVR {Number(card.ovr) || 0}</small></div></div>
           <span className={`market-status ${listing.status}`}>{listing.status === 'sold' ? (listing.claimed ? t('Paid out') : t('Sold · payout ready')) : t('Live')}</span>
           <strong className="market-list-price">{listing.price.toLocaleString()}</strong>
           {listing.status === 'open' ? <button className="league-ghost" onClick={() => void runCancel(listing)}>{t('Cancel Listing')}</button> : listing.claimed ? <span className="market-muted">{t('Settled')}</span> : <button className="primary-button" onClick={() => void runClaim(listing)}>{t('Claim')} {marketPayout(listing.price).toLocaleString()}</button>}
@@ -8896,17 +8823,17 @@ const rosterVisualCard = (input: {
     team: input.team || base?.team || fallbackTeam,
     country: input.country || base?.country || '',
     role,
-    // A club-crafted MY PRO keeps its own frame instead of a Gold player tier.
-    tier: isMyPro ? 'Gold' : tierFromOvr(ovr),
+    // A club-crafted MY PRO keeps its own frame; every player card reads its OVR tier.
+    tier: tierFromOvr(ovr),
     ovr,
     aim: Math.max(1, Math.min(99, Math.round(input.aim ?? stats.aim))),
     rfl: Math.max(1, Math.min(99, Math.round(input.rfl ?? stats.rfl))),
     sns: Math.max(1, Math.min(99, Math.round(input.sns ?? stats.sns))),
     clt: Math.max(1, Math.min(99, Math.round(input.clt ?? stats.clt))),
     portrait: input.portrait || base?.portrait || proPortraitFor(input.name),
-    serial: isMyPro ? 'MY PRO' : input.serial ?? base?.serial,
-    rarity: isMyPro ? 'Legendary' : (input.rarity as RarityBand | undefined) ?? rarityForOvr(ovr),
-    oneOfOne: isMyPro ? false : Boolean(input.oneOfOne) || ovr >= 95,
+    serial: isMyPro ? (ovr >= 85 ? serialForOvr(Math.min(96, ovr), `roster-${input.name}`) : 'MY PRO') : (Boolean(input.oneOfOne) ? '1 OF 1' : normalizeSerialForOvr(ovr, input.serial, `roster-${input.name}`)),
+    rarity: isMyPro ? undefined : cardTagForCard({ ovr, oneOfOne: Boolean(input.oneOfOne), serial: input.serial }).name,
+    oneOfOne: isMyPro ? false : Boolean(input.oneOfOne),
     myPro: isMyPro,
     myProXp: Math.max(0, Math.floor(Number(input.myProXp) || 0)),
     myProClub: input.myProClub,
@@ -9061,7 +8988,7 @@ function ProfilePage({ profile, setProfile, managerXp, trophies, career, myPro, 
               <li><span>{t('Quick Arena win')}</span><b>+100 XP + {t('reward bonus')}</b></li>
               <li><span>{t('Free Daily Pack')}</span><b>+{PACK_XP.daily} XP</b></li>
               <li><span>{t('Starter / Prime Pack')}</span><b>+{PACK_XP.prime} XP</b></li>
-              <li><span>{t('Wonderkid / Major Pack')}</span><b>+{PACK_XP.wonderkid} XP</b></li>
+              <li><span>{t('Wonderkid / Legend Pack')}</span><b>+{PACK_XP.wonderkid} XP</b></li>
               <li><span>{t('Album Vault lock')}</span><b>+{MANAGER_XP.albumLock} XP {t('per card')}</b></li>
               <li><span>{t('Album 5/5 team')}</span><b>+{MANAGER_XP.albumTeam} XP</b></li>
               <li><span>{t('Trade-Up 10 → 1')}</span><b>+{MANAGER_XP.tradeUp} XP</b></li>
@@ -9136,10 +9063,10 @@ function LevelRewardsModal({ managerXp, onClose }: { managerXp: number; onClose:
   const level = managerLevel(managerXp);
   const milestones = [
     { level: 5, label: 'My Pro' },
-    { level: 10, label: 'Gold Prime Pack' },
+    { level: 10, label: 'Prime Pack' },
     { level: 20, label: 'Wonderkid Pack' },
     { level: 35, label: 'Mythic Emblem' },
-    { level: 50, label: 'Major Legend Pack + Hall of Fame Title' },
+    { level: 50, label: 'Legend Pack + Hall of Fame Title' },
   ];
   return <ModalPortal><div className="league-overlay level-rewards-overlay" onClick={onClose}>
     <div className="level-rewards-modal" role="dialog" aria-modal="true" aria-label={t('Level Rewards')} onClick={(event) => event.stopPropagation()}>
@@ -9162,11 +9089,11 @@ function LevelRewardsModal({ managerXp, onClose }: { managerXp: number; onClose:
   </div></ModalPortal>;
 }
 
-function CreationModal({ onComplete }: { onComplete: (profile: Profile) => void }) { const { t } = useI18n(); const [profile, setProfile] = useState<Profile>(createProfile); const complete = (): void => { const nickname = profile.nickname.trim() || t('Coach'); onComplete({ ...profile, nickname, teamName: profile.teamName.trim() || `${nickname} Esports` }); }; return <div className="creation-screen"><div className="creation-panel"><div className="creation-intro"><div className="ut-logo centered"><div className="ut-logo-icon"><Crosshair size={22} /></div><div><strong>CS2</strong><span>ULTIMATE TEAM</span></div></div><div className="eyebrow orange">{t('WELCOME TO')} {t('Season').toUpperCase()} 00</div><h1>{t('Build your legacy.')}</h1><p>{t('Assemble a squad from the biggest names in Counter-Strike and take your club to the Major.')}</p><div className="intro-points"><span><Sparkles size={15} /> {database.length} {t('real player cards')}</span><span><Trophy size={15} /> 5 {t('card tiers')}</span><span><Coins size={15} /> 2,500 {t('starter coins')}</span></div></div><div className="creation-form"><div className="eyebrow">{t('MANAGER SETUP · 01')}</div><h2>{t('Who is calling the shots?')}</h2><label className="creation-label"><span>{t('Manager Nickname')}</span><input autoFocus value={profile.nickname} onChange={(event) => setProfile({ ...profile, nickname: event.target.value })} placeholder={t('Enter your nickname')} maxLength={22} /></label><label className="creation-label"><span>{t('Team Name')}</span><input value={profile.teamName} onChange={(event) => setProfile({ ...profile, teamName: event.target.value })} placeholder={t('Enter your club name')} maxLength={22} /></label><div className="creation-label"><span>{t('Choose your manager avatar')}</span><div className="avatar-picker creation-avatars">{(Object.keys(avatarDetails) as Avatar[]).map((avatar) => <button key={avatar} onClick={() => setProfile({ ...profile, avatar })} className={profile.avatar === avatar ? 'selected' : ''} style={{ '--avatar-color': avatarDetails[avatar].color } as React.CSSProperties}><span>{avatarDetails[avatar].icon}</span><small>{t(avatarDetails[avatar].label)}</small></button>)}</div></div><div className="creation-label"><span>{t('Select your team perk')}</span><div className="perk-picker creation-perks">{SLOT1_PERKS.map((perk) => <button key={perk} onClick={() => setProfile({ ...profile, perk })} className={profile.perk === perk ? 'selected' : ''}><span className="perk-icon">{perk === 'Tactical Genius' ? <Target size={16} /> : perk === 'Aim Coach' ? <Crosshair size={16} /> : <Search size={16} />}</span><span><strong>{t(perk)}</strong><small>{t(perkDetails[perk])}</small></span></button>)}</div></div><button className="primary-button creation-submit" onClick={complete}>{t('Create manager & open starter squad')} <ChevronRight size={16} /></button></div></div></div>; }
+function CreationModal({ onComplete }: { onComplete: (profile: Profile) => void }) { const { t } = useI18n(); const [profile, setProfile] = useState<Profile>(createProfile); const complete = (): void => { const nickname = profile.nickname.trim() || t('Coach'); onComplete({ ...profile, nickname, teamName: profile.teamName.trim() || `${nickname} Esports` }); }; return <div className="creation-screen"><div className="creation-panel"><div className="creation-intro"><div className="ut-logo centered"><div className="ut-logo-icon"><Crosshair size={22} /></div><div><strong>CS2</strong><span>ULTIMATE TEAM</span></div></div><div className="eyebrow orange">{t('WELCOME TO')} {t('Season').toUpperCase()} 00</div><h1>{t('Build your legacy.')}</h1><p>{t('Assemble a squad from the biggest names in Counter-Strike and take your club to the Major.')}</p><div className="intro-points"><span><Sparkles size={15} /> {database.length} {t('real player cards')}</span><span><Trophy size={15} /> 9 {t('card tiers')}</span><span><Coins size={15} /> 2,500 {t('starter coins')}</span></div></div><div className="creation-form"><div className="eyebrow">{t('MANAGER SETUP · 01')}</div><h2>{t('Who is calling the shots?')}</h2><label className="creation-label"><span>{t('Manager Nickname')}</span><input autoFocus value={profile.nickname} onChange={(event) => setProfile({ ...profile, nickname: event.target.value })} placeholder={t('Enter your nickname')} maxLength={22} /></label><label className="creation-label"><span>{t('Team Name')}</span><input value={profile.teamName} onChange={(event) => setProfile({ ...profile, teamName: event.target.value })} placeholder={t('Enter your club name')} maxLength={22} /></label><div className="creation-label"><span>{t('Choose your manager avatar')}</span><div className="avatar-picker creation-avatars">{(Object.keys(avatarDetails) as Avatar[]).map((avatar) => <button key={avatar} onClick={() => setProfile({ ...profile, avatar })} className={profile.avatar === avatar ? 'selected' : ''} style={{ '--avatar-color': avatarDetails[avatar].color } as React.CSSProperties}><span>{avatarDetails[avatar].icon}</span><small>{t(avatarDetails[avatar].label)}</small></button>)}</div></div><div className="creation-label"><span>{t('Select your team perk')}</span><div className="perk-picker creation-perks">{SLOT1_PERKS.map((perk) => <button key={perk} onClick={() => setProfile({ ...profile, perk })} className={profile.perk === perk ? 'selected' : ''}><span className="perk-icon">{perk === 'Tactical Genius' ? <Target size={16} /> : perk === 'Aim Coach' ? <Crosshair size={16} /> : <Search size={16} />}</span><span><strong>{t(perk)}</strong><small>{t(perkDetails[perk])}</small></span></button>)}</div></div><button className="primary-button creation-submit" onClick={complete}>{t('Create manager & open starter squad')} <ChevronRight size={16} /></button></div></div></div>; }
 
 function PackOverlay({ pack, coaches, onClose, onReveal, onRevealAll, onContinue, onAgain, onChoosePack, againDisabled, againNote }: { pack: PackCard[]; coaches: CoachCard[]; onClose: () => void; onReveal: (instanceId: string) => void; onRevealAll: () => void; onContinue: () => void; onAgain: () => void; onChoosePack: () => void; againDisabled: boolean; againNote: string }) {
   const { t } = useI18n();
-  const walkoutCard = pack.find((card) => card.tier === 'Major MVP') ?? pack.find((card) => card.tier === 'TOTW') ?? pack.find((card) => card.tier === 'Wonderkid') ?? pack.find((card) => card.tier === 'Icon') ?? pack.find((card) => card.tier === 'Star') ?? pack.find((card) => card.tier === 'Gold');
+  const walkoutCard = pack.reduce<(typeof pack)[number] | undefined>((best, card) => (!best || RARITY_RANK[cardTagForCard(card).name] > RARITY_RANK[cardTagForCard(best).name] ? card : best), undefined);
   const [walkout, setWalkout] = useState(Boolean(walkoutCard));
   const [step, setStep] = useState(0);
   useEffect(() => {
@@ -9214,14 +9141,9 @@ const CHEM_REGION: Record<string, string> = {
 };
 const chemistryRegion = (country: string): string => CHEM_REGION[country.trim().toUpperCase()] ?? '';
 const isUniversalIcon = (card: OwnedCard): boolean => {
-  const ovr = cardPower(card).ovr;
-  if (ovr < 90) return false;
-  const serial = String(card.serial ?? '').toUpperCase();
-  return card.oneOfOne === true
-    || card.tier === 'Major MVP'
-    || card.tier === 'Icon'
-    || card.rarity === 'Mythic'
-    || serial.endsWith('/50');
+  if (card.myPro) return false;
+  const tag = cardTagForCard({ ovr: cardPower(card).ovr, oneOfOne: card.oneOfOne, rarity: card.rarity, serial: card.serial });
+  return tag.min >= 90;
 };
 function calculateChemistry(cards: OwnedCard[], perks: Perk[], tactChemBonus = 0, coachChemBonus = 0, myProChemBonus = 0): number {
   if (!cards.length) return 0;

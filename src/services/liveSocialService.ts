@@ -8,6 +8,7 @@
  */
 import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js';
 import { getSupabase } from './supabase';
+import { cardTagForCard, normalizeSerialForOvr } from '../data/cardTags';
 
 export type LiveDrop = {
   id: string;
@@ -89,25 +90,19 @@ const asTime = (value: string | null | undefined): number => {
   return Number.isFinite(parsed) ? parsed : 0;
 };
 
-/** Mythic /50, Major MVP Mythic and 1-of-1 pulls are server-alert worthy. */
+/** Wonderkid, OTW and 1-of-1 pulls are server-alert worthy. */
 export const isServerRareDrop = (drop: Pick<LiveDrop, 'rarity' | 'serial' | 'tier' | 'card'>): boolean => {
-  const rarity = drop.rarity.toLowerCase();
-  const serial = drop.serial.toLowerCase();
-  return rarity === 'mythic'
-    || rarity === '1 of 1'
-    || serial.includes('/50')
-    || serial === '1 of 1'
-    || Boolean(drop.card.oneOfOne)
-    || drop.tier === 'Major MVP';
+  const serial = String(drop.serial ?? '').toUpperCase();
+  return ['Wonderkid', 'OTW', '1 of 1'].includes(drop.rarity)
+    || serial === '1 OF 1'
+    || Boolean(drop.card.oneOfOne);
 };
 
-/** Epic 80+, Legendary /100, Mythic /50, Major MVP and 1-of-1 cards feed the ticker. */
+/** Every numbered 85+ card (Epic through 1 of 1) feeds the ticker. */
 export const isTickerRareDrop = (card: { rarity?: string; serial?: string; tier?: string; oneOfOne?: boolean; ovr?: number }): boolean => {
   if (card.oneOfOne) return true;
-  if (card.tier === 'Major MVP' || card.tier === 'TOTW' || card.tier === 'Icon') return true;
-  if (card.serial === '1 OF 1') return true;
-  if (card.rarity === 'Epic') return Math.max(0, Math.round(Number(card.ovr) || 0)) >= 80;
-  return ['Legendary', 'Mythic', '1 of 1'].includes(card.rarity ?? '');
+  const tag = cardTagForCard({ ovr: Number(card.ovr) || 0, oneOfOne: Boolean(card.oneOfOne), rarity: card.rarity, serial: card.serial });
+  return tag.min >= 85;
 };
 
 /**
@@ -157,19 +152,23 @@ const toDrop = (row: DropRow): LiveDrop => {
   const portraitUrl = typeof row.portrait_url === 'string' ? row.portrait_url : '';
   const playerName = String(row.player_name ?? row.card_name ?? snapshot.name ?? 'Unknown player');
   const cardName = String(row.card_name ?? row.player_name ?? snapshot.name ?? 'Unknown card');
-  const serial = String(row.serial ?? snapshot.serial ?? '');
-  const rarity = String(row.rarity ?? snapshot.rarity ?? '');
-  const tier = String(row.tier ?? snapshot.tier ?? '');
+  const storedSerial = String(row.serial ?? snapshot.serial ?? '');
   const ovr = Math.max(0, Math.round(Number(row.ovr ?? snapshot.ovr) || 0));
+  const oneOfOne = Boolean(snapshot.oneOfOne) || storedSerial.toUpperCase() === '1 OF 1' || String(row.rarity ?? snapshot.rarity ?? '') === '1 of 1';
+  const tag = oneOfOne ? cardTagForCard({ ovr: 99, oneOfOne: true }) : cardTagForCard({ ovr, serial: storedSerial });
+  const serial = oneOfOne ? '1 OF 1' : normalizeSerialForOvr(ovr, storedSerial, String(row.id ?? snapshot.instanceId ?? cardName)) ?? '';
+  const rarity = tag.name;
+  const tier = tag.name;
   // The server feed can carry only the card identity columns, so rebuild a
   // minimal inspectable card from the row when there is no full snapshot.
   const card: Record<string, unknown> = {
     ...snapshot,
     name: snapshot.name ?? playerName,
     ovr: snapshot.ovr ?? ovr,
-    rarity: snapshot.rarity ?? rarity,
-    serial: snapshot.serial ?? serial,
-    tier: snapshot.tier ?? tier,
+    rarity,
+    serial,
+    tier,
+    ...(oneOfOne ? { oneOfOne: true } : {}),
     ...(portraitUrl ? { portrait: snapshot.portrait ?? portraitUrl } : {}),
   };
   return {
@@ -270,18 +269,22 @@ const collectProfileDrops = (rows: ProfileRow[], limit: number, accept: (card: P
     const managerName = String(row.manager_name ?? profile?.nickname ?? 'A manager');
     cards.forEach((card) => {
       if (!card || typeof card !== 'object') return;
-      const rarity = String(card.rarity ?? '');
-      const serial = String(card.serial ?? '');
-      const tier = String(card.tier ?? '');
       const ovr = Math.max(0, Math.round(Number(card.ovr) || 0));
       const name = String(card.name ?? '');
       if (!name) return;
-      if (!accept({ rarity, serial, tier, ovr, oneOfOne: Boolean(card.oneOfOne) })) return;
+      const rawSerial = String(card.serial ?? '');
+      const oneOfOne = Boolean(card.oneOfOne) || rawSerial.toUpperCase() === '1 OF 1' || String(card.rarity ?? '') === '1 of 1';
+      const tag = oneOfOne ? cardTagForCard({ ovr: 99, oneOfOne: true }) : cardTagForCard({ ovr, serial: rawSerial });
+      const serial = oneOfOne ? '1 OF 1' : normalizeSerialForOvr(ovr, rawSerial, String(card.instanceId ?? card.id ?? name)) ?? '';
+      const rarity = tag.name;
+      const tier = tag.name;
+      if (!accept({ rarity, serial, tier, ovr, oneOfOne })) return;
       const puller = String(card.pulledBy ?? managerName);
       const key = `${clubName}|${name}|${String(card.instanceId ?? card.id ?? serial)}`;
       if (seen.has(key)) return;
       seen.add(key);
       const pulledAt = Number(card.pulledAt);
+      const normalizedCard = { ...card, serial, rarity, tier, ...(oneOfOne ? { oneOfOne: true } : {}) };
       drops.push({
         id: `profile-${String(card.instanceId ?? card.id ?? name)}`,
         playerName: name,
@@ -292,7 +295,7 @@ const collectProfileDrops = (rows: ProfileRow[], limit: number, accept: (card: P
         tier,
         rarity,
         ovr,
-        card,
+        card: normalizedCard,
         createdAt: Number.isFinite(pulledAt) && pulledAt > 0 ? pulledAt : asTime(row.updated_at) || Date.now(),
       });
     });
@@ -326,7 +329,7 @@ export async function fetchLiveDropsFeed(limit = 20, minimum = 10): Promise<Live
   if (remote.length >= minimum) return remote;
   if (Date.now() - lastProfileScanAt < PROFILE_SCAN_INTERVAL_MS) return remote;
   lastProfileScanAt = Date.now();
-  const seeded = await scanProfileDrops(limit, (card) => card.ovr >= 75);
+  const seeded = await scanProfileDrops(limit, (card) => card.ovr >= 85);
   if (!seeded.length) return remote;
   const seen = new Set(remote.map((drop) => `${drop.cardName}|${drop.serial}|${drop.ovr}`));
   return [...remote, ...seeded.filter((drop) => !seen.has(`${drop.cardName}|${drop.serial}|${drop.ovr}`))]

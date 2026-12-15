@@ -6,6 +6,7 @@
  * actually fielded (their card levels included), not against a bot rating.
  */
 import { getSupabase } from './supabase';
+import { cardTagForCard, normalizeSerialForOvr } from '../data/cardTags';
 
 export type ChallengeRosterSpot = {
   role: string;
@@ -178,7 +179,12 @@ const toManager = (row: ManagerRow): ChallengeManager => {
       role: typeof card.role === 'string' ? card.role : 'Rifler',
       name: card.name,
       team: typeof card.team === 'string' ? card.team : 'Free agent',
-      tier: typeof card.tier === 'string' ? card.tier : 'Gold',
+      tier: cardTagForCard({
+        ovr: Math.min(99, Math.max(1, Math.round(Number(card.ovr) || 50)) + levelBonus(Number(card.level))),
+        oneOfOne: Boolean(card.oneOfOne),
+        rarity: card.rarity,
+        serial: card.serial,
+      }).name,
       ovr: Math.min(99, Math.max(1, Math.round(Number(card.ovr) || 50)) + levelBonus(Number(card.level))),
     });
   });
@@ -294,13 +300,16 @@ export async function fetchClubPreview(userId: string): Promise<ClubPreview | nu
     seen.add(instanceId);
     const ovr = clampOvr(Number(card.ovr) || 50);
     const stat = (value: unknown): number => clampOvr(Number(value) || ovr);
+    const oneOfOne = Boolean(card.oneOfOne) || card.serial === '1 OF 1' || card.rarity === '1 of 1';
+    const tag = cardTagForCard({ ovr, oneOfOne, rarity: card.rarity, serial: card.serial });
+    const serial = normalizeSerialForOvr(ovr, typeof card.serial === 'string' ? card.serial : undefined, instanceId);
     players.push({
       instanceId,
       name: card.name.trim(),
       team: typeof card.team === 'string' ? card.team : 'Free agent',
       country: typeof card.country === 'string' ? card.country : '',
       role: typeof card.role === 'string' ? card.role : 'Rifler',
-      tier: typeof card.tier === 'string' ? card.tier : 'Gold',
+      tier: tag.name,
       ovr,
       level: Math.min(5, Math.max(1, Math.floor(Number(card.level) || 1))),
       aim: stat(card.aim),
@@ -308,9 +317,9 @@ export async function fetchClubPreview(userId: string): Promise<ClubPreview | nu
       sns: stat(card.sns),
       clt: stat(card.clt),
       portrait: typeof card.portrait === 'string' ? card.portrait : undefined,
-      serial: typeof card.serial === 'string' ? card.serial : undefined,
-      rarity: typeof card.rarity === 'string' ? card.rarity : undefined,
-      oneOfOne: Boolean(card.oneOfOne),
+      serial,
+      rarity: tag.name,
+      oneOfOne,
       myPro: Boolean(card.myPro),
       myProXp: Math.max(0, Math.floor(Number(card.myProXp) || 0)),
       myProClub: typeof card.myProClub === 'string' ? card.myProClub : undefined,

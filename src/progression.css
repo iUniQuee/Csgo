@@ -337,17 +337,17 @@
   text-align: center;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .05), 0 10px 26px rgba(2, 6, 23, .35);
 }
-.coach-collectible.tier-icon {
+.coach-collectible.tier-legacy-7 {
   border-color: rgba(250, 204, 21, .45);
   background:
     radial-gradient(circle at 50% 0%, rgba(250, 204, 21, .16), transparent 60%),
     linear-gradient(160deg, #2b2438, #1a1b2b 62%, #111827);
 }
-.coach-collectible.tier-bronze { border-color: rgba(251, 146, 60, .35); }
+.coach-collectible.tier-legacy-3 { border-color: rgba(251, 146, 60, .35); }
 .coach-collectible.compact { padding: .6rem .5rem; }
 .coach-collectible-top { display: flex; width: 100%; align-items: flex-start; justify-content: space-between; color: #a5b4fc; font-size: 7px; font-weight: 900; letter-spacing: .1em; }
 .coach-collectible-top b { color: #ddd6fe; font-size: 1.2rem; line-height: .9; letter-spacing: 0; }
-.coach-collectible.tier-icon .coach-collectible-top b { color: #fde68a; }
+.coach-collectible.tier-legacy-7 .coach-collectible-top b { color: #fde68a; }
 .coach-collectible-avatar {
   display: flex;
   height: 3rem;
@@ -368,7 +368,7 @@
 .coach-collectible > strong { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #f8fafc; font-size: .82rem; font-weight: 900; }
 .coach-collectible > small { display: flex; max-width: 100%; align-items: center; gap: .25rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #94a3b8; font-size: 8px; font-weight: 700; }
 .coach-collectible > em { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #c4b5fd; font-size: 7px; font-style: normal; font-weight: 700; }
-.coach-collectible.tier-icon > em { color: #fcd34d; }
+.coach-collectible.tier-legacy-7 > em { color: #fcd34d; }
 .coach-collectible-boosts { display: flex; width: 100%; justify-content: center; gap: .25rem; margin-top: .35rem; }
 .coach-collectible-boosts span { border: 1px solid rgba(167, 139, 250, .25); border-radius: 999px; background: rgba(139, 92, 246, .12); padding: .16rem .3rem; color: #c4b5fd; font-size: 6px; font-weight: 900; letter-spacing: .03em; }
 
@@ -501,11 +501,15 @@
 }
 
 /* ── Expanded coach cards: 45–92 OVR, gold/royal/slate identity ───────── */
-.coach-tier-common { --coach-accent: #94a3b8; --coach-deep: #334155; --coach-soft: rgba(148, 163, 184, .18); }
-.coach-tier-uncommon { --coach-accent: #cbd5e1; --coach-deep: #475569; --coach-soft: rgba(203, 213, 225, .3); }
-.coach-tier-rare { --coach-accent: #60a5fa; --coach-deep: #1e3a8a; --coach-soft: rgba(96, 165, 250, .28); }
-.coach-tier-epic { --coach-accent: #a78bfa; --coach-deep: #4c1d95; --coach-soft: rgba(167, 139, 250, .32); }
-.coach-tier-legendary { --coach-accent: #fbbf24; --coach-deep: #78350f; --coach-soft: rgba(251, 191, 36, .3); }
+.coach-tier-common { --coach-accent: #b5703a; --coach-deep: #57371d; --coach-soft: rgba(181, 112, 58, .24); }
+.coach-tier-uncommon { --coach-accent: #c3cbd9; --coach-deep: #46505f; --coach-soft: rgba(195, 203, 217, .28); }
+.coach-tier-rare { --coach-accent: #4ade80; --coach-deep: #166534; --coach-soft: rgba(74, 222, 128, .26); }
+.coach-tier-legendary { --coach-accent: #f5c451; --coach-deep: #78350f; --coach-soft: rgba(245, 196, 81, .3); }
+.coach-tier-epic { --coach-accent: #b91c1c; --coach-deep: #5b0b0b; --coach-soft: rgba(185, 28, 28, .3); }
+.coach-tier-mythic { --coach-accent: #a855f7; --coach-deep: #4c1d95; --coach-soft: rgba(168, 85, 247, .32); }
+.coach-tier-wonderkid { --coach-accent: #3b82f6; --coach-deep: #1e3a8a; --coach-soft: rgba(59, 130, 246, .3); }
+.coach-tier-otw { --coach-accent: #ef4444; --coach-deep: #7f1d1d; --coach-soft: rgba(239, 68, 68, .3); }
+.coach-tier-1-of-1 { --coach-accent: #f8fafc; --coach-deep: #b45309; --coach-soft: rgba(251, 191, 36, .32); }
 
 .coach-card-slot,
 .coach-collectible {
@@ -620,7 +624,7 @@
 .squad-slot > .coach-card-slot > strong { max-width: 100%; }
 
 /* ── MY PRO: OVR-evolving frames + uploaded portrait ───────────────────── */
-.fut-card.is-mypro.mypro-frame-bronze {
+.fut-card.is-mypro.mypro-frame-common {
   --frame-metal: linear-gradient(135deg, #fff0d9 0%, #d99a57 24%, #ffe2b8 48%, #9c5f2a 72%, #e0a96d 100%);
   --frame-edge: rgba(255, 231, 199, .95);
   --frame-line: rgba(255, 238, 211, .95);
@@ -630,7 +634,7 @@
   --card-surface: linear-gradient(160deg, #fff4e5 0%, #eac9a7 52%, #c58e59 100%);
   --mypro-aura: rgba(217, 154, 87, .55);
 }
-.fut-card.is-mypro.mypro-frame-silver {
+.fut-card.is-mypro.mypro-frame-uncommon {
   --frame-metal: linear-gradient(135deg, #ffffff 0%, #aeb9c9 22%, #f8fafc 46%, #5e7188 70%, #d7e2ee 100%);
   --frame-edge: rgba(255, 255, 255, .98);
   --frame-line: rgba(255, 255, 255, .98);
@@ -640,7 +644,7 @@
   --card-surface: linear-gradient(160deg, #f8fafc 0%, #d7e2ee 48%, #aebccc 100%);
   --mypro-aura: rgba(186, 230, 253, .7);
 }
-.fut-card.is-mypro.mypro-frame-sapphire {
+.fut-card.is-mypro.mypro-frame-rare {
   --frame-metal: linear-gradient(135deg, #dbeafe 0%, #38bdf8 20%, #1d4ed8 43%, #bfdbfe 65%, #0ea5e9 100%);
   --frame-edge: rgba(191, 219, 254, .98);
   --frame-line: rgba(224, 242, 254, .98);
@@ -660,7 +664,7 @@
   --card-surface: linear-gradient(160deg, #faf5ff 0%, #e9d5ff 48%, #c084fc 100%);
   --mypro-aura: rgba(192, 132, 252, .72);
 }
-.fut-card.is-mypro.mypro-frame-gold {
+.fut-card.is-mypro.mypro-frame-legendary {
   --frame-metal: linear-gradient(135deg, #fffbe6 0%, #f5c451 18%, #fff6c9 40%, #a67c00 62%, #5b4207 82%, #ffe9a8 100%);
   --frame-edge: rgba(255, 246, 201, .98);
   --frame-line: rgba(255, 250, 220, .98);
@@ -670,7 +674,7 @@
   --card-surface: linear-gradient(160deg, #fffdf2 0%, #ffe9a8 46%, #e0b84c 100%);
   --mypro-aura: rgba(255, 215, 106, .8);
 }
-.fut-card.is-mypro.mypro-frame-crimson {
+.fut-card.is-mypro.mypro-frame-epic {
   --frame-metal: linear-gradient(135deg, #fecdd3 0%, #e11d48 20%, #9d174d 42%, #a21caf 64%, #7e22ce 82%, #f0abfc 100%);
   --frame-edge: rgba(254, 205, 211, .98);
   --frame-line: rgba(255, 228, 230, .98);

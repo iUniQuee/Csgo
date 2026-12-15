@@ -10,6 +10,7 @@
  */
 import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js';
 import { getSupabase } from './supabase';
+import { cardTagForCard, normalizeSerialForOvr } from '../data/cardTags';
 
 /** Public channel every open trade inbox joins. */
 export const TRADE_CHANNEL = 'cs2ut-p2p-trades';
@@ -266,7 +267,11 @@ export async function fetchRivalInventory(userId: string): Promise<RivalInventor
     if (!instanceId || seen.has(instanceId) || reserved.has(instanceId)) return;
     if (card.myPro) return;
     seen.add(instanceId);
-    cards.push(card);
+    const ovr = Math.max(1, Math.min(99, Math.round(Number(card.ovr) || 40)));
+    const oneOfOne = Boolean(card.oneOfOne) || card.serial === '1 OF 1' || card.rarity === '1 of 1';
+    const tag = cardTagForCard({ ovr, oneOfOne, rarity: typeof card.rarity === 'string' ? card.rarity : undefined, serial: typeof card.serial === 'string' ? card.serial : undefined });
+    const serial = normalizeSerialForOvr(ovr, typeof card.serial === 'string' ? card.serial : undefined, instanceId);
+    cards.push({ ...card, ovr, tier: tag.name, rarity: oneOfOne ? '1 of 1' : tag.name, serial: oneOfOne ? '1 OF 1' : serial, oneOfOne });
   });
   cards.sort((left, right) => (Number(right.ovr) || 0) - (Number(left.ovr) || 0));
   // Coaches are saved per copy (objects); old saves hold plain coach ids.

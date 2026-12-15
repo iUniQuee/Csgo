@@ -5,27 +5,23 @@
  * expected at runtime: FutCard falls back to the built-in silhouette + team
  * emblem instead of showing a broken image.
  */
-import { CARD_TAGS, cardTagFor, type CardTag, type CardTagName } from './cardTags';
+import { CARD_TAGS, cardTagFor, serialForOvr, type CardTag, type CardTagName } from './cardTags';
 
 /**
- * The one place a card's tag comes from: its OVR plus its edition.
+ * The one place a card's tag comes from: its OVR.
  *
- * The eight tags (name, color, band) live in `cardTags.ts`. This module only
- * re-exports them, so a card can never take a name or a color from an edition.
+ * The nine tiers (name, color, band, serial run) live in `cardTags.ts`. This
+ * module only re-exports them, so a card can never take a name or a color from
+ * an edition or a variant.
  */
 export type RarityName = CardTagName;
-/** Edition labels: a tag on the card, never a grade or a color. */
-export type EditionName = 'Wonderkid' | 'OTW' | 'Era' | 'TOTW' | 'Major MVP';
-export type RarityBand = RarityName | EditionName;
+export type RarityBand = RarityName;
 export type OvGrade = CardTag;
 
-/** Lowest OVR first: the eight tags live in `cardTags.ts` and nowhere else. */
+/** Lowest OVR first: the nine tiers live in `cardTags.ts` and nowhere else. */
 export const OVR_GRADES: readonly OvGrade[] = CARD_TAGS;
 
-/**
- * The tag of a rating alone. Name and color both come from `cardTags.ts`; a
- * 90–96 card without its edition reads Mythic.
- */
+/** The tag of a rating alone. Name, color and serial run come from `cardTags.ts`. */
 export const forOvr = (ovr: number): OvGrade => cardTagFor(ovr);
 
 export type ProPlayer2026 = {
@@ -1235,13 +1231,6 @@ export const HLTV_NUMBER_ONE_CHAMPIONS: HltvChampion[] = [
   { name: 'markeloff', realName: 'Yegor Markelov', years: '2010', team: 'NAVI', country: 'UA', role: 'AWPer', ovr: 99, adr: 80.5, kast: 72.8, majors: 0, majorsNote: '3× 1.6 Majors', top20: 3, mvps: 5, summary: '2010 оны анхны HLTV #1. NAVI-ийн AWPER, 1.6 үеийн гурван мэйжорын аварга.' },
 ];
 
-/** The canonical twenty Mythic stars whose numbered /50 editions exist. */
-export const MYTHIC_TOP20: string[] = [
-  'ZywOo', 'donk', 'ropz', 'm0NESY', 'sh1ro', 'molodoy', 'flameZ', 'frozen', 'KSCERATO', 'Spinx',
-  'Twistzz', 'mezii', 'Senzu', 'XANTARES', 'YEKINDAR', 'xertioN', 'torzsi', 'NiKo', 'iM', 'b1t',
-];
-const MYTHIC_TOP20_LOWER = new Set(MYTHIC_TOP20.map((name) => name.toLowerCase()));
-export const isMythicTop20 = (name: string): boolean => MYTHIC_TOP20_LOWER.has(name.trim().toLowerCase());
 /** HLTV year shown in the top-center band of a 1 OF 1 card. */
 export const hltvChampionYear = (champion: HltvChampion): string => champion.years.split('·').map((year) => year.trim()).filter(Boolean).pop() ?? '';
 
@@ -1346,8 +1335,8 @@ export const PRO_PLAYERS_2026: ProPlayer2026[] = [
   { name: 'malbsMd', team: 'G2 Esports', ovr: 87, role: 'Rifler', country: 'GT' },
   { name: 'stavn', team: 'NiP', ovr: 85, role: 'Rifler', country: 'DK' },
   { name: 'jabbi', team: 'NiP', ovr: 84, role: 'Rifler', country: 'DK' },
-  // Retired legends and free agents: tagged so their portraits keep dropping from
-  // the Wonderkid & Era Pack and the Major & 1-of-1 Legend Pack instead of sitting unused.
+  // Retired legends and free agents: their portraits stay in the catalog pools
+  // for the Wonderkid Pack and Legend Pack instead of sitting unused.
   { name: 'olofmeister', team: 'Legends', ovr: 86, role: 'Rifler', country: 'SE' },
   { name: 'GeT_RiGhT', team: 'Legends', ovr: 85, role: 'Support', country: 'SE' },
   { name: 'f0rest', team: 'Legends', ovr: 85, role: 'Rifler', country: 'SE' },
@@ -1411,7 +1400,7 @@ export const proPortraitFor = (name: string): string | undefined => {
 export const scaleLegacyOvr = (ovr: number): number => {
   const value = Math.max(40, Math.min(97, Math.round(ovr)));
   // 90–96 already sit on the top rung of the 40–97 ladder, so they keep their
-  // own number: a Mythic card must read the same OVR as its roster row.
+  // own number: a Mythic/Wonderkid/OTW card must match its roster OVR.
   if (value >= 90) return value;
   if (value >= 86) return Math.min(89, 87 + (value - 86));
   if (value >= 78) return Math.min(86, 80 + Math.round(((value - 78) / 7) * 6));
@@ -1423,23 +1412,17 @@ export const scaleLegacyOvr = (ovr: number): number => {
 export const rarityForOvr = (ovr: number): RarityName => forOvr(ovr).name;
 
 /**
- * Stable serial stamp for the twenty Mythic (90–96 OVR) stars only.
- *
- * Legendary (85–89) cards drop clean and unnumbered — the old /100 print run is
- * gone. 1 OF 1 is never implied here: it is minted exclusively by the Major &
- * 1-of-1 pack slot, which stamps its serial explicitly.
+ * Stable serial stamp for every 85+ OVR card: 85–89 /149, 90–92 /99,
+ * 93–94 /75, 95–96 /25. Cards below 85 are unnumbered.
  */
-export const serialFor = (ovr: number, seed: number): string | undefined => {
-  if (ovr < 90 || ovr > 96) return undefined;
-  return `#${String((seed % 50) + 1).padStart(2, '0')}/50`;
-};
+export const serialFor = (ovr: number, seed: number): string | undefined => serialForOvr(ovr, seed);
 
 /**
  * Verified Tier-1 superstars and legends.
  *
- * Only this group may be pulled at Legendary /100 (87–89), Mythic /50 (90–94)
- * or 1 OF 1 (95+). A regional or Tier-2 pro never exceeds the Epic ceiling,
- * however much a pack or a roll boosts them.
+ * Only this group may be pulled at 90+ (Mythic, Wonderkid, OTW) or 1 OF 1 (99).
+ * A regional or Tier-2 pro never exceeds the 89 ceiling, however much a pack
+ * or a roll boosts them.
  */
 export const TIER1_STARS: string[] = [
   'ZywOo', 'donk', 'm0NESY', 'NiKo', 'ropz', 'sh1ro', 'b1t', 'broky', 'frozen',

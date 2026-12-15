@@ -5,7 +5,7 @@ import { STREAK_REWARDS, streakClaimDay, type StreakState } from '../achievement
 
 /**
  * Seven-day login check-in strip. Every consecutive day pays more coins and
- * day 7 adds a free Gold Prime Pack; missing a day restarts the cycle.
+ * day 7 adds a free Prime Pack; missing a day restarts the cycle.
  */
 export function DailyStreakBar({ streak, today, yesterday, onClaim }: {
   streak: StreakState;

@@ -25,22 +25,17 @@ const timeAgo = (timestamp: number, now: number): string => {
   return `${Math.floor(seconds / 86400)}d ago`;
 };
 
-/** A feed row reads the same eight tags its card prints, never a stored name. */
+/** A feed row reads the same nine tags its card prints, never a stored name. */
 const dropTag = (drop: LiveDrop) => {
-  const card = (drop.card ?? {}) as { ovr?: number; variant?: string; oneOfOne?: boolean };
+  const card = (drop.card ?? {}) as { ovr?: number; oneOfOne?: boolean };
   return cardTagForCard({
     ovr: Number(card.ovr ?? drop.ovr) || 70,
-    variant: card.variant,
-    oneOfOne: Boolean(card.oneOfOne) || drop.rarity === '1 of 1',
+    oneOfOne: Boolean(card.oneOfOne) || drop.rarity === '1 of 1' || drop.serial === '1 OF 1',
     serial: String(drop.serial ?? ''),
   });
 };
 
-const dropLabel = (drop: LiveDrop): string => {
-  const tag = dropTag(drop);
-  // A numbered Mythic keeps its /50 stamp beside the tag.
-  return drop.serial.toLowerCase().includes('/50') ? `${tag.name.toUpperCase()} /50` : tag.name.toUpperCase();
-};
+const dropLabel = (drop: LiveDrop): string => dropTag(drop).name.toUpperCase();
 
 /** Local pulls and their server echo are the same event: collapse them by content. */
 const dropKey = (drop: LiveDrop): string => `${drop.puller}|${drop.cardName}|${drop.serial}`;
