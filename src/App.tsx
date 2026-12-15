@@ -84,7 +84,7 @@ import { CountryFlag, PlayerSilhouette } from './components/CountryFlag';
 import { LiveDropsTicker } from './components/LiveDropsTicker';
 import { GlobalChat } from './components/GlobalChat';
 import { isServerRareDrop, isTickerRareDrop, publishLiveDrop, type LiveDrop } from './services/liveSocialService';
-import { claimCardSerial, claimNumberedSerial, isCardSerial, ONE_OF_ONE_SERIAL } from './services/cardSerialService';
+import { claimCardSerial, claimNumberedSerial, isCardSerial, ONE_OF_ONE_SERIAL, registerExistingSerials } from './services/cardSerialService';
 import { PACK_ODDS, rollPackBand, type PackId } from './data/packOdds';
 import { useI18n } from './i18n';
 const RARITY_RANK = Object.fromEntries(CARD_TAGS.map((tag, index) => [tag.name, index])) as Record<Tier, number>;
@@ -216,7 +216,7 @@ import { fetchMonthlyRoster, fallbackRosterSync, monthYearLabel, syncStateFromRo
 import { authErrorMessage, authService, type AuthSession } from './services/authService';
 import { advanceEcoState, BRONZE_DB, ecoCoachTactical, ecoLineup, ecoTeamById, ecoTeamsInDivision, ECO_CHEMISTRY, REAL_DB, readEcoState, saveEcoState, SILVER_DB, teamAvgOvr, teamRoster, teamTier, WORLD_PLAYERS, type EcoState, type EcoPlayer, type EcoTeam, type OvrRange } from './ecosystem';
 import { HLTV_NUMBER_ONE_CHAMPIONS, PRO_PLAYERS_2026, championPortraitFor, coachPortraitFor, forOvr, hltvChampionFor, hltvChampionYear, isTier1Star, proOverrideFor, proPortraitFor, rarityForOvr, scaleLegacyOvr, type RarityBand } from './data/playerPhotos';
-import { CARD_TAGS, CARD_TAG_FILTER_ORDER, cardTagFor, cardTagForCard, cardTagNamed, isOneOfOneCard, normalizeSerialForOvr, serialForOvr, type CardTag, type CardTagName } from './data/cardTags';
+import { CARD_TAGS, CARD_TAG_FILTER_ORDER, cardTagFor, cardTagForCard, cardTagNamed, isOneOfOneCard, normalizeSerialForOvr, rollSerialForOvr, serialForOvr, type CardTag, type CardTagName } from './data/cardTags';
 import {
   ArrowLeftRight,
   BadgeCheck,
@@ -1753,8 +1753,8 @@ const seedCards: PlayerCard[] = [...seededDatabase, ...extraPros].map((card) => 
     ...roleSubStats(ovr, role, card.name),
     portrait: proPortraitFor(card.name),
     rarity: rarityForOvr(ovr),
-    // 1 OF 1 is minted only by its dedicated pack slot; every 85+ pull gets
-    // its serial in toPackCard, so the base catalog itself is unnumbered.
+    // 1 OF 1 is minted only by its dedicated pack slot; numbered Epic–OTW
+    // pulls get a lucky serial in toPackCard, so the catalog base stays Standard.
     oneOfOne: false,
     serial: undefined,
   };
@@ -2449,9 +2449,9 @@ const withMyProCards = (cards: OwnedCard[], saved?: OwnedCard | null): OwnedCard
 /**
  * Rebuilds a stored card against the current rules: the tier, rarity and serial
  * come from its OVR, legacy special editions and variants collapse back to the
- * catalog base card, and a serial keeps its number while moving to the new
- * print run format (85–89 /149, 90–92 /99, 93–94 /75, 95–96 /25, 1 OF 1).
- * A serial already in the new format for its band never changes.
+ * catalog base card, and an existing serial keeps its number while moving to
+ * the new print run format (85–89 /149, 90–92 /99, 93–94 /75, 95–96 /25,
+ * 1 OF 1). A Standard card with no serial stays unnumbered.
  */
 const refreshOwnedCard = (card: OwnedCard): OwnedCard => {
   if (card.myPro) return normalizeMyProCard(card);
@@ -2912,24 +2912,24 @@ const countdownLabel = (ms: number): string => {
 
 const PACK_DESCRIPTIONS: Record<PackId, { description: string; odds: string }> = {
   daily: {
-    description: 'Three free academy cards daily. 97.0% Common 40–54 OVR and 3.0% Uncommon 55–59 OVR. Nothing above 59 OVR can ever drop.',
-    odds: '97.0% Common (40–54 OVR) · 3.0% Uncommon (55–59 OVR) · STRICT CAP: 60+ OVR never drops',
+    description: 'Three free academy cards daily. 97.0% Common 40–54 OVR and 3.0% Uncommon 55–59 OVR. Nothing above 59 OVR can ever drop. Every card is Standard unnumbered (no serial).',
+    odds: '97.0% Common (40–54 OVR) · 3.0% Uncommon (55–59 OVR) · STRICT CAP: 60+ OVR never drops · Standard unnumbered',
   },
   starter: {
-    description: 'Three academy cards. 91.5% Common 40–54 OVR, 8.0% Uncommon 55–64 OVR and 0.5% Uncommon 65–69 OVR. Nothing above 69 OVR can ever drop.',
-    odds: '91.5% Common (40–54 OVR) · 8.0% Uncommon (55–64 OVR) · 0.5% Uncommon (65–69 OVR) · STRICT CAP: 70+ OVR never drops',
+    description: 'Three academy cards. 91.5% Common 40–54 OVR, 8.0% Uncommon 55–64 OVR and 0.5% Uncommon 65–69 OVR. Nothing above 69 OVR can ever drop. Every card is Standard unnumbered (no serial).',
+    odds: '91.5% Common (40–54 OVR) · 8.0% Uncommon (55–64 OVR) · 0.5% Uncommon (65–69 OVR) · STRICT CAP: 70+ OVR never drops · Standard unnumbered',
   },
   prime: {
-    description: 'Three cards. 55.0% Common 50–54 OVR, 36.0% Uncommon 55–69 OVR, 8.0% Rare 70–75 OVR and 1.0% Rare 76–79 OVR. Nothing above 79 OVR can ever drop.',
-    odds: '55.0% Common (50–54 OVR) · 36.0% Uncommon (55–69 OVR) · 8.0% Rare (70–75 OVR) · 1.0% Rare (76–79 OVR) · STRICT CAP: 80+ OVR never drops',
+    description: 'Three cards. 55.0% Common 50–54 OVR, 36.0% Uncommon 55–69 OVR, 8.0% Rare 70–75 OVR and 1.0% Rare 76–79 OVR. Nothing above 79 OVR can ever drop. Every card is Standard unnumbered (no serial).',
+    odds: '55.0% Common (50–54 OVR) · 36.0% Uncommon (55–69 OVR) · 8.0% Rare (70–75 OVR) · 1.0% Rare (76–79 OVR) · STRICT CAP: 80+ OVR never drops · Standard unnumbered',
   },
   wonderkid: {
-    description: 'Three cards. 65.0% Uncommon 60–69 OVR, 28.0% Rare 70–79 OVR, 6.0% Legendary 80–84 OVR, 0.7% Epic 85–89 OVR and 0.3% Mythic 90–92 OVR. Wonderkid 93–94, OTW 95–96 and 1 of 1 can never drop.',
-    odds: '65.0% Uncommon (60–69 OVR) · 28.0% Rare (70–79 OVR) · 6.0% Legendary (80–84 OVR) · 0.7% Epic (85–89 OVR) · 0.3% Mythic (90–92 OVR) · STRICT CAP: Wonderkid 93–94, OTW 95–96 and 1 of 1 never drop',
+    description: 'Three cards. 65.0% Uncommon 60–69 OVR, 28.0% Rare 70–79 OVR, 6.0% Legendary 80–84 OVR, 0.7% Epic 85–89 OVR and 0.3% Mythic 90–92 OVR. Wonderkid 93–94, OTW 95–96 and 1 of 1 can never drop. Serial rule: Epic–OTW cards drop Standard unnumbered by default; a lucky pull is numbered — Epic 25%, Mythic 20%, Wonderkid 15%, OTW 10% — from that player\'s unused numbers. 1 of 1 is one copy per champion, never unnumbered.',
+    odds: '65.0% Uncommon (60–69 OVR) · 28.0% Rare (70–79 OVR) · 6.0% Legendary (80–84 OVR) · 0.7% Epic (85–89 OVR) · 0.3% Mythic (90–92 OVR) · STRICT CAP: Wonderkid 93–94, OTW 95–96 and 1 of 1 never drop · Serial chance: Epic 25%, Mythic 20%, Wonderkid 15%, OTW 10% (Standard unnumbered base)',
   },
   legend: {
-    description: 'Three cards. 52.0% Legendary 80–84 OVR, 45.0% Epic 85–89 OVR, 2.1% Mythic 90–92 OVR, 0.5% Wonderkid 93–94 OVR, 0.3% OTW 95–96 OVR and 0.1% 1 of 1 at 99 OVR. Nothing below 80 OVR can ever drop.',
-    odds: '52.0% Legendary (80–84 OVR) · 45.0% Epic (85–89 OVR) · 2.1% Mythic (90–92 OVR) · 0.5% Wonderkid (93–94 OVR) · 0.3% OTW (95–96 OVR) · 0.1% 1 of 1 (99 OVR · 7 official champions) · STRICT CAP: 80+ OVR always — nothing below 80 drops',
+    description: 'Three cards. 52.0% Legendary 80–84 OVR, 45.0% Epic 85–89 OVR, 2.1% Mythic 90–92 OVR, 0.5% Wonderkid 93–94 OVR, 0.3% OTW 95–96 OVR and 0.1% 1 of 1 at 99 OVR. Nothing below 80 OVR can ever drop. Serial rule: Epic–OTW cards drop Standard unnumbered by default; a lucky pull is numbered — Epic 25%, Mythic 20%, Wonderkid 15%, OTW 10% — from that player\'s unused numbers. 1 of 1 is one copy per champion, never unnumbered.',
+    odds: '52.0% Legendary (80–84 OVR) · 45.0% Epic (85–89 OVR) · 2.1% Mythic (90–92 OVR) · 0.5% Wonderkid (93–94 OVR) · 0.3% OTW (95–96 OVR) · 0.1% 1 of 1 (99 OVR · 7 official champions) · STRICT CAP: 80+ OVR always — nothing below 80 drops · Serial chance: Epic 25%, Mythic 20%, Wonderkid 15%, OTW 10% (Standard unnumbered base; 1 of 1 one copy per champion)',
   },
 };
 
@@ -2945,9 +2945,10 @@ const packCatalog: PackDefinition[] = [...packDefinitions].sort((left, right) =>
 
 const pickCard = (pool: PlayerCard[]): PlayerCard => pool[Math.floor(Math.random() * pool.length)];
 /**
- * Every fresh card starts unnumbered, then takes its OVR's serial:
- * 85–89 /149, 90–92 /99, 93–94 /75, 95–96 /25. 1 OF 1 prints 1 OF 1.
- * The stamp is derived from the card's own instance id, so it never changes.
+ * Every fresh card starts Standard (unnumbered). 85–96 cards take a serial
+ * only on a lucky roll: Epic 25%, Mythic 20%, Wonderkid 15%, OTW 10%.
+ * Print runs: 85–89 /149, 90–92 /99, 93–94 /75, 95–96 /25. 1 OF 1 always
+ * prints 1 OF 1 and has no unnumbered form.
  */
 const toPackCard = (card: PlayerCard): PackCard => {
   const instanceId = `${randomId()}-${card.id}`;
@@ -2961,7 +2962,7 @@ const toPackCard = (card: PlayerCard): PackCard => {
     tier: tag.name,
     rarity: tag.name,
     oneOfOne,
-    serial: oneOfOne ? '1 OF 1' : serialForOvr(card.ovr, instanceId),
+    serial: oneOfOne ? ONE_OF_ONE_SERIAL : rollSerialForOvr(card.ovr),
   };
 };
 /** A feed row prints the same tag its card prints, never a stored old name. */
@@ -3202,6 +3203,7 @@ function App() {
   // Trades whose half this client already applied this session.
   const tradeSettledRef = useRef<Set<string>>(new Set());
   const achievementClaimRef = useRef<Set<string>>(new Set());
+  const registeredSerialsRef = useRef<Set<string>>(new Set());
   const streakLockRef = useRef('');
   const [seasonNotice, setSeasonNotice] = useState<{ season: number; from: number; to: number; coins: number; packs: number } | null>(null);
   const [lastActiveAt, setLastActiveAt] = useState(() => Date.now());
@@ -3687,6 +3689,32 @@ function App() {
     });
     return () => { active = false; };
   }, [hydrated, cloudUserId]);
+
+  // Register every numbered card the club already owns, so future pulls never
+  // reuse its serial (or its champion's 1 OF 1). Each card is attempted once.
+  useEffect(() => {
+    if (!hydrated || showCreation || !cloudUserId) return;
+    const season = seasonOneIsLive() ? SEASON_1 : 0;
+    const items = owned.flatMap((card) => {
+      if (card.myPro) return [];
+      const serial = card.serial?.trim();
+      if (!serial) return [];
+      const oneOfOne = Boolean(card.oneOfOne) || card.rarity === '1 of 1' || serial === ONE_OF_ONE_SERIAL;
+      if (!oneOfOne && !isCardSerial(serial, card.ovr)) return [];
+      const key = `${cloudUserId}|${season}|${card.id}|${serial}`;
+      if (registeredSerialsRef.current.has(key)) return [];
+      registeredSerialsRef.current.add(key);
+      return [{
+        cardKey: card.id,
+        cardName: card.name,
+        serial: oneOfOne ? ONE_OF_ONE_SERIAL : serial,
+        puller: card.pulledBy || profile.nickname || t('Manager'),
+        clubName: clubLabel(profile.teamName),
+        card: { ...card, level: cardLevel(card.level) } as unknown as Record<string, unknown>,
+      }];
+    });
+    if (items.length) void registerExistingSerials(season, items);
+  }, [hydrated, showCreation, cloudUserId, owned, profile.nickname, profile.teamName]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -5024,15 +5052,17 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
         pity = cards.some((card) => RARITY_RANK[cardTagForCard(card).name] >= RARITY_RANK.Mythic) ? 0 : pity + 1;
       }
     }
-    // Server-wide supply caps: 1 OF 1 is a single global claim per champion, and
-    // every 85+ numbered edition (85–89 /149, 90–92 /99, 93–94 /75, 95–96 /25) is
-    // claimed once. A taken 1 OF 1 falls back to an OTW 95–96 card; every 85+
-    // card keeps a serial even when the registry is unavailable offline.
+    // Server-wide supply caps: 1 OF 1 is a single global claim per champion.
+    // Epic–OTW cards are Standard by default; only a rolled numbered copy asks
+    // the server for a random unused serial from that player's run. A taken
+    // 1 OF 1 falls back to an OTW 95–96 card. When the player's run is fully
+    // claimed the card stays Standard (same tier, never downgraded); offline
+    // or missing registry keeps the locally rolled serial.
     let oneOfOneReplaced = false;
     const claimSeason = seasonOneIsLive() ? SEASON_1 : 0;
     const claimCard = { puller: profile.nickname || t('Manager'), clubName: clubLabel(profile.teamName) };
     for (let index = 0; index < generated.length; index += 1) {
-      const card = generated[index];
+      let card = generated[index];
       if (card.oneOfOne) {
         const claim = await claimCardSerial({
           season: claimSeason,
@@ -5042,13 +5072,12 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
           ...claimCard,
           card: { ...card, level: 1 },
         });
-        if (claim === 'taken') {
-          generated[index] = { ...pullBand(95, 96), instanceId: card.instanceId };
-          oneOfOneReplaced = true;
-        }
-        continue;
+        if (claim !== 'taken') continue;
+        card = { ...pullBand(95, 96), instanceId: card.instanceId };
+        generated[index] = card;
+        oneOfOneReplaced = true;
       }
-      if (card.ovr < 85) continue;
+      if (card.ovr < 85 || !card.serial) continue;
       const serial = await claimNumberedSerial({
         season: claimSeason,
         cardKey: card.id,
@@ -5058,7 +5087,8 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
         card: { ...card, level: 1 },
         ovr: card.ovr,
       });
-      if (serial) generated[index] = { ...card, serial };
+      if (typeof serial === 'string') generated[index] = { ...card, serial };
+      else if (serial === undefined) generated[index] = { ...card, serial: undefined };
     }
     // Every pulled card carries its certificate: first puller, pack and date.
     const cardsForClub = generated.map((card) => {
@@ -5189,7 +5219,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     {levelUp && <div className="level-up-banner" role="status" onClick={() => setLevelUp(null)}><div className="level-up-icon"><Sparkles size={22} /></div><div className="level-up-copy"><strong>{t('LEVEL UP!')}</strong><span>{t('Level')} {levelUp.level} {t('reached')} · +{levelUp.coins.toLocaleString()} {t('Coins')}</span></div><TrendingUp size={20} className="level-up-arrow" /></div>}
     {serverAlert && <div className="server-alert" role="status" onClick={() => setServerAlert(null)}>
       <div className="server-alert-icon"><Trophy size={23} /></div>
-      <div className="server-alert-copy"><span>🏆 SERVER ALERT:</span><strong>{serverAlert.puller} {t('just pulled')} {serverDropLabel(serverAlert)} {serverAlert.cardName}!</strong><small>{serverAlert.clubName} · {serverAlert.serial}</small></div>
+      <div className="server-alert-copy"><span>🏆 SERVER ALERT:</span><strong>{serverAlert.puller} {t('just pulled')} {serverDropLabel(serverAlert)} {serverAlert.cardName}!</strong><small>{serverAlert.clubName} · {serverAlert.serial || t('STANDARD')}</small></div>
       <X size={16} />
     </div>}
     {liveInspect && <CardInspectModal card={liveInspect} onClose={() => { setLiveInspect(null); setLiveInspectOwner(''); }} inspectOnly={liveInspectOnly} ownerLabel={liveInspectOwner} onPhotoChange={liveInspect.myPro ? updateMyProPhoto : undefined} />}
@@ -5611,7 +5641,7 @@ type MasterCardStat = { label: string; value: string | number };
 /** The one tag plate a card prints above its role pill. */
 type CardPlaque = { text: string; color?: string; tone?: 'mythic' | 'one-of-one' };
 
-function MasterCard({ extraClass = '', tierColor, tierSoft, compact = false, locked = false, maxed = false, isNew = false, onClick, ariaLabel, ovr, hideOvr = false, role, crestSeed, showCrest = true, portrait, decor, name, team, stats, statsClass = '', serial, serialClass = '', plaque, edition }: {
+function MasterCard({ extraClass = '', tierColor, tierSoft, compact = false, locked = false, maxed = false, isNew = false, onClick, ariaLabel, ovr, hideOvr = false, role, portrait, decor, name, team, stats, statsClass = '', serial, serialClass = '', plaque, edition }: {
   extraClass?: string;
   tierColor: string;
   tierSoft: string;
@@ -5625,8 +5655,6 @@ function MasterCard({ extraClass = '', tierColor, tierSoft, compact = false, loc
   /** Coaches hide the rating: their OVR never changes match maths. */
   hideOvr?: boolean;
   role: string;
-  crestSeed: string;
-  showCrest?: boolean;
   portrait: ReactNode;
   decor?: ReactNode;
   name: string;
@@ -5662,7 +5690,6 @@ function MasterCard({ extraClass = '', tierColor, tierSoft, compact = false, loc
       <span className="card-top">
         {!hideOvr && <span className="card-ovr-block"><b className="card-ovr">{ovr}</b><i>OVR</i></span>}
         <span className="card-role">{role}</span>
-        {showCrest && <span className="card-crest-badge"><ClubCrest seed={crestSeed} size={compact ? 16 : 18} /></span>}
       </span>
       <span className="card-portrait">
         {decor}
@@ -5692,13 +5719,11 @@ function CoachCollectibleCard({ coach, compact = false, locked = false, onClick 
     ovr={coach.ovr}
     hideOvr
     role={t('COACH')}
-    crestSeed={locked ? t('FREE AGENT') : coach.team}
     portrait={locked ? <LockKeyhole size={compact ? 25 : 34} /> : <CoachPhoto coach={coach} />}
     name={locked ? t('UNOWNED') : coach.name}
     team={locked ? <><CountryFlag code={coach.country} /><span>{t('FREE AGENT')}</span></> : <><CountryFlag code={coach.country} />{coach.team}</>}
     stats={[{ label: t('CHEM'), value: locked ? '--' : `+${coach.chemBonus}` }, { label: t('TACTICAL'), value: locked ? '--' : `+${coach.tacticalBonus}` }]}
     statsClass="coach-fut-stats"
-    serial={!locked && coach.starter ? 'STARTER' : undefined}
   />;
 }
 
@@ -6192,8 +6217,6 @@ function FutCard({ card, compact = false, onClick, locked = false, isNew = false
     ariaLabel={`${locked ? t('UNOWNED') : card.name} · ${t(roleLabel(card.role))} · OVR ${locked ? '?' : shown.ovr}`}
     ovr={locked ? '?' : shown.ovr}
     role={t(roleLabel(card.role))}
-    crestSeed={teamName}
-    showCrest={!isMyPro}
     decor={hltvChampion ? <span className="card-gold-one" aria-hidden="true">1</span> : undefined}
     portrait={locked
       ? <LockKeyhole size={compact ? 25 : 34} />
@@ -6275,15 +6298,15 @@ const toInspectCard = (value: unknown): InspectCard | null => {
 const cardScoutingNote = (card: InspectCard): string => {
   if (card.myPro) return 'Club-crafted prodigy: created at Manager LV 5 and grown inside your own academy — every stat earned on your squad.';
   const tag = cardTagForCard(card);
-  if (tag.name === '1 of 1') return 'Server-unique 1 OF 1 — a franchise-defining pull no rival club can own.';
-  if (tag.name === 'Mythic') return 'Mythic 90–92 superstar: amethyst tag and a tournament-winning ceiling.';
-  if (tag.name === 'Wonderkid') return 'Wonderkid 93–94: diamond tag and the ceiling to grow.';
-  if (tag.name === 'OTW') return 'OTW 95–96: One To Watch in the red tag.';
-  if (tag.name === 'Epic') return 'Epic 85–89: ruby tag, an elite starter.';
-  if (tag.name === 'Legendary') return 'Legendary 80–84: gold tag and elite fragging output.';
-  if (tag.name === 'Rare') return 'Rare 70–79: emerald tag, a dependable role player.';
-  if (tag.name === 'Uncommon') return 'Uncommon 55–69: silver tag, a solid rotation piece.';
-  return 'Common 40–54: bronze tag, solid utility.';
+  if (tag.name === '1 of 1') return 'Server-unique 1 OF 1 — one single copy per champion; there is no unnumbered 1 of 1.';
+  if (tag.name === 'Mythic') return 'Mythic 90–92: amethyst tag. Standard unnumbered by default — 20% of pulls are numbered NN/99 from that player\'s unused numbers.';
+  if (tag.name === 'Wonderkid') return 'Wonderkid 93–94: diamond tag. Standard unnumbered by default — 15% of pulls are numbered NN/75 from that player\'s unused numbers.';
+  if (tag.name === 'OTW') return 'OTW 95–96: red tag. Standard unnumbered by default — 10% of pulls are numbered NN/25 from that player\'s unused numbers.';
+  if (tag.name === 'Epic') return 'Epic 85–89: ruby tag, an elite starter. Standard unnumbered by default — 25% of pulls are numbered NN/149 from that player\'s unused numbers.';
+  if (tag.name === 'Legendary') return 'Legendary 80–84: gold tag and elite fragging output. Always Standard unnumbered.';
+  if (tag.name === 'Rare') return 'Rare 70–79: emerald tag, a dependable role player. Always Standard unnumbered.';
+  if (tag.name === 'Uncommon') return 'Uncommon 55–69: silver tag, a solid rotation piece. Always Standard unnumbered.';
+  return 'Common 40–54: bronze tag, solid utility. Always Standard unnumbered.';
 };
 
 /** The one classic card back used by every player, MY PRO, 1 OF 1 and coach card. */
@@ -6343,7 +6366,7 @@ function CardInspectModal({ card, slot, onClose, action, album, inspectOnly = fa
   const wins = cardWins(card.wins);
   const region = chemistryRegion(card.country) || card.country || 'Unknown';
   // Official card back: certificate, origin and career log.
-  const serialStamp = card.serial || (card.oneOfOne || card.rarity === '1 of 1' ? '1 OF 1' : 'BASE');
+  const serialStamp = card.serial || (card.oneOfOne || card.rarity === '1 of 1' ? ONE_OF_ONE_SERIAL : t('STANDARD'));
   const firstPulledBy = card.pulledBy || t('Unknown manager');
   const pulledOn = card.pulledAt && card.pulledAt > 0 ? new Date(card.pulledAt).toLocaleDateString() : t('Unknown date');
   const packSource = card.packSource || t('Unknown source');

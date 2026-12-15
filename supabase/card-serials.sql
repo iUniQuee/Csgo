@@ -1,12 +1,19 @@
 -- ── GLOBAL NUMBERED EDITION REGISTRY ─────────────────────────────────────────
--- Server-wide supply caps for collectible serials:
---   · Mythic players (90–96 OVR): #01/50 … #50/50 — fifty copies per player.
---   · 1 OF 1: a single copy per player.
+-- Server-wide registry for collectible serials. Epic–OTW cards are Standard
+-- (unnumbered) by default; only a lucky pull inserts a numbered claim:
+--   · Epic 85–89:     01/149 … 149/149 — 149 copies per player (25% pull chance)
+--   · Mythic 90–92:   01/99  … 99/99   —  99 copies per player (20% pull chance)
+--   · Wonderkid 93–94: 01/75 … 75/75   —  75 copies per player (15% pull chance)
+--   · OTW 95–96:      01/25  … 25/25   —  25 copies per player (10% pull chance)
+--   · 1 OF 1 (99 OVR): a single copy per official champion; no unnumbered form.
+-- Standard drops are not stored. (season, card_key, serial) is unique, so a
+-- player's print run can never exceed its limit; once every number is used the
+-- card drops Standard again (same tier). 1 OF 1 has its own partial unique key.
 -- Claims are scoped by season, so Season 1 starts a clean registry while later
 -- seasons keep every earlier claim permanently locked.
 --
--- Safe to run more than once. Without this table the app still runs, but the
--- caps are only enforced inside a single client.
+-- Safe to run more than once. Without this table the app still runs: local
+-- numbered pulls keep their rolled serial, and server caps are not enforced.
 -- Paste this whole file into the Supabase SQL editor and run it.
 
 create table if not exists public.card_serial_claims (
@@ -33,10 +40,10 @@ alter table public.card_serial_claims add column if not exists club_name text no
 alter table public.card_serial_claims add column if not exists card_snapshot jsonb not null default '{}'::jsonb;
 alter table public.card_serial_claims add column if not exists created_at timestamptz not null default now();
 
--- One copy of each numbered edition per season...
+-- One copy of each numbered serial per player per season (NEW FORMAT NN/total)...
 create unique index if not exists card_serial_claims_copy_idx
   on public.card_serial_claims (season, card_key, serial);
--- ...and exactly one 1 OF 1 edition per player per season.
+-- ...and exactly one 1 OF 1 edition per champion per season.
 create unique index if not exists card_serial_claims_one_of_one_idx
   on public.card_serial_claims (season, card_key)
   where serial = '1 OF 1';

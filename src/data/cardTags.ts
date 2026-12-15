@@ -3,8 +3,11 @@
  *
  * Nine tiers, nine colors. 97–98 are deliberately empty: no card is printed
  * there, and 99 is the exclusive 1 OF 1 edition (seven official champions).
- * 85+ cards are always numbered: 85–89 /149, 90–92 /99, 93–94 /75, 95–96 /25.
- * 1 OF 1 prints "1 OF 1" instead of a number. Everything below 85 is unnumbered.
+ * Epic–OTW cards drop Standard (unnumbered) by default; a lucky pull is
+ * numbered in its tier's print run: 85–89 /149, 90–92 /99, 93–94 /75, 95–96 /25.
+ * The serial chance is Epic 25%, Mythic 20%, Wonderkid 15%, OTW 10%.
+ * 1 OF 1 always prints "1 OF 1" — one copy per champion, never unnumbered.
+ * Everything below 85 is unnumbered.
  */
 export type CardTagName =
   | 'Common'
@@ -157,7 +160,58 @@ const hash32 = (value: string): number => {
   return hash >>> 0;
 };
 
-/** A stable serial for a fresh 85+ card. 1 OF 1 prints `1 OF 1`. */
+/** Chance that a fresh Epic–OTW card is numbered instead of Standard. */
+export const SERIAL_CHANCE: Readonly<Partial<Record<CardTagName, number>>> = {
+  Epic: 0.25,
+  Mythic: 0.20,
+  Wonderkid: 0.15,
+  OTW: 0.10,
+};
+
+/** Serial chance for an OVR: Epic 25%, Mythic 20%, Wonderkid 15%, OTW 10%. */
+export const serialChanceForOvr = (ovr: number): number => {
+  const rating = Number.isFinite(ovr) ? Math.round(ovr) : 0;
+  if (rating >= 99) return 1;
+  return SERIAL_CHANCE[cardTagFor(rating).name] ?? 0;
+};
+
+/**
+ * A fresh pack serial roll: most Epic–OTW cards are Standard (undefined).
+ * 1 OF 1 always returns `1 OF 1`. The value is uniform across the tier's run.
+ */
+export const rollSerialForOvr = (ovr: number, roll = Math.random(), pick = Math.random()): string | undefined => {
+  const rating = Number.isFinite(ovr) ? Math.round(ovr) : 0;
+  if (rating >= 99) return '1 OF 1';
+  const total = serialTotalForOvr(rating);
+  if (!total) return undefined;
+  const chance = serialChanceForOvr(rating);
+  if (!chance || roll >= chance) return undefined;
+  const value = Math.min(total, Math.max(1, Math.floor(pick * total) + 1));
+  return formatSerial(value, total);
+};
+
+/**
+ * Picks one random serial that is not in `used` from `01` to `total`.
+ * Returns undefined once the player's whole print run is claimed.
+ */
+export const pickUnusedSerial = (used: Iterable<string | null | undefined>, total: number, random = Math.random): string | undefined => {
+  const safeTotal = Math.max(0, Math.floor(total));
+  if (!safeTotal) return undefined;
+  const taken = new Set<number>();
+  for (const value of used) {
+    const number = serialNumberFrom(value);
+    if (number !== undefined && number >= 1 && number <= safeTotal) taken.add(number);
+  }
+  if (taken.size >= safeTotal) return undefined;
+  const remaining: number[] = [];
+  for (let number = 1; number <= safeTotal; number += 1) {
+    if (!taken.has(number)) remaining.push(number);
+  }
+  const index = Math.min(remaining.length - 1, Math.max(0, Math.floor(random() * remaining.length)));
+  return formatSerial(remaining[index], safeTotal);
+};
+
+/** A stable deterministic serial for a fresh 85+ card. 1 OF 1 prints `1 OF 1`. */
 export const serialForOvr = (ovr: number, seed: number | string): string | undefined => {
   const rating = Number.isFinite(ovr) ? Math.round(ovr) : 0;
   if (rating >= 99) return '1 OF 1';
@@ -171,15 +225,16 @@ export const serialForOvr = (ovr: number, seed: number | string): string | undef
  * Moves any stored serial to the current format for the card's OVR and keeps
  * it stable across reloads: a valid new-format serial for the same band is
  * returned unchanged; an old `#07/50` or `07/100` keeps its number inside the
- * new print run; a missing serial is derived once from the card identity.
+ * new print run. A Standard card with no serial stays unnumbered.
  * Cards below 85 have no serial.
  */
-export const normalizeSerialForOvr = (ovr: number, serial?: string | null, seed: number | string = ''): string | undefined => {
+export const normalizeSerialForOvr = (ovr: number, serial?: string | null, _seed: number | string = ''): string | undefined => {
   const rating = Number.isFinite(ovr) ? Math.round(ovr) : 0;
   if (rating >= 99) return '1 OF 1';
   const total = serialTotalForOvr(rating);
   if (!total) return undefined;
   const text = String(serial ?? '').trim();
+  if (!text) return undefined;
   const existing = /^(\d{2,3})\/(\d{2,3})$/.exec(text);
   if (existing && Number(existing[2]) === total) {
     const value = Number(existing[1]);
@@ -187,8 +242,7 @@ export const normalizeSerialForOvr = (ovr: number, serial?: string | null, seed:
   }
   const number = serialNumberFrom(text);
   if (number !== undefined) return formatSerial(Math.min(total, number), total);
-  const fallback = (hash32(String(seed)) % total) + 1;
-  return formatSerial(fallback, total);
+  return undefined;
 };
 
 /** True when a serial has the exact new format and belongs to the OVR band. */

@@ -2644,19 +2644,20 @@ body { -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
   right: .55rem;
   top: 2.5rem;
   z-index: 12;
-  border-radius: 9999px;
-  border: 1px solid rgba(255,255,255,.4);
-  background: rgba(2,6,23,.62);
+  border-radius: 6px;
+  border: 1px solid rgba(245,196,81,.95);
+  background: rgba(2,6,23,.72);
   padding: .1rem .38rem;
   font-size: 7px;
   font-weight: 900;
   letter-spacing: .08em;
-  color: #f8fafc;
+  color: #fde68a;
   line-height: 1.4;
+  box-shadow: 0 0 8px rgba(245,196,81,.32);
   backdrop-filter: blur(4px);
 }
 .card-serial.one-of-one {
-  border-color: rgba(251,191,36,.9);
+  border-color: rgba(251,191,36,.95);
   background: linear-gradient(135deg, rgba(251,191,36,.95), rgba(244,63,94,.9));
   color: #111827;
   box-shadow: 0 0 12px rgba(251,191,36,.6);
@@ -5541,21 +5542,6 @@ html[lang="mn"] .coach-fut-card .card-stats.coach-fut-stats { font-size: 6px; le
   font-size: 3.913cqw;
   line-height: 1.1;
 }
-.fut-card.master-card .card-crest-badge {
-  justify-self: end;
-  display: flex;
-  width: 13.043cqw;
-  height: 13.043cqw;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, .52);
-  background: rgba(2, 6, 23, .18);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .2);
-}
-.fut-card.master-card .card-crest-badge .club-crest,
-.fut-card.master-card .card-crest-badge .club-crest svg { width: 100%; height: 100%; display: block; }
 .fut-card.master-card .card-body > .card-portrait,
 .fut-card.master-card .card-body > .coach-fut-portrait {
   position: relative;
@@ -5678,13 +5664,24 @@ html[lang="mn"] .coach-fut-card .card-stats.coach-fut-stats { font-size: 6px; le
 .fut-card.master-card .card-stats b { font-size: 7.1739cqw; line-height: .95; }
 /* No compact size table: a narrow card is the same card scaled by its width. */
 .fut-card.master-card > .card-serial {
-  top: 22.174cqw;
-  right: 5.043cqw;
-  z-index: 6;
-  padding: .522cqw 2.609cqw;
-  font-size: 3.261cqw;
-  line-height: 1.35;
-  letter-spacing: .05em;
+  top: 6.087cqw;
+  right: 5.913cqw;
+  z-index: 12;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: .87cqw 2.087cqw;
+  border: 1.2px solid rgba(245, 196, 81, .96);
+  border-radius: 1.4cqw;
+  background: rgba(2, 6, 23, .74);
+  color: #fde68a;
+  font-size: 3.043cqw;
+  font-weight: 900;
+  line-height: 1.2;
+  letter-spacing: .06em;
+  box-shadow: 0 0 8px rgba(245, 196, 81, .34), inset 0 1px 0 rgba(255, 255, 255, .12);
+  backdrop-filter: blur(4px);
+  animation: none !important;
 }
 .fut-card.master-card.is-hltv-champion > .card-serial { display: inline-flex !important; }
 .fut-card.master-card.is-hltv-champion.is-one-of-one .card-portrait {
@@ -6173,7 +6170,6 @@ html[lang="mn"] .coach-fut-card .card-stats.coach-fut-stats { font-size: 6px; le
   font-size: 7px;
   letter-spacing: .1em;
 }
-.fut-card.master-card.coach-fut-card .card-crest-badge { justify-self: auto; align-self: flex-start; }
 .fut-card.master-card.coach-fut-card .card-body .card-stats.coach-fut-stats {
   margin-top: .08rem;
   padding-top: 3.4cqw;
@@ -6288,7 +6284,12 @@ html[lang="mn"] .fut-card.master-card.coach-fut-card .card-body .card-stats.coac
 .fut-card.master-card.is-one-of-one .card-stats b,
 .fut-card.master-card.is-one-of-one .card-ovr-block .card-ovr { color: #0b1220 !important; text-shadow: 0 1px 0 rgba(255,255,255,.7) !important; }
 .fut-card.master-card.is-one-of-one .card-role { border-color: rgba(180, 130, 20, .55); background: rgba(251, 191, 36, .16); color: #3b2a05; }
-.fut-card.master-card.is-one-of-one .card-serial.one-of-one { background: linear-gradient(135deg, #f8fafc, #fbbf24); color: #3b2a05; }
+.fut-card.master-card.is-one-of-one .card-serial.one-of-one {
+  border-color: rgba(255, 240, 190, .96);
+  background: linear-gradient(135deg, #f8fafc, #fbbf24);
+  color: #3b2a05;
+  box-shadow: 0 0 12px rgba(251, 191, 36, .65), inset 0 1px 0 rgba(255, 255, 255, .8);
+}
 .fut-card.master-card.is-one-of-one > .card-shield { background: var(--card-surface) !important; }
 .fut-card.master-card.is-one-of-one::after {
   content: "";

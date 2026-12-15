@@ -1412,8 +1412,9 @@ export const scaleLegacyOvr = (ovr: number): number => {
 export const rarityForOvr = (ovr: number): RarityName => forOvr(ovr).name;
 
 /**
- * Stable serial stamp for every 85+ OVR card: 85–89 /149, 90–92 /99,
- * 93–94 /75, 95–96 /25. Cards below 85 are unnumbered.
+ * Deterministic serial helper kept for legacy callers: 85–89 /149, 90–92 /99,
+ * 93–94 /75, 95–96 /25. Fresh pack drops use the chance-based roll in cardTags
+ * (Epic 25%, Mythic 20%, Wonderkid 15%, OTW 10%), otherwise Standard.
  */
 export const serialFor = (ovr: number, seed: number): string | undefined => serialForOvr(ovr, seed);
 

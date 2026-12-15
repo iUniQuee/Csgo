@@ -98,7 +98,7 @@ export const isServerRareDrop = (drop: Pick<LiveDrop, 'rarity' | 'serial' | 'tie
     || Boolean(drop.card.oneOfOne);
 };
 
-/** Every numbered 85+ card (Epic through 1 of 1) feeds the ticker. */
+/** Every 85+ card (Epic through 1 of 1, Standard or numbered) feeds the ticker. */
 export const isTickerRareDrop = (card: { rarity?: string; serial?: string; tier?: string; oneOfOne?: boolean; ovr?: number }): boolean => {
   if (card.oneOfOne) return true;
   const tag = cardTagForCard({ ovr: Number(card.ovr) || 0, oneOfOne: Boolean(card.oneOfOne), rarity: card.rarity, serial: card.serial });

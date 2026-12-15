@@ -174,13 +174,13 @@ export function LiveDropsTicker({ ownDrops = [], onInspect, onServerAlert }: {
             style={{ '--tag-color': dropTag(drop).color } as CSSProperties}
             key={dropKey(drop)}
             onClick={() => onInspect(drop.card, drop)}
-            title={`${drop.puller} pulled ${drop.playerName} ${drop.serial}`}
+            title={`${drop.puller} pulled ${drop.playerName} ${drop.serial || 'STANDARD'}`}
           >
             <DropThumb drop={drop} />
             <span className="live-drop-copy">
               <span className="live-drop-rarity"><Sparkles size={9} /> {dropLabel(drop)}</span>
               <strong>{drop.playerName}</strong>
-              <span className="live-drop-serial">{drop.serial || 'BASE'}</span>
+              <span className="live-drop-serial">{drop.serial || 'STANDARD'}</span>
               <small>{drop.puller} · {drop.clubName} · {timeAgo(drop.createdAt || now, now)}</small>
             </span>
           </button>;
