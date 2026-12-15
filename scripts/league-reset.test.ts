@@ -5,7 +5,7 @@ import {
   buildSchedule,
   type LeagueFixture,
 } from '../src/utils/leagueTable';
-import { divisionSeats, type SharedStanding } from '../src/services/standingsService';
+import { dayClubDivisions, divisionSeats, type SharedStanding } from '../src/services/standingsService';
 import type { LeagueTeam } from '../src/utils/matchmakingEngine';
 
 const dayKey = '2026-12-15';
@@ -171,6 +171,49 @@ const makeTeams = (): LeagueTeam[] => Array.from({ length: 16 }, (_, index) => (
   const ids = new Set(seats.map((seat) => seat.id));
   for (const row of roster) assert.ok(ids.has(row.clubId), `${row.clubId} stays seated`);
   assert.ok(ids.has('eco-teamsolid'), 'TeamSolid from the registry roster is seated');
+}
+
+// 6. 16 club ids always make 15 rounds x 8 pairs, and each round uses every club once.
+{
+  const ids = [
+    'eco-arcred', 'eco-budapest-five', 'eco-cybershoke', 'eco-ez-esports',
+    'eco-havu-gaming', 'eco-hype-gaming', 'eco-jano-esports', 'eco-k23',
+    'eco-noble', 'eco-reason-gaming', 'eco-rebels-gaming', 'eco-ruby',
+    'eco-team-secret', 'eco-teamsolid', 'eco-wolsung',
+    'online-435f631b-d2ab-499a-a278-ba2d77a50b65',
+  ];
+  const schedule = buildSchedule(ids);
+  assert.equal(schedule.length, 15, '16 clubs make 15 rounds');
+  for (const pairs of schedule) {
+    assert.equal(pairs.length, 8, 'each round has 8 pairs');
+    const clubs = new Set(pairs.flat());
+    assert.equal(clubs.size, 16, 'each round uses all 16 clubs once');
+  }
+  const round16 = schedule[16 % schedule.length];
+  assert.equal(round16.length, 8, 'round 16 has 8 pairs');
+  assert.ok(round16.some((pair) => pair.includes('eco-teamsolid')), 'TeamSolid plays round 16');
+  assert.ok(round16.some((pair) => pair.includes('online-435f631b-d2ab-499a-a278-ba2d77a50b65')), 'MonQue plays round 16');
+}
+
+// 7. The day's persisted roster beats a stale local/manager division, so a
+//    reset-day fixture is not treated as a mid-day move and deleted.
+{
+  const monque = 'online-435f631b-d2ab-499a-a278-ba2d77a50b65';
+  const roster: SharedStanding[] = [
+    { season, dayKey, division: 7, clubId: 'eco-teamsolid', userId: null, clubName: 'TeamSolid', managerName: 'AI MANAGER', kind: 'bot', ovr: 60, played: 0, wins: 0, draws: 0, losses: 0, roundDiff: 0, points: 0, form: [], updatedAt: 0 },
+    { season, dayKey, division: 7, clubId: monque, userId: monque.slice('online-'.length), clubName: 'MonQue', managerName: 'MONQUE', kind: 'human', ovr: 60, played: 0, wins: 0, draws: 0, losses: 0, roundDiff: 0, points: 0, form: [], updatedAt: 0 },
+  ];
+  const divisions = dayClubDivisions({
+    rosters: new Map([[7, roster]]),
+    // Stale local ladder and manager seats put both clubs in division 0.
+    botsByDivision: Array.from({ length: 15 }, (_, division) => division === 0
+      ? [{ id: 'eco-teamsolid', name: 'TeamSolid', ovr: 60 }]
+      : []),
+    managers: [{ userId: monque.slice('online-'.length), clubName: 'MonQue', managerName: 'MONQUE', division: 0, squadOvr: 60, wins: 0, losses: 0, draws: 0, roundDiff: 0, points: 0 }],
+    own: { userId: monque.slice('online-'.length), division: 0 },
+  });
+  assert.equal(divisions.get('eco-teamsolid'), 7, 'TeamSolid stays in the roster division');
+  assert.equal(divisions.get(monque), 7, 'MonQue stays in the roster division');
 }
 
 console.log('league reset tests passed');

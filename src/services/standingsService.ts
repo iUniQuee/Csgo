@@ -606,6 +606,44 @@ export const fixtureBelongsToDivision = (
   return (home === undefined || home === division) && (away === undefined || away === division);
 };
 
+/**
+ * The division each club belongs to for today's fixture plan.
+ *
+ * The day's persisted 16-club tables are the roster: a club listed in one of
+ * them plays in that division for the whole day. Local AI seats, the canonical
+ * registry and manager seats only fill in clubs that no cached table names.
+ * Without the roster step, a stale local division made `lockCompletedRounds`
+ * treat one of today's own fixtures as a mid-day move and delete it through
+ * `move_club_league_rounds`.
+ */
+export const dayClubDivisions = (opts: {
+  rosters: Map<number, SharedStanding[]>;
+  botsByDivision: BotSeat[][];
+  managers: ManagerSeat[];
+  own?: { userId: string; division: number } | null;
+  canonicalBots?: Record<string, number> | null;
+}): Map<string, number> => {
+  const currentDivision = new Map<string, number>();
+  opts.botsByDivision.forEach((bots, division) => {
+    bots.forEach((bot) => currentDivision.set(bot.id, clampDivision(division)));
+  });
+  if (opts.canonicalBots) {
+    Object.entries(opts.canonicalBots).forEach(([clubId, division]) => {
+      currentDivision.set(clubId, clampDivision(division));
+    });
+  }
+  opts.managers.forEach((manager) => currentDivision.set(`online-${manager.userId}`, clampDivision(manager.division)));
+  if (opts.own) currentDivision.set(`online-${opts.own.userId}`, clampDivision(opts.own.division));
+  // The day's roster wins over every inferred seat.
+  opts.rosters.forEach((rows, division) => {
+    rows.forEach((row) => {
+      currentDivision.set(row.clubId, clampDivision(division));
+      if (row.userId) currentDivision.set(`online-${row.userId}`, clampDivision(division));
+    });
+  });
+  return currentDivision;
+};
+
 /** Groups locked fixtures by division, so one read feeds all 15 tables. */
 const groupLockedFixtures = (fixtures: LockedFixture[]): Map<number, LockedFixture[]> => {
   const groups = new Map<number, LockedFixture[]>();
@@ -1088,12 +1126,13 @@ export const standingsService = {
     const needsRoster = Array.from({ length: 15 }, (_, division) => division)
       .some((division) => (rosters.get(division)?.length ?? 0) < 16);
     const canonical = needsRoster && flatBots.length ? await this.fetchClubDivisions(season) : null;
-    // An old registry must never undo the current AI ladder, exactly like App.tsx.
-    const canonicalFresh = Boolean(canonical && canonical.dayKey >= leagueDayKey(Date.now() - 86400000));
-    const canonicalBots = canonical && canonicalFresh && Object.keys(canonical.divisions).length
+    // `day_key` is the closed day that last wrote a club's destination. It can
+    // be older than yesterday when no club moved, so an old date does not make
+    // the registry stale: it is still the server's latest canonical layout.
+    const canonicalClubs = canonical?.clubs ?? [];
+    const canonicalBots = canonical && canonicalClubs.length && Object.keys(canonical.divisions).length
       ? canonical.divisions
       : null;
-    const canonicalClubs = canonical && canonicalFresh ? canonical.clubs : [];
     const registryByDivision = new Map<number, ClubDivisionClub[]>();
     canonicalClubs.forEach((club) => {
       const group = registryByDivision.get(club.division);
@@ -1145,20 +1184,16 @@ export const standingsService = {
       local.forEach((bot) => { if (canonicalBots[bot.id] === undefined) byId.set(bot.id, bot); });
       return byId.size ? [...byId.values()] : local;
     };
-    // A club has exactly one current division: the server's manager seat for
-    // real clubs, the canonical AI ladder for bots, and the loaded own club.
-    // Fixtures in any other division are stale mid-day rows and are ignored.
-    const currentDivision = new Map<string, number>();
-    opts.botsByDivision.forEach((bots, division) => {
-      bots.forEach((bot) => currentDivision.set(bot.id, clampDivision(division)));
+    // A club has exactly one current division. Today's persisted rosters come
+    // first (see `dayClubDivisions`), so a stale local/ladder seat can never
+    // mark a fixture of today's own 16-club table as a mid-day move.
+    const currentDivision = dayClubDivisions({
+      rosters,
+      botsByDivision: opts.botsByDivision,
+      managers,
+      own: opts.own ? { userId: opts.own.userId, division: ownDivision } : null,
+      canonicalBots,
     });
-    if (canonicalBots) {
-      Object.entries(canonicalBots).forEach(([clubId, division]) => {
-        currentDivision.set(clubId, clampDivision(division));
-      });
-    }
-    managers.forEach((manager) => currentDivision.set(`online-${manager.userId}`, clampDivision(manager.division)));
-    if (opts.own) currentDivision.set(`online-${opts.own.userId}`, ownDivision);
     // A club that changed division leaves its earlier fixtures under the old
     // division. `league_rounds` is insert-only for clients (there is no DELETE
     // grant or RLS DELETE policy), so the client cannot remove those rows
