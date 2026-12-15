@@ -682,6 +682,75 @@ const managerNameOf = (column: unknown, saved?: string): string => {
   return value && !PLACEHOLDER_MANAGER.test(value) ? value : saved || value || 'MANAGER';
 };
 
+/**
+ * One stored `league_standings` row per club for the leaderboard.
+ *
+ * A row of the club's current division is preferred. When it has none (a row
+ * left in an old division after a move), the freshest stored row is used
+ * anyway, with the current division stamped on it: the leaderboard must never
+ * fall back to the 0/0/0 registry defaults while a record exists.
+ */
+export const selectLeaderboardStandings = (
+  rows: SharedStanding[],
+  currentDivision: Map<string, number>,
+): Map<string, SharedStanding> => {
+  const grouped = new Map<string, SharedStanding[]>();
+  rows.forEach((row) => {
+    if (!row.userId) return;
+    const group = grouped.get(row.userId);
+    if (group) group.push(row); else grouped.set(row.userId, [row]);
+  });
+  const selected = new Map<string, SharedStanding>();
+  grouped.forEach((clubRows, userId) => {
+    const current = currentDivision.get(userId);
+    const byNewest = [...clubRows].sort((a, b) => (b.updatedAt - a.updatedAt) || (b.division - a.division));
+    const stored = (current === undefined ? undefined : byNewest.find((row) => row.division === current)) ?? byNewest[0];
+    if (!stored) return;
+    selected.set(userId, current !== undefined && stored.division !== current
+      ? { ...stored, division: current }
+      : stored);
+  });
+  return selected;
+};
+
+const leaderboardRowHasRecord = (row: TopClubRow): boolean =>
+  row.wins + row.draws + row.losses + row.points !== 0 || row.roundDiff !== 0;
+const leaderboardRowPlayed = (row: TopClubRow): number => row.wins + row.draws + row.losses;
+
+/**
+ * Decides which leaderboard snapshot stays on screen.
+ *
+ * `fetchGlobalClubs` hands over the registry first (every record 0/0/0) and
+ * the canonical Division Standings rows later. Locking the first snapshot hid
+ * every real record, so a later snapshot replaces it as soon as it is more
+ * complete (a club has a real record or more played rounds). An empty snapshot
+ * never wipes a loaded board, and a club with a real record never drops back
+ * to 0/0/0.
+ */
+export const chooseLeaderboardSnapshot = (
+  current: TopClubRow[] | null,
+  incoming: TopClubRow[],
+): TopClubRow[] => {
+  if (!current || !current.length) return incoming;
+  if (!incoming.length) return current;
+  const known = new Map(current.map((row) => [row.userId, row]));
+  if (incoming.some((row) => {
+    const previous = known.get(row.userId);
+    return Boolean(previous) && leaderboardRowHasRecord(previous as TopClubRow) && !leaderboardRowHasRecord(row);
+  })) return current;
+  const richer = incoming.some((row) => {
+    const previous = known.get(row.userId);
+    if (!previous) return true;
+    return (leaderboardRowHasRecord(row) && !leaderboardRowHasRecord(previous))
+      || leaderboardRowPlayed(row) > leaderboardRowPlayed(previous);
+  });
+  if (richer) return incoming;
+  // Same completeness: keep a newer snapshot (fresh OVR or name) only when it
+  // still lists every club the board already has.
+  const keepsAll = current.every((row) => incoming.some((next) => next.userId === row.userId));
+  return keepsAll ? incoming : current;
+};
+
 /** Optional inputs of the Global Top Clubs registry read. */
 export type GlobalClubsOptions = {
   /**
@@ -1490,8 +1559,9 @@ export const standingsService = {
     }
 
     // 3. A row the manager's own client wrote today is the most accurate record.
-    // A stale copy in an old division is ignored: the live manager seat above
-    // is the club's current division.
+    // A club's current-division row wins; a row left in an old division is still
+    // used (with the live division stamped on it) when no current-division row
+    // exists, so the board never drops back to 0/0/0.
     const currentManagerDivision = new Map<string, number>();
     managers.forEach((manager) => currentManagerDivision.set(manager.userId, clampDivision(manager.division)));
     if (options.self) currentManagerDivision.set(options.self.userId, clampDivision(options.self.division));
@@ -1508,13 +1578,13 @@ export const standingsService = {
         { data: null, error: TIMEOUT_ERROR },
       );
       if (error) throw error;
-      ((data ?? []) as StandingDbRow[]).forEach((raw) => {
+      const storedRows = ((data ?? []) as StandingDbRow[]).flatMap((raw) => {
         const row = standingFromDb(raw);
-        if (!row?.userId) return;
-        const current = currentManagerDivision.get(row.userId);
-        if (current !== undefined && row.division !== current) return;
+        return row?.userId ? [row] : [];
+      });
+      selectLeaderboardStandings(storedRows, currentManagerDivision).forEach((row, userId) => {
         mergeSeat({
-          userId: row.userId,
+          userId,
           clubName: row.clubName,
           managerName: row.managerName,
           division: row.division,
@@ -1525,7 +1595,7 @@ export const standingsService = {
           roundDiff: row.roundDiff,
           points: row.points,
         });
-        canonical.set(row.userId, row);
+        canonical.set(userId, row);
       });
     } catch (error) {
       // The registry above already lists every club; only the freshest record is missing.
@@ -1615,7 +1685,7 @@ export const standingsService = {
       report('[league_standings] Could not align the global leaderboard to the division tables.', error);
     }
 
-    // Hand the first complete list over only after the canonical records and
+    // Hand the complete list over after the canonical records and
     // true OVRs are in place, so the modal cannot paint a stale table (the old
     // 50 OVR) that a moment later has to be replaced.
     try {

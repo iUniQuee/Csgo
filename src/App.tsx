@@ -16,7 +16,7 @@ import {
   type SquadCard,
 } from './utils/matchmakingEngine';
 import { leagueService, type OnlineTeamRow, type TopClubRow } from './services/leagueService';
-import { registerClubRatings, standingsService, standingToLeagueTeam, type ClubRating, type LockedFixture, type SharedStanding } from './services/standingsService';
+import { chooseLeaderboardSnapshot, registerClubRatings, standingsService, standingToLeagueTeam, type ClubRating, type LockedFixture, type SharedStanding } from './services/standingsService';
 import {
   alignDivisionTable,
   buildSchedule,
@@ -8603,7 +8603,7 @@ function GlobalClubsBoard({ userId, selfClub, managerTitle, botsByDivision, seas
           onRegistry: (registered) => {
             if (!active) return;
             delivered = true;
-            setRows((current) => current ?? registered);
+            setRows((current) => chooseLeaderboardSnapshot(current, registered));
           },
         });
         if (!active) return;
