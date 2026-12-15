@@ -2914,26 +2914,26 @@ const countdownLabel = (ms: number): string => {
 
 const PACK_DESCRIPTIONS: Record<PackId, { description: string; odds: string }> = {
   daily: {
-    description: 'Three free academy cards daily. 97.0% Common 40–54 OVR and 3.0% Uncommon 55–59 OVR. Nothing above 59 OVR can ever drop. Every card is Standard unnumbered (no serial).',
-    odds: '97.0% Common (40–54 OVR) · 3.0% Uncommon (55–59 OVR) · STRICT CAP: 60+ OVR never drops · Standard unnumbered',
+    description: 'Free academy cards.',
+    odds: '97.0% Common (40–54 OVR) · 3.0% Uncommon (55–59 OVR) · Standard unnumbered',
   },
   starter: {
-    description: 'Three academy cards. 91.5% Common 40–54 OVR, 8.0% Uncommon 55–64 OVR and 0.5% Uncommon 65–69 OVR. Nothing above 69 OVR can ever drop. Every card is Standard unnumbered (no serial).',
-    odds: '91.5% Common (40–54 OVR) · 8.0% Uncommon (55–64 OVR) · 0.5% Uncommon (65–69 OVR) · STRICT CAP: 70+ OVR never drops · Standard unnumbered',
+    description: 'Academy player cards.',
+    odds: '91.5% Common (40–54 OVR) · 8.0% Uncommon (55–64 OVR) · 0.5% Uncommon (65–69 OVR) · Standard unnumbered',
   },
   prime: {
-    description: 'Three cards. 55.0% Common 50–54 OVR, 36.0% Uncommon 55–69 OVR, 8.0% Rare 70–75 OVR and 1.0% Rare 76–79 OVR. Nothing above 79 OVR can ever drop. Every card is Standard unnumbered (no serial).',
-    odds: '55.0% Common (50–54 OVR) · 36.0% Uncommon (55–69 OVR) · 8.0% Rare (70–75 OVR) · 1.0% Rare (76–79 OVR) · STRICT CAP: 80+ OVR never drops · Standard unnumbered',
+    description: 'Standard player cards.',
+    odds: '55.0% Common (50–54 OVR) · 36.0% Uncommon (55–69 OVR) · 8.0% Rare (70–75 OVR) · 1.0% Rare (76–79 OVR) · Standard unnumbered',
   },
   wonderkid: {
-    description: 'Three cards. 65.0% Uncommon 60–69 OVR, 28.0% Rare 70–79 OVR, 6.0% Legendary 80–84 OVR, 0.7% Epic 85–89 OVR and 0.3% Mythic 90–92 OVR. Wonderkid 93–94, OTW 95–96 and 1 of 1 can never drop. Serial rule: Epic–OTW cards drop Standard unnumbered by default; a lucky pull is numbered — Epic 25%, Mythic 20%, Wonderkid 15%, OTW 10% — from that player\'s unused numbers. 1 of 1 is one copy per champion, never unnumbered.',
-    odds: '65.0% Uncommon (60–69 OVR) · 28.0% Rare (70–79 OVR) · 6.0% Legendary (80–84 OVR) · 0.7% Epic (85–89 OVR) · 0.3% Mythic (90–92 OVR) · STRICT CAP: Wonderkid 93–94, OTW 95–96 and 1 of 1 never drop · Serial chance: Epic 25%, Mythic 20%, Wonderkid 15%, OTW 10% (Standard unnumbered base)',
+    description: 'Player cards. A lucky pull is numbered from that player\'s unused numbers.',
+    odds: '65.0% Uncommon (60–69 OVR) · 28.0% Rare (70–79 OVR) · 6.0% Legendary (80–84 OVR) · 0.7% Epic (85–89 OVR) · 0.3% Mythic (90–92 OVR) · Serial chance: Epic 25%, Mythic 20% (Standard unnumbered base)',
   },
   legend: {
-    description: 'Three cards. 52.0% Legendary 80–84 OVR, 45.0% Epic 85–89 OVR, 2.1% Mythic 90–92 OVR, 0.5% Wonderkid 93–94 OVR, 0.3% OTW 95–96 OVR and 0.1% 1 of 1 at 99 OVR. Nothing below 80 OVR can ever drop. Serial rule: Epic–OTW cards drop Standard unnumbered by default; a lucky pull is numbered — Epic 25%, Mythic 20%, Wonderkid 15%, OTW 10% — from that player\'s unused numbers. 1 of 1 is one copy per champion, never unnumbered.',
-    odds: '52.0% Legendary (80–84 OVR) · 45.0% Epic (85–89 OVR) · 2.1% Mythic (90–92 OVR) · 0.5% Wonderkid (93–94 OVR) · 0.3% OTW (95–96 OVR) · 0.1% 1 of 1 (99 OVR · 7 official champions) · STRICT CAP: 80+ OVR always — nothing below 80 drops · Serial chance: Epic 25%, Mythic 20%, Wonderkid 15%, OTW 10% (Standard unnumbered base; 1 of 1 one copy per champion)',
+    description: 'Elite player cards. A lucky pull is numbered from that player\'s unused numbers, or 1 of 1 (one copy per champion, never unnumbered).',
+    odds: '52.0% Legendary (80–84 OVR) · 45.0% Epic (85–89 OVR) · 2.1% Mythic (90–92 OVR) · 0.5% Wonderkid (93–94 OVR) · 0.3% OTW (95–96 OVR) · 0.1% 1 of 1 (99 OVR · 7 official champions) · Serial chance: Epic 25%, Mythic 20%, Wonderkid 15%, OTW 10% (Standard unnumbered base; 1 of 1 one copy per champion)',
   },
-};
+
 
 const packDefinitions: PackDefinition[] = [
   { id: 'daily', name: 'Daily Free Pack', price: 0, tier: 'Common', art: 'FREE', tagline: 'Every day at 00:00', ...PACK_DESCRIPTIONS.daily, count: 3, badge: 'FREE DAILY', color: '#34d399', soft: 'rgba(52,211,153,.14)' },
