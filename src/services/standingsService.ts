@@ -274,6 +274,14 @@ const reportSync = (message: string, error: unknown): void => {
   console.warn(message, error);
 };
 
+/** Once-per-session logging for the optional division-move RPC. */
+let moveReported = false;
+const reportMove = (message: string, error: unknown): void => {
+  if (moveReported) return;
+  moveReported = true;
+  console.warn(message, error);
+};
+
 const embeddedManager = (row: LeagueSeatRow): string => {
   const profile = Array.isArray(row.profiles) ? row.profiles[0] ?? null : row.profiles ?? null;
   return text(profile?.manager_name, 'MANAGER');
@@ -503,18 +511,22 @@ export function divisionSeats(opts: {
         seated.add(row.clubId);
         pinned.push(byId.get(row.clubId) ?? rosterSeat(row));
       });
-    // A manager who joined after the table was cached still plays today: the
-    // club takes the last bot seat rather than losing a day of league rounds.
-    const ownSeat = opts.own ? byId.get(`online-${opts.own.userId}`) : undefined;
-    if (ownSeat && !seated.has(ownSeat.id)) {
-      const lastBot = pinned.map((seat) => seat.kind === 'bot').lastIndexOf(true);
-      if (pinned.length >= 16 && lastBot >= 0) {
-        seated.delete(pinned[lastBot].id);
-        pinned.splice(lastBot, 1);
-      }
-      seated.add(ownSeat.id);
-      pinned.push(ownSeat);
-    }
+    // Every manager whose current server division is this division still plays
+    // today: a club that joined or moved in after the table was cached takes
+    // the last bot seat instead of losing its day of league rounds.
+    seats
+      .filter((seat) => seat.kind !== 'bot')
+      .forEach((seat) => {
+        if (seated.has(seat.id)) return;
+        const lastBot = pinned.map((row) => row.kind === 'bot').lastIndexOf(true);
+        if (pinned.length >= 16 && lastBot >= 0) {
+          seated.delete(pinned[lastBot].id);
+          pinned.splice(lastBot, 1);
+        }
+        if (pinned.length >= 16) return;
+        seated.add(seat.id);
+        pinned.push(seat);
+      });
     // A cached table that is still short a seat is completed from this device's
     // pool; the next sync writes the full 16 back to the shared record.
     if (pinned.length < 16) {
@@ -528,6 +540,37 @@ export function divisionSeats(opts: {
   }
   return seats.slice(0, 16);
 }
+
+const MOVE_CLUB_ROUNDS_FUNCTION = 'move_club_league_rounds';
+
+/**
+ * Keep only the cached roster rows whose club still belongs to this division.
+ * A club that changed division mid-day leaves a stale row under its old
+ * division; that row must never seat it in both divisions.
+ */
+export const filterRosterForDivision = (
+  roster: SharedStanding[] | null | undefined,
+  division: number,
+  currentDivision: Map<string, number>,
+): SharedStanding[] | null => {
+  if (!roster) return null;
+  const kept = roster.filter((row) => {
+    const current = currentDivision.get(row.clubId);
+    return current === undefined || current === division;
+  });
+  return kept.length >= 16 ? kept : null;
+};
+
+/** A fixture only belongs to a division while both of its clubs do. */
+export const fixtureBelongsToDivision = (
+  fixture: LockedFixture,
+  division: number,
+  currentDivision: Map<string, number>,
+): boolean => {
+  const home = currentDivision.get(fixture.homeId);
+  const away = currentDivision.get(fixture.awayId);
+  return (home === undefined || home === division) && (away === undefined || away === division);
+};
 
 /** Groups locked fixtures by division, so one read feeds all 15 tables. */
 const groupLockedFixtures = (fixtures: LockedFixture[]): Map<number, LockedFixture[]> => {
@@ -780,6 +823,38 @@ export const standingsService = {
   },
 
   /**
+   * Deletes this club's current-day `league_rounds` / `league_standings` rows
+   * that still sit in an old division after a mid-day division change. The
+   * client then locks the elapsed rounds again under the club's current
+   * division. Requires supabase/league-division-move.sql; without it the sync
+   * still ignores the stale rows and inserts the current-division fixtures.
+   */
+  async moveClubDayRounds(opts: {
+    season?: number; dayKey: string; clubId: string; division: number;
+  }): Promise<boolean> {
+    const client = getSupabase();
+    if (!client || !opts.clubId) return false;
+    try {
+      const { data, error } = await deadlined(
+        client.rpc(MOVE_CLUB_ROUNDS_FUNCTION, {
+          p_season: clampSeason(opts.season),
+          p_day_key: opts.dayKey,
+          p_club_id: opts.clubId,
+          p_division: clampDivision(opts.division),
+        }) as unknown as Promise<{ data: unknown; error: unknown }>,
+        { data: null, error: TIMEOUT_ERROR },
+        15000,
+      );
+      if (error) throw error;
+      const result = (Array.isArray(data) ? data[0] : data) as { ok?: boolean } | null;
+      return result?.ok !== false;
+    } catch (error) {
+      reportMove('[league_rounds] Could not move the club day rounds. Did you run supabase/league-division-move.sql?', error);
+      return false;
+    }
+  },
+
+  /**
    * The completed :30 fixtures Supabase already locked for a league day.
    *
    * A locked fixture is the permanent record of that round: it is replayed
@@ -846,7 +921,7 @@ export const standingsService = {
     const season = clampSeason(opts.season);
     const round = leagueRoundsElapsed(now);
     const managers = opts.managers ?? await this.fetchManagers();
-    const lockedByDivision = groupLockedFixtures(await this.fetchLockedFixtures(dayKey, undefined, season));
+    const rawLocked = await this.fetchLockedFixtures(dayKey, undefined, season);
     // This day's 16 clubs per division, read once. Both the fixture lock below
     // and the caller's table rebuild seat exactly these clubs, so a round is
     // never computed against a roster another manager does not see.
@@ -877,7 +952,40 @@ export const standingsService = {
       local.forEach((bot) => { if (canonicalBots[bot.id] === undefined) byId.set(bot.id, bot); });
       return byId.size ? [...byId.values()] : local;
     };
+    // A club has exactly one current division: the server's manager seat for
+    // real clubs, the canonical AI ladder for bots, and the loaded own club.
+    // Fixtures in any other division are stale mid-day rows and are ignored.
+    const currentDivision = new Map<string, number>();
+    opts.botsByDivision.forEach((bots, division) => {
+      bots.forEach((bot) => currentDivision.set(bot.id, clampDivision(division)));
+    });
+    if (canonicalBots) {
+      Object.entries(canonicalBots).forEach(([clubId, division]) => {
+        currentDivision.set(clubId, clampDivision(division));
+      });
+    }
+    managers.forEach((manager) => currentDivision.set(`online-${manager.userId}`, clampDivision(manager.division)));
+    if (opts.own) currentDivision.set(`online-${opts.own.userId}`, ownDivision);
+    const staleMoves = new Map<string, number>();
+    rawLocked.forEach((fixture) => {
+      [fixture.homeId, fixture.awayId].forEach((clubId) => {
+        const current = currentDivision.get(clubId);
+        if (current !== undefined && current !== fixture.division) staleMoves.set(clubId, current);
+      });
+    });
+    if (staleMoves.size) {
+      await Promise.all([...staleMoves].map(([clubId, division]) => this.moveClubDayRounds({
+        season, dayKey, clubId, division,
+      })));
+    }
+    const lockedByDivision = new Map<number, LockedFixture[]>();
+    rawLocked.forEach((fixture) => {
+      if (!fixtureBelongsToDivision(fixture, fixture.division, currentDivision)) return;
+      const group = lockedByDivision.get(fixture.division);
+      if (group) group.push(fixture); else lockedByDivision.set(fixture.division, [fixture]);
+    });
     const seatsByDivision = new Map<number, LeagueTeam[]>();
+    const usableByDivision = new Map<number, LockedFixture[]>();
     const added: LockedFixture[] = [];
     let ok = true;
     for (let division = 0; division < 15; division += 1) {
@@ -886,25 +994,46 @@ export const standingsService = {
         bots: botsFor(division),
         managers: managers.filter((manager) => manager.division === division && manager.userId !== opts.own?.userId),
         own: opts.own && ownDivision === division ? opts.own : null,
-        roster: rosters.get(division) ?? null,
+        roster: filterRosterForDivision(rosters.get(division) ?? null, division, currentDivision),
       });
       // The seats of every division are handed back so the caller builds its
       // table from exactly the clubs these rounds are locked with.
       seatsByDivision.set(division, seats);
-      if (round <= 0) continue;
-      const alreadyLocked = fixtureLookup(lockedByDivision.get(division) ?? []);
+      if (round <= 0) {
+        usableByDivision.set(division, []);
+        continue;
+      }
+      const existing = lockedByDivision.get(division) ?? [];
+      const alreadyLocked = fixtureLookup(existing);
+      const usable: LockedFixture[] = [];
       const missing: LockedFixture[] = [];
       for (let slot = 0; slot < round; slot += 1) {
-        leagueRoundFixtures(seats, slot, dayKey, division, season).forEach((fixture) => {
+        const scheduled = leagueRoundFixtures(seats, slot, dayKey, division, season);
+        const scheduledPairs = new Set(scheduled.map((fixture) => `${fixture.homeId}|${fixture.awayId}`));
+        // Only this division's current schedule counts: a stale pairing from
+        // another division or an older roster is ignored, even when both clubs
+        // now happen to be in this division.
+        existing.forEach((fixture) => {
+          if (fixture.round === slot && scheduledPairs.has(`${fixture.homeId}|${fixture.awayId}`)) usable.push(fixture);
+        });
+        scheduled.forEach((fixture) => {
           if (alreadyLocked(fixture.round, fixture.homeId, fixture.awayId)) return;
           missing.push({ ...fixture, division });
         });
       }
-      if (!missing.length) continue;
-      added.push(...missing);
-      if (!(await this.lockFixtures(missing, dayKey, season))) ok = false;
+      if (missing.length) {
+        added.push(...missing);
+        usable.push(...missing);
+        if (!(await this.lockFixtures(missing, dayKey, season))) ok = false;
+      }
+      usableByDivision.set(division, usable);
     }
-    return { ok, fixtures: [...[...lockedByDivision.values()].flat(), ...added], added: added.length, seats: seatsByDivision };
+    return {
+      ok,
+      fixtures: [...usableByDivision.values()].flat(),
+      added: added.length,
+      seats: seatsByDivision,
+    };
   },
 
   /**
@@ -995,14 +1124,26 @@ export const standingsService = {
    * function is installed the write falls back to the AI rows and the caller's
    * own row — everything the client could always persist.
    */
-  async persistDivisionTable(rows: SharedStanding[], ownUserId?: string | null, season?: number): Promise<boolean> {
+  async persistDivisionTable(
+    rows: SharedStanding[],
+    ownUserId?: string | null,
+    season?: number,
+    currentDivisions?: Map<string, number>,
+  ): Promise<boolean> {
     const client = getSupabase();
     if (!client || !rows.length) return false;
     const seasonNumber = clampSeason(season ?? rows[0]?.season);
-    // One row per cache key: a batch that named the same club twice would make
-    // the upsert touch the same row in a single statement, which Postgres rejects.
+    // One row per club per day: a club has exactly one current division, so a
+    // duplicate row in an old division is dropped (keeping the current seat's
+    // row when known). The upsert also never touches the same row twice.
     const unique = new Map<string, SharedStanding>();
-    rows.forEach((row) => unique.set(`${row.season}|${row.dayKey}|${row.division}|${row.clubId}`, row));
+    rows.forEach((row) => {
+      const key = `${row.season}|${row.dayKey}|${row.clubId}`;
+      const existing = unique.get(key);
+      if (!existing) { unique.set(key, row); return; }
+      const wanted = currentDivisions?.get(row.clubId);
+      if (wanted !== undefined && row.division === wanted && existing.division !== wanted) unique.set(key, row);
+    });
     const payload = [...unique.values()].map(dbPayload);
     let serverError: unknown = null;
     try {
@@ -1321,6 +1462,11 @@ export const standingsService = {
     }
 
     // 3. A row the manager's own client wrote today is the most accurate record.
+    // A stale copy in an old division is ignored: the live manager seat above
+    // is the club's current division.
+    const currentManagerDivision = new Map<string, number>();
+    managers.forEach((manager) => currentManagerDivision.set(manager.userId, clampDivision(manager.division)));
+    if (options.self) currentManagerDivision.set(options.self.userId, clampDivision(options.self.division));
     try {
       const { data, error } = await deadlined(
         client
@@ -1337,6 +1483,8 @@ export const standingsService = {
       ((data ?? []) as StandingDbRow[]).forEach((raw) => {
         const row = standingFromDb(raw);
         if (!row?.userId) return;
+        const current = currentManagerDivision.get(row.userId);
+        if (current !== undefined && row.division !== current) return;
         mergeSeat({
           userId: row.userId,
           clubName: row.clubName,
@@ -1369,15 +1517,28 @@ export const standingsService = {
         // Opening this leaderboard alone must also freeze the elapsed rounds, so
         // the global view can never re-roll a past result for a manager who has
         // not opened the Arena today.
-        const lock = await this.lockCompletedRounds({ botsByDivision, managers, season });
+        const self = options.self;
+        const selfDivision = self ? clampDivision(self.division) : -1;
+        const lock = await this.lockCompletedRounds({
+          botsByDivision,
+          managers,
+          season,
+          own: self ? {
+            userId: self.userId,
+            clubName: self.clubName,
+            managerName: self.managerName,
+            ovr: self.ovr,
+            strength: self.strength,
+            division: selfDivision,
+            wins: 0, losses: 0, roundDiff: 0, points: 0,
+          } : null,
+        });
         const lockedByDivision = groupLockedFixtures(lock.fixtures);
         const managersByDivision = new Map<number, ManagerSeat[]>();
         managers.forEach((manager) => {
           const group = managersByDivision.get(manager.division);
           if (group) group.push(manager); else managersByDivision.set(manager.division, [manager]);
         });
-        const self = options.self;
-        const selfDivision = self ? clampDivision(self.division) : -1;
         const divisionsWithClubs = new Set([...registry.values()].map((manager) => clampDivision(manager.division)));
         if (self) divisionsWithClubs.add(selfDivision);
         /** Every live 16-club table built on this open, written back below. */
@@ -1417,7 +1578,9 @@ export const standingsService = {
             if (row.userId) canonical.set(row.userId, row);
           });
         });
-        if (live.length) await this.persistDivisionTable(live, self?.userId, season);
+        const currentDivisions = new Map<string, number>();
+        lock.seats.forEach((seats, division) => seats.forEach((seat) => currentDivisions.set(seat.id, division)));
+        if (live.length) await this.persistDivisionTable(live, self?.userId, season, currentDivisions);
       }
     } catch (error) {
       report('[league_standings] Could not align the global leaderboard to the division tables.', error);
@@ -1525,7 +1688,9 @@ export const standingsService = {
     // rewritten either way, and with `sync_league_standings` installed the stale
     // rows of managers who have not opened the Arena today are corrected too, so
     // Division Standings and `Дэлхийн шилдэг клубүүд` read the same live records.
-    if (tableRows.length && !(await this.persistDivisionTable(tableRows, opts.own?.userId, season))) ok = false;
+    const currentDivisions = new Map<string, number>();
+    lock.seats.forEach((seats, division) => seats.forEach((seat) => currentDivisions.set(seat.id, division)));
+    if (tableRows.length && !(await this.persistDivisionTable(tableRows, opts.own?.userId, season, currentDivisions))) ok = false;
     return { ok, divisions: 15, bots: botRows.length, own: ownRows.length > 0, locked: lockedCount };
   },
 };

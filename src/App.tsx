@@ -7581,7 +7581,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
   // The canonical fixture this live league map is playing, snapshotted at kick-off:
   // a clock that advances while the map is on screen must not swap the fixture
   // whose score is about to be locked.
-  const liveFixtureRef = useRef<{ ownClubId: string; rivalClubId: string; weAreHome: boolean } | null>(restoredLive?.fixture ?? null);
+  const liveFixtureRef = useRef<{ ownClubId: string; rivalClubId: string; weAreHome: boolean; division?: number; dayKey?: string; season?: number } | null>(restoredLive?.fixture ?? null);
   // A friend series started after the daily friendly cap: the match is practice,
   // so its finish must not pay coins, Manager XP, card XP or MY PRO XP.
   const challengePracticeRef = useRef(Boolean(restoredLive?.challengePractice));
@@ -8036,7 +8036,14 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
       ? { matchId, seed, localPlan: weAreHome ? plan : plan.map((won) => !won), weAreHome, homeId: weAreHome ? ourId : rivalId, season: league.season, canonical: neutral }
       : null);
     liveFixtureRef.current = kind === 'league' && canonicalFixture
-      ? { ownClubId: canonicalFixture.ownClubId, rivalClubId: canonicalFixture.rivalClubId, weAreHome: canonicalFixture.weAreHome }
+      ? {
+        ownClubId: canonicalFixture.ownClubId,
+        rivalClubId: canonicalFixture.rivalClubId,
+        weAreHome: canonicalFixture.weAreHome,
+        division: league.division,
+        dayKey: league.dayKey ?? leagueDayKey(),
+        season: league.season,
+      }
       : null;
     // Every fixture takes its map from the shared seed, never from chance:
     // the same match always plays the same map, on every reload.
@@ -8162,7 +8169,14 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
       // first-writer-wins, so without this lock the engine's score was recorded
       // instead of the match — and the manager's own row disagreed with it.
       const played = liveFixtureRef.current;
-      if (start !== null && userId && played) {
+      // A mid-match division switch moves the club to a new table: the old
+      // division's fixture must not be written under the new division (that
+      // would put the club in two divisions for the same day).
+      const playedSameDivision = !played || played.division === undefined || (
+        played.division === league.division
+        && (played.season === undefined || played.season === league.season)
+      );
+      if (start !== null && userId && played && playedSameDivision) {
         const round = Math.max(0, Math.min(SLOTS_PER_DAY - 1, completedSlotsToday(start) - 1));
         // A map never ends level: an overtime final (16:14, 19:16, …) is locked in
         // its regulation shape with the same round difference (13:11, 13:10, …),
