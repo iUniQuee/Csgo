@@ -1418,7 +1418,10 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
     });
     pairs.sort((a, b) => a.gap - b.gap);
 
-    const ready = (agent: Agent): boolean => agent.rechamberMs === 0 || now >= agent.nextShotAt;
+    // The AWP rechamber runs on the simulation step, not the wall clock, so
+    // 1x, 4x, 8x speed and a throttled background tab resolve the same duel.
+    const shotClock = tick * 250;
+    const ready = (agent: Agent): boolean => agent.rechamberMs === 0 || agent.nextShotAt > 1e9 || shotClock >= agent.nextShotAt;
 
     for (const pair of pairs) {
       const ctSees = canSee(pair.ct, pair.t, smokes, roundElapsed);
@@ -1451,8 +1454,8 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
         loser = ctWins ? pair.t : pair.ct;
         type = 'front';
         weapon = weaponFor(winner, type, rng);
-        pair.ct.nextShotAt = now + pair.ct.rechamberMs;
-        pair.t.nextShotAt = now + pair.t.rechamberMs;
+        pair.ct.nextShotAt = shotClock + pair.ct.rechamberMs;
+        pair.t.nextShotAt = shotClock + pair.t.rechamberMs;
         tracers.push({ id: `${now}-win-${winner.id}`, from: { x: winner.x, y: winner.y }, to: { x: loser.x, y: loser.y }, side: winner.side, type, weapon, at: now });
         tracers.push({ id: `${now}-miss-${loser.id}`, from: { x: loser.x, y: loser.y }, to: { x: winner.x, y: winner.y }, side: loser.side, type, miss: true, at: now });
       } else {
@@ -1468,7 +1471,7 @@ const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], th
         loser = attackerWins ? victim : attacker;
         type = behind ? 'flank' : 'angle';
         weapon = weaponFor(winner, type, rng);
-        attacker.nextShotAt = now + attacker.rechamberMs;
+        attacker.nextShotAt = shotClock + attacker.rechamberMs;
         tracers.push({ id: `${now}-${winner.id}`, from: { x: winner.x, y: winner.y }, to: { x: loser.x, y: loser.y }, side: winner.side, type, weapon, at: now });
         event = behind
           ? `${winner.name} catches ${loser.name} from behind · FLANK.`
