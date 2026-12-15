@@ -899,6 +899,13 @@ export const standingsService = {
    * client then locks the elapsed rounds again under the club's current
    * division. Requires supabase/league-division-move.sql; without it the sync
    * still ignores the stale rows and inserts the current-division fixtures.
+   *
+   * The client cannot delete those rows directly: `league_rounds` grants only
+   * SELECT + INSERT to authenticated and has no DELETE policy (insert-only by
+   * design), so this server-side RPC is the only client-reachable cleanup.
+   * When the RPC is missing (the SQL was not applied), the stale rows remain in
+   * the database until the repair SQL runs; they are still filtered out of
+   * every standings/fixture view by `fixtureBelongsToDivision`.
    */
   async moveClubDayRounds(opts: {
     season?: number; dayKey: string; clubId: string; division: number;
@@ -1037,6 +1044,14 @@ export const standingsService = {
     }
     managers.forEach((manager) => currentDivision.set(`online-${manager.userId}`, clampDivision(manager.division)));
     if (opts.own) currentDivision.set(`online-${opts.own.userId}`, ownDivision);
+    // A club that changed division leaves its earlier fixtures under the old
+    // division. `league_rounds` is insert-only for clients (there is no DELETE
+    // grant or RLS DELETE policy), so the client cannot remove those rows
+    // itself: it calls `move_club_league_rounds` (supabase/league-division-move.sql).
+    // If that SQL has not been applied, the RPC fails, the rows stay in the
+    // table, and every table below still ignores them through
+    // `fixtureBelongsToDivision`; the one-time repair SQL removes them. A stale
+    // row never adds a fixture or a result to the club's current division.
     const staleMoves = new Map<string, number>();
     rawLocked.forEach((fixture) => {
       [fixture.homeId, fixture.awayId].forEach((clubId) => {
@@ -1050,22 +1065,16 @@ export const standingsService = {
       })));
     }
     const lockedByDivision = new Map<number, LockedFixture[]>();
-    const fullRoundsByDivision = new Map<number, Set<number>>();
-    const rawCounts = new Map<string, { division: number; slot: number; count: number }>();
+    // Any round that already has a row in `league_rounds` is recorded and must
+    // stay frozen, even if that row was later filtered out as a stale division
+    // row. Only a round with no row at all is generated from the current seats.
+    const recordedRoundsByDivision = new Map<number, Set<number>>();
     rawLocked.forEach((fixture) => {
-      const key = `${fixture.division}|${fixture.round}`;
-      const entry = rawCounts.get(key);
-      if (entry) entry.count += 1; else rawCounts.set(key, { division: fixture.division, slot: fixture.round, count: 1 });
+      const rounds = recordedRoundsByDivision.get(fixture.division);
+      if (rounds) rounds.add(fixture.round); else recordedRoundsByDivision.set(fixture.division, new Set([fixture.round]));
       if (!fixtureBelongsToDivision(fixture, fixture.division, currentDivision)) return;
       const group = lockedByDivision.get(fixture.division);
       if (group) group.push(fixture); else lockedByDivision.set(fixture.division, [fixture]);
-    });
-    // A round that was already full before stale rows were filtered stays
-    // frozen, even if one of its fixtures belonged to a club that moved out.
-    rawCounts.forEach(({ division, slot, count }) => {
-      if (count < 8) return;
-      const rounds = fullRoundsByDivision.get(division);
-      if (rounds) rounds.add(slot); else fullRoundsByDivision.set(division, new Set([slot]));
     });
     const seatsByDivision = new Map<number, LeagueTeam[]>();
     const usableByDivision = new Map<number, LockedFixture[]>();
@@ -1087,10 +1096,10 @@ export const standingsService = {
         continue;
       }
       const existing = lockedByDivision.get(division) ?? [];
-      // A full recorded round is frozen: keep every recorded fixture and add
-      // nothing, even if the seat list changed mid-day. A round with no
-      // fixture is generated from the current seats; a partial live-locked
-      // round only gets fixtures for clubs that have not played yet.
+      // A recorded round is frozen: keep every recorded fixture and add
+      // nothing, even if the seat list changed mid-day or the round holds one
+      // manually locked result. Only a round with no recorded fixture is
+      // generated from the current seats.
       const plan = planLeagueRoundFixtures({
         teams: seats,
         round,
@@ -1098,7 +1107,7 @@ export const standingsService = {
         division,
         season,
         existing,
-        frozenRounds: fullRoundsByDivision.get(division),
+        frozenRounds: recordedRoundsByDivision.get(division),
       });
       const usable: LockedFixture[] = plan.fixtures.map((fixture) => ({ ...fixture, division }));
       const missing: LockedFixture[] = plan.missing.map((fixture) => ({ ...fixture, division }));

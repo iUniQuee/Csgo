@@ -7636,7 +7636,9 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
    */
   const canonicalFixture = useMemo(() => {
     const rows = canonicalRowsRef.current;
-    if (!userId || rows.length !== ZONE_SIZE) return null;
+    // A division can have fewer than 16 clubs (for example 13 AI clubs + one
+    // manager); its recorded rows are still the canonical table for the pair.
+    if (!userId || rows.length < 2) return null;
     const ownRow = rows.find((row) => row.userId === userId);
     if (!ownRow) return null;
     const schedule = buildSchedule(rows.map((row) => row.clubId));
@@ -7717,7 +7719,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
   // room is painted immediately — the same engine, seed and seats the shared
   // rows are built from — so the League Standings is never briefly empty (that
   // empty-then-loading flash made the Arena feel slow on every visit).
-  const canonicalOwn = sharedOwn && sharedOwn.length === ZONE_SIZE && sharedOwn.some((team) => team.id === 'user')
+  const canonicalOwn = sharedOwn && sharedOwn.length > 0 && sharedOwn.some((team) => team.id === 'user')
     ? sharedOwn
     : null;
   const sortedTeams = canonicalOwn ?? localTeams;
@@ -7843,7 +7845,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
   }, [userId, managerName, teamName, displayOvr, teamRating, league, standingsBots, standingsDivision, serverDivision]);
   const standingsTeams = standingsDivision === league.division
     ? sortedTeams
-    : sharedStandings[standingsDivision]?.length === ZONE_SIZE
+    : sharedStandings[standingsDivision]?.length
       ? sharedStandings[standingsDivision]
       // A browsed division is painted from its own deterministic 16-club room
       // right away, then swapped for the shared rows once they are read.

@@ -341,12 +341,13 @@ export type LeagueRoundPlan = {
 /**
  * Resolve the elapsed fixtures of one division day.
  *
- * A round that already has a full set of recorded fixtures is frozen: its
- * fixtures stay as they are and no new pair is added, even when the seat list
- * changed later. A partial round (one fixture locked early from a live match)
- * is completed only for the clubs that have not played yet, so no club can
- * appear twice in the same round. A round without any fixture is generated from
- * the current seats, so new seats only reach rounds not played yet.
+ * Any round with at least one recorded row in `league_rounds` is frozen: its
+ * fixtures stay exactly as recorded and no fixture is added to it, even when
+ * the seat list changed later (a new club joined, or a club moved division).
+ * A round with a single manually locked result (`lockPlayedFixture`) is frozen
+ * in the same way; a recorded round is never topped up with generated pairs.
+ * Only a round with no recorded fixture at all is generated from the current
+ * seats, so a new seat only plays rounds that have not been played yet.
  */
 export function planLeagueRoundFixtures(opts: {
   teams: LeagueTeam[];
@@ -355,7 +356,7 @@ export function planLeagueRoundFixtures(opts: {
   division: number;
   season?: number;
   existing?: Iterable<LeagueFixture>;
-  /** Rounds that were already recorded in full before stale-division rows were filtered. */
+  /** Rounds that already had a row in `league_rounds` before stale rows were filtered. */
   frozenRounds?: Iterable<number>;
 }): LeagueRoundPlan {
   const rounds = clampInt(opts.round, 0, SLOTS_PER_DAY);
@@ -379,30 +380,12 @@ export function planLeagueRoundFixtures(opts: {
   }
   const fixtures: LeagueFixture[] = [];
   const missing: LeagueFixture[] = [];
-  const fullRoundFixtures = Math.max(1, Math.floor(Math.min(16, opts.teams.length) / 2));
   for (let slot = 0; slot < rounds; slot += 1) {
     const recorded = existingByRound.get(slot);
     if (recorded && recorded.length) {
+      // Any recorded fixture freezes the whole round. Never add a pair to a
+      // round that was already played: its recorded rows are the full history.
       fixtures.push(...recorded);
-      const used = new Set<string>();
-      recorded.forEach((fixture) => {
-        if (fixture.homeId !== 'bye') used.add(fixture.homeId);
-        if (fixture.awayId !== 'bye') used.add(fixture.awayId);
-      });
-      // The whole round is already recorded (or all 16 clubs have played):
-      // freeze it completely.
-      if (frozen.has(slot) || recorded.length >= fullRoundFixtures || used.size >= 16) continue;
-      // Only a partial live-locked round reaches here. Fill it with fixtures
-      // whose clubs have not played yet; never add a second fixture for a club.
-      const scheduled = leagueRoundFixtures(opts.teams, slot, opts.dayKey, division, season);
-      const additions = scheduled.filter((fixture) => (
-        fixture.homeId !== 'bye'
-        && fixture.awayId !== 'bye'
-        && !used.has(fixture.homeId)
-        && !used.has(fixture.awayId)
-      ));
-      fixtures.push(...additions);
-      missing.push(...additions);
       continue;
     }
     if (frozen.has(slot)) continue;
@@ -517,15 +500,23 @@ export function simulateLeagueTable(
 }
 
 /**
- * A completed division table must be strictly paired: every seat played the same
- * round, and each of the 8 fixtures per round produced one win + one loss or a
- * shared 12:12 draw. Anything else (an old random table, a late joiner, a stale
- * save) is rebuilt from the seeded schedule instead of patched seat by seat.
+ * A division table must be paired: each seat's record adds up (played =
+ * wins + losses + draws, points = 3 × wins + draws) and every fixture gives one
+ * win + one loss or a shared 12:12 draw (total wins = total losses, total draws
+ * even). Played counts do NOT have to be equal: a club that joined after some
+ * rounds were recorded has fewer played matches than the clubs that were there
+ * from the start, and that is a valid table.
  */
-export const isBalancedDivisionTable = (teams: LeagueTeam[], round: number): boolean => {
+export const isBalancedDivisionTable = (teams: LeagueTeam[]): boolean => {
   if (!teams.length) return false;
-  const target = clampInt(round, 0, SLOTS_PER_DAY);
-  if (!teams.every((team) => team.played === target && team.wins + team.losses + teamDraws(team) === target)) return false;
+  if (!teams.every((team) => {
+    const draws = teamDraws(team);
+    return team.played >= 0
+      && team.wins >= 0
+      && team.losses >= 0
+      && team.played === team.wins + team.losses + draws
+      && team.points === leaguePoints(team.wins, draws);
+  })) return false;
   const wins = teams.reduce((sum, team) => sum + team.wins, 0);
   const losses = teams.reduce((sum, team) => sum + team.losses, 0);
   const draws = teams.reduce((sum, team) => sum + teamDraws(team), 0);
@@ -533,10 +524,25 @@ export const isBalancedDivisionTable = (teams: LeagueTeam[], round: number): boo
 };
 
 /**
- * Keeps the live room on the same round as the shared table. A complete pair-
- * balanced table is kept as-is (it already carries this club's real results); an
- * incomplete or unpaired one is rebuilt from the one seeded schedule, so no seat
- * is ever filled in on its own.
+ * Keeps the live room on the same table as the shared record.
+ *
+ * When recorded fixtures are supplied they win: the table is rebuilt from the
+ * exact recorded pairs (and the current seats only fill rounds with no record),
+ * so a locally simulated table that disagrees with the server can never be
+ * kept just because its totals look balanced. Without recorded fixtures a
+ * paired local table is kept as-is; an unpaired one is rebuilt from the seeded
+ * schedule.
  */
-export const alignDivisionTable = (teams: LeagueTeam[], round: number, dayKey: string, division: number, season = INITIAL_SEASON, locked?: FixtureLookup): LeagueTeam[] =>
-  isBalancedDivisionTable(teams, round) ? teams : simulateLeagueTable(teams, round, dayKey, division, season, locked);
+export const alignDivisionTable = (
+  teams: LeagueTeam[],
+  round: number,
+  dayKey: string,
+  division: number,
+  season = INITIAL_SEASON,
+  locked?: FixtureLookup,
+  recordedFixtures?: Iterable<LeagueFixture>,
+): LeagueTeam[] => {
+  const recorded = recordedFixtures ? [...recordedFixtures] : [];
+  if (recorded.length) return simulateLeagueTable(teams, round, dayKey, division, season, locked, recorded);
+  return isBalancedDivisionTable(teams) ? teams : simulateLeagueTable(teams, round, dayKey, division, season, locked);
+};
