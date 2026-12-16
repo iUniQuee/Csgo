@@ -48,6 +48,17 @@ type CardLike = {
   myPro?: boolean;
   myProXp?: number;
   myProClub?: string;
+  pulledBy?: string;
+  pulledAt?: number;
+  packSource?: string;
+  matches?: number;
+  mvps?: number;
+  wins?: number;
+  kills?: number;
+  xp?: number;
+  myProStyle?: string;
+  myProCrest?: string;
+  myProPhoto?: string;
 };
 
 type ManagerRow = {
@@ -92,6 +103,18 @@ export type ClubPreviewPlayer = {
   myPro?: boolean;
   myProXp?: number;
   myProClub?: string;
+  myProStyle?: string;
+  myProCrest?: string;
+  myProPhoto?: string;
+  /** Card back certificate: first puller, pull date and pack source. */
+  pulledBy?: string;
+  pulledAt?: number;
+  packSource?: string;
+  /** Card career log shown on the card back. */
+  matches?: number;
+  mvps?: number;
+  wins?: number;
+  kills?: number;
 };
 
 /** Everything the world leaderboard needs to preview a club before challenging it. */
@@ -323,6 +346,16 @@ export async function fetchClubPreview(userId: string): Promise<ClubPreview | nu
       myPro: Boolean(card.myPro),
       myProXp: Math.max(0, Math.floor(Number(card.myProXp) || 0)),
       myProClub: typeof card.myProClub === 'string' ? card.myProClub : undefined,
+      myProStyle: typeof card.myProStyle === 'string' ? card.myProStyle : undefined,
+      myProCrest: typeof card.myProCrest === 'string' ? card.myProCrest : undefined,
+      myProPhoto: typeof card.myProPhoto === 'string' && card.myProPhoto.startsWith('data:image/') ? card.myProPhoto : undefined,
+      pulledBy: typeof card.pulledBy === 'string' ? card.pulledBy : undefined,
+      pulledAt: Number.isFinite(Number(card.pulledAt)) && Number(card.pulledAt) > 0 ? Number(card.pulledAt) : undefined,
+      packSource: typeof card.packSource === 'string' ? card.packSource : undefined,
+      matches: Math.max(0, Math.floor(Number(card.matches) || 0)),
+      mvps: Math.max(0, Math.floor(Number(card.mvps) || 0)),
+      wins: Math.max(0, Math.floor(Number(card.wins) || 0)),
+      kills: Math.max(0, Math.floor(Number(card.kills) || 0)),
     });
   };
   entries.forEach((entry) => {

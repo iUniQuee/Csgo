@@ -9145,7 +9145,18 @@ const rosterVisualCard = (input: {
   myPro?: boolean;
   myProXp?: number;
   myProClub?: string;
-}, fallbackTeam: string, seed: number): PlayerCard & { myPro?: boolean; myProXp?: number; myProClub?: string } => {
+  myProStyle?: string;
+  myProCrest?: string;
+  myProPhoto?: string;
+  pulledBy?: string;
+  pulledAt?: number;
+  packSource?: string;
+  matches?: number;
+  mvps?: number;
+  wins?: number;
+  kills?: number;
+  xp?: number;
+}, fallbackTeam: string, seed: number): PlayerCard & { myPro?: boolean; myProXp?: number; myProClub?: string; myProStyle?: Avatar; myProCrest?: EmblemId; myProPhoto?: string; kills?: number; wins?: number; xp?: number } => {
   const base = database.find((card) => card.name.trim().toLowerCase() === input.name.trim().toLowerCase());
   const ovr = Math.max(40, Math.min(99, Math.round(input.ovr) || 60));
   const role = (['AWPer', 'Entry', 'IGL', 'Rifler', 'Lurker'] as Role[]).includes(input.role as Role)
@@ -9173,6 +9184,17 @@ const rosterVisualCard = (input: {
     myPro: isMyPro,
     myProXp: Math.max(0, Math.floor(Number(input.myProXp) || 0)),
     myProClub: input.myProClub,
+    myProStyle: input.myProStyle as Avatar | undefined,
+    myProCrest: input.myProCrest as EmblemId | undefined,
+    myProPhoto: input.myProPhoto,
+    pulledBy: input.pulledBy,
+    pulledAt: Number.isFinite(Number(input.pulledAt)) && Number(input.pulledAt) > 0 ? Number(input.pulledAt) : undefined,
+    packSource: input.packSource,
+    matches: Math.max(0, Math.floor(Number(input.matches) || 0)),
+    mvps: Math.max(0, Math.floor(Number(input.mvps) || 0)),
+    kills: Math.max(0, Math.floor(Number(input.kills) || 0)),
+    wins: Math.max(0, Math.floor(Number(input.wins) || 0)),
+    xp: input.xp,
   };
 };
 /** Every scouted club fields a head coach; use the club's real coach when known. */
