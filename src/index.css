@@ -5776,7 +5776,6 @@ html[lang="mn"] .coach-fut-card .card-stats.coach-fut-stats { font-size: 6px; le
 .squad-top-grid > .squad-hero,
 .squad-top-grid > .mypro-panel { height: 100%; margin-bottom: 0; }
 @media (min-width: 1024px) {
-  .squad-top-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .squad-top-grid .mypro-panel { grid-template-columns: 132px minmax(0, 1fr); padding: 1rem; }
   .squad-top-grid .mypro-panel-art .fut-card,
   .squad-top-grid .mypro-panel-art .mypro-card-wrap { width: 124px; max-width: 124px; }
