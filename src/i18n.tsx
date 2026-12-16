@@ -558,7 +558,7 @@ const MN_EXTRA: Record<string, string> = {
   'Legend Pack': 'Домог багц',
   'The summit': 'Оргил',
   'Elite player cards. A lucky pull is numbered from that player\'s unused numbers, or 1 of 1 (one copy per champion, never unnumbered).': 'Шилдэг тоглогчийн карт. Аз таарвал тухайн тоглогчийн сул дугаараас серийн дугаартай карт эсвэл аварга бүрд цорын ганц байх 1 of 1 (заавал дугаартай) карт унана.',
-  '52.0% Legendary (80–84 OVR) · 45.0% Epic (85–89 OVR) · 2.1% Mythic (90–92 OVR) · 0.5% Wonderkid (93–94 OVR) · 0.3% OTW (95–96 OVR) · 0.1% 1 of 1 (99 OVR · 7 official champions) · Serial chance: Epic 25%, Mythic 20%, Wonderkid 15%, OTW 10% (Standard unnumbered base; 1 of 1 one copy per champion)': '52.0% Legendary (80–84 OVR) · 45.0% Epic (85–89 OVR) · 2.1% Mythic (90–92 OVR) · 0.5% Wonderkid (93–94 OVR) · 0.3% OTW (95–96 OVR) · 0.1% 1 of 1 (99 OVR · 7 албан ёсны аварга) · Серийн дугаартай гарах магадлал: Epic 25%, Mythic 20%, Wonderkid 15%, OTW 10% (Үндсэн карт дугааргүй Standard; 1 of 1 нь аварга бүрд цорын ганц хувь байна)',
+  '52.0% Legendary (80–84 OVR) · 45.0% Epic (85–89 OVR) · 2.1% Mythic (90–92 OVR) · 0.5% Wonderkid (93–94 OVR) · 0.3% OTW (95–96 OVR) · 0.1% 1 of 1 (99 OVR · 9 official champions) · Serial chance: Epic 25%, Mythic 20%, Wonderkid 15%, OTW 10% (Standard unnumbered base; 1 of 1 one copy per champion)': '52.0% Legendary (80–84 OVR) · 45.0% Epic (85–89 OVR) · 2.1% Mythic (90–92 OVR) · 0.5% Wonderkid (93–94 OVR) · 0.3% OTW (95–96 OVR) · 0.1% 1 of 1 (99 OVR · 9 албан ёсны аварга) · Серийн дугаартай гарах магадлал: Epic 25%, Mythic 20%, Wonderkid 15%, OTW 10% (Үндсэн карт дугааргүй Standard; 1 of 1 нь аварга бүрд цорын ганц хувь байна)',
   'CHASE PACK': 'ХЭТ ХОВОР БАГЦ',
   'Open 5 packs for': '5 багцыг нээх үнэ:',
   'cards added to Collection.': 'карт Цуглуулгад нэмэгдлээ.',
@@ -1319,6 +1319,9 @@ const MN_EXTRA: Record<string, string> = {
   '🔒 This coach is saved — unsave it in the coach collection first.': '🔒 Энэ дасгалжуулагч хадгалагдсан — эхлээд дасгалжуулагчийн цуглуулгаас гаргана уу.',
   'Link values: same team +8 · same country +5 · same region +2 · MY PRO +5 · 90+ cards link +8 with every teammate. A full five starts at 24.': 'Холбоосны оноо: нэг баг +8 · нэг улс +5 · нэг бүс +2 · MY PRO +5 · 90+ карт багынхаа хүн бүртэй +8. Бүрэн тав 24 оноотой эхэлнэ.',
   'Owner': 'Эзэмшигч',
+  'Male': 'Эрэгтэй',
+  'Female': 'Эмэгтэй',
+  'Catalog category': 'Каталогийн ангилал',
 };
 
 /** UI copy uses middle dots rather than hyphen separators. */

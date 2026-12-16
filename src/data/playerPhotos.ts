@@ -1460,25 +1460,27 @@ export const championPortraitFor = (name: string): string | undefined =>
   CHAMPION_PORTRAITS[name.trim()] ?? CHAMPION_PORTRAIT_BY_LOWER.get(name.trim().toLowerCase());
 
 /**
- * Every historic HLTV #1 Player of the Year, used by the exclusive 1 OF 1 pool.
- * All seven are 99 OVR and carry their championship passport data.
+ * Every official champion, used by the exclusive 1 OF 1 pool.
+ * All are 99 OVR and carry their championship passport data when known.
  */
 export type HltvChampion = {
   name: string;
-  realName: string;
-  years: string;
+  realName?: string;
+  years?: string;
   team: string;
   country: string;
   role: 'Entry' | 'AWPer' | 'IGL' | 'Rifler' | 'Support';
+  /** Catalog category of the champion card. */
+  category?: 'male' | 'female';
   ovr: number;
-  adr: number;
-  kast: number;
-  majors: number;
+  adr?: number;
+  kast?: number;
+  majors?: number;
   majorsNote?: string;
-  top20: number;
-  mvps: number;
+  top20?: number;
+  mvps?: number;
   /** Short career line shown on the passport back. */
-  summary: string;
+  summary?: string;
 };
 
 export const HLTV_NUMBER_ONE_CHAMPIONS: HltvChampion[] = [
@@ -1489,10 +1491,12 @@ export const HLTV_NUMBER_ONE_CHAMPIONS: HltvChampion[] = [
   { name: 'olofmeister', realName: 'Olof Kajbjer', years: '2015', team: 'Fnatic', country: 'SE', role: 'Rifler', ovr: 99, adr: 81.9, kast: 73.6, majors: 2, top20: 4, mvps: 6, summary: '2015 оны HLTV #1. Fnatic-ийн RIFLER, хоёр мэйжор аварга, 4 удаа Top 20-д.' },
   { name: 'GeT_RiGhT', realName: 'Christopher Alesund', years: '2013 · 2014', team: 'Ninjas in Pyjamas', country: 'SE', role: 'Rifler', ovr: 99, adr: 83.4, kast: 75.1, majors: 1, top20: 6, mvps: 10, summary: 'Хоёр удаагийн HLTV #1 — 2013, 2014. NiP-ийн RIFLER, нэг мэйжор аварга, 6 удаа Top 20-д.' },
   { name: 'markeloff', realName: 'Yegor Markelov', years: '2010', team: 'NAVI', country: 'UA', role: 'AWPer', ovr: 99, adr: 80.5, kast: 72.8, majors: 0, majorsNote: '3× 1.6 Majors', top20: 3, mvps: 5, summary: '2010 оны анхны HLTV #1. NAVI-ийн AWPER, 1.6 үеийн гурван мэйжорын аварга.' },
+  { name: 'ANa', team: 'Imperial Fe', country: 'RO', role: 'AWPer', category: 'female', ovr: 99 },
+  { name: 'ASTRA', team: 'BIG EQUIPA', country: 'FR', role: 'IGL', category: 'female', ovr: 99 },
 ];
 
 /** HLTV year shown in the top-center band of a 1 OF 1 card. */
-export const hltvChampionYear = (champion: HltvChampion): string => champion.years.split('·').map((year) => year.trim()).filter(Boolean).pop() ?? '';
+export const hltvChampionYear = (champion: HltvChampion): string => (champion.years ?? '').split('·').map((year) => year.trim()).filter(Boolean).pop() ?? '';
 
 const HLTV_CHAMPION_BY_LOWER = new Map(HLTV_NUMBER_ONE_CHAMPIONS.map((champion) => [champion.name.toLowerCase(), champion]));
 export const hltvChampionFor = (name: string): HltvChampion | undefined =>

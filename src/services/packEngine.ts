@@ -28,6 +28,7 @@ import {
   scaleLegacyOvr,
 } from '../data/playerPhotos';
 import { COACH_SEEDS } from '../data/coachSeeds';
+import { FEMALE_TEAM_NAMES, REPLACED_FEMALE_TEAM_NAMES } from '../data/femalePlayers';
 import { roleSubStats } from '../utils/cardStats';
 
 export type PackRole = 'AWPer' | 'Entry' | 'IGL' | 'Rifler' | 'Lurker';
@@ -46,6 +47,7 @@ export type EnginePlayerCard = {
   sns: number;
   clt: number;
   tier: PackTier;
+  category?: 'male' | 'female' | 'coach';
   portrait?: string;
   serial?: string;
   rarity?: string;
@@ -82,6 +84,7 @@ export type EngineCoach = {
   ovr: number;
   specialty: string;
   starter?: boolean;
+  category?: 'male' | 'female' | 'coach';
   tier: PackTier;
   chemBonus: number;
   tacticalBonus: number;
@@ -166,20 +169,23 @@ const patchRealRoster = (): void => {
 };
 patchRealRoster();
 
-const seededDatabase: EnginePlayerCard[] = WORLD_PLAYERS.map((player, index) => {
-  const role = roleFromEco(player.role);
-  const ovr = player.ovr;
-  return {
-    id: `player-${index + 1}`,
-    name: player.name,
-    team: player.team,
-    country: player.country,
-    role,
-    ovr,
-    tier: tierFromOvr(ovr),
-    ...roleSubStats(ovr, role, player.name),
-  };
-});
+const seededDatabase: EnginePlayerCard[] = WORLD_PLAYERS
+  .filter((player) => !REPLACED_FEMALE_TEAM_NAMES.has(player.team))
+  .map((player, index) => {
+    const role = roleFromEco(player.role);
+    const ovr = player.ovr;
+    return {
+      id: `player-${index + 1}`,
+      name: player.name,
+      team: player.team,
+      country: player.country,
+      role,
+      ovr,
+      tier: tierFromOvr(ovr),
+      category: FEMALE_TEAM_NAMES.has(player.team) ? 'female' as const : 'male' as const,
+      ...roleSubStats(ovr, role, player.name),
+    };
+  });
 
 const seededNames = new Set(seededDatabase.map((card) => card.name.trim().toLowerCase()));
 const extraPros: EnginePlayerCard[] = PRO_PLAYERS_2026
@@ -194,6 +200,7 @@ const extraPros: EnginePlayerCard[] = PRO_PLAYERS_2026
       role,
       ovr: player.ovr,
       tier: tierFromOvr(player.ovr),
+      category: 'male' as const,
       ...roleSubStats(player.ovr, role, player.name),
     };
   });
@@ -251,7 +258,8 @@ const ACADEMY_DB_NAMES = new Set([
 ].map(([name]) => name.trim().toLowerCase()));
 export const FREE_STARTER_POOL: EnginePlayerCard[] = PACK_CARD_DATABASE.filter((card) => {
   const name = card.name.trim().toLowerCase();
-  return ACADEMY_DB_NAMES.has(name)
+  return card.category !== 'female'
+    && ACADEMY_DB_NAMES.has(name)
     && !PRO_2026_NAMES.has(name)
     && !isTier1Star(card.name)
     && !card.oneOfOne
@@ -267,8 +275,11 @@ const coachBonusesFor = (ovr: number): { chemBonus: number; tacticalBonus: numbe
 
 export const ENGINE_COACHES = COACH_SEEDS.map((coach) => ({
   ...coach,
+  category: 'coach' as const,
   tier: tierFromOvr(coach.ovr),
   ...coachBonusesFor(coach.ovr),
+  ...(typeof coach.chemBonus === 'number' ? { chemBonus: coach.chemBonus } : {}),
+  ...(typeof coach.tacticalBonus === 'number' ? { tacticalBonus: coach.tacticalBonus } : {}),
 }));
 const ELITE_COACHES = ENGINE_COACHES.filter((coach) => !coach.starter);
 const COACH_PACK_DROP_RATE: Record<PackId, number> = { daily: 0.10, starter: 0.10, prime: 0.11, wonderkid: 0.11, legend: 0.12 };
@@ -327,6 +338,7 @@ const championCard = (deps: RollDeps): EngineOwnedCard => {
     name: champion.name,
     team: champion.team,
     country: champion.country,
+    category: champion.category ?? 'male',
     role: roleFromEco(champion.role),
     tier: '1 of 1',
     ovr,
@@ -352,7 +364,7 @@ const championCard = (deps: RollDeps): EngineOwnedCard => {
 };
 
 const bandPool = (min: number, max: number): EnginePlayerCard[] =>
-  PACK_CARD_DATABASE.filter((card) => card.ovr >= min && card.ovr <= max && !card.oneOfOne);
+  PACK_CARD_DATABASE.filter((card) => card.ovr >= min && card.ovr <= max && !card.oneOfOne && card.category !== 'female');
 
 const pullFromPool = (pool: EnginePlayerCard[], min: number, max: number, deps: RollDeps): EngineOwnedCard => {
   const inBand = pool.filter((card) => card.ovr >= min && card.ovr <= max);

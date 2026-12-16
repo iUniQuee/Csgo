@@ -7,6 +7,9 @@ export type CoachSeed = {
   ovr: number;
   specialty: string;
   starter?: boolean;
+  /** Explicit catalogue bonuses that override the OVR ladder when set. */
+  chemBonus?: number;
+  tacticalBonus?: number;
 };
 
 export const STARTER_COACH_ID = 'coach-starter';
@@ -177,4 +180,11 @@ export const COACH_SEEDS: CoachSeed[] = [
   { id: 'coach-coolio', name: 'coolio', team: 'FUT Esports', country: 'HU', ovr: 82, specialty: 'Structured defaults' },
   { id: 'coach-box', name: 'boX', team: 'Nemiga', country: 'BY', ovr: 81, specialty: 'Anti-strat preparation' },
   { id: 'coach-tobiz', name: 'TOBIZ', team: 'HEROIC', country: 'DK', ovr: 76, specialty: 'Young-core development' },
+  // Women's team coaches
+  { id: 'coach-nax', name: 'nax', team: 'MIBR Fe', country: 'BR', ovr: 74, specialty: 'Structured defaults', chemBonus: 2, tacticalBonus: 2 },
+  { id: 'coach-serendipity', name: 'Serendipity', team: 'Shimmer', country: 'US', ovr: 72, specialty: 'Structured defaults', chemBonus: 2, tacticalBonus: 1 },
+  { id: 'coach-hyskeee', name: 'hyskeee (bubble)', team: 'Clutchain Fe', country: 'BG', ovr: 76, specialty: 'Young-core development', chemBonus: 3, tacticalBonus: 2 },
+  { id: 'coach-shakezullah-fe', name: 'Shakezullah', team: 'FlyQuest RED', country: 'US', ovr: 73, specialty: 'Structured defaults', chemBonus: 2, tacticalBonus: 2 },
+  { id: 'coach-nanokidz', name: 'nanoKidz', team: 'Souls Heart Esport', country: 'NL', ovr: 68, specialty: 'Fundamentals and discipline', chemBonus: 1, tacticalBonus: 1 },
+  { id: 'coach-valkenn', name: 'Valkenn', team: 'NYX Empyre', country: 'US', ovr: 69, specialty: 'Structured defaults', chemBonus: 1, tacticalBonus: 1 },
 ];
