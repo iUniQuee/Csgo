@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { matchSeed, mulberry32, simulateRound, type Duelist, type FeedLine } from './matchEngine';
 import {
@@ -233,6 +233,7 @@ import {
   ArrowLeftRight,
   BadgeCheck,
   Box,
+  Calendar,
   ChevronRight,
   CircleHelp,
   Coins,
@@ -7891,6 +7892,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
   const [dayResult, setDayResult] = useState<LeagueDayResult | null>(null);
   const [now, setNow] = useState(() => Date.now());
     const [showTopClubs, setShowTopClubs] = useState(false);
+  const [showSchedule, setShowSchedule] = useState(false);
   const [browseDivision, setBrowseDivision] = useState<number | null>(null);
   // The main standings table can browse every division; the local club stays
   // in its own room while rival divisions are read live from Supabase.
@@ -8904,6 +8906,22 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
   </div></div> : null;
   if (live || result) return <><ArenaLive teamName={teamName} emblem={emblem} accent={accent} lineup={radarLineup} opponentRoster={radarOpponentRoster} economy={economy} tactic={radarTactic} coachTactical={radarCoachTactical} chemistry={radarChemistry} opponentStance={radarOpponentTactic} seed={matchPlan?.seed} radarStorageKey={liveRadarKey(userId)} radarMap={radarMap} highlight={highlight} broadcast={leagueLive} resultNote={resultNote} opponent={displayOpponent} score={score} round={round} roundLog={roundLog} ourSide={ourSide} alive={alive} paused={paused} speed={speed} setSpeed={setSpeed} onPause={() => setPaused((current) => !current)} onRound={playRound} onSkip={skipToResult} result={result} onExit={() => { matchLockRef.current = false; setLive(false); setResult(null); setFinished(null); setScoreboard(null); setLeagueLive(false); setScrimLive(false); setChallengeLive(false); setChallengeOpponent(null); liveSlotRef.current = null; slotStartRef.current = null; liveFixtureRef.current = null; clearLiveMatch(userId); clearLiveResult(userId); }} />{scoreboardModal}{recapModal}</>;
   const seasonCode = String(Math.max(0, Number(league.season) || 0)).padStart(2, '0');
+  const scheduleDayKey = league.dayKey ?? leagueDayKey(now);
+  const scheduleRows = canonicalRowsRef.current;
+  const scheduleTeams: LeagueTeam[] = scheduleRows.length >= 2
+    ? scheduleRows.map((row) => ({
+      id: row.clubId,
+      name: row.userId === userId ? (clubLabel(teamName) || row.clubName) : row.clubName,
+      kind: row.userId ? 'human' as const : 'bot' as const,
+      ovr: row.ovr,
+      played: 0, wins: 0, losses: 0, draws: 0, roundDiff: 0, points: 0,
+    }))
+    : league.teams.map((team) => (team.id === 'user' ? { ...team, name: clubLabel(teamName) || team.name } : team));
+  const scheduleOwnId = scheduleRows.find((row) => row.userId === userId)?.clubId ?? 'user';
+  const scheduleRecorded = divisionFixtures.dayKey === scheduleDayKey && divisionFixtures.division === league.division
+    ? divisionFixtures.rows
+    : [];
+  const scheduleCurrentRound = Math.min(SLOTS_PER_DAY, Math.max(1, liveHour !== null ? liveHour + 1 : slot));
   return <><PageTitle eyebrow="COMPETITIVE PLAY" title="Play Arena"  action={<span className={`arena-countdown-pill ${liveReady ? 'is-live' : ''}`}><Timer size={13} /> {liveReady ? t('League match LIVE now') : <>{t('Next League Match:')} <b>{countdown}</b></>}</span>} />
     <div className="league-shell">
       <div className="league-summary-card">
@@ -8918,11 +8936,12 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
         <span className="last-report-open">{t('View report')} <ChevronRight size={13} /></span>
       </button>}
       <PreMatchTactics tactic={tactic} onChange={setTactic} />
-      <div className="league-actions"><button className="primary-button" onClick={() => setScrimOpen(true)}><Swords size={16} /> {scrimLimitReached ? <span className="scrim-limit-label">{t(scrimLimitLabel)}</span> : <>{t('Play Scrimmage (Friendly)')} <span className="scrim-count">{scrimsToday}/{SCRIM_DAILY_LIMIT} {t('Daily Scrims')}</span></>}</button><button className="league-ghost" onClick={openChallenge}><Users size={15} /> {t('Challenge Friend')}</button><button className="league-ghost" onClick={() => setShowTopClubs(true)}><Globe size={15} /> {t('Global Top Clubs')}</button><span className="league-prize"><Trophy size={13} /> {t('TODAY')} {scrimsToday}/{SCRIM_DAILY_LIMIT} {t('PLAYED TODAY')} · {t('EACH WIN PAYS')} +{SCRIM_WIN_COINS} {t('coins')}</span></div>
+      <div className="league-actions"><button className="primary-button" onClick={() => setScrimOpen(true)}><Swords size={16} /> {scrimLimitReached ? <span className="scrim-limit-label">{t(scrimLimitLabel)}</span> : <>{t('Play Scrimmage (Friendly)')} <span className="scrim-count">{scrimsToday}/{SCRIM_DAILY_LIMIT} {t('Daily Scrims')}</span></>}</button><button className="league-ghost" onClick={openChallenge}><Users size={15} /> {t('Challenge Friend')}</button><button className="league-ghost" onClick={() => setShowTopClubs(true)}><Globe size={15} /> {t('Global Top Clubs')}</button><button className="league-ghost league-schedule-button" onClick={() => setShowSchedule(true)}><Calendar size={15} /> {t('Schedule')}</button></div>
       <LeagueStandings teams={standingsRows} division={standingsDivision} divisionName={t(divisions[standingsDivision].name)} zone={t(zoneLabel(standingsDivision === league.division ? zoneIndex : 0))} teamName={teamName} emblem={emblem} accent={accent} managerTitle={managerTitle} onTeam={openStandingsTeam} onDivision={setStandingsDivision} loading={standingsLoading} />
     </div>
     {scrimModal}
     {challengeModal}
+    {showSchedule && <LeagueScheduleModal teams={scheduleTeams} ownId={scheduleOwnId} dayKey={scheduleDayKey} division={league.division} season={league.season} slot={slot} currentRound={scheduleCurrentRound} recorded={scheduleRecorded} onClose={() => setShowSchedule(false)} />}
     {showTopClubs && <GlobalClubsBoard userId={userId} selfClub={ownClubRow} managerTitle={managerTitle} botsByDivision={standingsBots} season={league.season} onTrade={onTrade} onClose={() => setShowTopClubs(false)} onChallenge={(manager) => { setShowTopClubs(false); beginChallenge(manager); }} />}
     {browseDivision !== null && <DivisionBrowser teamName={teamName} division={browseDivision} ecosystem={ecosystem} liveTeams={browseDivision === league.division && sortedTeams.length ? sortedTeams : null} onDivision={setBrowseDivision} onTeam={setScoutTeam} onClose={() => setBrowseDivision(null)} />}
     {scoutTeam && <TeamRosterModal team={scoutTeam} onClose={() => setScoutTeam(null)} />}
@@ -8932,6 +8951,92 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
   </>;
 }
 
+
+/** Own-division 24-round schedule: fixed rounds 1–15, ranked rounds 16–24. */
+function LeagueScheduleModal({ teams, ownId, dayKey, division, season, slot, currentRound, recorded, onClose }: {
+  teams: LeagueTeam[];
+  ownId: string;
+  dayKey: string;
+  division: number;
+  season: number;
+  slot: number;
+  currentRound: number;
+  recorded: LockedFixture[];
+  onClose: () => void;
+}) {
+  const { t } = useI18n();
+  const twoStageDay = isTwoStageSlot(dayKey, 15);
+  const stageOneComplete = !twoStageDay || slot >= 15;
+  const fixtures = useMemo(() => {
+    if (stageOneComplete) {
+      return planLeagueRoundFixtures({
+        teams, round: SLOTS_PER_DAY, dayKey, division, season, existing: recorded,
+      }).fixtures;
+    }
+    // Round 15 is not finished yet: show the fixed first stage and the second
+    // stage pairs ranked by the standings of the rounds completed so far.
+    const fixed = planLeagueRoundFixtures({
+      teams, round: 15, dayKey, division, season, existing: recorded,
+    }).fixtures;
+    const current = planLeagueRoundFixtures({
+      teams, round: Math.max(0, Math.min(slot, 15)), dayKey, division, season, existing: recorded,
+    }).fixtures;
+    const secondStage = Array.from({ length: SLOTS_PER_DAY - 15 }, (_, index) => index + 15)
+      .flatMap((round) => leagueRoundFixtures(teams, round, dayKey, division, season, current));
+    return [...fixed, ...secondStage];
+  }, [teams, dayKey, division, season, slot, recorded, stageOneComplete]);
+  const byRound = new Map<number, typeof fixtures>();
+  fixtures.forEach((fixture) => {
+    const group = byRound.get(fixture.round);
+    if (group) group.push(fixture); else byRound.set(fixture.round, [fixture]);
+  });
+  const nameById = new Map(teams.map((team) => [team.id, team.name]));
+  const rounds = Array.from({ length: SLOTS_PER_DAY }, (_, index) => ({
+    slot: index,
+    number: index + 1,
+    time: `${String(index).padStart(2, '0')}:30`,
+    fixtures: byRound.get(index) ?? [],
+  }));
+  return <div className="league-overlay division-overlay" onClick={onClose}>
+    <div className="division-modal league-schedule-modal" onClick={(event) => event.stopPropagation()} role="dialog" aria-modal="true" aria-label={t('Schedule')}>
+      <button type="button" className="overlay-close" onClick={onClose} aria-label={t('Close')}><X size={18} /></button>
+      <div className="division-modal-head">
+        <div className="division-modal-copy">
+          <div className="eyebrow orange">{t('DIVISION')} {division + 1} · {SLOTS_PER_DAY} {t('Rounds')}</div>
+          <h2>{t('Schedule')}</h2>
+          <p>{t('League time (UTC+8)')} · {t('Round')} 1 00:30 – 24 23:30</p>
+        </div>
+      </div>
+      <div className="schedule-rounds">
+        {rounds.map((round) => (
+          <Fragment key={round.slot}>
+            {round.slot === 15 && !stageOneComplete && <div className="schedule-stage-note">{t('Determined after round 15')}</div>}
+            <article className={`schedule-round ${round.number === currentRound ? 'is-current' : ''}`}>
+              <header className="schedule-round-head">
+                <span>{t('Round')} {round.number}</span>
+                <b>{round.time}</b>
+                {round.number === currentRound && <em>{t('Current round')}</em>}
+                <small>{round.fixtures.length} {t('Fixtures')}</small>
+              </header>
+              <div className="schedule-round-pairs">
+                {round.fixtures.map((fixture) => {
+                  const homeOwn = fixture.homeId === ownId;
+                  const awayOwn = fixture.awayId === ownId;
+                  return <div className="schedule-pair" key={`${round.slot}|${fixture.homeId}|${fixture.awayId}`}>
+                    <span className={`schedule-team ${homeOwn ? 'is-own' : ''}`}>{nameById.get(fixture.homeId) ?? 'BYE'}</span>
+                    <i>vs</i>
+                    <span className={`schedule-team ${awayOwn ? 'is-own' : ''}`}>{nameById.get(fixture.awayId) ?? 'BYE'}</span>
+                  </div>;
+                })}
+              </div>
+            </article>
+          </Fragment>
+        ))}
+      </div>
+      <div className="confirm-actions"><button type="button" className="league-ghost" onClick={onClose}>{t('Close')}</button></div>
+    </div>
+  </div>;
+}
 
 function PostMatchScoreboard({ board, teamName, emblem, accent, opponentName, onClose }: { board: MatchScoreboard; teamName: string; emblem?: EmblemId; accent?: string; opponentName: string; onClose: () => void }) {
   const { t } = useI18n();

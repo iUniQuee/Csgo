@@ -372,6 +372,26 @@
   .division-note .promotion:before { background: #34d399; }
   .division-note .relegation:before { background: #f87171; }
 
+  .league-actions .league-schedule-button { margin-left: auto; }
+  .league-schedule-modal { max-width: 860px; }
+  .schedule-rounds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; margin-top: 1rem; }
+  .schedule-stage-note { grid-column: 1 / -1; border-radius: .75rem; border: 1px solid rgba(251,146,60,.35); background: rgba(251,146,60,.08); padding: .6rem .8rem; font-size: .66rem; font-weight: 800; letter-spacing: .04em; color: #fdba74; }
+  .schedule-round { display: flex; flex-direction: column; gap: .45rem; border-radius: .85rem; border: 1px solid rgba(148,163,184,.16); background: rgba(2,6,23,.32); padding: .7rem .8rem; }
+  .schedule-round.is-current { border-color: rgba(249,115,22,.6); background: rgba(249,115,22,.09); box-shadow: inset 0 0 0 1px rgba(249,115,22,.15); }
+  .schedule-round-head { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .5rem; }
+  .schedule-round-head span { font-size: .68rem; font-weight: 900; letter-spacing: .06em; text-transform: uppercase; color: #e2e8f0; }
+  .schedule-round-head b { margin-left: auto; font-size: .68rem; font-weight: 900; color: #f5c451; font-variant-numeric: tabular-nums; }
+  .schedule-round-head em { border-radius: 999px; background: rgba(249,115,22,.18); padding: .12rem .45rem; font-size: .48rem; font-style: normal; font-weight: 900; letter-spacing: .06em; text-transform: uppercase; color: #fdba74; white-space: nowrap; }
+  .schedule-round-head small { width: 100%; font-size: .52rem; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; color: #64748b; }
+  .schedule-round-pairs { display: flex; flex-direction: column; gap: .22rem; border-top: 1px solid rgba(148,163,184,.12); padding-top: .4rem; }
+  .schedule-pair { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: .35rem; font-size: .62rem; color: #cbd5e1; }
+  .schedule-pair i { font-style: normal; font-size: .48rem; font-weight: 800; color: #64748b; text-transform: uppercase; }
+  .schedule-team { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .schedule-team:last-child { text-align: right; }
+  .schedule-team.is-own { color: #fdba74; font-weight: 900; }
+  @media (max-width: 700px) { .league-actions .league-schedule-button { margin-left: 0; } }
+  @media (max-width: 640px) { .schedule-rounds { grid-template-columns: 1fr; } }
+
   .roster-overlay { z-index: 80; }
   .roster-modal { position: relative; width: 100%; max-width: 860px; max-height: 90vh; overflow: auto; border-radius: 1.25rem; border: 1px solid rgba(251,146,60,.28); background: #15202e; padding: 1.6rem; box-shadow: 0 30px 60px -20px rgba(0,0,0,.8); }
   .roster-head { display: flex; flex-wrap: wrap; align-items: center; gap: 1.1rem; }
