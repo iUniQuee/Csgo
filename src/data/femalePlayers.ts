@@ -1,10 +1,10 @@
 /**
  * Women's CS2 catalog pool.
  *
- * These cards are catalog-only: they never enter the pack pools, so pack odds
- * and drop rules stay unchanged. The old Nigma Galaxy lineup is replaced by
- * these rows (tory, Kat and twenty3 now sit on Clutchain Fe), and O PLANO keeps
- * its existing roster from the ecosystem.
+ * These cards join the normal pack, trade-up, starter and bot pools with the
+ * same rarity-band weights as every other player. The old Nigma Galaxy lineup
+ * is replaced by these rows (tory, Kat and twenty3 now sit on Clutchain Fe),
+ * and O PLANO keeps its existing roster from the ecosystem.
  */
 export type FemalePlayerSeed = {
   name: string;

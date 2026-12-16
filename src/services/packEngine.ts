@@ -28,7 +28,7 @@ import {
   scaleLegacyOvr,
 } from '../data/playerPhotos';
 import { COACH_SEEDS } from '../data/coachSeeds';
-import { FEMALE_TEAM_NAMES, REPLACED_FEMALE_TEAM_NAMES } from '../data/femalePlayers';
+import { FEMALE_PLAYERS, FEMALE_TEAM_NAMES, REPLACED_FEMALE_TEAM_NAMES } from '../data/femalePlayers';
 import { roleSubStats } from '../utils/cardStats';
 
 export type PackRole = 'AWPer' | 'Entry' | 'IGL' | 'Rifler' | 'Lurker';
@@ -249,7 +249,28 @@ seedCards.forEach((card) => {
   const current = leadCardByName.get(key);
   if (!current || card.ovr > current.ovr) leadCardByName.set(key, card);
 });
-export const PACK_CARD_DATABASE: EnginePlayerCard[] = seedCards.filter((card) => leadCardByName.get(playerNameKey(card.name)) === card);
+const femaleEngineCards: EnginePlayerCard[] = FEMALE_PLAYERS.map((player, index) => ({
+  id: `female-${index + 1}`,
+  name: player.name,
+  team: player.team,
+  country: player.country,
+  role: roleFromEco(player.role),
+  ovr: player.ovr,
+  aim: player.aim,
+  rfl: player.rfl,
+  sns: player.sns,
+  clt: player.clt,
+  tier: tierFromOvr(player.ovr),
+  category: 'female',
+  portrait: proPortraitFor(player.name),
+  rarity: rarityForOvr(player.ovr),
+  oneOfOne: false,
+  serial: undefined,
+}));
+export const PACK_CARD_DATABASE: EnginePlayerCard[] = [
+  ...seedCards.filter((card) => leadCardByName.get(playerNameKey(card.name)) === card),
+  ...femaleEngineCards,
+];
 
 const PRO_2026_NAMES = new Set(PRO_PLAYERS_2026.map((player) => player.name.trim().toLowerCase()));
 const ACADEMY_DB_NAMES = new Set([
@@ -258,8 +279,7 @@ const ACADEMY_DB_NAMES = new Set([
 ].map(([name]) => name.trim().toLowerCase()));
 export const FREE_STARTER_POOL: EnginePlayerCard[] = PACK_CARD_DATABASE.filter((card) => {
   const name = card.name.trim().toLowerCase();
-  return card.category !== 'female'
-    && ACADEMY_DB_NAMES.has(name)
+  return (ACADEMY_DB_NAMES.has(name) || card.category === 'female')
     && !PRO_2026_NAMES.has(name)
     && !isTier1Star(card.name)
     && !card.oneOfOne
@@ -364,7 +384,7 @@ const championCard = (deps: RollDeps): EngineOwnedCard => {
 };
 
 const bandPool = (min: number, max: number): EnginePlayerCard[] =>
-  PACK_CARD_DATABASE.filter((card) => card.ovr >= min && card.ovr <= max && !card.oneOfOne && card.category !== 'female');
+  PACK_CARD_DATABASE.filter((card) => card.ovr >= min && card.ovr <= max && !card.oneOfOne);
 
 const pullFromPool = (pool: EnginePlayerCard[], min: number, max: number, deps: RollDeps): EngineOwnedCard => {
   const inBand = pool.filter((card) => card.ovr >= min && card.ovr <= max);

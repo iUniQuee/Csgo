@@ -1873,7 +1873,7 @@ seedCards.forEach((card) => {
   const current = leadCardByName.get(key);
   if (!current || card.ovr > current.ovr) leadCardByName.set(key, card);
 });
-const database: PlayerCard[] = seedCards.filter((card) => leadCardByName.get(playerNameKey(card.name)) === card);
+const maleCatalog: PlayerCard[] = seedCards.filter((card) => leadCardByName.get(playerNameKey(card.name)) === card);
 /** Women's catalog cards: the kept O PLANO roster plus the new women's pool. */
 const femaleCatalogExtra: PlayerCard[] = FEMALE_PLAYERS.map((player, index) => ({
   id: `female-${index + 1}`,
@@ -1893,8 +1893,9 @@ const femaleCatalogExtra: PlayerCard[] = FEMALE_PLAYERS.map((player, index) => (
   oneOfOne: false,
   serial: undefined,
 }));
-const femaleCatalog: PlayerCard[] = [...database.filter((card) => card.category === 'female'), ...femaleCatalogExtra];
-const catalogPlayerTotal = database.length + femaleCatalogExtra.length;
+const database: PlayerCard[] = [...maleCatalog, ...femaleCatalogExtra];
+const femaleCatalog: PlayerCard[] = database.filter((card) => card.category === 'female');
+const catalogPlayerTotal = database.length;
 /** The card of a player that survived the dedupe, by any known spelling. */
 const canonicalCardFor = (name: string): PlayerCard | undefined => leadCardByName.get(playerNameKey(name));
 
@@ -1912,8 +1913,7 @@ const ACADEMY_DB_NAMES = new Set([
 ].map(([name]) => name.trim().toLowerCase()));
 const freeStarterPool: PlayerCard[] = database.filter((card) => {
   const name = card.name.trim().toLowerCase();
-  return card.category !== 'female'
-    && ACADEMY_DB_NAMES.has(name)
+  return (ACADEMY_DB_NAMES.has(name) || card.category === 'female')
     && !PRO_2026_NAMES.has(name)
     && !isTier1Star(card.name)
     && !card.oneOfOne
@@ -2708,7 +2708,7 @@ const STARTER_OVR_MIN = 39;
 const STARTER_OVR_MAX = 45;
 const starterOvr = (): number => STARTER_OVR_MIN + Math.floor(Math.random() * (STARTER_OVR_MAX - STARTER_OVR_MIN + 1));
 const createStarterCard = (role: Role): OwnedCard => {
-  const common = database.filter((card) => card.tier === 'Common' && card.category !== 'female');
+  const common = database.filter((card) => card.tier === 'Common');
   const rolePool = common.filter((card) => card.role === role);
   const card = (rolePool.length ? rolePool : common)[Math.floor(Math.random() * (rolePool.length || common.length))] ?? database[0];
   const ovr = starterOvr();
@@ -3184,12 +3184,12 @@ const championCard = (): PackCard => {
 };
 /** Trade-Up reward: the next tier's catalog card, printed at its own OVR. */
 const randomTierCard = (tier: Tier): PackCard => {
-  const options = database.filter((card) => card.tier === tier && !card.oneOfOne && card.category !== 'female');
+  const options = database.filter((card) => card.tier === tier && !card.oneOfOne);
   return toPackCard(pickCard(options.length ? options : database));
 };
 /** Base players inside one OVR slice; the 1 OF 1 champions have their own slot. */
 const bandPool = (min: number, max: number): PlayerCard[] =>
-  database.filter((card) => card.ovr >= min && card.ovr <= max && !card.oneOfOne && card.category !== 'female');
+  database.filter((card) => card.ovr >= min && card.ovr <= max && !card.oneOfOne);
 /**
  * Every printed band is a hard cap, and the player's own catalog OVR is a hard
  * ceiling on top of it. A card is printed at min(band top, catalog OVR), so a
@@ -7381,7 +7381,7 @@ function Catalog({ owned, ownedIds, albumLocks, newCardIds, albumBonusClubs, alb
   const ownedCoachIds = new Set(ownedCoaches.map((coach) => coach.id));
   const ownedCount = category === 'coach' ? ownedCoachIds.size : activePool.filter((card) => ownedIds.has(card.id)).length;
   const missingCount = Math.max(0, total - ownedCount);
-  // Instant search across the 1,218 players and 242 clubs: name, team or country.
+  // Instant search across every catalog player and club: name, team or country.
   const term = query.trim().toLowerCase();
   const matchesSearch = (card: { name: string; team?: string; country?: string }): boolean => !term
     || [card.name, card.team, card.country].some((value) => (value ?? '').toLowerCase().includes(term));
@@ -7627,7 +7627,7 @@ const isStandardBotCard = (snapshot: unknown): boolean => {
     && !card.era
     && !AI_BOT_EXCLUSIVE_RARITIES.has(String(card.rarity ?? ''));
 };
-const standardBotPlayers = (): PlayerCard[] => database.filter((card) => card.category !== 'female' && isStandardBotCard(card));
+const standardBotPlayers = (): PlayerCard[] => database.filter((card) => isStandardBotCard(card));
 const isStandardBotListing = (listing: MarketListing): boolean => {
   const coach = coachFromSnapshot(listing.card);
   if (coach) {
