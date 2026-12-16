@@ -8934,6 +8934,7 @@ function ClubSquadPreviewModal({ club, userId, onTrade, onClose, onChallenge }: 
   const { t } = useI18n();
   const [preview, setPreview] = useState<ClubPreview | null>(null);
   const [loading, setLoading] = useState(true);
+  const [inspect, setInspect] = useState<InspectCard | null>(null);
   useEffect(() => {
     let active = true;
     setLoading(true);
@@ -8989,7 +8990,7 @@ function ClubSquadPreviewModal({ club, userId, onTrade, onClose, onChallenge }: 
     </div>
     <div className="club-preview-heading"><span>{t('ACTIVE FIVE')}</span>{owned.length > 0 && <small>{owned.length}/5 {t('fielded')}</small>}</div>
     <div className="roster-grid">
-      {owned.map((card) => <FutCard key={card.instanceId} card={card} compact />)}
+      {owned.map((card) => <FutCard key={card.instanceId} card={card} compact onClick={() => setInspect(card)} />)}
     </div>
     {loading && <div className="division-empty">{t('Loading the club…')}</div>}
     {!loading && !owned.length && <div className="division-empty">{t('This club has not published a lineup yet.')}</div>}
@@ -9010,7 +9011,9 @@ function ClubSquadPreviewModal({ club, userId, onTrade, onClose, onChallenge }: 
       <button type="button" className="primary-button" disabled={isSelf || !owned.length || !onChallenge} onClick={() => onChallenge?.(manager)}><Swords size={14} /> {t('Challenge')}</button>
     </div>
     {isSelf && <div className="division-note"><span>{t('This is your own club.')}</span></div>}
-  </div></div>;
+  </div>
+    {inspect && <CardInspectModal card={inspect} onClose={() => setInspect(null)} />}
+  </div>;
 }
 
 function DivisionBrowser({ division, ecosystem, liveTeams, onDivision, onTeam, onClose, teamName }: { division: number; ecosystem: EcoTeam[]; teamName?: string; liveTeams: LeagueTeam[] | null; onDivision: (division: number) => void; onTeam: (team: EcoTeam) => void; onClose: () => void }) {
@@ -9065,6 +9068,7 @@ function ManagerRosterModal({ team, division, zone, userId, onTrade, onClose }: 
   const remoteUserId = team.userId || (team.id.startsWith('online-') ? team.id.slice('online-'.length) : '');
   const [preview, setPreview] = useState<ClubPreview | null>(null);
   const [loading, setLoading] = useState(false);
+  const [inspect, setInspect] = useState<InspectCard | null>(null);
   useEffect(() => {
     if (localSquad.length || !remoteUserId) { setPreview(null); setLoading(false); return; }
     let active = true;
@@ -9106,8 +9110,8 @@ function ManagerRosterModal({ team, division, zone, userId, onTrade, onClose }: 
     </div>
     <div className="roster-card-grid">
       {localSquad.length
-        ? localSquad.map((card) => <FutCard key={`${card.name}-${card.role}`} card={{ ...rosterVisualCard(card, team.name, card.name.length * 11 + card.ovr), level: Math.max(1, card.level) }} compact />)
-        : remotePlayers.map((player) => <FutCard key={`${player.instanceId}-${player.role}`} card={{ ...rosterVisualCard(player, team.name, player.name.length * 13 + player.ovr), level: Math.max(1, player.level) }} compact />)}
+        ? localSquad.map((card) => { const visual = { ...rosterVisualCard(card, team.name, card.name.length * 11 + card.ovr), level: Math.max(1, card.level) }; return <FutCard key={`${card.name}-${card.role}`} card={visual} compact onClick={() => setInspect(visual)} />; })
+        : remotePlayers.map((player) => { const visual = { ...rosterVisualCard(player, team.name, player.name.length * 13 + player.ovr), level: Math.max(1, player.level) }; return <FutCard key={`${player.instanceId}-${player.role}`} card={visual} compact onClick={() => setInspect(visual)} />; })}
       <CoachCollectibleCard coach={coach} compact />
     </div>
     {loading && <div className="division-empty">{t('Loading the club…')}</div>}
@@ -9117,7 +9121,9 @@ function ManagerRosterModal({ team, division, zone, userId, onTrade, onClose }: 
       <small>+{coach.chemBonus} {t('CHEM')} · +{coach.tacticalBonus} {t('TAC')}</small>
     </div>
     <div className="division-note"><span className="promotion">{t('Promote')} 1–{promotionSlots(division, 1)} {t('after')} {SLOTS_PER_DAY} {t('matches')}</span>{division > 0 && <span className="relegation">{t('Relegate')} 14–16 {t('when the table closes')}</span>}{division === 0 && <span>{t('Division 1 is the floor — no relegation')}</span>}<span>{t('Team OVR = 5-player average + coach power + chemistry')}</span>{onTrade && remoteUserId && remoteUserId !== userId && <button type="button" className="league-ghost trade-open-button" onClick={() => { onTrade({ userId: remoteUserId, managerName: preview?.managerName ?? team.manager ?? t('Manager'), clubName: preview?.clubName ?? team.name }); onClose(); }}>🤝 {t('Offer Trade')}</button>}</div>
-  </div></div>;
+  </div>
+    {inspect && <CardInspectModal card={inspect} onClose={() => setInspect(null)} />}
+  </div>;
 }
 
 /** Converts a scouting roster entry into a full visual card (portrait + flag). */
