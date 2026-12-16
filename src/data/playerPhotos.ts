@@ -712,7 +712,7 @@ export const PRO_PORTRAITS: Record<string, string> = {
   jottAAA: photo('https://csdb.gg/images/players/jottaaa.webp'),
   MisteM: photo('https://csdb.gg/images/players/mistem.webp'),
   Rkzinho: photo('https://files.bo3.gg/uploads/player/68792/image/webp-a41c3ced9eacef8cf7cd4f7d6c5970b1.webp'),
-  Tatu: photo('https://images.cybersport.ru/images/details-photo/plain/be/be1b7dd88fcf7264d4a2231e13977c3d.jpg@jpg'),
+  Tatu: photo('/portraits/liquipedia/tatu-pain.png'),
   NOPEEj: photo('https://csdb.gg/images/players/nopeej.webp'),
   krazy: photo('https://csdb.gg/images/players/krazy.webp'),
   jambo: photo('https://csdb.gg/images/players/jambo.webp'),
