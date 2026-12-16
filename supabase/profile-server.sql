@@ -170,10 +170,10 @@ begin
       if lower(coalesce(v_card ->> 'myPro', '')) = 'true' then
         v_old_mypro := null;
         if jsonb_typeof(v_profile.save_data -> 'owned') = 'array' then
-          select value into v_old_mypro
-          from jsonb_array_elements(v_profile.save_data -> 'owned') entry
-          where entry ->> 'instanceId' = v_card ->> 'instanceId'
-            and lower(coalesce(entry ->> 'myPro', '')) = 'true'
+          select item.value into v_old_mypro
+          from jsonb_array_elements(v_profile.save_data -> 'owned') as item(value)
+          where item.value ->> 'instanceId' = v_card ->> 'instanceId'
+            and lower(coalesce(item.value ->> 'myPro', '')) = 'true'
           limit 1;
         end if;
         if v_old_mypro is not null then
