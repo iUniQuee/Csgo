@@ -1464,6 +1464,17 @@ export const COACH_PORTRAITS: Record<string, string> = {
   ManeschijnX: photo('/portraits/maneschijnx-let-her-cook.webp'),
   kezziwOw: photo('/portraits/kezziwow-let-her-cook.webp'),
   sofiaxyz: photo('/portraits/sofiaxyz-o-plano.webp'),
+  // Wave 22: remaining women's catalog portraits. Sources: HLTV player bodyshots
+  // (JennyR, ujliana, spike, xia), X profile @Lexy15k linked from HLTV (ADK),
+  // X profile @MinxyCS tied to Koi Pond by teammate RushX (Minxy), FACEIT avatar
+  // from the Koi Pond roster page (ElaineKeyCS, aka eLane).
+  JennyR: photo('/portraits/jennyr-let-her-cook.webp'),
+  ujliana: photo('/portraits/ujliana-o-plano.webp'),
+  spike: photo('/portraits/spike-let-her-cook.webp'),
+  xia: photo('/portraits/xia-let-her-cook.webp'),
+  ADK: photo('/portraits/adk-nyx-empyre.jpg'),
+  Minxy: photo('/portraits/minxy-koi-pond.jpg'),
+  ElaineKeyCS: photo('/portraits/elainekeycs-koi-pond.jpg'),
 };
 
 /**
