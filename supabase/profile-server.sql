@@ -199,7 +199,7 @@ begin
     and coalesce(jsonb_array_length(case when jsonb_typeof(v_profile.owned_cards) = 'array' then v_profile.owned_cards else '[]'::jsonb end), 0) = 0;
   if v_profile_was_empty and v_client_coins is not null then
     -- A brand-new club starts with the game's opening balance, never more.
-    v_coins := greatest(0, least(v_client_coins, 2500));
+    v_coins := 300;
   elsif (v_client_coins is not null and v_client_coins <> v_coins)
      or (v_client_save_coins is not null and v_client_save_coins <> v_coins) then
     v_flagged := true;
@@ -843,8 +843,12 @@ begin
     else
       v_day := 1;
     end if;
-    v_amount := (array[500, 750, 1000, 1250, 1500, 2000, 3000])[v_day];
+    v_amount := (array[100, 150, 200, 250, 350, 500, 0])[v_day];
     v_ref := v_today;
+    if v_day = 7 then
+      v_pack := 'starter';
+      v_free_packs := v_free_packs || jsonb_build_array('starter');
+    end if;
   elsif v_kind = 'achievement' then
     select reward into v_amount from public.achievement_rewards where id = coalesce(v_ref, '');
     if v_amount is null then

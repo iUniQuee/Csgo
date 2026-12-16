@@ -104,11 +104,11 @@ export const achievementProgress = (def: AchievementDef, ctx: AchievementContext
 
 /* ---------------------------------------------------------------- streak -- */
 
-export const STREAK_COINS = [500, 750, 1_000, 1_250, 1_500, 2_000, 3_000] as const;
+export const STREAK_COINS = [100, 150, 200, 250, 350, 500, 0] as const;
 export const STREAK_REWARDS = STREAK_COINS.map((coins, index) => ({
   day: index + 1,
   coins,
-  pack: index === 6 ? 'prime' : null,
+  pack: index === 6 ? 'starter' : null,
 }));
 
 export type StreakState = { count: number; lastDay: string; best: number };

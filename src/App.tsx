@@ -147,6 +147,8 @@ type LiveMatchSnapshot = {
   paused: boolean;
   /** The :30 slot this live league match owns, kept so a reload still settles it. */
   slotStart?: number | null;
+  /** Finished radar rounds, so a reload keeps the match's K/D/A totals. */
+  roundEvents?: RadarRoundResult[];
 };
 type LiveResultSnapshot = {
   userId: string | null;
@@ -727,7 +729,7 @@ type CanonicalDay = { season: number; dayKey: string; division: number; userId: 
 /** Division Standings order: points → round difference → wins → OVR. */
 const compareSharedStandings = (a: SharedStanding, b: SharedStanding): number =>
   b.points - a.points || b.roundDiff - a.roundDiff || b.wins - a.wins || b.ovr - a.ovr || a.clubName.localeCompare(b.clubName);
-type LeagueState = { division: number; season: number; monthKey?: string; matchday: number; teams: LeagueTeam[]; trophies: LeagueTrophy[]; dayKey?: string; slot?: number; lastSlotAt?: number; dayResult?: LeagueDayResult | null; movementNotice?: LeagueDayResult | null; zone?: number; zoneCount?: number };
+type LeagueState = { division: number; season: number; monthKey?: string; matchday: number; teams: LeagueTeam[]; trophies: LeagueTrophy[]; dayKey?: string; slot?: number; lastSlotAt?: number; /** First :30 slot of the day a new club counts; earlier rounds are skipped. */ joinRound?: number; dayResult?: LeagueDayResult | null; movementNotice?: LeagueDayResult | null; zone?: number; zoneCount?: number };
 type QuestId = 'packs' | 'train' | 'scrim';
 type QuestState = { day: string; packs: number; scrim: number; train: number; claimed: QuestId[]; scrimWins: number; scrims: number };
 
@@ -1152,7 +1154,7 @@ function seasonPayout(reward: number, place: number): number {
 
 const LEAGUE_WIN_COINS = 150;
 const LEAGUE_DRAW_COINS = 60;
-const LEAGUE_LOSS_COINS = 30;
+const LEAGUE_LOSS_COINS = 0;
 const SCRIM_WIN_COINS = 200;
 const SCRIM_WIN_CAP = 5;
 const SCRIM_DAILY_LIMIT = 5;
@@ -1197,6 +1199,13 @@ const nextSlotAt = (timestamp: number): number => {
 const seasonRoundsElapsed = (now: number): number => {
   const completed = completedSlotsToday(now);
   return liveSlotHour(now) !== null ? Math.max(0, completed - 1) : completed;
+};
+/** First :30 slot whose match starts after `now`; a new club counts from it. */
+const joinLeagueRound = (now: number): number => {
+  const minutes = (now - dayStartOf(now)) / 60000;
+  const hour = Math.floor(minutes / 60);
+  const offset = minutes - hour * 60;
+  return Math.min(SLOTS_PER_DAY, hour + (offset >= SLOT_OFFSET_MIN ? 1 : 0));
 };
 const clockCountdown = (ms: number): string => { const total = Math.max(0, Math.floor(ms / 1000)); return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`; };
 
@@ -1346,6 +1355,7 @@ function finalizeLeagueDay(
       trophies,
       slot: 0,
       matchday: 0,
+      joinRound: 0,
       dayResult,
       movementNotice: dayResult,
       dayKey: dayKeyAfter(dayKey),
@@ -1432,7 +1442,7 @@ function advanceLeague(league: LeagueState, now: number, teamRating: number, hol
       closedDays.push(finalized.dayResult.dayKey);
       coins += finalized.coins;
     } else {
-      state = { ...state, dayKey: dayKeyOf(now), teams: state.teams.map(emptyTeamStats), slot: 0, matchday: 0, lastSlotAt: midnight, dayResult: null };
+      state = { ...state, dayKey: dayKeyOf(now), teams: state.teams.map(emptyTeamStats), slot: 0, matchday: 0, joinRound: 0, lastSlotAt: midnight, dayResult: null };
     }
   }
   while (processed < 720) {
@@ -2647,6 +2657,13 @@ const fillMissingSquad = (squad: Record<Role, string>, cards: OwnedCard[], locks
   return next;
 };
 const createProfile = (): Profile => ({ nickname: '', teamName: '', avatar: 'falcon', perk: 'Tactical Genius', emblem: 'shield', accent: DEFAULT_ACCENT });
+/** A new manager must enter both names; default placeholder names never enter a league. */
+const IDENTITY_PLACEHOLDER = /^(your club|таны клуб|new manager|manager|new club)$/i;
+const profileConfirmed = (profile: { nickname?: string; teamName?: string } | null | undefined): boolean => {
+  const nickname = (profile?.nickname ?? '').trim();
+  const teamName = (profile?.teamName ?? '').trim();
+  return Boolean(nickname && teamName && !IDENTITY_PLACEHOLDER.test(nickname) && !IDENTITY_PLACEHOLDER.test(teamName));
+};
 const randomId = (): string => Math.random().toString(36).slice(2, 10);
 /**
  * One-time Season 1 make-good for the manager's own club. The seven cards from
@@ -2761,7 +2778,7 @@ const SEASON_1_LAUNCH_AT = (() => {
   return Number.isFinite(configured) ? configured : Date.parse('2026-12-01T00:00:00+08:00');
 })();
 const SEASON_1 = 1;
-const SEASON_START_COINS = 1500;
+const SEASON_START_COINS = 300;
 const seasonOneIsLive = (now = Date.now()): boolean => now >= SEASON_1_LAUNCH_AT;
 /** Browser-cached league table, versioned so a stale snapshot is dropped once. */
 const LEAGUE_CACHE_KEY = 'cs2-league-table-cache';
@@ -2803,7 +2820,7 @@ const rebuildLeagueCache = (league: LeagueState, now = Date.now()): LeagueState 
   const teams = simulateLeagueTable(league.teams, round, league.dayKey ?? leagueDayKey(now), league.division, league.season);
   return { ...league, teams };
 };
-/** Beta managers started with 2,500 coins; every Season 1+ club starts at 1,500. */
+/** Beta managers started with 2,500 coins; every Season 1+ club starts at 300. */
 const startingCoins = (now = Date.now()): number => (seasonOneIsLive(now) ? SEASON_START_COINS : 2500);
 /**
  * A fresh Season 1 table: Division 1 Bronze, every seat on 0/0 and the clock
@@ -2814,12 +2831,16 @@ const startingCoins = (now = Date.now()): number => (seasonOneIsLive(now) ? SEAS
 const createSeasonOneLeague = (trophies: LeagueTrophy[] = []): LeagueState => {
   const league = createSeason(0, SEASON_1, trophies);
   const now = Date.now();
+  // A new club starts 0-0 and counts only from the next :30 match. Earlier
+  // rounds of the day are never caught up or paid to this club.
+  const joinRound = joinLeagueRound(now);
   return {
     ...league,
-    slot: 0,
-    matchday: 0,
-    teams: league.teams.map((team) => ({ ...team, kind: team.kind ?? (team.id === 'user' ? 'player' : 'bot'), played: 0, wins: 0, losses: 0, roundDiff: 0, points: 0, form: [] })),
-    lastSlotAt: dayStartOf(now),
+    slot: joinRound,
+    matchday: joinRound,
+    joinRound,
+    teams: league.teams.map((team) => ({ ...team, kind: team.kind ?? (team.id === 'user' ? 'player' : 'bot'), played: 0, wins: 0, losses: 0, draws: 0, roundDiff: 0, points: 0, form: [] })),
+    lastSlotAt: joinRound > 0 ? slotStartOfDay(dayStartOf(now), joinRound - 1) : dayStartOf(now),
     dayKey: dayKeyOf(now),
     dayResult: null,
     movementNotice: null,
@@ -3373,7 +3394,7 @@ function App() {
     setSeasonEpoch(Number(data.seasonEpoch) === SEASON_1 ? SEASON_1 : 0);
     localSaveAtRef.current = Number(data.savedAt) || 0;
     const savedXp = data.managerXp ?? 0;
-    let nextCoins = data.coins ?? 2500;
+    let nextCoins = data.coins ?? startingCoins(now);
     let nextXp = savedXp;
     // Saved cards are restored untouched; only a role with no owned card gets a starter.
     let nextOwned = dedupeOwnedCards(withStarterRoles(withMyProCards((data.owned ?? []).map((card) => refreshOwnedCard({ ...card, level: cardLevel(card.level) })), data.myProCard)));
@@ -3493,6 +3514,7 @@ function App() {
       perk: savedSlot1Perk(data.profile.perk),
       perk2: savedSlot2Perk(data.profile.perk2),
     }); setCoins(nextCoins, 'other'); setOwned(nextOwned); setAlbumLocks(nextLocks); setAlbumBonusClubs(Array.isArray(data.albumBonusClubs) ? data.albumBonusClubs.filter((club): club is string => typeof club === 'string') : []); setAlbumCoachBonusClubs(Array.isArray(data.albumCoachBonusClubs) ? data.albumCoachBonusClubs.filter((club): club is string => typeof club === 'string') : []); setAlbumMilestoneClaims(normalizeAlbumMilestoneClaims(data.albumMilestoneClaims)); setFreePacks(Array.isArray(data.freePacks) ? data.freePacks.filter((id): id is PackId => packCatalog.some((item) => item.id === id)) : []); setSquad(fillMissingSquad(sanitizeSquad(data.squad, nextLocks), nextOwned, nextLocks)); setPage(data.page); setNewCardIds(freshIds); setManagerXp(nextXp); setRewardedLevel(progressRestore ? Math.max(managerLevel(nextXp), Math.floor(Number(data.rewardedLevel) || 1)) : (data.rewardedLevel ?? managerLevel(savedXp))); setDailyClaimAt(data.dailyClaimAt ?? 0); setLeague(nextLeague); setClaimedClubs(Array.isArray(data.claimedClubs) ? data.claimedClubs : []);     setCareer(nextCareer); setStreak(normalizeStreak(data.streak)); setAchievements(normalizeAchievements(data.achievements)); setSavedMarketListings(normalizeSavedListings(data.marketListings)); setLastMatchReport(normalizeMatchReport(data.lastMatchReport)); setMatchHistory(normalizeMatchHistory(data.matchHistory)); setLastActiveAt(now);
+    setShowCreation(!profileConfirmed(data.profile));
     setHydrated(true);
   }, [session?.userId]);
 
@@ -3673,7 +3695,7 @@ function App() {
         setSeasonEpoch(Number(snapshot.seasonEpoch) === SEASON_1 ? SEASON_1 : 0);
         setLeague(restoredLeague);
         setLastActiveAt(now);
-        setShowCreation(false);
+        setShowCreation(!profileConfirmed({ nickname: savedProfile.nickname || remote.managerName, teamName: savedProfile.teamName || remote.clubName }));
         setCloudSync('synced');
         setCloudReadyFor(userId);
         setToast(t('Cloud save loaded from Supabase.'));
@@ -3682,7 +3704,8 @@ function App() {
 
       // Existing rows written before save_data: rebuild from the JSONB columns.
       // A trigger-created default row has no club yet; keep the creation screen.
-      if (!remote.ownedCards.length && remote.clubName === 'YOUR CLUB') {
+      if (!remote.ownedCards.length && !profileConfirmed({ nickname: remote.managerName, teamName: remote.clubName })) {
+        setShowCreation(true);
         setCloudReadyFor(userId);
         return;
       }
@@ -3740,7 +3763,7 @@ function App() {
       setQuests(restoredQuests);
       setCareer(restoredCareer);
       setLeague(restoredLeague);
-      setShowCreation(false);
+      setShowCreation(!profileConfirmed({ nickname: remote.managerName, teamName: remote.clubName }));
       setCloudSync('synced');
       setCloudReadyFor(userId);
       setToast(t('Cloud save loaded from Supabase.'));
@@ -4290,25 +4313,32 @@ function App() {
     let day = localDay;
     let coinsReward: number = STREAK_REWARDS[localDay - 1].coins;
     const rewardPack = STREAK_REWARDS[localDay - 1].pack;
+    let serverFreePacks: string[] | null = null;
     if (cloudUserId) {
       const result = await claimRewardOnServer('streak');
       if (!result.ok) { streakLockRef.current = ''; setToast(result.message); return; }
       day = result.day > 0 ? result.day : localDay;
       coinsReward = result.amount;
       applyServerCoins(result.coins);
+      serverFreePacks = result.freePacks ?? null;
     } else {
       setCoins((current) => current + coinsReward, 'streak', today);
     }
     setStreak({ count: day, lastDay: today, best: Math.max(streak.best, day) });
     setAchievements((current) => ({ ...current, stats: { ...current.stats, bestStreak: Math.max(current.stats.bestStreak, day) } }));
     if (rewardPack || day === 7) {
-      const cards = generatePack('prime').map((card) => { const copy = { ...card, level: cardLevel(card.level) }; delete copy.revealed; return withCardOrigin(copy, profile.nickname || t('Manager'), '7-Day Login Streak'); });
-      setOwned((current) => [...current, ...cards]);
-      setNewCardIds((current) => [...current, ...cards.map((card) => card.instanceId)]);
-      setPackCoaches([]);
-      setPack(cards);
-      bumpQuest('packs');
-      setToast(`📅 ${t('Day 7 streak reward')} · +${coinsReward.toLocaleString()} ${t('coins')} + ${t('Prime Pack')}`);
+      if (cloudUserId) {
+        if (serverFreePacks) setFreePacks(serverFreePacks.filter((id): id is PackId => packCatalog.some((item) => item.id === id)));
+        setToast(`📅 ${t('Day 7 streak reward')} · 1× ${t('Starter Pack')}`);
+      } else {
+        const cards = generatePack('starter').map((card) => { const copy = { ...card, level: cardLevel(card.level) }; delete copy.revealed; return withCardOrigin(copy, profile.nickname || t('Manager'), '7-Day Login Streak'); });
+        setOwned((current) => [...current, ...cards]);
+        setNewCardIds((current) => [...current, ...cards.map((card) => card.instanceId)]);
+        setPackCoaches([]);
+        setPack(cards);
+        bumpQuest('packs');
+        setToast(`📅 ${t('Day 7 streak reward')} · 1× ${t('Starter Pack')}`);
+      }
     } else {
       setToast(`📅 ${t('Day')} ${day} ${t('streak reward')} · +${coinsReward.toLocaleString()} ${t('coins')}`);
     }
@@ -5737,7 +5767,7 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: (session: AuthSessio
       <div className="auth-heading">
         <div className="eyebrow orange">{mode === 'signin' ? t('MANAGER LOGIN') : t('NEW MANAGER')}</div>
         <h1>{mode === 'signin' ? t('Welcome back, manager.') : t('Build your legacy.')}</h1>
-        <p>{mode === 'signin' ? t('Sign in to load your club, squad and league standing.') : t('Create an account to claim your club, starter five and 2,500 coins.')}</p>
+        <p>{mode === 'signin' ? t('Sign in to load your club, squad and league standing.') : t('Create an account to claim your club, starter five and 300 coins.')}</p>
       </div>
       <div className="auth-tabs" role="tablist">
         <button type="button" role="tab" aria-selected={mode === 'signin'} className={mode === 'signin' ? 'active' : ''} onClick={() => switchMode('signin')}>{t('Sign In')}</button>
@@ -7445,7 +7475,6 @@ function MarketLockedPage({ managerXp }: { managerXp: number }) {
       <span className="market-locked-icon" aria-hidden="true">🔒</span>
       <div className="eyebrow orange">{t('MANAGER LEVEL 6 REQUIRED')}</div>
       <h3>{t('Market unlocks at Manager Level 6')}</h3>
-      <p>{t('Reach Manager Level 6 to buy and sell cards.')}</p>
       <div className="market-locked-stats">
         <span>{t('Current level')} <b>LV {level} / {MARKET_MIN_LEVEL}</b></span>
         <span>{t('XP to next level')} <b>{xpToNext.toLocaleString()} XP</b></span>
@@ -8001,6 +8030,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
     managerName: managerName || 'MANAGER',
     division: league.division,
     ovr: (displayOvr && displayOvr > 0 ? displayOvr : league.teams.find((team) => team.id === 'user')?.ovr) ?? 50,
+    joinRound: league.joinRound ?? 0,
     // Same effective strength the division table builds this club's seat with.
     strength: teamRating > 0 ? teamRating : (displayOvr && displayOvr > 0 ? displayOvr : league.teams.find((team) => team.id === 'user')?.ovr) ?? 50,
   } : null;
@@ -8077,6 +8107,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
       lineup: squad.map((player) => ({ ...player })),
       chemistry,
       coachTactical,
+      joinRound: league.joinRound ?? 0,
       wins: ownTeam.wins,
       losses: ownTeam.losses,
       draws: teamDraws(ownTeam),
@@ -8557,7 +8588,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
     score: restoredLive?.score ?? { us: 0, them: 0 },
     round: restoredLive?.round ?? 1,
   });
-  const radarRoundsRef = useRef<RadarRoundResult[]>([]);
+  const radarRoundsRef = useRef<RadarRoundResult[]>(restoredLive?.roundEvents ? [...restoredLive.roundEvents] : []);
   const skippedRef = useRef(false);
   // finish() depends on the whole league state, so hold it in a ref: the round
   // timer must not be rebuilt by the 1s arena clock re-render.
@@ -8595,6 +8626,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
       roundLog,
       paused,
       slotStart: slotStartRef.current,
+      roundEvents: [...radarRoundsRef.current],
     };
     try {
       window.localStorage.setItem(liveMatchKey(userId), JSON.stringify(snapshot));
@@ -8868,7 +8900,7 @@ function PostMatchScoreboard({ board, teamName, emblem, accent, opponentName, on
   </div>;
 }
 
-function GlobalClubsBoard({ userId, selfClub, managerTitle, botsByDivision, season, onTrade, onClose, onChallenge }: { userId: string | null; selfClub?: { userId: string; clubName: string; managerName: string; division: number; ovr: number; strength?: number } | null; managerTitle?: string; botsByDivision?: Array<Array<{ id: string; name: string; ovr: number }>>; season?: number; onTrade?: (target: TradeTarget) => void; onClose: () => void; onChallenge?: (manager: ChallengeManager) => void }) {
+function GlobalClubsBoard({ userId, selfClub, managerTitle, botsByDivision, season, onTrade, onClose, onChallenge }: { userId: string | null; selfClub?: { userId: string; clubName: string; managerName: string; division: number; ovr: number; strength?: number; joinRound?: number } | null; managerTitle?: string; botsByDivision?: Array<Array<{ id: string; name: string; ovr: number }>>; season?: number; onTrade?: (target: TradeTarget) => void; onClose: () => void; onChallenge?: (manager: ChallengeManager) => void }) {
   const { t } = useI18n();
   const [rows, setRows] = useState<TopClubRow[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -9471,7 +9503,20 @@ function LevelRewardsModal({ managerXp, onClose }: { managerXp: number; onClose:
   </div></ModalPortal>;
 }
 
-function CreationModal({ onComplete }: { onComplete: (profile: Profile) => void }) { const { t } = useI18n(); const [profile, setProfile] = useState<Profile>(createProfile); const complete = (): void => { const nickname = profile.nickname.trim() || t('Coach'); onComplete({ ...profile, nickname, teamName: profile.teamName.trim() || `${nickname} Esports` }); }; return <div className="creation-screen"><div className="creation-panel"><div className="creation-intro"><div className="ut-logo centered"><div className="ut-logo-icon"><Crosshair size={22} /></div><div><strong>CS2</strong><span>ULTIMATE TEAM</span></div></div><div className="eyebrow orange">{t('WELCOME TO')} {t('Season').toUpperCase()} 00</div><h1>{t('Build your legacy.')}</h1><p>{t('Assemble a squad from the biggest names in Counter-Strike and take your club to the Major.')}</p><div className="intro-points"><span><Sparkles size={15} /> {database.length} {t('real player cards')}</span><span><Trophy size={15} /> 9 {t('card tiers')}</span><span><Coins size={15} /> 2,500 {t('starter coins')}</span></div></div><div className="creation-form"><div className="eyebrow">{t('MANAGER SETUP · 01')}</div><h2>{t('Who is calling the shots?')}</h2><label className="creation-label"><span>{t('Manager Nickname')}</span><input autoFocus value={profile.nickname} onChange={(event) => setProfile({ ...profile, nickname: event.target.value })} placeholder={t('Enter your nickname')} maxLength={22} /></label><label className="creation-label"><span>{t('Team Name')}</span><input value={profile.teamName} onChange={(event) => setProfile({ ...profile, teamName: event.target.value })} placeholder={t('Enter your club name')} maxLength={22} /></label><div className="creation-label"><span>{t('Choose your manager avatar')}</span><div className="avatar-picker creation-avatars">{(Object.keys(avatarDetails) as Avatar[]).map((avatar) => <button key={avatar} onClick={() => setProfile({ ...profile, avatar })} className={profile.avatar === avatar ? 'selected' : ''} style={{ '--avatar-color': avatarDetails[avatar].color } as React.CSSProperties}><span>{avatarDetails[avatar].icon}</span><small>{t(avatarDetails[avatar].label)}</small></button>)}</div></div><div className="creation-label"><span>{t('Select your team perk')}</span><div className="perk-picker creation-perks">{SLOT1_PERKS.map((perk) => <button key={perk} onClick={() => setProfile({ ...profile, perk })} className={profile.perk === perk ? 'selected' : ''}><span className="perk-icon">{perk === 'Tactical Genius' ? <Target size={16} /> : perk === 'Aim Coach' ? <Crosshair size={16} /> : <Search size={16} />}</span><span><strong>{t(perk)}</strong><small>{t(perkDetails[perk])}</small></span></button>)}</div></div><button className="primary-button creation-submit" onClick={complete}>{t('Create manager & open starter squad')} <ChevronRight size={16} /></button></div></div></div>; }
+function CreationModal({ onComplete }: { onComplete: (profile: Profile) => void }) {
+  const { t } = useI18n();
+  const [profile, setProfile] = useState<Profile>(createProfile);
+  const [error, setError] = useState('');
+  const complete = (): void => {
+    const nickname = profile.nickname.trim();
+    const teamName = profile.teamName.trim();
+    if (!nickname || !teamName) { setError(t('Enter both your manager name and club name to continue.')); return; }
+    if (IDENTITY_PLACEHOLDER.test(nickname) || IDENTITY_PLACEHOLDER.test(teamName)) { setError(t('Enter a different manager name and club name.')); return; }
+    setError('');
+    onComplete({ ...profile, nickname, teamName });
+  };
+  return <div className="creation-screen"><div className="creation-panel"><div className="creation-intro"><div className="ut-logo centered"><div className="ut-logo-icon"><Crosshair size={22} /></div><div><strong>CS2</strong><span>ULTIMATE TEAM</span></div></div><div className="eyebrow orange">{t('WELCOME TO')} {t('Season').toUpperCase()} 00</div><h1>{t('Build your legacy.')}</h1><p>{t('Assemble a squad from the biggest names in Counter-Strike and take your club to the Major.')}</p><div className="intro-points"><span><Sparkles size={15} /> {database.length} {t('real player cards')}</span><span><Trophy size={15} /> 9 {t('card tiers')}</span><span><Coins size={15} /> 300 {t('starter coins')}</span></div></div><div className="creation-form"><div className="eyebrow">{t('MANAGER SETUP · 01')}</div><h2>{t('Who is calling the shots?')}</h2><label className="creation-label"><span>{t('Manager Nickname')}</span><input autoFocus value={profile.nickname} onChange={(event) => { setError(''); setProfile({ ...profile, nickname: event.target.value }); }} placeholder={t('Enter your nickname')} maxLength={22} /></label><label className="creation-label"><span>{t('Team Name')}</span><input value={profile.teamName} onChange={(event) => { setError(''); setProfile({ ...profile, teamName: event.target.value }); }} placeholder={t('Enter your club name')} maxLength={22} /></label><div className="creation-label"><span>{t('Choose your manager avatar')}</span><div className="avatar-picker creation-avatars">{(Object.keys(avatarDetails) as Avatar[]).map((avatar) => <button key={avatar} onClick={() => setProfile({ ...profile, avatar })} className={profile.avatar === avatar ? 'selected' : ''} style={{ '--avatar-color': avatarDetails[avatar].color } as React.CSSProperties}><span>{avatarDetails[avatar].icon}</span><small>{t(avatarDetails[avatar].label)}</small></button>)}</div></div><div className="creation-label"><span>{t('Select your team perk')}</span><div className="perk-picker creation-perks">{SLOT1_PERKS.map((perk) => <button key={perk} onClick={() => setProfile({ ...profile, perk })} className={profile.perk === perk ? 'selected' : ''}><span className="perk-icon">{perk === 'Tactical Genius' ? <Target size={16} /> : perk === 'Aim Coach' ? <Crosshair size={16} /> : <Search size={16} />}</span><span><strong>{t(perk)}</strong><small>{t(perkDetails[perk])}</small></span></button>)}</div></div>{error && <div className="auth-message error" role="alert">{error}</div>}<button className="primary-button creation-submit" onClick={complete}>{t('Create manager & open starter squad')} <ChevronRight size={16} /></button></div></div></div>;
+}
 
 function PackOverlay({ pack, coaches, onClose, onReveal, onRevealAll, onContinue, onAgain, onChoosePack, againDisabled, againNote }: { pack: PackCard[]; coaches: CoachCard[]; onClose: () => void; onReveal: (instanceId: string) => void; onRevealAll: () => void; onContinue: () => void; onAgain: () => void; onChoosePack: () => void; againDisabled: boolean; againNote: string }) {
   const { t } = useI18n();

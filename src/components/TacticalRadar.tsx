@@ -1803,6 +1803,22 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
     (initial.current?.tab ? initial.current.state.kills.map((kill) => kill.id) : []),
   ));
   const lastRoundRef = useRef(round);
+  const lastStorageKeyRef = useRef(storageKey);
+  useEffect(() => {
+    // A user id that becomes available after mount changes the storage key:
+    // restore the ledger saved under the new key instead of showing zeros.
+    if (storageKey === lastStorageKeyRef.current) return;
+    lastStorageKeyRef.current = storageKey;
+    if (!storageKey || typeof window === 'undefined') return;
+    try {
+      const stored = readTabLedger(window.localStorage, storageKey);
+      if (stored && Object.keys(stored.rounds).length) {
+        tabLedgerRef.current = stored;
+        tabStatsRef.current = ledgerTotals(stored);
+        seenKillsRef.current = new Set(stateRef.current.kills.map((kill) => kill.id));
+      }
+    } catch { /* storage unavailable */ }
+  }, [storageKey]);
   useEffect(() => {
     // A new map restarts at round 1; a roster update mid-match keeps the totals.
     if (round < lastRoundRef.current) {

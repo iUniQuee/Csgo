@@ -5,7 +5,7 @@ import { STREAK_REWARDS, streakClaimDay, type StreakState } from '../achievement
 
 /**
  * Seven-day login check-in strip. Every consecutive day pays more coins and
- * day 7 adds a free Prime Pack; missing a day restarts the cycle.
+ * day 7 adds a free Starter Pack; missing a day restarts the cycle.
  */
 export function DailyStreakBar({ streak, today, yesterday, onClaim }: {
   streak: StreakState;
@@ -27,7 +27,7 @@ export function DailyStreakBar({ streak, today, yesterday, onClaim }: {
         <strong>{t('Checked in')}</strong>
         <i className="streak-compact-sep" aria-hidden="true">·</i>
         <span>{t('DAY')} {collected}/7</span>
-        {nextReward && <><i className="streak-compact-sep" aria-hidden="true">·</i><span>{t('Next reward:')} {nextReward.pack ? t('Prime Pack') : `+${nextReward.coins.toLocaleString()} ${t('coins')}`}</span></>}
+        {nextReward && <><i className="streak-compact-sep" aria-hidden="true">·</i><span>{t('Next reward:')} {nextReward.pack ? t('Starter Pack') : `+${nextReward.coins.toLocaleString()} ${t('coins')}`}</span></>}
         <ChevronDown size={15} className={expanded ? 'streak-compact-arrow open' : 'streak-compact-arrow'} />
       </button>
       {expanded && <div className="streak-track">
@@ -35,8 +35,8 @@ export function DailyStreakBar({ streak, today, yesterday, onClaim }: {
           const done = reward.day <= collected;
           return <div key={reward.day} className={`streak-day ${done ? 'done' : ''}`}>
             <span className="streak-day-label">{t('DAY')} {reward.day}</span>
-            <strong>{reward.pack ? <><Gift size={16} /> {t('Prime Pack')}</> : <><Coins size={14} /> {reward.coins.toLocaleString()}</>}</strong>
-            {reward.pack && <small>+{reward.coins.toLocaleString()} {t('coins')}</small>}
+            <strong>{reward.pack ? <><Gift size={16} /> {t('Starter Pack')}</> : <><Coins size={14} /> {reward.coins.toLocaleString()}</>}</strong>
+            {reward.pack && reward.coins > 0 && <small>+{reward.coins.toLocaleString()} {t('coins')}</small>}
             {done ? <i className="streak-check"><Check size={11} /></i> : <i className="streak-dot" />}
           </div>;
         })}
@@ -61,8 +61,8 @@ export function DailyStreakBar({ streak, today, yesterday, onClaim }: {
         const active = reward.day === claimDay;
         return <div key={reward.day} className={`streak-day ${done ? 'done' : ''} ${active ? 'active' : ''}`}>
           <span className="streak-day-label">{t('DAY')} {reward.day}</span>
-          <strong>{reward.pack ? <><Gift size={16} /> {t('Prime Pack')}</> : <><Coins size={14} /> {reward.coins.toLocaleString()}</>}</strong>
-          {reward.pack && <small>+{reward.coins.toLocaleString()} {t('coins')}</small>}
+          <strong>{reward.pack ? <><Gift size={16} /> {t('Starter Pack')}</> : <><Coins size={14} /> {reward.coins.toLocaleString()}</>}</strong>
+          {reward.pack && reward.coins > 0 && <small>+{reward.coins.toLocaleString()} {t('coins')}</small>}
           {done ? <i className="streak-check"><Check size={11} /></i> : <i className="streak-dot" />}
         </div>;
       })}

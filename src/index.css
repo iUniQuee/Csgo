@@ -5671,12 +5671,12 @@ html[lang="mn"] .coach-fut-card .card-stats.coach-fut-stats { font-size: 6px; le
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 1.4cqw 3cqw;
+  padding: 0.9cqw 2.1cqw;
   border: 1.2px solid rgba(245, 196, 81, .96);
-  border-radius: 1.1cqw;
+  border-radius: .85cqw;
   background: rgba(2, 6, 23, .74);
   color: #fde68a;
-  font-size: 5.8cqw;
+  font-size: 5.2cqw;
   font-weight: 900;
   line-height: 1.2;
   letter-spacing: .06em;

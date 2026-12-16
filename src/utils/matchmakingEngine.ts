@@ -55,6 +55,8 @@ export type LeagueTeam = {
   kind?: TeamKind;
   /** `profiles.id` of the real manager behind this seat, when known. */
   userId?: string;
+  /** First :30 slot of the day this club counts; earlier rounds are skipped. */
+  joinRound?: number;
   manager?: string;
   avatar?: string;
   perk?: string;

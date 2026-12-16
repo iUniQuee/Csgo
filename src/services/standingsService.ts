@@ -425,6 +425,8 @@ export type OwnSeat = {
   lineup?: PowerPlayer[];
   chemistry?: number;
   coachTactical?: number;
+  /** First :30 slot of the day this club counts; earlier rounds are skipped. */
+  joinRound?: number;
   wins: number; losses: number; roundDiff: number; points: number; draws?: number;
 };
 
@@ -515,6 +517,7 @@ export function divisionSeats(opts: {
       lineup: own.lineup,
       chemistry: own.chemistry,
       coachTactical: own.coachTactical,
+      joinRound: own.joinRound,
       played: 0, wins: 0, losses: 0, draws: 0, roundDiff: 0, points: 0, form: [],
     });
   }
@@ -715,7 +718,7 @@ const recordOf = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
 
 /** The defaults a trigger-created profile row carries before the club is saved. */
-const PLACEHOLDER_CLUB = /^(your club|new club)$/i;
+const PLACEHOLDER_CLUB = /^(your club|new club|таны клуб)$/i;
 const PLACEHOLDER_MANAGER = /^(manager|new manager|ai manager)$/i;
 
 /**
@@ -835,7 +838,7 @@ export type GlobalClubsOptions = {
    */
   self?: {
     userId: string; clubName: string; managerName: string; division: number; ovr: number;
-    strength?: number;
+    strength?: number; joinRound?: number;
   } | null;
   /** Handed every registered club as soon as the registry reads finish. */
   onRegistry?: (rows: TopClubRow[]) => void;
@@ -873,10 +876,13 @@ export const standingsService = {
           .flatMap((raw) => {
             const userId = text(raw.user_id);
             if (!userId) return [];
+            const clubName = text(raw.club_name, 'NEW CLUB');
+            const managerName = embeddedManager(raw);
+            if (PLACEHOLDER_CLUB.test(clubName) || PLACEHOLDER_MANAGER.test(managerName)) return [];
             return [{
               userId,
-              clubName: text(raw.club_name, 'NEW CLUB'),
-              managerName: embeddedManager(raw),
+              clubName,
+              managerName,
               division: clampDivision(raw.division),
               squadOvr: int(raw.squad_ovr, 50) || 50,
               wins: int(raw.wins),
@@ -1712,10 +1718,13 @@ export const standingsService = {
           // Columns first, then the club's own snapshot: a row that still holds
           // the trigger defaults is listed under the club it actually saves.
           const saved = savedIdentity(row.save_data);
+          const clubName = clubNameOf(row.club_name, saved.clubName);
+          const managerName = managerNameOf(row.manager_name, saved.managerName);
+          if (PLACEHOLDER_CLUB.test(clubName) || PLACEHOLDER_MANAGER.test(managerName)) return;
           mergeSeat({
             userId,
-            clubName: clubNameOf(row.club_name, saved.clubName),
-            managerName: managerNameOf(row.manager_name, saved.managerName),
+            clubName,
+            managerName,
             emblem: text(row.emblem, saved.emblem ?? 'shield'),
             division: row.division === null || row.division === undefined ? clampDivision(saved.division) : clampDivision(row.division),
             ovr: int(row.team_ovr, saved.ovr ?? 50),
@@ -1856,6 +1865,7 @@ export const standingsService = {
             managerName: self.managerName,
             ovr: self.ovr,
             strength: self.strength,
+            joinRound: self.joinRound,
             division: selfDivision,
             wins: 0, losses: 0, roundDiff: 0, points: 0,
           } : null,
@@ -1889,6 +1899,7 @@ export const standingsService = {
               managerName: self.managerName,
               ovr: self.ovr,
               strength: self.strength,
+              joinRound: self.joinRound,
               wins: 0,
               losses: 0,
               roundDiff: 0,
@@ -1947,6 +1958,7 @@ export const standingsService = {
       userId: string; division: number; clubName: string; managerName: string; ovr: number;
       /** Effective strength (OVR + chemistry + coach) the fixtures are weighted by. */
       strength?: number;
+      joinRound?: number;
       wins: number; losses: number; roundDiff: number; points: number; draws?: number;
     } | null;
     now?: number;
@@ -1987,6 +1999,7 @@ export const standingsService = {
           managerName: opts.own.managerName,
           ovr: opts.own.ovr,
           strength: opts.own.strength,
+          joinRound: opts.own.joinRound,
           wins: opts.own.wins,
           losses: opts.own.losses,
           roundDiff: opts.own.roundDiff,

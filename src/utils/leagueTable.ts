@@ -471,6 +471,7 @@ export function simulateLeagueTable(
         const home = byId.get(fixture.homeId);
         const away = byId.get(fixture.awayId);
         if (!home || !away || home === away) return;
+        if (slot < (home.joinRound ?? 0) || slot < (away.joinRound ?? 0)) return;
         used.add(fixture.homeId);
         used.add(fixture.awayId);
         const recorded = locked?.(slot, fixture.homeId, fixture.awayId) ?? {
@@ -486,6 +487,7 @@ export function simulateLeagueTable(
       const home = byId.get(homeId);
       const away = byId.get(awayId);
       if (!home || !away) return;
+      if (slot < (home.joinRound ?? 0) || slot < (away.joinRound ?? 0)) return;
       const recorded = locked?.(slot, homeId, awayId);
       const { homeScore, awayScore } = recorded ?? leagueFixtureScores({
         season,
