@@ -88,8 +88,8 @@ begin
     from jsonb_array_elements(v_owned) card
    where coalesce(card ->> 'id', '') not in ('player-16', 'player-37');
   select jsonb_array_length(v_owned) into v_count;
-  if v_count < 6 then
-    raise exception 'RED BULL reset expected at least 6 cards (5 players + MY PRO), found %', v_count;
+  if v_count < 5 then
+    raise exception 'RED BULL reset expected 5 cards (4 players + MY PRO), found %', v_count;
   end if;
 
   -- Remove the two album lock keys; keep every other lock.
