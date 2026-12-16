@@ -386,9 +386,9 @@
   .roster-form b { display: flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: .35rem; font-size: .6rem; font-weight: 900; }
   .roster-form b.win { border: 1px solid rgba(52,211,153,.4); background: rgba(52,211,153,.15); color: #34d399; }
   .roster-form b.loss { border: 1px solid rgba(248,113,113,.35); background: rgba(248,113,113,.12); color: #f87171; }
-  .roster-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .7rem; margin-top: 1.1rem; }
+  .roster-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .7rem; margin-top: 1.1rem; align-items: start; }
   .roster-card-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .7rem; margin-top: 1.1rem; align-items: start; }
-  .roster-card-grid .fut-card { width: 100%; }
+  .roster-grid .fut-card, .roster-card-grid .fut-card { width: 100%; }
   .roster-card { position: relative; display: flex; flex-direction: column; overflow: hidden; border-radius: .85rem; border: 1px solid color-mix(in srgb, var(--tier-color) 55%, transparent); background: linear-gradient(160deg, color-mix(in srgb, var(--tier-color) 22%, #15202e), #111c2a 65%); padding: .6rem; }
   .roster-card:before { content: ''; position: absolute; inset: 0; background: radial-gradient(circle at 85% 0%, var(--tier-soft), transparent 62%); pointer-events: none; }
   .roster-card-top { position: relative; display: flex; align-items: center; justify-content: space-between; gap: .25rem; }

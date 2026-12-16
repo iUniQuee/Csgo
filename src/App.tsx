@@ -2696,16 +2696,23 @@ const cardFromSnapshot = (snapshot: Record<string, unknown>, prefix: string): Ow
   if (!id || !name || !role) return null;
   const stat = (value: unknown, fallback: number): number => Math.min(99, Math.max(1, Math.round(Number(value) || fallback)));
   const ovr = stat(snapshot.ovr, 60);
-  const oneOfOne = Boolean(snapshot.oneOfOne) || snapshot.serial === '1 OF 1' || snapshot.rarity === '1 of 1';
+  const myPro = Boolean(snapshot.myPro) || snapshot.serial === 'MY PRO';
+  const oneOfOne = !myPro && (Boolean(snapshot.oneOfOne) || snapshot.serial === '1 OF 1' || snapshot.rarity === '1 of 1');
   const tag = cardTagFor(ovr);
   const serialSeed = typeof snapshot.instanceId === 'string' && snapshot.instanceId ? snapshot.instanceId : `${id}-${name}`;
   return {
     id, name, team: typeof snapshot.team === 'string' ? snapshot.team : 'Free agent', country: typeof snapshot.country === 'string' ? snapshot.country : '',
-    role, tier: oneOfOne ? '1 of 1' : tag.name, ovr, aim: stat(snapshot.aim, ovr), rfl: stat(snapshot.rfl, ovr), sns: stat(snapshot.sns, ovr), clt: stat(snapshot.clt, ovr),
+    role, tier: oneOfOne ? '1 of 1' : myPro ? cardTagForCard({ ovr, myPro: true }).name : tag.name, ovr, aim: stat(snapshot.aim, ovr), rfl: stat(snapshot.rfl, ovr), sns: stat(snapshot.sns, ovr), clt: stat(snapshot.clt, ovr),
     portrait: typeof snapshot.portrait === 'string' ? snapshot.portrait : proPortraitFor(name),
-    serial: oneOfOne ? '1 OF 1' : normalizeSerialForOvr(ovr, typeof snapshot.serial === 'string' ? snapshot.serial : undefined, serialSeed),
-    rarity: oneOfOne ? '1 of 1' : tag.name,
+    serial: myPro ? 'MY PRO' : oneOfOne ? '1 OF 1' : normalizeSerialForOvr(ovr, typeof snapshot.serial === 'string' ? snapshot.serial : undefined, serialSeed),
+    rarity: myPro ? undefined : oneOfOne ? '1 of 1' : tag.name,
     oneOfOne,
+    myPro,
+    myProXp: myPro ? Math.max(0, Math.floor(Number(snapshot.myProXp) || 0)) : undefined,
+    myProStyle: typeof snapshot.myProStyle === 'string' ? snapshot.myProStyle as Avatar : undefined,
+    myProClub: typeof snapshot.myProClub === 'string' ? snapshot.myProClub : undefined,
+    myProCrest: typeof snapshot.myProCrest === 'string' ? snapshot.myProCrest as EmblemId : undefined,
+    myProPhoto: typeof snapshot.myProPhoto === 'string' && snapshot.myProPhoto.startsWith('data:image/') ? snapshot.myProPhoto : undefined,
     instanceId: `${prefix}-${randomId()}-${id}`, level: cardLevel(Number(snapshot.level)), xp: cardXp(Number(snapshot.xp)),
     kills: cardKills(Number(snapshot.kills)), wins: cardWins(Number(snapshot.wins)),
     matches: Math.max(0, Math.floor(Number(snapshot.matches) || 0)),
@@ -8982,16 +8989,7 @@ function ClubSquadPreviewModal({ club, userId, onTrade, onClose, onChallenge }: 
     </div>
     <div className="club-preview-heading"><span>{t('ACTIVE FIVE')}</span>{owned.length > 0 && <small>{owned.length}/5 {t('fielded')}</small>}</div>
     <div className="roster-grid">
-      {owned.map((card) => {
-        const power = cardPower(card);
-        const config = forOvr(card.ovr);
-        return <div key={card.instanceId} className="roster-card" style={{ '--tier-color': config.color, '--tier-soft': config.soft } as React.CSSProperties}>
-          <div className="roster-card-top"><span className="roster-tier">{t(config.name)}</span><span className="roster-role">{t(roleLabel(card.role))}</span></div>
-          <strong className="roster-nick">{card.name}</strong>
-          <div className="roster-ovr"><b>{power.ovr}</b><small>OVR</small></div>
-          <div className="roster-stats"><span>AIM<b>{power.aim}</b></span><span>RFL<b>{power.rfl}</b></span><span>SNS<b>{power.sns}</b></span><span>CLT<b>{power.clt}</b></span></div>
-        </div>;
-      })}
+      {owned.map((card) => <FutCard key={card.instanceId} card={card} compact />)}
     </div>
     {loading && <div className="division-empty">{t('Loading the club…')}</div>}
     {!loading && !owned.length && <div className="division-empty">{t('This club has not published a lineup yet.')}</div>}
