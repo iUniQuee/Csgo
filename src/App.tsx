@@ -685,6 +685,9 @@ const normalizeMatchReport = (value?: Partial<SavedMatchReport> | null): SavedMa
     id: typeof value.id === 'string' ? value.id : `report-${Number(value.at) || Date.now()}`,
     at: Number(value.at) || Date.now(),
     kind: value.kind === 'league' || value.kind === 'challenge' ? value.kind : 'scrim',
+    division: typeof value.division === 'number' && Number.isFinite(value.division)
+      ? Math.max(0, Math.min(divisions.length - 1, Math.floor(value.division)))
+      : undefined,
     opponent: String(value.opponent ?? value.board.opponentName ?? 'Opponent'),
     map: value.map ?? 'Mirage',
     score: { us: Math.max(0, Number(value.score.us) || 0), them: Math.max(0, Number(value.score.them) || 0) },
@@ -703,6 +706,8 @@ type SavedMatchReport = {
   id: string;
   at: number;
   kind: 'league' | 'scrim' | 'challenge';
+  /** Division index at kick-off of a league match (older reports have none). */
+  division?: number;
   opponent: string;
   map: RadarMapId;
   score: { us: number; them: number };
@@ -5570,7 +5575,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
           retryLabel={t('Retry Profile')}
           extraAction={{ label: t('Back to My Squad'), onClick: () => setPage('squad') }}
         >
-          <ProfilePage profile={profile} setProfile={setProfile} managerXp={managerXp} trophies={normalizeTrophies(league.trophies)} career={career} myPro={myProCard} onCreateMyPro={() => setMyProOpen(true)} onInspectMyPro={() => { if (myProCard) { setLiveInspectOnly(false); setLiveInspect(myProCard); } }} onAbsorbMyPro={() => setMyProAbsorbOpen(true)} onMyProPhotoChange={updateMyProPhoto} albumMilestoneClaims={albumMilestoneClaims} achievements={achievements} achievementCtx={achievementCtx} onClaimAchievement={claimAchievement} onEquipTitle={equipTitle} matchHistory={matchHistory} />
+          <ProfilePage profile={profile} setProfile={setProfile} managerXp={managerXp} trophies={normalizeTrophies(league.trophies)} career={career} myPro={myProCard} onCreateMyPro={() => setMyProOpen(true)} onInspectMyPro={() => { if (myProCard) { setLiveInspectOnly(false); setLiveInspect(myProCard); } }} onAbsorbMyPro={() => setMyProAbsorbOpen(true)} onMyProPhotoChange={updateMyProPhoto} albumMilestoneClaims={albumMilestoneClaims} achievements={achievements} achievementCtx={achievementCtx} onClaimAchievement={claimAchievement} onEquipTitle={equipTitle} matchHistory={matchHistory} division={league.division} />
         </ErrorBoundary>}
       </div>
     </main>
@@ -8532,6 +8537,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
       id: `${matchPlan?.matchId ?? `quick-${Date.now()}`}:${finalScore.us}-${finalScore.them}`,
       at: Date.now(),
       kind: leagueLive ? 'league' : challengeLive ? 'challenge' : 'scrim',
+      division: leagueLive ? (liveFixtureRef.current?.division ?? league.division) : undefined,
       opponent: opponent.name,
       map: radarMap,
       score: finalScore,
@@ -9512,7 +9518,7 @@ function ArenaLive({ opponent, score, round, roundLog, ourSide, alive, paused, s
     <div className="arena-live-grid"><div><TacticalRadar mapId={radarMap} ours={lineup} theirs={opponentRoster} opponentName={opponent.name} round={round} paused={paused || Boolean(result)} speed={speed} broadcast={broadcast} economy={economy} tactic={tactic} coachTactical={coachTactical} chemistry={chemistry} opponentTactic={opponentStance} swapSides={ourSide === 't'} seed={seed} storageKey={radarStorageKey} onRoundEnd={onRound} /><div className="arena-round-history"><span className="arena-round-history-label">{t('ROUND HISTORY')}</span><div className="arena-round-history-strip">{roundLog.length === 0 ? <span className="arena-round-history-empty">{t('R1')} — · {t('R2')} —</span> : roundLog.slice(-16).map((entry) => <span key={entry.round} className={`arena-history-pill ${entry.usWon ? 'win' : 'loss'}`} title={`Round ${entry.round} · ${entry.us}:${entry.them}`}><b>R{entry.round}</b><i>{entry.usWon ? 'W' : 'L'}</i></span>)}</div></div><div className="arena-controls"><button onClick={onPause} className="control-button">{paused ? <Play size={14} fill="currentColor" /> : <span>Ⅱ</span>} {paused ? t('Play') : t('Pause')}</button>{broadcast && <span className="broadcast-controls"><span className="broadcast-dot" /> {t('LIVE')} · {speed}x {t('speed')}</span>}<button onClick={() => setSpeed(speed === 1 ? 2 : speed === 2 ? 4 : 1)} className={`control-button ${speed > 1 ? 'selected' : ''}`}><Zap size={14} /> {speed}x {t('Speed')}</button><button onClick={onSkip} className="control-button accent">{t('Skip to Result')} <Trophy size={14} /></button></div></div></div>{result && <div className="arena-result"><div className={`result-icon ${result}`}>{result === 'win' ? <Trophy size={28} /> : result === 'draw' ? <BadgeCheck size={28} /> : <Shield size={28} />}</div><div className="eyebrow">{t('MATCH COMPLETE · MR12')}</div><h2>{result === 'win' ? t('VICTORY') : result === 'draw' ? t('DRAW') : t('DEFEAT')}</h2><p>{resultNote || (result === 'draw' ? `${score.us}–${score.them} · ${t('Both clubs take 1 point from the 12–12 draw.')}` : result === 'win' ? `${t('You beat')} ${opponent.name} ${score.us}–${score.them} ${t('and earned')} ${opponent.reward.toLocaleString()} ${t('coins')}.` : `${opponent.name} ${t('takes the map')} ${score.them}–${score.us}. ${t('Rebuild and try again.')}`)}</p><button className="primary-button" onClick={onExit}>{t('Return to Arena')} <ChevronRight size={15} /></button></div>}</div>;
 }
 
-function ProfilePage({ profile, setProfile, managerXp, trophies, career, myPro, onCreateMyPro, onInspectMyPro, onAbsorbMyPro, onMyProPhotoChange, albumMilestoneClaims, achievements, achievementCtx, onClaimAchievement, onEquipTitle, matchHistory = [] }: { profile: Profile; setProfile: (profile: Profile) => void; managerXp: number; trophies: LeagueTrophy[]; career: CareerStats; myPro: OwnedCard | null; onCreateMyPro: () => void; onInspectMyPro: () => void; onAbsorbMyPro: () => void; onMyProPhotoChange: MyProPhotoChange; albumMilestoneClaims: number[]; achievements: AchievementState; achievementCtx: AchievementContext; onClaimAchievement: (id: string) => void; onEquipTitle: (title?: string) => void; matchHistory?: SavedMatchReport[] }) {
+function ProfilePage({ profile, setProfile, managerXp, trophies, career, myPro, onCreateMyPro, onInspectMyPro, onAbsorbMyPro, onMyProPhotoChange, albumMilestoneClaims, achievements, achievementCtx, onClaimAchievement, onEquipTitle, matchHistory = [], division = 0 }: { profile: Profile; setProfile: (profile: Profile) => void; managerXp: number; trophies: LeagueTrophy[]; career: CareerStats; myPro: OwnedCard | null; onCreateMyPro: () => void; onInspectMyPro: () => void; onAbsorbMyPro: () => void; onMyProPhotoChange: MyProPhotoChange; albumMilestoneClaims: number[]; achievements: AchievementState; achievementCtx: AchievementContext; onClaimAchievement: (id: string) => void; onEquipTitle: (title?: string) => void; matchHistory?: SavedMatchReport[]; division?: number }) {
   const { t } = useI18n();
   // Every value below can arrive from an older local save or cloud row, so the
   // Profile view never trusts a prop to be the shape it was typed as.
@@ -9601,7 +9607,7 @@ function ProfilePage({ profile, setProfile, managerXp, trophies, career, myPro, 
             : <ul className="match-history-list">{safeHistory.map((report) => (
               <li key={report.id} className={report.won ? 'win' : report.draw ? 'draw' : 'loss'}>
                 <span className="match-history-result">{report.won ? 'W' : report.draw ? 'D' : 'L'}</span>
-                <span className="match-history-copy"><strong>{report.opponent}</strong><small>{report.map.toUpperCase()} · {report.kind === 'league' ? t('League match') : report.kind === 'challenge' ? t('Challenge') : t('Scrimmage')} · {new Date(report.at).toLocaleDateString()}</small></span>
+                <span className="match-history-copy"><strong>{report.opponent}</strong><small>{report.map.toUpperCase()} · {report.kind === 'league' ? `${t(divisions[Math.max(0, Math.min(divisions.length - 1, report.division ?? division ?? 0))]?.name ?? divisions[0].name)} · ${t('League match')}` : report.kind === 'challenge' ? t('Challenge') : t('Scrimmage')} · {new Date(report.at).toLocaleDateString()}</small></span>
                 <b>{report.score.us}–{report.score.them}</b>
               </li>
             ))}</ul>}
