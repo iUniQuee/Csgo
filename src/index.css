@@ -5285,12 +5285,6 @@ html[lang="mn"] .coach-fut-card .card-stats.coach-fut-stats { font-size: 6px; le
   padding: .18rem .42rem .18rem .2rem;
 }
 .live-drop-copy { flex: 0 1 auto; }
-@media (min-width: 1100px) {
-  /* Ten pills share the strip: every drop stays visible with no scrollbar and
-     no fixed-width dead space inside a short pill. */
-  .live-drops-row { overflow-x: hidden; }
-  .live-drop-pill { flex: 1 1 0; width: auto; min-width: 0; max-width: none; }
-}
 
 /* ---- Narrow mobile header: compact brand + non-overlapping action cluster ---- */
 @media (max-width: 640px) {

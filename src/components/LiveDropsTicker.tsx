@@ -14,7 +14,7 @@ import {
 const FEED_LIMIT = 10;
 /** Polling keeps the feed alive when Realtime is not enabled on the table. */
 const POLL_MS = 20000;
-const CACHE_KEY = 'cs2-live-drops-cache-v3';
+const CACHE_KEY = 'cs2-live-drops-cache-v4';
 const CACHE_LIMIT = 10;
 const CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
