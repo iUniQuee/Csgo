@@ -1440,6 +1440,30 @@ export const COACH_PORTRAITS: Record<string, string> = {
   BestronG: photo('https://wsrv.nl/?url=https%3A%2F%2Fimg-cdn.hltv.org%2Fplayerbodyshot%2FdwWyVXO_DRBxl_rbRZLbGL.png%3Fixlib%3Djava-2.1.0%26w%3D400%26s%3D0dc2ae74aefa17bfbb9da53a244317a3&w=400&output=webp'),
   kingfisher: photo('https://wsrv.nl/?url=https%3A%2F%2Fimg-cdn.hltv.org%2Fgallerypicture%2FoU3CT4NdiLDVDobJGejclg.jpg%3Fbg%3D3e4c54%26h%3D200%26ixlib%3Djava-2.1.0%26rect%3D830%252C0%252C3487%252C3487%26w%3D200%26s%3D8b5fa348e9a01bb1c15eb4a59d112b6a&w=400&output=webp'),
   TOBIZ: photo('https://wsrv.nl/?url=https%3A%2F%2Fimg-cdn.hltv.org%2Fplayerbodyshot%2FyFMP58UNLS1dyN7VoYdSCp.png%3Fixlib%3Djava-2.1.0%26w%3D400%26s%3Df45de8011fb2eefd69d58018ed77573d&w=400&output=webp'),
+  // Wave 21: women's catalog portraits. Local files verified against player profiles
+  // (name + team + country): csdb.gg (MIBR fe), HLTV, and X profile (RushX).
+  Olga: photo('/portraits/olga-mibr-fe.webp'),
+  GaBi: photo('/portraits/gabi-mibr-fe.webp'),
+  Dani: photo('/portraits/dani-mibr-fe.webp'),
+  empathy: photo('/portraits/empathy-shimmer.webp'),
+  alicerawr: photo('/portraits/alicerawr-shimmer.jpg'),
+  Juna: photo('/portraits/juna-shimmer.webp'),
+  Stx: photo('/portraits/stx-shimmer.webp'),
+  BiBiAhn: photo('/portraits/bibiahn-flyquest-red.webp'),
+  emy: photo('/portraits/emy-flyquest-red.webp'),
+  marie: photo('/portraits/marie-flyquest-red.webp'),
+  Fawx: photo('/portraits/fawx-flyquest-red.webp'),
+  vanessa: photo('/portraits/vanessa-flyquest-red.webp'),
+  madss: photo('/portraits/madss-koi-pond.webp'),
+  RAVEN0U5: photo('/portraits/raven0u5-koi-pond.webp'),
+  RushX: photo('/portraits/rushx-koi-pond.jpg'),
+  PippySippy: photo('/portraits/pippysippy-nyx-empyre.webp'),
+  MamaAlien: photo('/portraits/mamaalien-nyx-empyre.webp'),
+  Joanana: photo('/portraits/joanana-let-her-cook.webp'),
+  meli: photo('/portraits/meli-let-her-cook.webp'),
+  ManeschijnX: photo('/portraits/maneschijnx-let-her-cook.webp'),
+  kezziwOw: photo('/portraits/kezziwow-let-her-cook.webp'),
+  sofiaxyz: photo('/portraits/sofiaxyz-o-plano.webp'),
 };
 
 /**
