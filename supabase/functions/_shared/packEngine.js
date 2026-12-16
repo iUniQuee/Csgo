@@ -369,7 +369,7 @@ var BRONZE_DB = {
   ATK: [["b0denmaster", "IGL", 59, "SE"], ["Fadey", "AWPer", 61, "ZA"], ["wilj", "Rifler", 60, "ZA"], ["bLazE", "Entry", 61, "ZA"], ["Doru", "Support", 60, "ZA"]],
   "Extra Salt": [["Gandalf", "IGL", 59, "ZA"], ["oSee", "AWPer", 61, "US"], ["dalson", "Rifler", 60, "US"], ["FaNg", "Entry", 61, "US"], ["gfShrew", "Support", 60, "US"]],
   "Bad News Bears": [["ptr", "IGL", 59, "US"], ["RZU", "AWPer", 61, "US"], ["bew", "Rifler", 60, "US"], ["Umar", "Entry", 61, "US"], ["SummY", "Support", 60, "US"]],
-  "O PLANO": [["bokor", "IGL", 59, "BR"], ["s1non", "AWPer", 61, "BR"], ["LyttleZ", "Rifler", 60, "BR"], ["sofiaxyz", "Entry", 61, "BR"], ["REGIANE", "Support", 60, "BR"]],
+  "O PLANO": [["REGIANE", "Support", 72, "BR"], ["LyttleZ", "Rifler", 72, "BR"], ["bokor", "IGL", 71, "BR"], ["Sofiaxyz", "Entry", 71, "BR"], ["ujliana", "Rifler", 70, "BR"]],
   "Havan Liberty": [["remix", "IGL", 59, "BR"], ["drg", "AWPer", 61, "BR"], ["dok", "Rifler", 60, "BR"], ["ALLE", "Entry", 61, "BR"], ["caike", "Support", 60, "BR"]],
   SWS: [["lineko", "IGL", 59, "BR"], ["stainzin", "AWPer", 61, "BR"], ["RICIOLI", "Rifler", 60, "BR"], ["CSO", "Entry", 61, "BR"], ["mxa", "Support", 60, "BR"]],
   "00NATION": [["leo_drk", "IGL", 58, "BR"], ["v$m", "AWPer", 60, "BR"], ["FASHR", "Rifler", 59, "DK"], ["lub", "Entry", 60, "BR"], ["SHOOWTiME", "Support", 59, "BR"]],
@@ -1838,7 +1838,31 @@ var COACH_PORTRAITS = {
   DANZ: photo("https://wsrv.nl/?url=https%3A%2F%2Fimg-cdn.hltv.org%2Fgallerypicture%2FA5PKClJWEK-KBx6iyaXpbO.jpg%3Fbg%3D3e4c54%26h%3D200%26ixlib%3Djava-2.1.0%26rect%3D611%252C81%252C848%252C848%26w%3D200%26s%3D15b050d47674683627a738039d584a61&w=400&output=webp"),
   BestronG: photo("https://wsrv.nl/?url=https%3A%2F%2Fimg-cdn.hltv.org%2Fplayerbodyshot%2FdwWyVXO_DRBxl_rbRZLbGL.png%3Fixlib%3Djava-2.1.0%26w%3D400%26s%3D0dc2ae74aefa17bfbb9da53a244317a3&w=400&output=webp"),
   kingfisher: photo("https://wsrv.nl/?url=https%3A%2F%2Fimg-cdn.hltv.org%2Fgallerypicture%2FoU3CT4NdiLDVDobJGejclg.jpg%3Fbg%3D3e4c54%26h%3D200%26ixlib%3Djava-2.1.0%26rect%3D830%252C0%252C3487%252C3487%26w%3D200%26s%3D8b5fa348e9a01bb1c15eb4a59d112b6a&w=400&output=webp"),
-  TOBIZ: photo("https://wsrv.nl/?url=https%3A%2F%2Fimg-cdn.hltv.org%2Fplayerbodyshot%2FyFMP58UNLS1dyN7VoYdSCp.png%3Fixlib%3Djava-2.1.0%26w%3D400%26s%3Df45de8011fb2eefd69d58018ed77573d&w=400&output=webp")
+  TOBIZ: photo("https://wsrv.nl/?url=https%3A%2F%2Fimg-cdn.hltv.org%2Fplayerbodyshot%2FyFMP58UNLS1dyN7VoYdSCp.png%3Fixlib%3Djava-2.1.0%26w%3D400%26s%3Df45de8011fb2eefd69d58018ed77573d&w=400&output=webp"),
+  // Wave 21: women's catalog portraits. Local files verified against player profiles
+  // (name + team + country): csdb.gg (MIBR fe), HLTV, and X profile (RushX).
+  Olga: photo("/portraits/olga-mibr-fe.webp"),
+  GaBi: photo("/portraits/gabi-mibr-fe.webp"),
+  Dani: photo("/portraits/dani-mibr-fe.webp"),
+  empathy: photo("/portraits/empathy-shimmer.webp"),
+  alicerawr: photo("/portraits/alicerawr-shimmer.jpg"),
+  Juna: photo("/portraits/juna-shimmer.webp"),
+  Stx: photo("/portraits/stx-shimmer.webp"),
+  BiBiAhn: photo("/portraits/bibiahn-flyquest-red.webp"),
+  emy: photo("/portraits/emy-flyquest-red.webp"),
+  marie: photo("/portraits/marie-flyquest-red.webp"),
+  Fawx: photo("/portraits/fawx-flyquest-red.webp"),
+  vanessa: photo("/portraits/vanessa-flyquest-red.webp"),
+  madssCS: photo("/portraits/madss-koi-pond.webp"),
+  RAVEN0U5: photo("/portraits/raven0u5-koi-pond.webp"),
+  RushX: photo("/portraits/rushx-koi-pond.jpg"),
+  PippySippy: photo("/portraits/pippysippy-nyx-empyre.webp"),
+  MamaAlien: photo("/portraits/mamaalien-nyx-empyre.webp"),
+  Joanana: photo("/portraits/joanana-let-her-cook.webp"),
+  meli: photo("/portraits/meli-let-her-cook.webp"),
+  ManeschijnX: photo("/portraits/maneschijnx-let-her-cook.webp"),
+  kezziwOw: photo("/portraits/kezziwow-let-her-cook.webp"),
+  sofiaxyz: photo("/portraits/sofiaxyz-o-plano.webp")
 };
 var CHAMPION_PORTRAITS = {
   ZywOo: photo("https://csdb.gg/images/players/zywoo.webp"),
@@ -2265,47 +2289,47 @@ var FEMALE_TEAM_NAMES = /* @__PURE__ */ new Set(["O PLANO"]);
 var REPLACED_FEMALE_TEAM_NAMES = /* @__PURE__ */ new Set(["Nigma Galaxy"]);
 var FEMALE_PLAYERS = [
   // MIBR Fe
-  { name: "Olga", team: "MIBR Fe", country: "BR", role: "Support", ovr: 77, aim: 78, rfl: 77, sns: 77, clt: 76 },
-  { name: "GaBi", team: "MIBR Fe", country: "BR", role: "Rifler", ovr: 76, aim: 77, rfl: 77, sns: 75, clt: 75 },
-  { name: "yungher", team: "MIBR Fe", country: "BR", role: "AWPer", ovr: 76, aim: 77, rfl: 78, sns: 75, clt: 74 },
-  { name: "poppins", team: "MIBR Fe", country: "BR", role: "Rifler", ovr: 75, aim: 76, rfl: 76, sns: 74, clt: 74 },
-  { name: "Dani", team: "MIBR Fe", country: "BR", role: "IGL", ovr: 74, aim: 71, rfl: 72, sns: 79, clt: 74 },
+  { name: "Olga", team: "MIBR Fe", country: "BR", role: "Support", ovr: 92, aim: 93, rfl: 92, sns: 92, clt: 91 },
+  { name: "GaBi", team: "MIBR Fe", country: "BR", role: "Rifler", ovr: 91, aim: 92, rfl: 92, sns: 90, clt: 90 },
+  { name: "yungher", team: "MIBR Fe", country: "BR", role: "AWPer", ovr: 91, aim: 92, rfl: 93, sns: 90, clt: 89 },
+  { name: "poppins", team: "MIBR Fe", country: "BR", role: "Rifler", ovr: 90, aim: 91, rfl: 91, sns: 89, clt: 89 },
+  { name: "Dani", team: "MIBR Fe", country: "BR", role: "IGL", ovr: 90, aim: 87, rfl: 88, sns: 95, clt: 90 },
   // Shimmer
-  { name: "empathy", team: "Shimmer", country: "US", role: "AWPer", ovr: 75, aim: 77, rfl: 76, sns: 73, clt: 74 },
-  { name: "alicerawr", team: "Shimmer", country: "US", role: "Rifler", ovr: 74, aim: 75, rfl: 75, sns: 73, clt: 73 },
-  { name: "AVA174", team: "Shimmer", country: "US", role: "Rifler", ovr: 73, aim: 74, rfl: 74, sns: 72, clt: 72 },
-  { name: "Juna", team: "Shimmer", country: "US", role: "Support", ovr: 72, aim: 72, rfl: 73, sns: 72, clt: 71 },
-  { name: "Stx", team: "Shimmer", country: "US", role: "IGL", ovr: 73, aim: 71, rfl: 72, sns: 77, clt: 72 },
+  { name: "empathy", team: "Shimmer", country: "US", role: "AWPer", ovr: 89, aim: 91, rfl: 90, sns: 87, clt: 88 },
+  { name: "alicerawr", team: "Shimmer", country: "US", role: "Rifler", ovr: 89, aim: 90, rfl: 90, sns: 88, clt: 88 },
+  { name: "Stx", team: "Shimmer", country: "US", role: "IGL", ovr: 88, aim: 86, rfl: 87, sns: 92, clt: 87 },
+  { name: "Juna", team: "Shimmer", country: "US", role: "Support", ovr: 87, aim: 87, rfl: 88, sns: 87, clt: 86 },
+  { name: "AVA174", team: "Shimmer", country: "US", role: "Rifler", ovr: 87, aim: 88, rfl: 88, sns: 86, clt: 86 },
   // Clutchain Fe
-  { name: "vicu", team: "Clutchain Fe", country: "PL", role: "AWPer", ovr: 79, aim: 81, rfl: 80, sns: 77, clt: 78 },
-  { name: "tory", team: "Clutchain Fe", country: "RU", role: "IGL", ovr: 78, aim: 75, rfl: 76, sns: 84, clt: 77 },
-  { name: "twenty3", team: "Clutchain Fe", country: "RU", role: "Rifler", ovr: 77, aim: 79, rfl: 78, sns: 75, clt: 76 },
-  { name: "Kat", team: "Clutchain Fe", country: "SK", role: "Rifler", ovr: 76, aim: 77, rfl: 78, sns: 74, clt: 75 },
-  { name: "zAAz", team: "Clutchain Fe", country: "SE", role: "Entry", ovr: 78, aim: 80, rfl: 79, sns: 77, clt: 76 },
+  { name: "vicu", team: "Clutchain Fe", country: "PL", role: "AWPer", ovr: 86, aim: 88, rfl: 87, sns: 84, clt: 85 },
+  { name: "zAAz", team: "Clutchain Fe", country: "SE", role: "Entry", ovr: 86, aim: 88, rfl: 87, sns: 85, clt: 84 },
+  { name: "tory", team: "Clutchain Fe", country: "RU", role: "IGL", ovr: 85, aim: 82, rfl: 83, sns: 91, clt: 84 },
+  { name: "twenty3", team: "Clutchain Fe", country: "RU", role: "Rifler", ovr: 85, aim: 87, rfl: 86, sns: 83, clt: 84 },
+  { name: "Kat", team: "Clutchain Fe", country: "SK", role: "Rifler", ovr: 84, aim: 85, rfl: 86, sns: 82, clt: 83 },
   // FlyQuest RED
-  { name: "BiBiAhn", team: "FlyQuest RED", country: "AU", role: "Rifler", ovr: 74, aim: 75, rfl: 75, sns: 73, clt: 73 },
-  { name: "emy", team: "FlyQuest RED", country: "US", role: "IGL", ovr: 72, aim: 70, rfl: 71, sns: 76, clt: 71 },
-  { name: "marie", team: "FlyQuest RED", country: "DK", role: "AWPer", ovr: 73, aim: 75, rfl: 74, sns: 72, clt: 71 },
-  { name: "Fawx", team: "FlyQuest RED", country: "CA", role: "Rifler", ovr: 72, aim: 73, rfl: 73, sns: 71, clt: 71 },
-  { name: "vanessa", team: "FlyQuest RED", country: "US", role: "Support", ovr: 71, aim: 72, rfl: 72, sns: 71, clt: 70 },
+  { name: "BiBiAhn", team: "FlyQuest RED", country: "AU", role: "Rifler", ovr: 84, aim: 85, rfl: 85, sns: 83, clt: 83 },
+  { name: "emy", team: "FlyQuest RED", country: "US", role: "IGL", ovr: 83, aim: 81, rfl: 82, sns: 87, clt: 82 },
+  { name: "vanessa", team: "FlyQuest RED", country: "US", role: "Support", ovr: 82, aim: 83, rfl: 83, sns: 82, clt: 80 },
+  { name: "Fawx", team: "FlyQuest RED", country: "CA", role: "Rifler", ovr: 82, aim: 83, rfl: 83, sns: 81, clt: 81 },
+  { name: "marie", team: "FlyQuest RED", country: "DK", role: "AWPer", ovr: 81, aim: 83, rfl: 82, sns: 80, clt: 79 },
   // Koi Pond
-  { name: "Minxy", team: "Koi Pond", country: "US", role: "AWPer", ovr: 72, aim: 74, rfl: 73, sns: 71, clt: 70 },
-  { name: "madss", team: "Koi Pond", country: "US", role: "Rifler", ovr: 71, aim: 72, rfl: 72, sns: 70, clt: 70 },
-  { name: "RAVEN0U5", team: "Koi Pond", country: "US", role: "Entry", ovr: 71, aim: 73, rfl: 72, sns: 69, clt: 70 },
-  { name: "RushX", team: "Koi Pond", country: "US", role: "IGL", ovr: 70, aim: 68, rfl: 69, sns: 74, clt: 69 },
-  { name: "ElaineKey", team: "Koi Pond", country: "US", role: "Support", ovr: 69, aim: 70, rfl: 70, sns: 68, clt: 68 },
+  { name: "Minxy", team: "Koi Pond", country: "US", role: "AWPer", ovr: 81, aim: 83, rfl: 82, sns: 80, clt: 79 },
+  { name: "RushX", team: "Koi Pond", country: "US", role: "IGL", ovr: 80, aim: 78, rfl: 79, sns: 84, clt: 79 },
+  { name: "RAVEN0U5", team: "Koi Pond", country: "US", role: "Entry", ovr: 80, aim: 82, rfl: 81, sns: 78, clt: 79 },
+  { name: "madssCS", team: "Koi Pond", country: "US", role: "Rifler", ovr: 79, aim: 80, rfl: 80, sns: 78, clt: 78 },
+  { name: "ElaineKeyCS", team: "Koi Pond", country: "US", role: "Support", ovr: 78, aim: 79, rfl: 79, sns: 77, clt: 77 },
   // NYX Empyre
-  { name: "PippySippy", team: "NYX Empyre", country: "US", role: "Rifler", ovr: 70, aim: 71, rfl: 71, sns: 69, clt: 69 },
-  { name: "MamaAlien", team: "NYX Empyre", country: "US", role: "Support", ovr: 69, aim: 69, rfl: 70, sns: 69, clt: 68 },
-  { name: "jaydee", team: "NYX Empyre", country: "AU", role: "AWPer", ovr: 71, aim: 73, rfl: 72, sns: 70, clt: 69 },
-  { name: "ADK", team: "NYX Empyre", country: "CA", role: "Rifler", ovr: 70, aim: 71, rfl: 71, sns: 69, clt: 69 },
-  { name: "AuroraVeee", team: "NYX Empyre", country: "US", role: "IGL", ovr: 69, aim: 67, rfl: 68, sns: 73, clt: 68 },
+  { name: "PippySippy", team: "NYX Empyre", country: "US", role: "Rifler", ovr: 78, aim: 79, rfl: 79, sns: 77, clt: 77 },
+  { name: "MamaAlien", team: "NYX Empyre", country: "US", role: "Support", ovr: 77, aim: 77, rfl: 78, sns: 77, clt: 76 },
+  { name: "jaydee", team: "NYX Empyre", country: "AU", role: "AWPer", ovr: 77, aim: 79, rfl: 78, sns: 76, clt: 75 },
+  { name: "ADK", team: "NYX Empyre", country: "CA", role: "Rifler", ovr: 76, aim: 77, rfl: 77, sns: 75, clt: 75 },
+  { name: "Viv", team: "NYX Empyre", country: "US", role: "Rifler", ovr: 76, aim: 82, rfl: 83, sns: 70, clt: 69 },
   // Let Her Cook
-  { name: "Joanana", team: "Let Her Cook", country: "BG", role: "Rifler", ovr: 73, aim: 75, rfl: 74, sns: 71, clt: 72 },
-  { name: "meli", team: "Let Her Cook", country: "RO", role: "AWPer", ovr: 72, aim: 74, rfl: 73, sns: 70, clt: 71 },
-  { name: "ManeschijnX", team: "Let Her Cook", country: "NL", role: "IGL", ovr: 72, aim: 69, rfl: 70, sns: 76, clt: 73 },
-  { name: "kezziwOw", team: "Let Her Cook", country: "HU", role: "Support", ovr: 71, aim: 71, rfl: 72, sns: 71, clt: 70 },
-  { name: "suns1de", team: "Let Her Cook", country: "UA", role: "Entry", ovr: 71, aim: 73, rfl: 72, sns: 69, clt: 70 }
+  { name: "JennyR", team: "Let Her Cook", country: "ES", role: "Rifler", ovr: 75, aim: 84, rfl: 82, sns: 68, clt: 66 },
+  { name: "spike", team: "Let Her Cook", country: "DE", role: "Rifler", ovr: 75, aim: 82, rfl: 81, sns: 67, clt: 70 },
+  { name: "Joanana", team: "Let Her Cook", country: "BG", role: "Rifler", ovr: 74, aim: 76, rfl: 75, sns: 72, clt: 73 },
+  { name: "xia", team: "Let Her Cook", country: "SK", role: "AWPer", ovr: 73, aim: 85, rfl: 62, sns: 68, clt: 77 },
+  { name: "meli", team: "Let Her Cook", country: "RO", role: "AWPer", ovr: 73, aim: 75, rfl: 74, sns: 71, clt: 72 }
 ];
 
 // src/utils/cardStats.ts
@@ -2490,7 +2514,7 @@ var bestSeedByName = /* @__PURE__ */ new Map();
   const current = bestSeedByName.get(key);
   if (!current || card.ovr > current.ovr) bestSeedByName.set(key, card);
 });
-var PLAYER_NAME_ALIASES = { techno: "techno4k" };
+var PLAYER_NAME_ALIASES = { techno: "techno4k", madss: "madsscs", elainekey: "elainekeycs" };
 var playerNameKey = (name) => {
   const key = name.trim().toLowerCase();
   return PLAYER_NAME_ALIASES[key] ?? key;
@@ -2500,7 +2524,7 @@ var seedCards = [...seededDatabase, ...extraPros].map((card) => {
   const override = proOverrideFor(card.name);
   const isLeadCard = bestSeedByName.get(card.name.trim().toLowerCase())?.id === card.id;
   const rosterOvr = isLeadCard && rosterSeedIds.has(card.id) && card.ovr >= 90 && card.ovr <= 96 ? card.ovr : void 0;
-  const legacyOvr = override && isLeadCard ? override.ovr : scaleLegacyOvr(card.ovr);
+  const legacyOvr = override && isLeadCard ? override.ovr : FEMALE_TEAM_NAMES.has(card.team) ? card.ovr : scaleLegacyOvr(card.ovr);
   const ovr = rosterOvr ?? Math.min(legacyOvr, 89);
   const tier = tierFromOvr(ovr);
   const role = override && isLeadCard ? roleFromEco(override.role) : card.role;

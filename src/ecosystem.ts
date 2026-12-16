@@ -277,7 +277,7 @@ export const BRONZE_DB: Record<string, WorldEntry[]> = {
   ATK: [['b0denmaster', 'IGL', 59, 'SE'], ['Fadey', 'AWPer', 61, 'ZA'], ['wilj', 'Rifler', 60, 'ZA'], ['bLazE', 'Entry', 61, 'ZA'], ['Doru', 'Support', 60, 'ZA']],
   'Extra Salt': [['Gandalf', 'IGL', 59, 'ZA'], ['oSee', 'AWPer', 61, 'US'], ['dalson', 'Rifler', 60, 'US'], ['FaNg', 'Entry', 61, 'US'], ['gfShrew', 'Support', 60, 'US']],
   'Bad News Bears': [['ptr', 'IGL', 59, 'US'], ['RZU', 'AWPer', 61, 'US'], ['bew', 'Rifler', 60, 'US'], ['Umar', 'Entry', 61, 'US'], ['SummY', 'Support', 60, 'US']],
-  'O PLANO': [['bokor', 'IGL', 59, 'BR'], ['s1non', 'AWPer', 61, 'BR'], ['LyttleZ', 'Rifler', 60, 'BR'], ['sofiaxyz', 'Entry', 61, 'BR'], ['REGIANE', 'Support', 60, 'BR']],
+  'O PLANO': [['REGIANE', 'Support', 72, 'BR'], ['LyttleZ', 'Rifler', 72, 'BR'], ['bokor', 'IGL', 71, 'BR'], ['Sofiaxyz', 'Entry', 71, 'BR'], ['ujliana', 'Rifler', 70, 'BR']],
   'Havan Liberty': [['remix', 'IGL', 59, 'BR'], ['drg', 'AWPer', 61, 'BR'], ['dok', 'Rifler', 60, 'BR'], ['ALLE', 'Entry', 61, 'BR'], ['caike', 'Support', 60, 'BR']],
   SWS: [['lineko', 'IGL', 59, 'BR'], ['stainzin', 'AWPer', 61, 'BR'], ['RICIOLI', 'Rifler', 60, 'BR'], ['CSO', 'Entry', 61, 'BR'], ['mxa', 'Support', 60, 'BR']],
   '00NATION': [['leo_drk', 'IGL', 58, 'BR'], ['v$m', 'AWPer', 60, 'BR'], ['FASHR', 'Rifler', 59, 'DK'], ['lub', 'Entry', 60, 'BR'], ['SHOOWTiME', 'Support', 59, 'BR']],

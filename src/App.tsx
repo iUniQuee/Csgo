@@ -1816,7 +1816,7 @@ const bestSeedByName = new Map<string, PlayerCard>();
 });
 
 /** Nicknames the catalog reached under more than one spelling. */
-const PLAYER_NAME_ALIASES: Record<string, string> = { techno: 'techno4k' };
+const PLAYER_NAME_ALIASES: Record<string, string> = { techno: 'techno4k', madss: 'madsscs', elainekey: 'elainekeycs' };
 /** Identity of a real player, so two spellings cannot make two cards. */
 const playerNameKey = (name: string): string => {
   const key = name.trim().toLowerCase();
@@ -1834,7 +1834,7 @@ const seedCards: PlayerCard[] = [...seededDatabase, ...extraPros].map((card) => 
   // Only a roster row inside 90–96 may print that band: a pro override or the
   // legacy rescale can never lift a lower-rated player into the twenty stars.
   const rosterOvr = isLeadCard && rosterSeedIds.has(card.id) && card.ovr >= 90 && card.ovr <= 96 ? card.ovr : undefined;
-  const legacyOvr = override && isLeadCard ? override.ovr : scaleLegacyOvr(card.ovr);
+  const legacyOvr = override && isLeadCard ? override.ovr : FEMALE_TEAM_NAMES.has(card.team) ? card.ovr : scaleLegacyOvr(card.ovr);
   const ovr = rosterOvr ?? Math.min(legacyOvr, 89);
   const tier = tierFromOvr(ovr);
   const role = override && isLeadCard ? roleFromEco(override.role) : card.role;

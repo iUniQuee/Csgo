@@ -212,7 +212,7 @@ const bestSeedByName = new Map<string, EnginePlayerCard>();
   if (!current || card.ovr > current.ovr) bestSeedByName.set(key, card);
 });
 
-const PLAYER_NAME_ALIASES: Record<string, string> = { techno: 'techno4k' };
+const PLAYER_NAME_ALIASES: Record<string, string> = { techno: 'techno4k', madss: 'madsscs', elainekey: 'elainekeycs' };
 const playerNameKey = (name: string): string => {
   const key = name.trim().toLowerCase();
   return PLAYER_NAME_ALIASES[key] ?? key;
@@ -223,7 +223,7 @@ const seedCards: EnginePlayerCard[] = [...seededDatabase, ...extraPros].map((car
   const override = proOverrideFor(card.name);
   const isLeadCard = bestSeedByName.get(card.name.trim().toLowerCase())?.id === card.id;
   const rosterOvr = isLeadCard && rosterSeedIds.has(card.id) && card.ovr >= 90 && card.ovr <= 96 ? card.ovr : undefined;
-  const legacyOvr = override && isLeadCard ? override.ovr : scaleLegacyOvr(card.ovr);
+  const legacyOvr = override && isLeadCard ? override.ovr : FEMALE_TEAM_NAMES.has(card.team) ? card.ovr : scaleLegacyOvr(card.ovr);
   const ovr = rosterOvr ?? Math.min(legacyOvr, 89);
   const tier = tierFromOvr(ovr);
   const role = override && isLeadCard ? roleFromEco(override.role) : card.role;

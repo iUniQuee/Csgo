@@ -1454,7 +1454,7 @@ export const COACH_PORTRAITS: Record<string, string> = {
   marie: photo('/portraits/marie-flyquest-red.webp'),
   Fawx: photo('/portraits/fawx-flyquest-red.webp'),
   vanessa: photo('/portraits/vanessa-flyquest-red.webp'),
-  madss: photo('/portraits/madss-koi-pond.webp'),
+  madssCS: photo('/portraits/madss-koi-pond.webp'),
   RAVEN0U5: photo('/portraits/raven0u5-koi-pond.webp'),
   RushX: photo('/portraits/rushx-koi-pond.jpg'),
   PippySippy: photo('/portraits/pippysippy-nyx-empyre.webp'),
