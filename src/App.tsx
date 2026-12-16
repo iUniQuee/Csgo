@@ -5762,7 +5762,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     {myProAbsorbOpen && myProCard && <MyProAbsorbModal owned={inventory} squad={squad} onAbsorb={absorbIntoMyPro} onClose={() => setMyProAbsorbOpen(false)} />}
     {questsOpen && <div className="league-overlay" onClick={() => setQuestsOpen(false)}><div className="quest-modal" role="dialog" aria-modal="true" aria-label={t('Daily quests')} onClick={(event) => event.stopPropagation()}><button className="overlay-close" onClick={() => setQuestsOpen(false)} aria-label={t('Close daily quests')}><X size={18} /></button><DailyQuestsPanel quests={quests} onClaim={claimQuest} /></div></div>}
     {quizOpen && <DailyQuizModal quiz={quiz} onGuess={answerQuiz} onClose={() => setQuizOpen(false)} />}
-    {pack && <PackOverlay pack={pack} coaches={packCoaches} onClose={() => { setPack(null); setPackCoaches([]); }} onReveal={(instanceId) => setPack((current) => current?.map((card) => card.instanceId === instanceId ? { ...card, revealed: true } : card) ?? null)} onRevealAll={() => setPack((current) => current?.map((card) => ({ ...card, revealed: true })) ?? null)} onContinue={() => { const coachPull = packCoaches.length > 0; setPack(null); setPackCoaches([]); setPage(coachPull ? 'squad' : 'club'); }} onAgain={() => { if (packId) void purchasePack(packId); }} onChoosePack={() => { setPack(null); setPackCoaches([]); setPage('store'); }} againDisabled={!againReady} againNote={againNote} />}
+    {pack && <PackOverlay pack={pack} coaches={packCoaches} onClose={() => { setPack(null); setPackCoaches([]); }} onReveal={(instanceId) => setPack((current) => current?.map((card) => card.instanceId === instanceId ? { ...card, revealed: true } : card) ?? null)} onContinue={() => { const coachPull = packCoaches.length > 0; setPack(null); setPackCoaches([]); setPage(coachPull ? 'squad' : 'club'); }} onAgain={() => { if (packId) void purchasePack(packId); }} onChoosePack={() => { setPack(null); setPackCoaches([]); setPage('store'); }} againDisabled={!againReady} againNote={againNote} />}
     {tradeUpReveal && <TradeUpRevealModal cards={tradeUpReveal.cards} reward={tradeUpReveal.reward} onClose={() => setTradeUpReveal(null)} />}
     {toast && <div className="toast"><BadgeCheck size={17} /> {toast}</div>}
     {recap && <MatchRecapModal info={recap} onClose={() => setRecap(null)} />}
@@ -7370,8 +7370,23 @@ function Catalog({ owned, ownedIds, albumLocks, newCardIds, albumBonusClubs, alb
   const [filter, setFilter] = useState<'all' | 'locked' | 'missing'>('all');
   const [category, setCategory] = useState<'male' | 'female' | 'coach'>('male');
   const [query, setQuery] = useState('');
-  const activePool = category === 'female' ? femaleCatalog : database.filter((card) => card.category !== 'female');
-  const maleCount = database.filter((card) => card.category !== 'female').length;
+  // A packed 1 OF 1 champion joins its category's count and tab, with its own
+  // portrait, 1 OF 1 style and serial unchanged. Champions are not in the base
+  // database pool, so add the owned copies that are not already listed there.
+  const ownedOneOfOne = owned.filter((card) => !card.myPro && isOneOfOneCard(card));
+  const oneOfOneFor = (kind: 'male' | 'female'): OwnedCard[] => {
+    const seen = new Set<string>();
+    return ownedOneOfOne.filter((card) => {
+      if ((card.category === 'female' ? 'female' : 'male') !== kind || seen.has(card.id)) return false;
+      seen.add(card.id);
+      return true;
+    });
+  };
+  const basePool = category === 'female' ? femaleCatalog : database.filter((card) => card.category !== 'female');
+  const extraOneOfOne: PlayerCard[] = category === 'coach' ? [] : oneOfOneFor(category).filter((card) => !basePool.some((base) => base.id === card.id));
+  const activePool = [...extraOneOfOne, ...basePool];
+  const maleCount = database.filter((card) => card.category !== 'female').length + oneOfOneFor('male').length;
+  const femaleCount = femaleCatalog.length + oneOfOneFor('female').length;
   const total = category === 'coach' ? COACHES.length : activePool.length;
   const albumCards = Object.keys(albumLocks).length;
   const ownedCoachIds = new Set(ownedCoaches.map((coach) => coach.id));
@@ -7440,7 +7455,7 @@ function Catalog({ owned, ownedIds, albumLocks, newCardIds, albumBonusClubs, alb
     <div className="catalog-filters">
       <div className="pill-row catalog-category-filters" role="group" aria-label={t('Catalog category')}>
         <button type="button" className={`filter-pill ${category === 'male' ? 'active' : ''}`} onClick={() => { setCategory('male'); setFilter('all'); }}>{t('Male')} <span>{maleCount.toLocaleString()}</span></button>
-        <button type="button" className={`filter-pill ${category === 'female' ? 'active' : ''}`} onClick={() => { setCategory('female'); setFilter('all'); }}>{t('Female')} <span>{femaleCatalog.length.toLocaleString()}</span></button>
+        <button type="button" className={`filter-pill ${category === 'female' ? 'active' : ''}`} onClick={() => { setCategory('female'); setFilter('all'); }}>{t('Female')} <span>{femaleCount.toLocaleString()}</span></button>
         <button type="button" className={`filter-pill ${category === 'coach' ? 'active' : ''}`} onClick={() => { setCategory('coach'); setFilter('all'); }}>{t('Coach')} <span>{COACHES.length.toLocaleString()}</span></button>
       </div>
       <button type="button" className={`filter-pill ${filter === 'locked' ? 'active' : ''}`} onClick={() => setFilter('locked')}>🔒 {t('Locked')} <span>{lockedCount}</span></button>
@@ -9931,22 +9946,32 @@ function CreationModal({ onComplete }: { onComplete: (profile: Profile) => void 
   return <div className="creation-screen"><div className="creation-panel"><div className="creation-intro"><div className="ut-logo centered"><div className="ut-logo-icon"><Crosshair size={22} /></div><div><strong>CS2</strong><span>ULTIMATE TEAM</span></div></div><div className="eyebrow orange">{t('WELCOME TO')} {t('Season').toUpperCase()} 00</div><h1>{t('Build your legacy.')}</h1><p>{t('Assemble a squad from the biggest names in Counter-Strike and take your club to the Major.')}</p><div className="intro-points"><span><Sparkles size={15} /> {database.length} {t('real player cards')}</span><span><Trophy size={15} /> 9 {t('card tiers')}</span><span><Coins size={15} /> 300 {t('starter coins')}</span></div></div><div className="creation-form"><div className="eyebrow">{t('MANAGER SETUP · 01')}</div><h2>{t('Who is calling the shots?')}</h2><label className="creation-label"><span>{t('Manager Nickname')}</span><input autoFocus value={profile.nickname} onChange={(event) => { setError(''); setProfile({ ...profile, nickname: event.target.value }); }} placeholder={t('Enter your nickname')} maxLength={22} /></label><label className="creation-label"><span>{t('Team Name')}</span><input value={profile.teamName} onChange={(event) => { setError(''); setProfile({ ...profile, teamName: event.target.value }); }} placeholder={t('Enter your club name')} maxLength={22} /></label><div className="creation-label"><span>{t('Choose your manager avatar')}</span><div className="avatar-picker creation-avatars">{(Object.keys(avatarDetails) as Avatar[]).map((avatar) => <button key={avatar} onClick={() => setProfile({ ...profile, avatar })} className={profile.avatar === avatar ? 'selected' : ''} style={{ '--avatar-color': avatarDetails[avatar].color } as React.CSSProperties}><span>{avatarDetails[avatar].icon}</span><small>{t(avatarDetails[avatar].label)}</small></button>)}</div></div><div className="creation-label"><span>{t('Select your team perk')}</span><div className="perk-picker creation-perks">{SLOT1_PERKS.map((perk) => <button key={perk} onClick={() => setProfile({ ...profile, perk })} className={profile.perk === perk ? 'selected' : ''}><span className="perk-icon">{perk === 'Tactical Genius' ? <Target size={16} /> : perk === 'Aim Coach' ? <Crosshair size={16} /> : <Search size={16} />}</span><span><strong>{t(perk)}</strong><small>{t(perkDetails[perk])}</small></span></button>)}</div></div>{error && <div className="auth-message error" role="alert">{error}</div>}<button className="primary-button creation-submit" onClick={complete}>{t('Create manager & open starter squad')} <ChevronRight size={16} /></button></div></div></div>;
 }
 
-function PackOverlay({ pack, coaches, onClose, onReveal, onRevealAll, onContinue, onAgain, onChoosePack, againDisabled, againNote }: { pack: PackCard[]; coaches: CoachCard[]; onClose: () => void; onReveal: (instanceId: string) => void; onRevealAll: () => void; onContinue: () => void; onAgain: () => void; onChoosePack: () => void; againDisabled: boolean; againNote: string }) {
+function PackOverlay({ pack, coaches, onClose, onReveal, onContinue, onAgain, onChoosePack, againDisabled, againNote }: { pack: PackCard[]; coaches: CoachCard[]; onClose: () => void; onReveal: (instanceId: string) => void; onContinue: () => void; onAgain: () => void; onChoosePack: () => void; againDisabled: boolean; againNote: string }) {
   const { t } = useI18n();
-  const walkoutCard = pack.reduce<(typeof pack)[number] | undefined>((best, card) => (!best || RARITY_RANK[cardTagForCard(card).name] > RARITY_RANK[cardTagForCard(best).name] ? card : best), undefined);
-  const [walkout, setWalkout] = useState(Boolean(walkoutCard));
-  const [step, setStep] = useState(0);
+  const [walkout, setWalkout] = useState<{ card: PackCard; step: number } | null>(null);
   useEffect(() => {
     if (!walkout) return;
-    const timer = window.setTimeout(() => setStep((value) => value + 1), 950);
+    if (walkout.step >= 4) { setWalkout(null); return; }
+    const timer = window.setTimeout(() => setWalkout((current) => current ? { ...current, step: current.step + 1 } : null), 950);
     return () => window.clearTimeout(timer);
-  }, [walkout, step]);
-  if (walkout && walkoutCard && step < 4) {
+  }, [walkout]);
+  // A card reveals only when tapped. A 90+ OVR pull plays its tier walkout
+  // over the pack, then leaves the card in its normal revealed state.
+  const revealCard = (card: PackCard): void => {
+    if (walkout || card.revealed) return;
+    onReveal(card.instanceId);
+    if (cardTagForCard(card).min >= 90) setWalkout({ card, step: 0 });
+  };
+  const revealedCount = pack.filter((card) => card.revealed).length;
+  return <div className="pack-overlay"><div className="pack-modal"><button className="overlay-close" onClick={onClose}><X size={18} /></button><div className="eyebrow orange">{t('PACK OPENING · SAVED TO CLUB')}</div><h2>{t('Reveal your players')}</h2><p>{t('Every card is already secured in My Club. Flip them one by one — Rare, Legendary and Mythic pulls get a tag walkout.')}</p><div className="pack-cards">{pack.map((card, index) => <div className="reveal-wrap" key={card.instanceId} style={{ '--deal-index': index } as React.CSSProperties}>{card.revealed ? <div className="revealed-card" key={`${card.instanceId}-revealed`}><FutCard card={card} isNew /><div className="revealed-actions"><span className="actioned"><BadgeCheck size={14} /> {t('Saved to My Club')}</span></div></div> : <button className="face-down" onClick={() => revealCard(card)}><div className="face-logo"><Crosshair size={30} /><span>CS2</span></div><div className="face-lines" /><span>{t('CLICK TO REVEAL')}</span></button>}</div>)}</div>{coaches.length > 0 && <div className="pack-coach-pull"><div className="eyebrow orange">{t('RARE COACH PULL · OWNED')}</div><p>{t('A head coach joined your club. Equip them from My Squad.')}</p><div className="pack-coach-cards">{coaches.map((coach) => <CoachCollectibleCard key={coach.id} coach={coach} />)}</div></div>}<div className="reveal-footer"><span>{revealedCount} / {pack.length} {t('revealed')}</span>{revealedCount < pack.length ? <span className="reveal-hint">{t('Tap each card to reveal')}</span> : <div className="reveal-actions"><button className="primary-button" onClick={onAgain} disabled={againDisabled}><Sparkles size={15} /> {t('Open Again')}</button><button className="reveal-link" onClick={onChoosePack}>{t('Choose Pack')}</button><button className="primary-button" onClick={onContinue}>{t('Continue to Collection')} <ChevronRight size={15} /></button>{againNote && <small className="reveal-note">{againNote}</small>}</div>}</div></div>{walkout && (() => {
+    const walkoutCard = walkout.card;
+    const step = walkout.step;
     const walkoutGrade = cardTagForCard(walkoutCard);
-    return <div className="pack-overlay"><div className={`walkout grade-${walkoutGrade.slug}`} style={{ '--tag-color': walkoutGrade.color } as React.CSSProperties}>
-      <button className="walkout-skip" onClick={() => setWalkout(false)}>{t('Skip')} <ChevronRight size={13} /></button>
+    return <div className="walkout-backdrop"><div className={`walkout walkout-${walkoutGrade.slug} grade-${walkoutGrade.slug}`} style={{ '--tag-color': walkoutGrade.color, '--tag-accent': walkoutGrade.accent ?? walkoutGrade.color } as React.CSSProperties}>
+      <button className="walkout-skip" onClick={() => setWalkout(null)}>{t('Skip')} <ChevronRight size={13} /></button>
       <div className="walkout-flash" key={step} />
       <div className={`walkout-rays grade-${walkoutGrade.slug}`} />
+      <div className="walkout-effects" aria-hidden="true">{Array.from({ length: 8 }, (_, index) => <i key={index} style={{ '--spark-index': index } as React.CSSProperties} />)}</div>
       <div className="walkout-tier">{t(walkoutGrade.name).toUpperCase()} {t('WALKOUT')}</div>
       {step === 0 && <div className="walkout-flag"><CountryFlag code={walkoutCard.country} /></div>}
       {step === 1 && <div className="walkout-role"><span className={`tier-emblem grade-${walkoutGrade.slug}`}>{walkoutGrade.name === 'Legendary' ? <Crown size={40} /> : walkoutGrade.name === 'Rare' || walkoutGrade.name === 'Uncommon' ? <Star size={40} /> : <Trophy size={40} />}</span>{t(roleLabel(walkoutCard.role))}</div>}
@@ -9954,9 +9979,7 @@ function PackOverlay({ pack, coaches, onClose, onReveal, onRevealAll, onContinue
       {step === 3 && <div className="walkout-card"><FutCard card={walkoutCard} isNew /></div>}
       <div className="walkout-progress">{[0, 1, 2, 3].map((index) => <i key={index} className={index <= step ? 'on' : ''} />)}</div>
     </div></div>;
-  }
-  const revealedCount = pack.filter((card) => card.revealed).length;
-  return <div className="pack-overlay"><div className="pack-modal"><button className="overlay-close" onClick={onClose}><X size={18} /></button><div className="eyebrow orange">{t('PACK OPENING · SAVED TO CLUB')}</div><h2>{t('Reveal your players')}</h2><p>{t('Every card is already secured in My Club. Flip them one by one — Rare, Legendary and Mythic pulls get a tag walkout.')}</p><div className="pack-cards">{pack.map((card) => <div className="reveal-wrap" key={card.instanceId}>{card.revealed ? <div className="revealed-card" key={`${card.instanceId}-revealed`}><FutCard card={card} isNew /><div className="revealed-actions"><span className="actioned"><BadgeCheck size={14} /> {t('Saved to My Club')}</span></div></div> : <button className="face-down" onClick={() => onReveal(card.instanceId)}><div className="face-logo"><Crosshair size={30} /><span>CS2</span></div><div className="face-lines" /><span>{t('CLICK TO REVEAL')}</span></button>}</div>)}</div>{coaches.length > 0 && <div className="pack-coach-pull"><div className="eyebrow orange">{t('RARE COACH PULL · OWNED')}</div><p>{t('A head coach joined your club. Equip them from My Squad.')}</p><div className="pack-coach-cards">{coaches.map((coach) => <CoachCollectibleCard key={coach.id} coach={coach} />)}</div></div>}<div className="reveal-footer"><span>{revealedCount} / {pack.length} {t('revealed')}</span>{revealedCount < pack.length ? <button className="primary-button" onClick={onRevealAll}><Sparkles size={15} /> {t('Reveal All')}</button> : <div className="reveal-actions"><button className="primary-button" onClick={onAgain} disabled={againDisabled}><Sparkles size={15} /> {t('Open Again')}</button><button className="reveal-link" onClick={onChoosePack}>{t('Choose Pack')}</button><button className="primary-button" onClick={onContinue}>{t('Continue to Collection')} <ChevronRight size={15} /></button>{againNote && <small className="reveal-note">{againNote}</small>}</div>}</div></div></div>;
+  })()}</div>;
 }
 
 
