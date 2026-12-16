@@ -6304,7 +6304,7 @@ function FutCard({ card, compact = false, onClick, locked = false, isNew = false
   // its single top-right stamp instead.
   const plaque: CardPlaque | undefined = oneOfOneTag
     ? undefined
-    : { text: `★ ${config.name.toUpperCase()} ★`, color: config.color };
+    : { text: isMyPro && shown.ovr >= 99 ? '★ MAX ★' : `★ ${config.name.toUpperCase()} ★`, color: config.color };
   const edition = undefined;
   const teamName = isMyPro ? card.myProClub || card.team : locked ? t('FREE AGENT') : card.team;
   const stats: MasterCardStat[] = [
