@@ -702,7 +702,7 @@ create or replace function public.srv_manager_level(p_xp integer)
 returns integer
 language plpgsql
 immutable
-as $
+as $$
 declare
   v_level integer := 1;
   v_remaining integer := greatest(0, coalesce(p_xp, 0));
@@ -716,13 +716,13 @@ begin
   end loop;
   return v_level;
 end;
-$;
+$$;
 
 create or replace function public.srv_tier_for_ovr(p_ovr integer)
 returns text
 language sql
 immutable
-as $
+as $$
   select case
     when p_ovr >= 99 then '1 of 1'
     when p_ovr >= 95 then 'OTW'
@@ -734,13 +734,13 @@ as $
     when p_ovr >= 55 then 'Uncommon'
     else 'Common'
   end;
-$;
+$$;
 
 create or replace function public.srv_quick_band(p_ovr integer)
 returns integer
 language sql
 immutable
-as $
+as $$
   select case
     when p_ovr >= 90 then 12100
     when p_ovr >= 85 then 5280
@@ -753,7 +753,7 @@ as $
     when p_ovr >= 50 then 88
     else 50
   end;
-$;
+$$;
 
 revoke all on function public.srv_manager_level(integer) from public;
 revoke all on function public.srv_tier_for_ovr(integer) from public;
@@ -765,7 +765,7 @@ returns jsonb
 language plpgsql
 security definer
 set search_path = public
-as $
+as $$
 declare
   v_uid uuid := auth.uid();
   v_profile public.profiles%rowtype;
@@ -951,7 +951,7 @@ begin
     'day', v_day
   );
 end;
-$;
+$$;
 
 revoke all on function public.claim_reward(text, text, integer) from public;
 revoke all on function public.claim_reward(text, text, integer) from anon;
@@ -963,7 +963,7 @@ returns jsonb
 language plpgsql
 security definer
 set search_path = public
-as $
+as $$
 declare
   v_uid uuid := auth.uid();
   v_profile public.profiles%rowtype;
@@ -1033,7 +1033,7 @@ begin
    where id = v_uid;
   return jsonb_build_object('ok', true, 'coins', v_new_coins, 'value', v_value, 'instanceId', p_instance_id);
 end;
-$;
+$$;
 revoke all on function public.quick_sell_coach_atomic(text) from public;
 revoke all on function public.quick_sell_coach_atomic(text) from anon, authenticated;
 grant execute on function public.quick_sell_coach_atomic(text) to authenticated;
@@ -1044,7 +1044,7 @@ returns jsonb
 language plpgsql
 security definer
 set search_path = public
-as $
+as $$
 declare
   v_uid uuid := auth.uid();
   v_profile public.profiles%rowtype;
@@ -1204,7 +1204,7 @@ begin
    where id = v_uid;
   return jsonb_build_object('ok', true, 'coins', v_new_coins, 'cost', v_cost, 'level', v_star);
 end;
-$;
+$$;
 revoke all on function public.evolve_card_atomic(text, jsonb) from public;
 revoke all on function public.evolve_card_atomic(text, jsonb) from anon, authenticated;
 grant execute on function public.evolve_card_atomic(text, jsonb) to authenticated;
@@ -1215,7 +1215,7 @@ returns jsonb
 language plpgsql
 security definer
 set search_path = public
-as $
+as $$
 declare
   v_uid uuid := auth.uid();
   v_profile public.profiles%rowtype;
@@ -1352,7 +1352,7 @@ begin
    where id = v_uid;
   return jsonb_build_object('ok', true, 'coins', v_new_coins, 'cost', v_cost, 'star', v_next);
 end;
-$;
+$$;
 revoke all on function public.evolve_coach_atomic(text, jsonb) from public;
 revoke all on function public.evolve_coach_atomic(text, jsonb) from anon, authenticated;
 grant execute on function public.evolve_coach_atomic(text, jsonb) to authenticated;
@@ -1363,7 +1363,7 @@ returns jsonb
 language plpgsql
 security definer
 set search_path = public
-as $
+as $$
 declare
   v_uid uuid := auth.uid();
   v_profile public.profiles%rowtype;
@@ -1490,7 +1490,7 @@ begin
    where id = v_uid;
   return jsonb_build_object('ok', true, 'myProXp', v_xp, 'rank', v_rank, 'gained', v_gained, 'coins', greatest(0, coalesce(v_profile.coins, 0)));
 end;
-$;
+$$;
 revoke all on function public.absorb_my_pro_atomic(jsonb) from public;
 revoke all on function public.absorb_my_pro_atomic(jsonb) from anon, authenticated;
 grant execute on function public.absorb_my_pro_atomic(jsonb) to authenticated;
@@ -1501,7 +1501,7 @@ returns jsonb
 language plpgsql
 security definer
 set search_path = public
-as $
+as $$
 declare
   v_uid uuid := auth.uid();
   v_profile public.profiles%rowtype;
@@ -1606,7 +1606,7 @@ begin
   end if;
   raise exception using errcode = 'P0001', message = 'INVALID_KIND';
 end;
-$;
+$$;
 revoke all on function public.market_list_atomic(text, text, integer) from public;
 revoke all on function public.market_list_atomic(text, text, integer) from anon, authenticated;
 grant execute on function public.market_list_atomic(text, text, integer) to authenticated;
@@ -1616,7 +1616,7 @@ returns jsonb
 language plpgsql
 security definer
 set search_path = public
-as $
+as $$
 declare
   v_uid uuid := auth.uid();
   v_profile public.profiles%rowtype;
@@ -1661,7 +1661,7 @@ begin
    where id = v_uid;
   return jsonb_build_object('ok', true, 'snapshot', v_snapshot, 'coins', greatest(0, coalesce(v_profile.coins, 0)));
 end;
-$;
+$$;
 revoke all on function public.market_cancel_atomic(uuid) from public;
 revoke all on function public.market_cancel_atomic(uuid) from anon, authenticated;
 grant execute on function public.market_cancel_atomic(uuid) to authenticated;
@@ -1671,7 +1671,7 @@ returns jsonb
 language plpgsql
 security definer
 set search_path = public
-as $
+as $$
 declare
   v_uid uuid := auth.uid();
   v_profile public.profiles%rowtype;
@@ -1752,7 +1752,7 @@ begin
    where id = v_uid;
   return jsonb_build_object('ok', true, 'coins', v_new_coins, 'imported', v_import, 'price', v_price);
 end;
-$;
+$$;
 revoke all on function public.market_buy_atomic(uuid, jsonb) from public;
 revoke all on function public.market_buy_atomic(uuid, jsonb) from anon, authenticated;
 grant execute on function public.market_buy_atomic(uuid, jsonb) to authenticated;
@@ -1762,7 +1762,7 @@ returns jsonb
 language plpgsql
 security definer
 set search_path = public
-as $
+as $$
 declare
   v_uid uuid := auth.uid();
   v_profile public.profiles%rowtype;
@@ -1863,7 +1863,7 @@ begin
    where id = v_uid;
   return jsonb_build_object('ok', true, 'coins', v_new_coins, 'imported', v_import, 'price', v_price);
 end;
-$;
+$$;
 revoke all on function public.market_buy_bot_atomic(text, integer, jsonb) from public;
 revoke all on function public.market_buy_bot_atomic(text, integer, jsonb) from anon, authenticated;
 grant execute on function public.market_buy_bot_atomic(text, integer, jsonb) to authenticated;
@@ -1873,7 +1873,7 @@ returns jsonb
 language plpgsql
 security definer
 set search_path = public
-as $
+as $$
 declare
   v_uid uuid := auth.uid();
   v_profile public.profiles%rowtype;
@@ -1906,7 +1906,7 @@ begin
    where id = v_uid;
   return jsonb_build_object('ok', true, 'coins', v_new_coins, 'payout', v_payout, 'price', v_listing.price);
 end;
-$;
+$$;
 revoke all on function public.market_claim_atomic(uuid) from public;
 revoke all on function public.market_claim_atomic(uuid) from anon, authenticated;
 grant execute on function public.market_claim_atomic(uuid) to authenticated;
@@ -1917,7 +1917,7 @@ returns jsonb
 language plpgsql
 security definer
 set search_path = public
-as $
+as $$
 declare
   v_uid uuid := auth.uid();
   v_profile public.profiles%rowtype;
@@ -1957,7 +1957,7 @@ begin
    where id = v_uid;
   return jsonb_build_object('ok', true, 'coins', v_new_coins, 'escrowed', v_amount);
 end;
-$;
+$$;
 revoke all on function public.trade_escrow_coins(uuid, integer) from public;
 revoke all on function public.trade_escrow_coins(uuid, integer) from anon, authenticated;
 grant execute on function public.trade_escrow_coins(uuid, integer) to authenticated;
@@ -1967,7 +1967,7 @@ returns jsonb
 language plpgsql
 security definer
 set search_path = public
-as $
+as $$
 declare
   v_uid uuid := auth.uid();
   v_trade record;
@@ -2071,7 +2071,7 @@ begin
   select * into v_profile from public.profiles where id = v_uid for update;
   return jsonb_build_object('ok', true, 'coins', greatest(0, coalesce(v_profile.coins, 0)), 'credited', 0);
 end;
-$;
+$$;
 revoke all on function public.trade_settle_coins(uuid, text) from public;
 revoke all on function public.trade_settle_coins(uuid, text) from anon, authenticated;
 grant execute on function public.trade_settle_coins(uuid, text) to authenticated;
@@ -2090,7 +2090,7 @@ returns jsonb
 language plpgsql
 security definer
 set search_path = public
-as $
+as $$
 declare
   v_profile public.profiles%rowtype;
   v_existing public.pack_purchases%rowtype;
@@ -2437,7 +2437,7 @@ begin
 
   return v_result;
 end;
-$;
+$$;
 
 revoke all on function public.open_pack_atomic(uuid, uuid, text, integer, text, integer, jsonb) from public;
 revoke all on function public.open_pack_atomic(uuid, uuid, text, integer, text, integer, jsonb) from anon, authenticated;
