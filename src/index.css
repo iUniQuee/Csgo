@@ -5674,14 +5674,12 @@ html[lang="mn"] .coach-fut-card .card-stats.coach-fut-stats { font-size: 6px; le
   padding: 0.9cqw 2.1cqw;
   border: 1.2px solid rgba(245, 196, 81, .96);
   border-radius: .85cqw;
-  background: rgba(2, 6, 23, .74);
+  background: transparent;
   color: #fde68a;
   font-size: 5.2cqw;
   font-weight: 900;
   line-height: 1.2;
   letter-spacing: .06em;
-  box-shadow: 0 0 8px rgba(245, 196, 81, .34), inset 0 1px 0 rgba(255, 255, 255, .12);
-  backdrop-filter: blur(4px);
   animation: none !important;
 }
 .fut-card.master-card.is-hltv-champion > .card-serial { display: inline-flex !important; }
