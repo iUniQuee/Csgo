@@ -5536,17 +5536,24 @@ html[lang="mn"] .coach-fut-card .card-stats.coach-fut-stats { font-size: 6px; le
 .fut-card.master-card,
 .fut-card.master-card * { animation: none !important; }
 .fut-card.master-card .card-body {
-  position: relative;
+  /* Absolute fill keeps the grid inside the card even when percentage height
+     is unreliable (iOS Safari): the portrait row shrinks first, so the footer
+     rows can never spill past the bottom frame. */
+  position: absolute;
+  inset: 0;
   z-index: 4;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto auto auto;
   align-content: stretch;
   gap: 1.217cqw;
-  height: 100%;
+  height: auto;
+  min-height: 0;
   /* Every size below is measured against the card's own width: 1cqw = 1.84px on
      the 184px reference card, so a 150px or 124px copy is the same card scaled
-     down instead of the same text on a smaller frame. */
-  padding: 6.087cqw 5.913cqw 6.26cqw;
+     down instead of the same text on a smaller frame. The px minimums keep the
+     footer text clear of the fixed 8px inner frame line on narrow cards. */
+  padding: max(6.087cqw, 8px) max(5.913cqw, 10px) max(6.5cqw, 12px);
+  overflow: hidden;
 }
 .fut-card.master-card .card-body .card-top {
   position: relative;
@@ -5672,17 +5679,21 @@ html[lang="mn"] .coach-fut-card .card-stats.coach-fut-stats { font-size: 6px; le
 .fut-card.master-card .card-team > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fut-card.master-card .card-body .card-stats {
   width: 100%;
+  min-width: 0;
   margin: 0;
   align-self: end;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 0;
   /* Same footer on every surface at the same card width: the values equal the
-     old px sizes on the 184px reference card and scale with the card below it. */
-  padding: 2.7826cqw 1.0435cqw 0;
+     old px sizes on the 184px reference card and scale with the card below it.
+     The small bottom pad gives the uppercase labels room inside their own box,
+     so the glyphs never reach the card frame line. */
+  padding: 2.4cqw 1.0435cqw .8cqw;
   border-top: 1px solid rgba(2, 6, 23, .28);
-  font-size: 3.6957cqw;
-  line-height: 1;
+  font-size: 3.6cqw;
+  line-height: 1.15;
   letter-spacing: .04em;
+  overflow: visible;
 }
 .fut-card.master-card .card-body .card-stats.is-two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .fut-card.master-card .card-body .card-stats > span {
@@ -5691,11 +5702,12 @@ html[lang="mn"] .coach-fut-card .card-stats.coach-fut-stats { font-size: 6px; le
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: .6957cqw;
-  padding: 0 .5217cqw;
+  gap: .5cqw;
+  padding: 0 .45cqw;
   white-space: nowrap;
+  overflow: visible;
 }
-.fut-card.master-card .card-stats b { font-size: 7.1739cqw; line-height: .95; }
+.fut-card.master-card .card-stats b { font-size: 7cqw; line-height: 1; }
 /* No compact size table: a narrow card is the same card scaled by its width. */
 .fut-card.master-card > .card-serial {
   /* Same inset on every surface. Percent keeps the badge inside the frame
