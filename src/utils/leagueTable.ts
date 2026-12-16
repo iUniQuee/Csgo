@@ -447,13 +447,13 @@ export type LeagueRoundPlan = {
 /**
  * Resolve the elapsed fixtures of one division day.
  *
- * Any round with at least one recorded row in `league_rounds` is frozen: its
- * fixtures stay exactly as recorded and no fixture is added to it, even when
- * the seat list changed later (a new club joined, or a club moved division).
- * A round with a single manually locked result (`lockPlayedFixture`) is frozen
- * in the same way; a recorded round is never topped up with generated pairs.
- * Only a round with no recorded fixture at all is generated from the current
- * seats, so a new seat only plays rounds that have not been played yet.
+ * Every recorded row in `league_rounds` is kept exactly as recorded. When a
+ * finished round has fewer rows than its full schedule (for example a single
+ * live result written first by `lockPlayedFixture`), the remaining pairs are
+ * generated for the clubs that did not play that round yet and returned as
+ * `missing`, so the whole round is written once. A club keeps at most one
+ * match per round, and a recorded row is never rewritten or duplicated. A
+ * round with no recorded fixture at all is generated from the current seats.
  */
 export function planLeagueRoundFixtures(opts: {
   teams: LeagueTeam[];
@@ -499,10 +499,33 @@ export function planLeagueRoundFixtures(opts: {
   for (let slot = fromRound; slot < rounds; slot += 1) {
     const recorded = existingByRound.get(slot);
     if (recorded && recorded.length) {
-      // Any recorded fixture freezes the whole round. Never add a pair to a
-      // round that was already played: its recorded rows are the full history.
+      // Recorded rows are permanent. A finished round that holds only some of
+      // its pairs (a live result locked before the hourly pass) is topped up
+      // with the remaining pairs for clubs that did not play this round yet.
       fixtures.push(...recorded);
       if (slot < TWO_STAGE_START_SLOT) firstStage.push(...recorded);
+      const used = new Set<string>();
+      recorded.forEach((fixture) => {
+        if (fixture.homeId === fixture.awayId) return;
+        used.add(fixture.homeId);
+        used.add(fixture.awayId);
+      });
+      const fullRound = leagueRoundFixtures(
+        opts.teams,
+        slot,
+        opts.dayKey,
+        division,
+        season,
+        isTwoStageSlot(opts.dayKey, slot) ? firstStage : undefined,
+      );
+      fullRound.forEach((fixture) => {
+        if (used.has(fixture.homeId) || used.has(fixture.awayId)) return;
+        used.add(fixture.homeId);
+        used.add(fixture.awayId);
+        fixtures.push(fixture);
+        missing.push(fixture);
+        if (slot < TWO_STAGE_START_SLOT) firstStage.push(fixture);
+      });
       continue;
     }
     if (frozen.has(slot)) continue;

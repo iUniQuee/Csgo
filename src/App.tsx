@@ -1896,7 +1896,6 @@ const femaleCatalogExtra: PlayerCard[] = FEMALE_PLAYERS.map((player, index) => (
 }));
 const database: PlayerCard[] = [...maleCatalog, ...femaleCatalogExtra];
 const femaleCatalog: PlayerCard[] = database.filter((card) => card.category === 'female');
-const catalogPlayerTotal = database.length;
 const catalogByName = new Map<string, PlayerCard>();
 database.forEach((card) => {
   const key = playerNameKey(card.name);
@@ -2179,6 +2178,8 @@ const coachCopy = (coach: CoachCard): OwnedCoach => {
 };
 const starterCoachCopy = (): OwnedCoach => coachCopy(STARTER_COACH);
 const ELITE_COACHES = COACHES.filter((coach) => !coach.starter);
+/** Every collectible card of the full catalog: players and head coaches. */
+const catalogPlayerTotal = database.length + COACHES.length;
 const coachFor = (id: string): CoachCard | undefined => COACHES.find((coach) => coach.id === id);
 const COACH_MAX_STARS = 5;
 /** Team wins required for each evolution step: ★1→2, ★2→3, ★3→4, ★4→5. */
@@ -2444,7 +2445,7 @@ const CLUB_GROUPS: Array<{ name: string; players: PlayerCard[] }> = (() => {
 const CLUB_COMPLETION_TARGET = 5;
 /** 6/6 pays once per club; the extra pack and coins never change competitive OVR. */
 const ALBUM_COACH_COIN_BONUS = 1_000;
-const ALBUM_TOTAL_CARDS = database.length;
+const ALBUM_TOTAL_CARDS = database.length + COACHES.length;
 const ALBUM_MILESTONES: Array<{ target: number; coins: number; pack?: PackId; title?: boolean }> = [
   { target: 100, coins: 5_000, pack: 'prime' },
   { target: 300, coins: 10_000, pack: 'prime' },
@@ -3727,10 +3728,8 @@ function App() {
       }));
     }
     const byKey = new Map<string, LeagueAutoMatch>();
-    const joinRound = Math.max(0, Math.floor(Number(league.joinRound) || 0));
     entries.forEach(({ dayKey, fixture }) => {
       if (fixture.homeId !== ownId && fixture.awayId !== ownId) return;
-      if (dayKey === data.dayKey && fixture.round < joinRound) return;
       const key = leagueRoundKey(dayKey, fixture.round);
       if (byKey.has(key)) return;
       const home = fixture.homeId === ownId;
@@ -3751,7 +3750,7 @@ function App() {
       });
     });
     return [...byKey.values()].sort((a, b) => b.at - a.at);
-  }, [leagueHistoryData, league.slot, league.joinRound, league.teams, profile.teamName, cloudUserId]);
+  }, [leagueHistoryData, league.slot, league.teams, profile.teamName, cloudUserId]);
 
   // Cloud restore: hydrate the newest full snapshot on sign-in or a new device.
   useEffect(() => {
@@ -4447,7 +4446,7 @@ function App() {
     setProfile((current) => ({ ...current, title }));
     setToast(title ? `🏅 ${t('Title equipped:')} ${t(title)}` : t('Profile title removed.'));
   };
-  const albumCardCount = Object.keys(albumLocks).length;
+  const albumCardCount = Object.keys(albumLocks).length + savedCoaches.length;
   const claimAlbumMilestone = async (target: number): Promise<void> => {
     const reward = ALBUM_MILESTONES.find((item) => item.target === target);
     if (!reward || albumMilestoneClaims.includes(target) || albumCardCount < target) return;
@@ -7219,7 +7218,7 @@ function ClubPage({ coins, owned, albumLocks, albumBonusClubs, albumCoachBonusCl
   const activeCardIds = new Set(Object.values(squad).filter(Boolean));
   const isProtectedCard = (card: OwnedCard): boolean => card.myPro || activeCardIds.has(card.instanceId) || card.id === coachCard || albumLockedIds.has(card.instanceId);
   const completedClubs = CLUB_GROUPS.filter((club) => club.players.every((player) => Boolean(albumLocks[player.id]))).length;
-  return <><PageTitle eyebrow="YOUR COLLECTION" title="Collection" subtitle={view === 'owned' ? undefined : view === 'teams' ? t('Complete all five players in the Album to earn 1,500 coins and unlock that club crest. Add its head coach for the 6/6 bonus.') : view === 'trade' ? undefined : `${t('Explore every player available in the')} ${view === 'catalog' ? catalogPlayerTotal : database.length}-${t('card database.')}`} action={<div className="club-tabs"><button className={view === 'owned' ? 'active' : ''} onClick={() => setView('owned')}>{t('My Owned Cards')} <span>{ownedTotal}</span></button><button className={view === 'trade' ? 'active' : ''} onClick={() => setView('trade')}>{t('Trade-Up')} <span>10 → 1</span></button><button className={view === 'catalog' ? 'active' : ''} onClick={() => setView('catalog')}>{t('All Players Catalog')} <span>{catalogPlayerTotal}</span></button><button className={view === 'teams' ? 'active' : ''} onClick={() => setView('teams')}>{t('Teams')} <span>{completedClubs}/{CLUB_GROUPS.length}</span></button></div>} />{view === 'owned' ? <><div className="club-toolbar"><div className="search-box"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('Search player...')} /></div><Filter size={14} className="text-slate-500" /><div className="pill-row"><button className={`filter-pill ${tierFilter === 'All' ? 'active' : ''}`} onClick={() => setTierFilter('All')}>{t('All')}<span>{ownedTotal}</span></button>{CARD_TAG_FILTER_ORDER.map((tag) => <button key={tag.name} className={`filter-pill is-tag ${tierFilter === tag.name ? 'active' : ''}`} style={{ '--tag-color': tag.color } as React.CSSProperties} onClick={() => setTierFilter(tag.name)}>{t(tag.name)}<span>{inventory.filter((card) => ownedCardTag(card).name === tag.name).length}</span></button>)}</div><div className="pill-row">{(['All', ...roles] as (Role | 'All')[]).map((role) => <button key={role} className={`filter-pill ${roleFilter === role ? 'active' : ''}`} onClick={() => setRoleFilter(role)}>{role === 'All' ? t('All') : t(roleLabel(role))}</button>)}</div></div>{(orderedCards.length > 0 || orderedCoaches.length > 0) ? <div className="club-grid">{orderedCards.map((card) => <div className={`club-item${Boolean(albumLocks[card.id]) && albumLocks[card.id] !== card.instanceId ? ' has-album-mark' : ''}`} key={card.instanceId}>{Boolean(albumLocks[card.id]) && albumLocks[card.id] !== card.instanceId && <span className="album-duplicate-mark" title={t('Already in Album')} aria-label={t('Already in Album')}><BadgeCheck size={11} strokeWidth={2.6} /></span>}<FutCard card={card} compact isNew={newCardIds.includes(card.instanceId)} onClick={() => setInspect(card)} /><div className="club-actions"><button onClick={() => addToSquad(card)} className={Object.values(squad).includes(card.instanceId) ? 'active' : ''}>{Object.values(squad).includes(card.instanceId) ? <BadgeCheck size={14} /> : <Shield size={14} />} {Object.values(squad).includes(card.instanceId) ? t('In Squad') : t('Add to Squad')}</button>{!card.myPro && cardPower(card).ovr < 99 && cardLevel(card.level) < CARD_MAX_LEVEL && <button onClick={() => setEvolveTarget(card)} className="upgrade-button"><Star size={13} /> {t('Evolve')} <b>★{cardLevel(card.level) + 1}</b></button>}{!isProtectedCard(card) && <button onClick={() => setSellTarget(card)} className="sell-button"><Coins size={13} /> {t('Quick Sell')} +{quickSellValue(card).toLocaleString()}</button>}</div></div>)}{orderedCoaches.map((coach) => {
+  return <><PageTitle eyebrow="YOUR COLLECTION" title="Collection" subtitle={view === 'owned' ? undefined : view === 'teams' ? t('Complete all five players in the Album to earn 1,500 coins and unlock that club crest. Add its head coach for the 6/6 bonus.') : view === 'trade' ? undefined : `${t('Explore every player available in the')} ${catalogPlayerTotal}-${t('card database.')}`} action={<div className="club-tabs"><button className={view === 'owned' ? 'active' : ''} onClick={() => setView('owned')}>{t('My Owned Cards')} <span>{ownedTotal}</span></button><button className={view === 'trade' ? 'active' : ''} onClick={() => setView('trade')}>{t('Trade-Up')} <span>10 → 1</span></button><button className={view === 'catalog' ? 'active' : ''} onClick={() => setView('catalog')}>{t('All Players Catalog')} <span>{catalogPlayerTotal}</span></button><button className={view === 'teams' ? 'active' : ''} onClick={() => setView('teams')}>{t('Teams')} <span>{completedClubs}/{CLUB_GROUPS.length}</span></button></div>} />{view === 'owned' ? <><div className="club-toolbar"><div className="search-box"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('Search player...')} /></div><Filter size={14} className="text-slate-500" /><div className="pill-row"><button className={`filter-pill ${tierFilter === 'All' ? 'active' : ''}`} onClick={() => setTierFilter('All')}>{t('All')}<span>{ownedTotal}</span></button>{CARD_TAG_FILTER_ORDER.map((tag) => <button key={tag.name} className={`filter-pill is-tag ${tierFilter === tag.name ? 'active' : ''}`} style={{ '--tag-color': tag.color } as React.CSSProperties} onClick={() => setTierFilter(tag.name)}>{t(tag.name)}<span>{inventory.filter((card) => ownedCardTag(card).name === tag.name).length}</span></button>)}</div><div className="pill-row">{(['All', ...roles] as (Role | 'All')[]).map((role) => <button key={role} className={`filter-pill ${roleFilter === role ? 'active' : ''}`} onClick={() => setRoleFilter(role)}>{role === 'All' ? t('All') : t(roleLabel(role))}</button>)}</div></div>{(orderedCards.length > 0 || orderedCoaches.length > 0) ? <div className="club-grid">{orderedCards.map((card) => <div className={`club-item${Boolean(albumLocks[card.id]) && albumLocks[card.id] !== card.instanceId ? ' has-album-mark' : ''}`} key={card.instanceId}>{Boolean(albumLocks[card.id]) && albumLocks[card.id] !== card.instanceId && <span className="album-duplicate-mark" title={t('Already in Album')} aria-label={t('Already in Album')}><BadgeCheck size={11} strokeWidth={2.6} /></span>}<FutCard card={card} compact isNew={newCardIds.includes(card.instanceId)} onClick={() => setInspect(card)} /><div className="club-actions"><button onClick={() => addToSquad(card)} className={Object.values(squad).includes(card.instanceId) ? 'active' : ''}>{Object.values(squad).includes(card.instanceId) ? <BadgeCheck size={14} /> : <Shield size={14} />} {Object.values(squad).includes(card.instanceId) ? t('In Squad') : t('Add to Squad')}</button>{!card.myPro && cardPower(card).ovr < 99 && cardLevel(card.level) < CARD_MAX_LEVEL && <button onClick={() => setEvolveTarget(card)} className="upgrade-button"><Star size={13} /> {t('Evolve')} <b>★{cardLevel(card.level) + 1}</b></button>}{!isProtectedCard(card) && <button onClick={() => setSellTarget(card)} className="sell-button"><Coins size={13} /> {t('Quick Sell')} +{quickSellValue(card).toLocaleString()}</button>}</div></div>)}{orderedCoaches.map((coach) => {
           const equipped = coach.instanceId === coachCard;
           const nextStar = coachNextStar(coachStarCount(coachStars[coach.instanceId ?? '']));
           return <div className="club-item" key={coach.instanceId ?? coach.id}>
@@ -7388,7 +7387,7 @@ function Catalog({ owned, ownedIds, albumLocks, newCardIds, albumBonusClubs, alb
   const maleCount = database.filter((card) => card.category !== 'female').length + oneOfOneFor('male').length;
   const femaleCount = femaleCatalog.length + oneOfOneFor('female').length;
   const total = category === 'coach' ? COACHES.length : activePool.length;
-  const albumCards = Object.keys(albumLocks).length;
+  const albumCards = Object.keys(albumLocks).length + savedCoaches.length;
   const ownedCoachIds = new Set(ownedCoaches.map((coach) => coach.id));
   const ownedCount = category === 'coach' ? ownedCoachIds.size : activePool.filter((card) => ownedIds.has(card.id)).length;
   const missingCount = Math.max(0, total - ownedCount);
