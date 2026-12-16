@@ -137,6 +137,7 @@ const MN: Record<string, string> = {
   'AI managed': 'AI удирдсан',
   'Buy now': 'Худалдаж авах',
   'Not enough coins': 'Зоос хүрэлцэхгүй',
+  'Could not open the pack. Please try again.': 'Багц задлахад алдаа гарлаа. Дахин оролдоно уу.',
   'Already in your club': 'Клубт байна',
   'Buying...': 'Худалдан авч байна...',
   'SELLER': 'ЗАРАГЧ',

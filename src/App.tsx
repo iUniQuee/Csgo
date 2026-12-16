@@ -89,6 +89,7 @@ import { LiveDropsTicker } from './components/LiveDropsTicker';
 import { GlobalChat } from './components/GlobalChat';
 import { isServerRareDrop, isTickerRareDrop, publishLiveDrop, type LiveDrop } from './services/liveSocialService';
 import { claimCardSerial, claimNumberedSerial, fetchSerialClaims, ONE_OF_ONE_SERIAL, reconcileSerialCards } from './services/cardSerialService';
+import { createRequestId, openPackOnServer } from './services/packService';
 import { PACK_ODDS, rollPackBand, type PackId } from './data/packOdds';
 import { useI18n } from './i18n';
 const RARITY_RANK = Object.fromEntries(CARD_TAGS.map((tag, index) => [tag.name, index])) as Record<Tier, number>;
@@ -3141,6 +3142,12 @@ function App() {
     coinReasonRef.current = { reason, ref: ref ?? null };
     setCoinsState(next);
   }, []);
+  /** Applies a balance the server already wrote; no new ledger reason is attached. */
+  const applyServerCoins = useCallback((next: number): void => {
+    coinReasonStampRef.current += 1;
+    coinReasonRef.current = null;
+    setCoinsState(Math.max(0, Math.floor(Number(next) || 0)));
+  }, []);
   const [owned, setOwned] = useState<OwnedCard[]>([]);
   const [squad, setSquad] = useState<Record<Role, string>>(emptySquad);
   const [albumLocks, setAlbumLocks] = useState<AlbumLocks>({});
@@ -3182,6 +3189,8 @@ function App() {
   /** Which pack the open overlay shows, so "Open Again" repeats the same buy. */
   const [packId, setPackId] = useState<PackId | null>(null);
   const packPurchaseRef = useRef(false);
+  const packBusyRef = useRef(false);
+  const [packBusy, setPackBusy] = useState(false);
   const [packCoaches, setPackCoaches] = useState<CoachCard[]>([]);
   const [newCardIds, setNewCardIds] = useState<string[]>([]);
   const [managerXp, setManagerXp] = useState(0);
@@ -4437,7 +4446,7 @@ function App() {
   // Cloud save: debounce the live club into the `profiles` row, and mirror the seat
   // plus season record into `league_teams` so every division table sees real users.
   useEffect(() => {
-    if (!hydrated || showCreation || !cloudUserId || cloudReadyFor !== cloudUserId) return;
+    if (!hydrated || showCreation || !cloudUserId || cloudReadyFor !== cloudUserId || packBusy) return;
     const userId = cloudUserId;
     const userRow = league.teams.find((team) => team.id === 'user');
     // One record per club: when the canonical row has caught up with this device,
@@ -4484,6 +4493,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     const coinStamp = coinReasonStampRef.current;
     let cancelled = false;
     const timer = window.setTimeout(() => {
+      if (packBusyRef.current) return;
       void (async () => {
         const ok = await saveCloudProfile(userId, snapshot);
         // The trigger already cleared these columns; drop the local copy only
@@ -4507,7 +4517,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
       })();
     }, 1000);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [hydrated, showCreation, cloudUserId, cloudReadyFor, canonicalSeat, profile, managerXp, perks, coins, level, teamRating, league, page, newCardIds, dailyClaimAt, rewardedLevel, owned, squad, albumLocks, albumBonusClubs, albumCoachBonusClubs, albumMilestoneClaims, freePacks, coachCard, ownedCoaches, savedCoaches, coachPulls, coachStars, coachWins, tactic, quests, quiz, claimedClubs, career, streak, achievements, savedMarketListings, lastMatchReport, matchHistory, pullsRestored, progressRestored]);
+  }, [hydrated, showCreation, cloudUserId, cloudReadyFor, packBusy, canonicalSeat, profile, managerXp, perks, coins, level, teamRating, league, page, newCardIds, dailyClaimAt, rewardedLevel, owned, squad, albumLocks, albumBonusClubs, albumCoachBonusClubs, albumMilestoneClaims, freePacks, coachCard, ownedCoaches, savedCoaches, coachPulls, coachStars, coachWins, tactic, quests, quiz, claimedClubs, career, streak, achievements, savedMarketListings, lastMatchReport, matchHistory, pullsRestored, progressRestored]);
 
   // Live division: every real manager registered in this division shares one
   // 16-seat table (PLAYER rows) and only the remaining seats are AI clubs.
@@ -5056,16 +5066,76 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     setToast(`${t('Sale payout claimed')} · +${payout.toLocaleString()} ${t('coins')} ${t('after')} ${Math.round(MARKET_TAX * 100)}% ${t('market tax')}`);
     return true;
   };
-  const purchasePack = async (id: PackId, times = 1, free = false): Promise<void> => {
+  const purchasePack = async (id: PackId, times = 1, free = false): Promise<boolean> => {
     const definition = packCatalog.find((item) => item.id === id);
-    if (!definition) return;
+    if (!definition) return false;
     const quantity = id === 'daily' ? 1 : Math.max(1, Math.min(5, Math.floor(times)));
     const unitPrice = Math.round(definition.price * (1 - storeDiscount(level)));
     const totalPrice = unitPrice * quantity;
-    if (id === 'daily') { if (Date.now() < dailyReadyAt) return; }
-    else if (!free && coins < totalPrice) return;
-    if (packPurchaseRef.current) return;
+    if (id === 'daily') { if (Date.now() < dailyReadyAt) return false; }
+    else if (!free && coins < totalPrice) return false;
+    if (packPurchaseRef.current) return false;
     packPurchaseRef.current = true;
+    if (cloudUserId) {
+      const source = id === 'daily' ? 'daily' : free ? 'reward' : 'paid';
+      // A reward pack was granted in local state just before this effect runs;
+      // give the 1-second cloud save a moment to write save_data.freePacks so
+      // the server can consume it atomically.
+      if (source === 'reward') {
+        await new Promise((resolve) => window.setTimeout(resolve, 1600));
+      }
+      packBusyRef.current = true;
+      setPackBusy(true);
+      try {
+        const response = await openPackOnServer({ requestId: createRequestId(), packId: id, quantity, source, clientPity: iconPity });
+        if (!response.ok) {
+          if (response.code === 'INSUFFICIENT_COINS') setToast(t('Not enough coins'));
+          else if (response.code === 'DAILY_ALREADY_CLAIMED') setToast(t('Daily free pack claimed. The next one unlocks at 00:00.'));
+          else setToast(t('Could not open the pack. Please try again.'));
+          return false;
+        }
+        const result = response.result;
+        const serverCards = result.cards as unknown as OwnedCard[];
+        const serverCoaches = result.coaches as unknown as CoachCard[];
+        const overlayCards: PackCard[] = serverCards.map((card) => ({ ...card, revealed: false }));
+        const openedCount = Math.max(1, Math.floor(Number(result.quantity) || quantity));
+        const packXp = Math.max(0, Math.floor(Number(result.xpGain) || 0));
+        applyServerCoins(result.coins);
+        setManagerXp((value) => value + packXp);
+        if (id === 'daily') setDailyClaimAt(Math.max(0, Number(result.dailyClaimAt) || 0));
+        else setIconPity(Math.max(0, Math.min(PITY_LIMIT, Math.floor(Number(result.pity) || 0))));
+        const rareDrops = serverCards
+          .filter((card) => !card.myPro && isTickerRareDrop(card))
+          .map((card) => createLiveDrop(card, profile.nickname || t('Manager'), clubLabel(profile.teamName)));
+        if (id === 'daily') setToast(`${t('Daily free pack claimed. The next one unlocks at 00:00.')} · +${packXp} ${t('Manager XP')}`);
+        else {
+          const pityHit = Boolean(result.pityHit);
+          const replaced = Boolean(result.oneOfOneReplaced);
+          setToast(`${free ? `🎁 ${t('Free')} ` : openedCount > 1 ? `${openedCount}× ` : ''}${t(definition.name)} ${t('secured.')} ${serverCards.length} ${t('cards added to Collection.')}${serverCoaches.length ? ` ${t('Coach pull:')} ${serverCoaches.map((coach) => coach.name).join(', ')}!` : ''}${pityHit ? ` ${t('MYTHIC PITY TRIGGERED!')}` : ''}${replaced ? ` ${t('That 1 OF 1 was already claimed — replaced with an OTW card.')}` : ''} · +${packXp} ${t('Manager XP')}`);
+        }
+        setOwned((current) => [...current, ...serverCards]);
+        setNewCardIds((current) => [...current, ...serverCards.map((card) => card.instanceId)]);
+        if (rareDrops.length) {
+          setMyLiveDrops((current) => [...rareDrops, ...current].slice(0, 12));
+          rareDrops.forEach((drop) => { if (isServerRareDrop(drop)) setServerAlert(drop); });
+        }
+        if (serverCoaches.length) {
+          const incoming: OwnedCoach[] = serverCoaches.map((coach) => ({ ...coach, instanceId: coach.instanceId || coachCopyId(coach), stars: coach.stars ?? 1 }));
+          setOwnedCoaches((current) => [...current, ...incoming]);
+        }
+        setPackCoaches(serverCoaches);
+        setPackId(id);
+        setPack(overlayCards);
+        setAchievements((current) => ({ ...current, stats: { ...current.stats, packsOpened: current.stats.packsOpened + openedCount } }));
+        playSound('reveal', overlayCards.reduce((best, card) => (RARITY_RANK[cardTagForCard(card).name] > RARITY_RANK[best] ? card.tier : best), 'Common' as Tier));
+        bumpQuest('packs');
+        return true;
+      } finally {
+        packBusyRef.current = false;
+        setPackBusy(false);
+        packPurchaseRef.current = false;
+      }
+    }
     const generated: PackCard[] = [];
     const coachDrops: CoachCard[] = [];
     let pity = iconPity;
@@ -5152,13 +5222,22 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     playSound('reveal', generated.reduce((best, card) => (RARITY_RANK[cardTagForCard(card).name] > RARITY_RANK[best] ? card.tier : best), 'Common' as Tier));
     bumpQuest('packs');
     packPurchaseRef.current = false;
+    return true;
   }; 
   // Album rewards queue free packs instead of opening several overlays at once.
   useEffect(() => {
     if (!hydrated || showCreation || pack || !freePacks.length || packPurchaseRef.current) return;
-    const [next, ...rest] = freePacks;
-    setFreePacks(rest);
-    void purchasePack(next, 1, true);
+    const next = freePacks[0];
+    let active = true;
+    void purchasePack(next, 1, true).then((ok) => {
+      if (!active || !ok) return;
+      setFreePacks((current) => {
+        const index = current.indexOf(next);
+        if (index < 0) return current;
+        return [...current.slice(0, index), ...current.slice(index + 1)];
+      });
+    });
+    return () => { active = false; };
   }, [hydrated, showCreation, pack, freePacks]);
   const answerQuiz = (name: string): void => {
     if (quiz.completed || quizLockRef.current === quiz.day) return;
@@ -6500,7 +6579,7 @@ function CardInspectModal({ card, slot, onClose, action, album, inspectOnly = fa
   </div></ModalPortal>;
 }
 
-function StorePage({ coins, level, dailyReadyAt, onBuyPack, rosterSync, streak, onClaimStreak }: { coins: number; level: number; dailyReadyAt: number; onBuyPack: (id: PackId, times?: number) => void; rosterSync: RosterSyncState; streak: StreakState; onClaimStreak: () => void }) {
+function StorePage({ coins, level, dailyReadyAt, onBuyPack, rosterSync, streak, onClaimStreak }: { coins: number; level: number; dailyReadyAt: number; onBuyPack: (id: PackId, times?: number) => void | Promise<unknown>; rosterSync: RosterSyncState; streak: StreakState; onClaimStreak: () => void }) {
   const { t } = useI18n();
   const [now, setNow] = useState(Date.now());
   useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 1000); return () => window.clearInterval(timer); }, []);

@@ -23,6 +23,21 @@ import {
   type TabStorage,
 } from '../src/utils/radarTabLedger';
 import { COIN_REASONS, coinReasonForQuest } from '../src/utils/coinReason';
+import { PACK_ODDS, packOddsTotal } from '../src/data/packOdds';
+import { rollSerialForOvr, serialTotalForOvr } from '../src/data/cardTags';
+import {
+  PACK_PRICES,
+  PACK_XP,
+  PACK_PITY_LIMIT,
+  planPackOpen,
+  packUnitPrice,
+  storeDiscount,
+  managerLevel,
+  isDailyClaimedToday,
+  PACK_CARD_DATABASE,
+  FREE_STARTER_POOL,
+} from '../src/services/packEngine';
+import { handleOpenPack } from '../supabase/functions/open-pack/handler';
 import type { LiveDrop } from '../src/services/liveSocialService';
 import type { LeagueTeam } from '../src/utils/matchmakingEngine';
 
@@ -433,6 +448,195 @@ const makeTeams = (): LeagueTeam[] => Array.from({ length: 16 }, (_, index) => (
   assert.equal(coinReasonForQuest('packs'), 'quest_packs');
   assert.equal(coinReasonForQuest('train'), 'quest_train');
   assert.equal(coinReasonForQuest('scrim'), 'quest_scrim');
+}
+
+// 12. Pack opening rules: the server engine matches the client odds, prices,
+//     pity and serial rules.
+{
+  for (const [id, odds] of Object.entries(PACK_ODDS)) {
+    assert.ok(Math.abs(packOddsTotal(id as keyof typeof PACK_ODDS) - 1) < 1e-9, `${id} chances sum to 100%`);
+    assert.ok(odds.bands.every((band) => band.min <= band.max && band.chance > 0), `${id} bands are valid`);
+  }
+  assert.deepEqual(PACK_PRICES, { daily: 0, starter: 550, prime: 1200, wonderkid: 3000, legend: 22000 });
+  assert.deepEqual(PACK_XP, { daily: 40, starter: 75, prime: 75, wonderkid: 150, legend: 150 });
+  assert.equal(PACK_PITY_LIMIT, 30, 'pity limit stays 30');
+  assert.equal(storeDiscount(1), 0);
+  assert.equal(storeDiscount(10), 0.15);
+  assert.equal(storeDiscount(35), 0.25);
+  assert.equal(packUnitPrice('starter', 1), 550);
+  assert.equal(packUnitPrice('starter', 10), 468);
+  assert.equal(packUnitPrice('starter', 35), 413);
+  assert.equal(packUnitPrice('legend', 35), 16500);
+  assert.equal(managerLevel(0), 1);
+  assert.equal(managerLevel(2300), 5, '400+500+600+800 XP reaches level 5');
+  assert.equal(managerLevel(3300), 6, 'later levels cost 1000 XP');
+
+  // Serial rules: lucky chance per tier, exact print runs, 1 OF 1 fixed.
+  assert.equal(rollSerialForOvr(86, 0.1, 0.5), '75/149');
+  assert.equal(rollSerialForOvr(86, 0.3, 0.5), undefined, 'Epic lucky roll misses at 30% (25% chance)');
+  assert.equal(rollSerialForOvr(90, 0.1, 0), '01/99');
+  assert.equal(rollSerialForOvr(93, 0.1, 0), '01/75');
+  assert.equal(rollSerialForOvr(95, 0.05, 0), '01/25');
+  assert.equal(rollSerialForOvr(99, 0.99, 0.99), '1 OF 1');
+  assert.equal(serialTotalForOvr(86), 149);
+  assert.equal(serialTotalForOvr(91), 99);
+  assert.equal(serialTotalForOvr(94), 75);
+  assert.equal(serialTotalForOvr(96), 25);
+  assert.equal(serialTotalForOvr(80), undefined);
+
+  // Seeded deterministic RNG for repeatable rolls.
+  const seeded = (start: number): (() => number) => {
+    let state = start >>> 0;
+    return () => {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      return state / 0x100000000;
+    };
+  };
+  const packProfile = { coins: 50000, managerXp: 0, pity: 0, ownedCoachIds: [], managerName: 'MONQUE', clubName: 'MonQue', freePacks: [] };
+  for (const id of ['daily', 'starter', 'prime', 'wonderkid', 'legend'] as const) {
+    for (let seed = 1; seed <= 30; seed += 1) {
+      const plan = planPackOpen(packProfile, { requestId: `req-${id}-${seed}`, packId: id, quantity: 1, source: id === 'daily' ? 'daily' : 'paid' }, {
+        now: 1_800_000_000_000,
+        rng: seeded(seed * 97 + id.length),
+        nextInstanceId: (() => { let n = 0; return () => `inst-${id}-${seed}-${n++}`; })(),
+      });
+      assert.equal(plan.ok, true, `${id} plan succeeds`);
+      if (!plan.ok) continue;
+      assert.equal(plan.cards.length, 3, `${id} gives 3 cards`);
+      const band = PACK_ODDS[id];
+      for (const card of plan.cards) {
+        assert.ok(card.ovr >= band.minOvr && card.ovr <= band.maxOvr, `${id} card OVR ${card.ovr} stays in ${band.minOvr}-${band.maxOvr}`);
+        assert.ok(PACK_CARD_DATABASE.some((base) => base.id === card.id), 'rolled card comes from the catalog');
+        assert.ok(card.pulledBy === 'MONQUE' && card.packSource.length > 0, 'server stamps the certificate');
+        if (card.oneOfOne) {
+          assert.equal(card.serial, '1 OF 1');
+          assert.ok(card.fallbackCard, '1 OF 1 carries an OTW fallback');
+          assert.equal(card.fallbackCard?.instanceId, card.instanceId);
+        } else if (card.serial) {
+          const total = serialTotalForOvr(card.ovr);
+          assert.equal(Number(card.serial.split('/')[1]), total, 'serial print run matches OVR');
+        }
+      }
+      if (id === 'daily') assert.ok(plan.cards.every((card) => card.ovr <= 59), 'Daily never drops 60+');
+      if (id === 'starter') assert.ok(plan.cards.every((card) => card.ovr <= 69), 'Starter never drops 70+');
+      if (id === 'prime') assert.ok(plan.cards.every((card) => card.ovr <= 79), 'Prime never drops 80+');
+      if (id === 'wonderkid') assert.ok(plan.cards.every((card) => card.ovr >= 60 && card.ovr <= 92), 'Wonderkid band');
+      if (id === 'legend') assert.ok(plan.cards.every((card) => card.ovr >= 80), 'Legend never drops below 80');
+    }
+  }
+  assert.ok(FREE_STARTER_POOL.length > 0 && FREE_STARTER_POOL.every((card) => card.ovr <= 79), 'academy pool stays <= 79');
+
+  // PITY: at 30 the pack pays the legal guarantee and resets on a Mythic.
+  const pityPlan = planPackOpen({ ...packProfile, pity: 30 }, { requestId: 'pity', packId: 'legend', source: 'paid' }, {
+    now: 1_800_000_000_000,
+    rng: seeded(7),
+    nextInstanceId: (() => { let n = 0; return () => `pity-${n++}`; })(),
+  });
+  assert.equal(pityPlan.ok, true);
+  if (pityPlan.ok) {
+    assert.equal(pityPlan.pityHit, true, 'pity triggers at 30');
+    assert.ok(pityPlan.cards[0].ovr >= 95 && pityPlan.cards[0].ovr <= 96, 'Legend pity pays OTW 95-96');
+    assert.equal(pityPlan.pity, 0, 'a Mythic+ card resets pity');
+  }
+
+  // Daily free pack: zero coins, once per UTC+8 day; no coin change, no price.
+  const dayNow = Date.parse('2026-12-16T09:00:00+08:00');
+  const dailyPlan = planPackOpen({ ...packProfile, coins: 0, dailyClaimedToday: false }, { requestId: 'daily', packId: 'daily', source: 'daily' }, {
+    now: dayNow, rng: seeded(11), nextInstanceId: (() => { let n = 0; return () => `daily-${n++}`; })(),
+  });
+  assert.equal(dailyPlan.ok, true);
+  if (dailyPlan.ok) {
+    assert.equal(dailyPlan.totalPrice, 0, 'Daily pack is free');
+    assert.equal(dailyPlan.coinsAfter, 0, 'Daily pack does not touch coins');
+    assert.equal(dailyPlan.dailyClaimAt, dayNow, 'server records the claim time');
+    assert.equal(dailyPlan.xpGain, 40);
+  }
+  assert.equal(isDailyClaimedToday(dayNow, dayNow), true);
+  assert.equal(isDailyClaimedToday(dayNow, Date.parse('2026-12-17T00:00:01+08:00')), false, 'next day unlocks');
+  assert.equal(isDailyClaimedToday(dayNow, Date.parse('2026-12-16T23:59:00+08:00')), true, 'same UTC+8 day');
+
+  // Insufficient coins: rejected with no card, no balance change and no mutation.
+  const poor = { ...packProfile, coins: 1000, pity: 5 };
+  const poorSnapshot = JSON.stringify(poor);
+  const rejected = planPackOpen(poor, { requestId: 'poor', packId: 'legend', quantity: 1, source: 'paid' });
+  assert.equal(rejected.ok, false, 'legend pack is rejected when coins are short');
+  if (!rejected.ok) assert.equal(rejected.error.code, 'INSUFFICIENT_COINS');
+  assert.equal(JSON.stringify(poor), poorSnapshot, 'rejected request never mutates the profile');
+  assert.equal(planPackOpen(poor, { requestId: 'qty', packId: 'starter', quantity: 6, source: 'paid' }).ok, false, 'quantity over 5 is rejected');
+  assert.equal(planPackOpen({ ...poor, dailyClaimedToday: true }, { requestId: 'daily2', packId: 'daily', source: 'daily' }).ok, false, 'second daily claim is rejected');
+  assert.equal(planPackOpen({ ...poor, freePacks: [] }, { requestId: 'free', packId: 'prime', source: 'reward' }).ok, false, 'reward pack requires a queued free pack');
+  const reward = planPackOpen({ ...poor, freePacks: ['prime', 'prime'] }, { requestId: 'free2', packId: 'prime', source: 'reward' }, { rng: seeded(13), nextInstanceId: (() => { let n = 0; return () => `free-${n++}`; })() });
+  assert.equal(reward.ok, true);
+  if (reward.ok) {
+    assert.equal(reward.coinsAfter, 1000, 'reward pack costs no coins');
+    assert.deepEqual(reward.freePacks, ['prime'], 'one queued reward is consumed');
+  }
+}
+
+// 13. open-pack handler: duplicate requestId returns the first result and does
+//     not deduct again; insufficient coins never calls the atomic writer.
+{
+  type Store = {
+    coins: number;
+    calls: number;
+    purchases: Map<string, { user_id: string; result: Record<string, unknown> }>;
+  };
+  const store: Store = { coins: 5000, calls: 0, purchases: new Map() };
+  const profileRow = {
+    id: 'u1', coins: 5000, level: 1, xp: 0, manager_name: 'MONQUE', club_name: 'MonQue',
+    save_data: { managerXp: 0, dailyClaimAt: 0, ownedCoaches: [], freePacks: [], iconPity: 0 },
+  };
+  const deps = {
+    getProfile: async () => ({ ...profileRow, coins: store.coins, save_data: { ...(profileRow.save_data as Record<string, unknown>) } }),
+    findPurchase: async (_userId: string, requestId: string) => store.purchases.get(requestId) ?? null,
+    callAtomic: async (input: { requestId: string; packId: string; quantity: number; source: string; rolls: Record<string, unknown> }) => {
+      store.calls += 1;
+      const unit = packUnitPrice(input.packId as keyof typeof PACK_PRICES, 1);
+      const price = input.source === 'paid' ? unit * input.quantity : 0;
+      store.coins -= price;
+      const result = {
+        requestId: input.requestId,
+        packId: input.packId,
+        quantity: input.quantity,
+        source: input.source,
+        price,
+        coins: store.coins,
+        xpGain: PACK_XP[input.packId as keyof typeof PACK_XP] * input.quantity,
+        pity: input.rolls.pity,
+        pityHit: false,
+        oneOfOneReplaced: false,
+        dailyClaimAt: 0,
+        cards: input.rolls.cards,
+        coaches: input.rolls.coaches,
+      };
+      store.purchases.set(input.requestId, { user_id: 'u1', result });
+      return { ok: true as const, result };
+    },
+    now: () => 1_800_000_000_000,
+  };
+  const requestId = '11111111-1111-4111-8111-111111111111';
+  const body = { requestId, packId: 'starter', quantity: 1, source: 'paid', clientPity: 0 };
+  const first = await handleOpenPack(body, 'u1', deps);
+  assert.equal(first.status, 200, 'first request succeeds');
+  assert.equal(store.calls, 1, 'first request writes once');
+  assert.equal(store.coins, 4450, '550 coins are deducted once');
+  const replay = await handleOpenPack(body, 'u1', deps);
+  assert.equal(replay.status, 200, 'duplicate request succeeds with the stored result');
+  assert.deepEqual(replay.body, first.body, 'duplicate returns the first result');
+  assert.equal(store.calls, 1, 'duplicate does not call the atomic writer');
+  assert.equal(store.coins, 4450, 'duplicate does not deduct coins again');
+
+  const poorId = '22222222-2222-4222-8222-222222222222';
+  const poorResult = await handleOpenPack({ requestId: poorId, packId: 'legend', quantity: 1, source: 'paid', clientPity: 0 }, 'u1', deps);
+  assert.equal(poorResult.status, 402, 'short balance is rejected');
+  assert.equal((poorResult.body.error as { code: string }).code, 'INSUFFICIENT_COINS');
+  assert.equal(store.calls, 1, 'rejected purchase never calls the atomic writer');
+  assert.equal(store.coins, 4450, 'rejected purchase leaves coins untouched');
+  assert.equal(store.purchases.has(poorId), false, 'rejected purchase stores no idempotency row');
+
+  const rewardResult = await handleOpenPack({ requestId: '33333333-3333-4333-8333-333333333333', packId: 'prime', quantity: 1, source: 'reward', clientPity: 0 }, 'u1', deps);
+  assert.equal(rewardResult.status, 409, 'reward pack without a queued pack is rejected');
+  assert.equal(store.calls, 1, 'rejected reward never calls the atomic writer');
 }
 
 console.log('league reset tests passed');
