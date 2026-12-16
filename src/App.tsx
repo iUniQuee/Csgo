@@ -2964,10 +2964,10 @@ const PACK_DESCRIPTIONS: Record<PackId, { description: string; odds: string }> =
 };
 const packDefinitions: PackDefinition[] = [
   { id: 'daily', name: 'Daily Free Pack', price: 0, tier: 'Common', art: 'FREE', tagline: 'Every day at 00:00', ...PACK_DESCRIPTIONS.daily, count: 3, badge: 'FREE DAILY', color: '#34d399', soft: 'rgba(52,211,153,.14)' },
-  { id: 'starter', name: 'Starter Pack', price: 1000, tier: 'Common', art: 'STARTER', tagline: 'Build the base', ...PACK_DESCRIPTIONS.starter, count: 3, badge: 'BEST VALUE', color: '#cbd5e1', soft: 'rgba(203,213,225,.14)' },
-  { id: 'prime', name: 'Prime Pack', price: 1800, tier: 'Rare', art: 'PRIME', tagline: 'Prime talent', ...PACK_DESCRIPTIONS.prime, count: 3, badge: 'MOST POPULAR', color: '#facc15', soft: 'rgba(250,204,21,.14)' },
-  { id: 'wonderkid', name: 'Wonderkid Pack', price: 3800, tier: 'Mythic', art: 'WONDER', tagline: 'Diamond chase', ...PACK_DESCRIPTIONS.wonderkid, count: 3, badge: 'DIAMOND CHASE', color: '#3b82f6', soft: 'rgba(59,130,246,.16)' },
-  { id: 'legend', name: 'Legend Pack', price: 22000, tier: '1 of 1', art: 'LEGEND', tagline: 'The summit', ...PACK_DESCRIPTIONS.legend, count: 3, badge: 'CHASE PACK', color: '#ef4444', soft: 'rgba(239,68,68,.16)' },
+  { id: 'starter', name: 'Starter Pack', price: 1000, tier: 'Common', art: 'STARTER', tagline: 'Суурь', ...PACK_DESCRIPTIONS.starter, count: 3, badge: 'BEST VALUE', color: '#cbd5e1', soft: 'rgba(203,213,225,.14)' },
+  { id: 'prime', name: 'Prime Pack', price: 1800, tier: 'Rare', art: 'PRIME', tagline: 'Гоц авьяас', ...PACK_DESCRIPTIONS.prime, count: 3, badge: 'MOST POPULAR', color: '#facc15', soft: 'rgba(250,204,21,.14)' },
+  { id: 'wonderkid', name: 'Wonderkid Pack', price: 3800, tier: 'Mythic', art: 'WONDER', tagline: 'Алмаз', ...PACK_DESCRIPTIONS.wonderkid, count: 3, badge: 'DIAMOND CHASE', color: '#3b82f6', soft: 'rgba(59,130,246,.16)' },
+  { id: 'legend', name: 'Legend Pack', price: 22000, tier: '1 of 1', art: 'LEGEND', tagline: 'Оргил', ...PACK_DESCRIPTIONS.legend, count: 3, badge: 'CHASE PACK', color: '#ef4444', soft: 'rgba(239,68,68,.16)' },
 ];
 // Packs are shown cheapest first, so the free daily pack always leads the row.
 const packCatalog: PackDefinition[] = [...packDefinitions].sort((left, right) => left.price - right.price);
