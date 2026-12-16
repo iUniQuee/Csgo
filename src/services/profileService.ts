@@ -40,7 +40,11 @@ export type CloudProfile = {
   updatedAt: number;
 };
 
-export type CloudProfileSave = Omit<CloudProfile, 'updatedAt'>;
+export type CloudProfileSave = Omit<CloudProfile, 'updatedAt'> & {
+  /** Ledger reason and optional reference written with the new coin balance. */
+  coinReason?: string | null;
+  coinRef?: string | null;
+};
 
 type ProfileRow = {
   club_name?: string | null;
@@ -178,6 +182,8 @@ export async function saveCloudProfile(userId: string, snapshot: CloudProfileSav
       losses: Math.max(0, Math.floor(Number(snapshot.losses) || 0)),
       round_diff: Math.floor(Number(snapshot.roundDiff) || 0),
       points: Math.max(0, Math.floor(Number(snapshot.points) || 0)),
+      coin_reason: snapshot.coinReason ?? null,
+      coin_ref: snapshot.coinRef ?? null,
     };
     let result = await client.from('profiles').upsert(full, { onConflict: 'id' });
     if (result.error && isMissingOptionalColumn(result.error)) {

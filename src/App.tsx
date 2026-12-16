@@ -44,6 +44,8 @@ import { isSoundMuted, playSound, setSoundMuted, subscribeSoundMuted } from './u
 import { playRadarDefeatChime, playRadarFanfare, playRadarRoundWin, stopRadarAudio } from './utils/radarSound';
 import { repairSeasonNumber } from './utils/seasonNumber';
 import { dedupeOwnedCards } from './utils/cardCollection';
+import { tabLedgerKey } from './utils/radarTabLedger';
+import { coinReasonForQuest, type CoinReason } from './utils/coinReason';
 import { broadcastMarketEvent, buyListing, cancelListing, claimSale, createListing, fetchMyListings, fetchOpenListings, fetchSavedListings, makeLocalListing, marketPayout, normalizeSavedListings, subscribeMarket, MARKET_TAX, type MarketEvent, type MarketListing } from './services/marketService';
 import { broadcastMatchEvent, subscribeMatchSync, type MatchSyncEvent } from './services/matchSyncService';
 import { challengeService, fetchClubPreview, type ChallengeManager, type ClubPreview, type ClubPreviewPlayer } from './services/challengeService';
@@ -183,6 +185,7 @@ const readLiveMatch = (userId: string | null): LiveMatchSnapshot | null => {
 const clearLiveMatch = (userId: string | null): void => {
   try {
     window.localStorage.removeItem(liveMatchKey(userId));
+    window.localStorage.removeItem(tabLedgerKey(liveRadarKey(userId)));
     window.localStorage.removeItem(liveRadarKey(userId));
   } catch { /* storage unavailable */ }
 };
@@ -707,6 +710,14 @@ const normalizeMatchHistory = (value?: Array<Partial<SavedMatchReport>> | null):
 type Division = { name: string; ovr: number; ovrMin: number; ovrMax: number; reward: number };
 type LeagueTrophy = { season: number; division: string; place: number };
 type LeagueMatchLog = { dayKey: string; slot: number; opponent: string; won: boolean; draw?: boolean; us: number; them: number; coins: number };
+const leagueCoinReason = (matches: LeagueMatchLog[], promoted = false): CoinReason => {
+  if (matches.length) {
+    if (matches.some((match) => match.won)) return 'league_win';
+    if (matches.some((match) => match.draw)) return 'league_draw';
+    return 'league_loss';
+  }
+  return promoted ? 'promotion' : 'other';
+};
 type LeagueDayResult = { dayKey: string; division: number; rank: number; promoted: boolean; relegated: boolean; coins: number; wins: number; losses: number };
 /** The shared table of the day being closed: the authority for its movement. */
 type CanonicalDay = { season: number; dayKey: string; division: number; userId: string | null; rows: SharedStanding[] };
@@ -3121,7 +3132,15 @@ function App() {
   const [cloudSync, setCloudSync] = useState<CloudSync>(isSupabaseConfigured ? 'idle' : 'off');
   const [cloudReadyFor, setCloudReadyFor] = useState<string | null>(null);
   const [profile, setProfile] = useState<Profile>(createProfile);
-  const [coins, setCoins] = useState(() => startingCoins());
+  const [coins, setCoinsState] = useState(() => startingCoins());
+  const coinReasonRef = useRef<{ reason: CoinReason; ref: string | null } | null>(null);
+  const coinReasonStampRef = useRef(0);
+  /** Every balance change names its ledger reason before the save reads it. */
+  const setCoins = useCallback((next: number | ((current: number) => number), reason: CoinReason = 'other', ref?: string): void => {
+    coinReasonStampRef.current += 1;
+    coinReasonRef.current = { reason, ref: ref ?? null };
+    setCoinsState(next);
+  }, []);
   const [owned, setOwned] = useState<OwnedCard[]>([]);
   const [squad, setSquad] = useState<Record<Role, string>>(emptySquad);
   const [albumLocks, setAlbumLocks] = useState<AlbumLocks>({});
@@ -3446,7 +3465,7 @@ function App() {
       ...data.profile,
       perk: savedSlot1Perk(data.profile.perk),
       perk2: savedSlot2Perk(data.profile.perk2),
-    }); setCoins(nextCoins); setOwned(nextOwned); setAlbumLocks(nextLocks); setAlbumBonusClubs(Array.isArray(data.albumBonusClubs) ? data.albumBonusClubs.filter((club): club is string => typeof club === 'string') : []); setAlbumCoachBonusClubs(Array.isArray(data.albumCoachBonusClubs) ? data.albumCoachBonusClubs.filter((club): club is string => typeof club === 'string') : []); setAlbumMilestoneClaims(normalizeAlbumMilestoneClaims(data.albumMilestoneClaims)); setFreePacks(Array.isArray(data.freePacks) ? data.freePacks.filter((id): id is PackId => packCatalog.some((item) => item.id === id)) : []); setSquad(fillMissingSquad(sanitizeSquad(data.squad, nextLocks), nextOwned, nextLocks)); setPage(data.page); setNewCardIds(freshIds); setManagerXp(nextXp); setRewardedLevel(progressRestore ? Math.max(managerLevel(nextXp), Math.floor(Number(data.rewardedLevel) || 1)) : (data.rewardedLevel ?? managerLevel(savedXp))); setDailyClaimAt(data.dailyClaimAt ?? 0); setLeague(nextLeague); setClaimedClubs(Array.isArray(data.claimedClubs) ? data.claimedClubs : []);     setCareer(nextCareer); setStreak(normalizeStreak(data.streak)); setAchievements(normalizeAchievements(data.achievements)); setSavedMarketListings(normalizeSavedListings(data.marketListings)); setLastMatchReport(normalizeMatchReport(data.lastMatchReport)); setMatchHistory(normalizeMatchHistory(data.matchHistory)); setLastActiveAt(now);
+    }); setCoins(nextCoins, 'other'); setOwned(nextOwned); setAlbumLocks(nextLocks); setAlbumBonusClubs(Array.isArray(data.albumBonusClubs) ? data.albumBonusClubs.filter((club): club is string => typeof club === 'string') : []); setAlbumCoachBonusClubs(Array.isArray(data.albumCoachBonusClubs) ? data.albumCoachBonusClubs.filter((club): club is string => typeof club === 'string') : []); setAlbumMilestoneClaims(normalizeAlbumMilestoneClaims(data.albumMilestoneClaims)); setFreePacks(Array.isArray(data.freePacks) ? data.freePacks.filter((id): id is PackId => packCatalog.some((item) => item.id === id)) : []); setSquad(fillMissingSquad(sanitizeSquad(data.squad, nextLocks), nextOwned, nextLocks)); setPage(data.page); setNewCardIds(freshIds); setManagerXp(nextXp); setRewardedLevel(progressRestore ? Math.max(managerLevel(nextXp), Math.floor(Number(data.rewardedLevel) || 1)) : (data.rewardedLevel ?? managerLevel(savedXp))); setDailyClaimAt(data.dailyClaimAt ?? 0); setLeague(nextLeague); setClaimedClubs(Array.isArray(data.claimedClubs) ? data.claimedClubs : []);     setCareer(nextCareer); setStreak(normalizeStreak(data.streak)); setAchievements(normalizeAchievements(data.achievements)); setSavedMarketListings(normalizeSavedListings(data.marketListings)); setLastMatchReport(normalizeMatchReport(data.lastMatchReport)); setMatchHistory(normalizeMatchHistory(data.matchHistory)); setLastActiveAt(now);
     setHydrated(true);
   }, [session?.userId]);
 
@@ -3586,7 +3605,7 @@ function App() {
           emblem: restoredEmblem,
           accent: savedProfile.accent || remote.accent || DEFAULT_ACCENT,
         });
-        setCoins(Math.max(0, Math.floor(Number(snapshot.coins ?? remote.coins) || 0)));
+        setCoins(Math.max(0, Math.floor(Number(snapshot.coins ?? remote.coins) || 0)), 'other');
         setOwned(cards);
         setPullsRestored(Boolean(snapshot.pullsRestored) || playerNameKey(savedProfile.teamName || remote.clubName || '') === RESTORE_CLUB_KEY);
         setProgressRestored(Boolean(snapshot.progressRestored) || playerNameKey(savedProfile.teamName || remote.clubName || '') === RESTORE_CLUB_KEY);
@@ -3672,7 +3691,7 @@ function App() {
       const restoredEmblem = EMBLEMS.find((item) => item.id === remote.emblem)?.id ?? 'shield';
       setProfile({ nickname: remote.managerName, teamName: remote.clubName, avatar, perk: savedPerks[0] ?? 'Tactical Genius', perk2: savedPerks[1], badge: remote.clubBadge || undefined, emblem: restoredEmblem, accent: remote.accent || DEFAULT_ACCENT });
       setClaimedClubs(remote.claimedClubs);
-      setCoins(Math.max(0, Math.floor(remote.coins)));
+      setCoins(Math.max(0, Math.floor(remote.coins)), 'other');
       setOwned(cards);
       setPullsRestored(playerNameKey(remote.clubName || '') === RESTORE_CLUB_KEY);
       setProgressRestored(progressRestore);
@@ -3951,10 +3970,10 @@ function App() {
         const coins = usedServer && serverMatches.length
           ? serverMatches.reduce((sum, match) => sum + match.coins, 0)
           : result.coins;
-        if (coins) setCoins((value) => value + coins);
+        if (coins) setCoins((value) => value + coins, leagueCoinReason(matches, Boolean(result.dayResult?.promoted)), `league:${recapDayKey}`);
         setRecap({ matches, coins, day: result.dayResult });
       } else if (result.coins) {
-        setCoins((value) => value + result.coins);
+        setCoins((value) => value + result.coins, 'other', `league:${recapDayKey}`);
       }
     }
     // Automatic league slots keep MY PRO progressing while the manager is away.
@@ -4143,7 +4162,7 @@ function App() {
     if (achievementProgress(def, achievementCtx) < def.target) return;
     achievementClaimRef.current.add(id);
     setAchievements((current) => current.claimed.includes(id) ? current : { ...current, claimed: [...current.claimed, id] });
-    setCoins((value) => value + def.reward);
+    setCoins((value) => value + def.reward, 'achievement', def.id);
     setToast(`🏆 ${t(def.name)} · +${def.reward.toLocaleString()} ${t('coins')}${def.title ? ` · ${t('Title unlocked:')} ${t(def.title)}` : ''}`);
   };
   const equipTitle = (title?: string): void => {
@@ -4155,7 +4174,7 @@ function App() {
     const reward = ALBUM_MILESTONES.find((item) => item.target === target);
     if (!reward || albumMilestoneClaims.includes(target) || albumCardCount < target) return;
     setAlbumMilestoneClaims((current) => current.includes(target) ? current : [...current, target]);
-    setCoins((current) => current + reward.coins);
+    setCoins((current) => current + reward.coins, 'album_milestone', `album:${target}`);
     if (reward.pack) setFreePacks((current) => [...current, reward.pack as PackId]);
     setToast(`📚 ${target === ALBUM_TOTAL_CARDS ? t('FULL ALBUM COMPLETE') : `${target.toLocaleString()} ${t('album cards')}`} · +${reward.coins.toLocaleString()} ${t('coins')}${reward.pack ? ` · 1× ${t(reward.pack === 'legend' ? 'Legend Pack' : 'Prime Pack')}` : ''}${reward.title ? ` · ${t('Title unlocked:')} ${GRAND_COLLECTOR_TITLE}` : ''}`);
     playSound('win');
@@ -4171,7 +4190,7 @@ function App() {
     });
     if (!newly.length) return;
     setAlbumCoachBonusClubs((current) => [...new Set([...current, ...newly])]);
-    setCoins((current) => current + newly.length * ALBUM_COACH_COIN_BONUS);
+    setCoins((current) => current + newly.length * ALBUM_COACH_COIN_BONUS, 'album_milestone', `album-coach:${newly.join(',')}`);
     setFreePacks((current) => [...current, ...newly.map(() => 'prime' as PackId)]);
     setToast(`🎧 ${newly.join(', ')} · 6/6 ${t('TEAM + COACH')} · +${(newly.length * ALBUM_COACH_COIN_BONUS).toLocaleString()} ${t('coins')} · 1× ${t('Prime Pack')}`);
     playSound('win');
@@ -4187,7 +4206,7 @@ function App() {
     streakLockRef.current = today;
     const reward = STREAK_REWARDS[day - 1];
     setStreak({ count: day, lastDay: today, best: Math.max(streak.best, day) });
-    setCoins((current) => current + reward.coins);
+    setCoins((current) => current + reward.coins, 'streak', today);
     setAchievements((current) => ({ ...current, stats: { ...current.stats, bestStreak: Math.max(current.stats.bestStreak, day) } }));
     if (reward.pack) {
       const cards = generatePack('prime').map((card) => { const copy = { ...card, level: cardLevel(card.level) }; delete copy.revealed; return withCardOrigin(copy, profile.nickname || t('Manager'), '7-Day Login Streak'); });
@@ -4231,7 +4250,7 @@ function App() {
       if (isSender) {
         // The offer was escrowed when it was sent; the sender only receives now.
         grantBundle(trade.request);
-        setCoins((current) => current + trade.request.coins);
+        setCoins((current) => current + trade.request.coins, 'other', `trade:${trade.id}`);
       } else {
         const requestIds = trade.request.cards.map((card) => String(card.instanceId ?? '')).filter(Boolean);
         const ownedIds = new Set(owned.map((card) => card.instanceId));
@@ -4240,13 +4259,13 @@ function App() {
           return;
         }
         grantBundle(trade.offer, trade.request);
-        setCoins((current) => current - trade.request.coins + trade.offer.coins);
+        setCoins((current) => current - trade.request.coins + trade.offer.coins, 'other', `trade:${trade.id}`);
       }
       setAchievements((current) => ({ ...current, stats: { ...current.stats, trades: current.stats.trades + 1 } }));
     } else if (isSender) {
       // Declined or cancelled: return the escrowed offer to the sender.
       grantBundle(trade.offer);
-      setCoins((current) => current + trade.offer.coins);
+      setCoins((current) => current + trade.offer.coins, 'other', `trade:${trade.id}`);
     } else {
       return;
     }
@@ -4308,7 +4327,7 @@ function App() {
     setNewCardIds((current) => current.filter((id) => !outIds.has(id)));
     setSquad((current) => Object.fromEntries(Object.entries(current).map(([role, id]) => [role, outIds.has(id) ? '' : id])) as Record<Role, string>);
     if (offer.coaches.length) setOwnedCoaches((current) => removeCoachCopies(current, offer.coaches, savedCoaches, coachCard));
-    if (offer.coins) setCoins((current) => current - offer.coins);
+    if (offer.coins) setCoins((current) => current - offer.coins, 'other', `trade:${trade.id}`);
     mergeTrades([trade]);
     void broadcastTrade({ type: 'created', trade });
     setToast(`🤝 ${t('Trade offer sent to')} ${tradeTarget.managerName}.`);
@@ -4339,7 +4358,7 @@ function App() {
     if (!hydrated || showCreation || level <= rewardedLevel) return;
     let bonus = 0;
     for (let next = rewardedLevel + 1; next <= level; next += 1) bonus += levelReward(next);
-    setCoins((current) => current + bonus);
+    setCoins((current) => current + bonus, 'level_reward', String(level));
     setRewardedLevel(level);
     setLevelUp({ level, coins: bonus });
   }, [hydrated, showCreation, level, rewardedLevel]);
@@ -4459,11 +4478,17 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
       roundDiff: record.roundDiff,
       points: record.points,
       saveData,
+      coinReason: coinReasonRef.current?.reason ?? null,
+      coinRef: coinReasonRef.current?.ref ?? null,
     };
+    const coinStamp = coinReasonStampRef.current;
     let cancelled = false;
     const timer = window.setTimeout(() => {
       void (async () => {
         const ok = await saveCloudProfile(userId, snapshot);
+        // The trigger already cleared these columns; drop the local copy only
+        // when no newer coin change arrived while the save was in flight.
+        if (ok && coinReasonStampRef.current === coinStamp) coinReasonRef.current = null;
         if (!cancelled) setCloudSync(ok ? 'synced' : 'error');
         // The league row has a foreign key to profiles; write it only after the
         // profile upsert has succeeded so a first-time manager never hits an FK race.
@@ -4572,7 +4597,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     const freshLeague = seasonOneIsLive() ? createSeasonOneLeague() : createSeason(0, 0, []);
     leagueRef.current = freshLeague;
     const startCoins = startingCoins();
-    setLeague(freshLeague); setCoins(startCoins); setProfile(nextProfile); setOwned(starters); setAlbumLocks({}); setAlbumBonusClubs([]); setAlbumCoachBonusClubs([]); setAlbumMilestoneClaims([]); setFreePacks([]); setSquad(nextSquad);     const freshCoaches = [starterCoachCopy()]; setCoachCard(freshCoaches[0].instanceId); setOwnedCoaches(freshCoaches); setSavedCoaches([]); setCoachStars({ [freshCoaches[0].instanceId]: 1 }); setCoachWins({}); setTactic('Balanced');     setShowCreation(false); setCareer(createCareer()); setAchievements(createAchievements()); setStreak(createStreak()); setSeasonEpoch(seasonOneIsLive() ? SEASON_1 : 0); setToast(`${t('Club created. Starter Coach equipped · Division 1 · Zone A with')} ${startCoins.toLocaleString()} ${t('coins')}.`);
+    setLeague(freshLeague); setCoins(startCoins, 'other'); setProfile(nextProfile); setOwned(starters); setAlbumLocks({}); setAlbumBonusClubs([]); setAlbumCoachBonusClubs([]); setAlbumMilestoneClaims([]); setFreePacks([]); setSquad(nextSquad);     const freshCoaches = [starterCoachCopy()]; setCoachCard(freshCoaches[0].instanceId); setOwnedCoaches(freshCoaches); setSavedCoaches([]); setCoachStars({ [freshCoaches[0].instanceId]: 1 }); setCoachWins({}); setTactic('Balanced');     setShowCreation(false); setCareer(createCareer()); setAchievements(createAchievements()); setStreak(createStreak()); setSeasonEpoch(seasonOneIsLive() ? SEASON_1 : 0); setToast(`${t('Club created. Starter Coach equipped · Division 1 · Zone A with')} ${startCoins.toLocaleString()} ${t('coins')}.`);
   };
   /** Clears the loaded club between accounts; world state (ecosystem, pity) stays global. */
   function resetClub(): void {
@@ -4580,7 +4605,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     const freshQuests = createQuestState();
     leagueRef.current = freshLeague;
     questsRef.current = freshQuests;
-    setProfile(createProfile()); setClaimedClubs([]); setSeasonEpoch(0); setPullsRestored(false); setProgressRestored(false); setCoins(startingCoins()); setStreak(createStreak()); setAchievements(createAchievements()); setSavedMarketListings([]); setOwned([]); setAlbumLocks({}); setAlbumBonusClubs([]); setAlbumCoachBonusClubs([]); setAlbumMilestoneClaims([]); setFreePacks([]); setSquad(emptySquad); const freshCoaches = [starterCoachCopy()]; setCoachCard(freshCoaches[0].instanceId); setOwnedCoaches(freshCoaches); setSavedCoaches([]); setCoachStars({ [freshCoaches[0].instanceId]: 1 }); setCoachWins({}); setTactic('Balanced'); setPage('squad'); setShowCreation(false); setNewCardIds([]); setManagerXp(0); setRewardedLevel(managerLevel(0)); setDailyClaimAt(0); setLevelUp(null); setLeague(freshLeague); setQuests(freshQuests); setQuiz(createQuizState(dayKeyOf(Date.now()))); setQuizOpen(false); setPack(null); setPackCoaches([]); setRecap(null); setSeasonNotice(null); setCareer(createCareer()); setLastActiveAt(Date.now());
+    setProfile(createProfile()); setClaimedClubs([]); setSeasonEpoch(0); setPullsRestored(false); setProgressRestored(false); setCoins(startingCoins(), 'other'); setStreak(createStreak()); setAchievements(createAchievements()); setSavedMarketListings([]); setOwned([]); setAlbumLocks({}); setAlbumBonusClubs([]); setAlbumCoachBonusClubs([]); setAlbumMilestoneClaims([]); setFreePacks([]); setSquad(emptySquad); const freshCoaches = [starterCoachCopy()]; setCoachCard(freshCoaches[0].instanceId); setOwnedCoaches(freshCoaches); setSavedCoaches([]); setCoachStars({ [freshCoaches[0].instanceId]: 1 }); setCoachWins({}); setTactic('Balanced'); setPage('squad'); setShowCreation(false); setNewCardIds([]); setManagerXp(0); setRewardedLevel(managerLevel(0)); setDailyClaimAt(0); setLevelUp(null); setLeague(freshLeague); setQuests(freshQuests); setQuiz(createQuizState(dayKeyOf(Date.now()))); setQuizOpen(false); setPack(null); setPackCoaches([]); setRecap(null); setSeasonNotice(null); setCareer(createCareer()); setLastActiveAt(Date.now());
   }
   const handleLogout = (): void => {
     setSession(null);
@@ -4612,11 +4637,11 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     const next: QuestState = { ...base, claimed: [...base.claimed, id] };
     questsRef.current = next;
     setQuests(next);
-    setCoins((value) => value + definition.reward);
+    setCoins((value) => value + definition.reward, coinReasonForQuest(id), id);
     setToast(`${t('Quest claimed:')} ${t(definition.title)} · +${definition.reward} ${t('coins')}`);
   };
   const awardMvpBonus = (amount: number): void => {
-    setCoins((value) => value + amount);
+    setCoins((value) => value + amount, 'other', 'mvp');
     setToast(`${t('Match MVP bonus')} · +${amount} ${t('coins')}`);
   };
   const recordCareerMatch = useCallback((won: boolean, map: RadarMapId, score: { us: number; them: number }, opponent: string, board?: MatchScoreboard, asScrim = false, draw = false): void => {
@@ -4741,7 +4766,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     questsRef.current = next;
     setQuests(next);
     const prize = Math.round(SCRIM_WIN_COINS * (1 + perkValues.matchPrizePct / 100));
-    setCoins((value) => value + prize);
+    setCoins((value) => value + prize, 'scrim_win');
     setToast(`${t('Scrimmage win:')} +${prize} ${t('coins')} · +${SCRIM_CARD_XP} XP ${t('per starter')} · +${managerXpGain} ${t('Manager XP')} · ${next.scrimWins}/${SCRIM_WIN_CAP} ${t('paid wins')}${scrimNote}`);
   };
   // Sticker Album vault. Locked copies stay in the club but are hidden from
@@ -4778,7 +4803,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     setAlbumLocks(nextLocks);
     if (completeClub) setAlbumBonusClubs((current) => current.includes(completeClub) ? current : [...current, completeClub]);
     const bonusXp = completeClub ? MANAGER_XP.albumTeam : 0;
-    if (completeClub) setCoins((value) => value + ALBUM_TEAM_COIN_BONUS);
+    if (completeClub) setCoins((value) => value + ALBUM_TEAM_COIN_BONUS, 'album_milestone', completeClub);
     setManagerXp((value) => value + MANAGER_XP.albumLock + bonusXp);
     setToast(completeClub
       ? `🔒 ${card.name} ${t('locked to the album. It cannot be sold, traded, traded up or sacrificed.')} · +${MANAGER_XP.albumLock} ${t('Manager XP')} · 👑 ${completeClub} 5/5 ${t('ALBUM TEAM')} · +${ALBUM_TEAM_COIN_BONUS.toLocaleString()} ${t('coins')} · ${t('Official Crest unlocked')} · +${bonusXp} ${t('Manager XP')}`
@@ -4789,7 +4814,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     if (card.myPro) { setToast(t('MY PRO cards are permanent and cannot be sold.')); return; }
     if (Object.values(squad).includes(card.instanceId) || card.id === coachCard) { setToast(t('Active lineup and coach cards cannot be sold.')); return; }
     const value = quickSellValue(card, perkValues.quickSellPct);
-    setCoins((current) => current + value); setOwned((current) => current.filter((item) => item.instanceId !== card.instanceId));
+    setCoins((current) => current + value, 'quick_sell', card.instanceId); setOwned((current) => current.filter((item) => item.instanceId !== card.instanceId));
     setSquad((current) => Object.fromEntries(Object.entries(current).map(([role, id]) => [role, id === card.instanceId ? '' : id])) as Record<Role, string>);
     setToast(`${card.name} ${t('sold for')} ${value.toLocaleString()} ${t('coins')}`);
   };
@@ -4850,7 +4875,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
       return;
     }
     const consumed = new Set(uniqueFodder.map((item) => item.instanceId));
-    setCoins((current) => current - requirement.coins);
+    setCoins((current) => current - requirement.coins, 'promotion', card.instanceId);
     setOwned((current) => current.filter((item) => !consumed.has(item.instanceId)).map((item) => item.instanceId === target.instanceId ? { ...item, level: requirement.star } : item));
     setSquad((current) => Object.fromEntries(Object.entries(current).map(([role, id]) => [role, consumed.has(id) ? '' : id])) as Record<Role, string>);
     setNewCardIds((current) => current.filter((id) => !consumed.has(id)));
@@ -4898,7 +4923,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     if (coach) {
       if (listing.sellerId.startsWith('bot:')) {
         setOwnedCoaches((current) => [...current, coachCopy(coach)]); rememberCoachPull(coach.id);
-        setCoins((current) => current - listing.price);
+        setCoins((current) => current - listing.price, 'market_buy', listing.id);
         setToast(`${coach.name} ${t('joined your club as head coach')} · ${listing.price.toLocaleString()} ${t('coins spent')}`);
         return true;
       }
@@ -4911,7 +4936,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
       }
       void broadcastMarketEvent({ type: 'sold', listing: { ...listing, status: 'sold', buyerId: cloudUserId } });
       setOwnedCoaches((current) => [...current, coachCopy(coach)]); rememberCoachPull(coach.id);
-      setCoins((current) => current - listing.price);
+      setCoins((current) => current - listing.price, 'market_buy', listing.id);
       setToast(`${coach.name} ${t('joined your club as head coach')} · ${listing.price.toLocaleString()} ${t('coins spent')}`);
       return true;
     }
@@ -4920,7 +4945,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     if (listing.sellerId.startsWith('bot:')) {
       setOwned((current) => [...current, imported]);
       setNewCardIds((current) => [...current, imported.instanceId]);
-      setCoins((current) => current - listing.price);
+      setCoins((current) => current - listing.price, 'market_buy', listing.id);
       setToast(`${imported.name} ${t('joined your club from')} ${listing.sellerClub} · ${listing.price.toLocaleString()} ${t('coins spent')}`);
       return true;
     }
@@ -4932,7 +4957,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     void broadcastMarketEvent({ type: 'sold', listing: { ...listing, status: 'sold', buyerId: cloudUserId } });
     setOwned((current) => [...current, imported]);
     setNewCardIds((current) => [...current, imported.instanceId]);
-    setCoins((current) => current - listing.price);
+    setCoins((current) => current - listing.price, 'market_buy', listing.id);
     setToast(`${imported.name} ${t('joined your club for')} ${listing.price.toLocaleString()} ${t('coins')}`);
     return true;
   };
@@ -4968,7 +4993,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     const value = coachQuickSellValue(coach);
     setOwnedCoaches((current) => current.filter((copy) => copy.instanceId !== instanceId));
     setCoachStars((current) => { const next = { ...current }; delete next[instanceId]; return next; });
-    setCoins((current) => current + value);
+    setCoins((current) => current + value, 'quick_sell', instanceId);
     setToast(`${coach.name} ${t('sold for')} ${value.toLocaleString()} ${t('coins')}`);
   };
   /** Album copies are vaulted per coach: one locked copy per coach, like player cards. */
@@ -5005,7 +5030,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
       && coachTierFor(baseOvr(item)) === coachTierFor(baseOvr(coach)));
     if (spare.length < next.fodder) { setToast(`${t('Choose')} ${next.fodder} ${t('same-tier spare coach cards.')}`); return; }
     const consumed = new Set(spare.slice(0, next.fodder).map((item) => item.instanceId as string));
-    setCoins((current) => current - next.coins);
+    setCoins((current) => current - next.coins, 'promotion', instanceId);
     setOwnedCoaches((current) => current.filter((copy) => !consumed.has(copy.instanceId)));
     setCoachStars((current) => {
       const updated: Record<string, number> = { ...current };
@@ -5026,7 +5051,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     marketSaleClaimRef.current.add(listing.id);
     setSavedMarketListings((current) => current.filter((item) => item.id !== listing.id));
     const payout = marketPayout(listing.price);
-    setCoins((current) => current + payout);
+    setCoins((current) => current + payout, 'market_sell', listing.id);
     setAchievements((current) => ({ ...current, stats: { ...current.stats, marketSales: current.stats.marketSales + 1 } }));
     setToast(`${t('Sale payout claimed')} · +${payout.toLocaleString()} ${t('coins')} ${t('after')} ${Math.round(MARKET_TAX * 100)}% ${t('market tax')}`);
     return true;
@@ -5105,7 +5130,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     setManagerXp((value) => value + packXp);
     if (id === 'daily') { setDailyClaimAt(Date.now()); setToast(`${t('Daily free pack claimed. The next one unlocks at 00:00.')} · +${packXp} ${t('Manager XP')}`); }
     else {
-      if (!free) setCoins((current) => current - totalPrice);
+      if (!free) setCoins((current) => current - totalPrice, 'pack_buy', id);
       setIconPity(pity);
       setToast(`${free ? `🎁 ${t('Free')} ` : quantity > 1 ? `${quantity}× ` : ''}${t(definition.name)} ${t('secured.')} ${generated.length} ${t('cards added to Collection.')}${coachDrops.length ? ` ${t('Coach pull:')} ${coachDrops.map((coach) => coach.name).join(', ')}!` : ''}${pityHit ? ` ${t('MYTHIC PITY TRIGGERED!')}` : ''}${oneOfOneReplaced ? ` ${t('That 1 OF 1 was already claimed — replaced with an OTW card.')}` : ''} · +${packXp} ${t('Manager XP')}`);
     }
@@ -5147,7 +5172,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
       setNewCardIds((current) => [...current, ...rewardCards.map((card) => card.instanceId)]);
       bumpQuest('packs');
     } else if (correct) {
-      setCoins((current) => current + daily.reward);
+      setCoins((current) => current + daily.reward, 'other', 'daily_quiz');
     }
     setQuiz({ ...quiz, completed: true, guess: name, correct, rewardKind: daily.rewardKind, reward: correct && daily.rewardKind === 'coins' ? daily.reward : 0 });
     if (correct && daily.rewardKind === 'pack') {
@@ -5163,9 +5188,9 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
       setToast(`${t('Not quite. Today\'s pro was')} ${daily.answer.name}. ${t('Come back tomorrow.')}`);
     }
   };
-  const awardArenaWin = (reward: number, xp: number, message?: string): void => {
+  const awardArenaWin = (reward: number, xp: number, message?: string, reason: CoinReason = 'other'): void => {
     const boosted = Math.round(reward * (1 + perkValues.matchPrizePct / 100));
-    setCoins((current) => current + boosted);
+    setCoins((current) => current + boosted, reason, 'arena_win');
     setManagerXp((current) => current + xp);
     playSound('win');
     setToast(message ?? `${t('Victory reward:')} +${boosted.toLocaleString()} ${t('coins')} · +${xp} XP`);
@@ -7478,7 +7503,7 @@ function LeagueStandings({ teams, division, divisionName, zone, teamName, emblem
     </div>
   </div>;
 }
-function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivision, teamRating, chemistry, perks, league, setLeague, onWin, onMvpBonus, squad, scrimWins, scrimsPlayed, onScrimmage, onCareerMatch, recentForm, ecosystem, teamName, emblem, accent, liveSlotRef, tactic, setTactic, coachTactical, onTrade, lastMatchReport, onSaveMatchReport }: { managerTitle?: string; managerName?: string; displayOvr?: number; teamRating: number; chemistry: number; perks: Perk[]; teamName: string; emblem?: EmblemId; accent?: string; league: LeagueState; setLeague: (next: LeagueState) => void; onWin: (reward: number, xp: number, message?: string) => void; onMvpBonus: (amount: number) => void; squad: Duelist[]; scrimWins: number; onScrimmage: (won: boolean, asScrim?: boolean) => void;   onCareerMatch: (won: boolean, map: RadarMapId, score: { us: number; them: number }, opponent: string, board?: MatchScoreboard, asScrim?: boolean, draw?: boolean) => void; recentForm: MatchForm[]; scrimsPlayed: number; ecosystem: EcoTeam[]; userId: string | null; liveSlotRef: { current: number | null }; tactic: Tactic; setTactic: (tactic: Tactic) => void; coachTactical: number; onTrade: (target: TradeTarget) => void; lastMatchReport: SavedMatchReport | null; onSaveMatchReport: (report: SavedMatchReport) => void; serverDivision?: number | null }) {
+function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivision, teamRating, chemistry, perks, league, setLeague, onWin, onMvpBonus, squad, scrimWins, scrimsPlayed, onScrimmage, onCareerMatch, recentForm, ecosystem, teamName, emblem, accent, liveSlotRef, tactic, setTactic, coachTactical, onTrade, lastMatchReport, onSaveMatchReport }: { managerTitle?: string; managerName?: string; displayOvr?: number; teamRating: number; chemistry: number; perks: Perk[]; teamName: string; emblem?: EmblemId; accent?: string; league: LeagueState; setLeague: (next: LeagueState) => void;       onWin: (reward: number, xp: number, message?: string, reason?: CoinReason) => void; onMvpBonus: (amount: number) => void; squad: Duelist[]; scrimWins: number; onScrimmage: (won: boolean, asScrim?: boolean) => void;   onCareerMatch: (won: boolean, map: RadarMapId, score: { us: number; them: number }, opponent: string, board?: MatchScoreboard, asScrim?: boolean, draw?: boolean) => void; recentForm: MatchForm[]; scrimsPlayed: number; ecosystem: EcoTeam[]; userId: string | null; liveSlotRef: { current: number | null }; tactic: Tactic; setTactic: (tactic: Tactic) => void; coachTactical: number; onTrade: (target: TradeTarget) => void; lastMatchReport: SavedMatchReport | null; onSaveMatchReport: (report: SavedMatchReport) => void; serverDivision?: number | null }) {
   const { t } = useI18n();
   // A refresh in the middle of a live map resumes exactly that map.
   const restoredLive = useMemo<LiveMatchSnapshot | null>(() => readLiveMatch(userId), [userId]);
@@ -8159,7 +8184,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
         setLeague(settled.league);
         const leagueXp = won ? MANAGER_XP.leagueWin : drew ? MANAGER_XP.leagueDraw : MANAGER_XP.leagueLoss;
         const leagueLabel = won ? t('League win') : drew ? t('League draw') : t('League loss');
-        onWin(settled.coins, leagueXp, `${leagueLabel}: +${settled.coins.toLocaleString()} ${t('coins')} · +${leagueXp} XP`);
+        onWin(settled.coins, leagueXp, `${leagueLabel}: +${settled.coins.toLocaleString()} ${t('coins')} · +${leagueXp} XP`, won ? 'league_win' : drew ? 'league_draw' : 'league_loss');
         if (settled.dayResult) setDayResult(settled.dayResult);
         const movementNote = settled.dayResult?.promoted
           ? ` · ${t('PROMOTED to')} ${t(divisions[settled.league.division].name)}!`
@@ -8187,7 +8212,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
             : `${t('Friendly challenge lost vs')} ${opponent.name} · +${MANAGER_XP.scrimLoss} ${t('Manager XP')} · ${t('the daily quest still counted')}`;
       }
     } else if (won) {
-      onWin(opponent.reward, 100 + opponent.reward / 10);
+      onWin(opponent.reward, 100 + opponent.reward / 10, undefined, 'scrim_win');
     }
     setResultNote(finalNote);
     // Keep the finished result on disk so a refresh replays the exact same

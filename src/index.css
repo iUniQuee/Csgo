@@ -5670,12 +5670,12 @@ html[lang="mn"] .coach-fut-card .card-stats.coach-fut-stats { font-size: 6px; le
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 2cqw 4cqw;
+  padding: 1.4cqw 3cqw;
   border: 1.2px solid rgba(245, 196, 81, .96);
-  border-radius: 1.4cqw;
+  border-radius: 1.1cqw;
   background: rgba(2, 6, 23, .74);
   color: #fde68a;
-  font-size: 6.5cqw;
+  font-size: 5.8cqw;
   font-weight: 900;
   line-height: 1.2;
   letter-spacing: .06em;
@@ -6358,6 +6358,10 @@ html[lang="mn"] .fut-card.master-card.coach-fut-card .card-body .card-stats.coac
 .fut-card.master-card.grade-otw .card-stats,
 .fut-card.master-card.grade-otw .card-stats b,
 .fut-card.master-card.grade-otw .card-ovr-block .card-ovr { color: #ffffff; text-shadow: 0 1px 2px rgba(2,6,23,.75); }
+.fut-card.master-card.grade-epic .card-ovr-block .card-ovr,
+.fut-card.master-card.grade-mythic .card-ovr-block .card-ovr,
+.fut-card.master-card.grade-wonderkid .card-ovr-block .card-ovr,
+.fut-card.master-card.grade-otw .card-ovr-block .card-ovr { color: #0F172A; text-shadow: 0 1px 0 rgba(255,255,255,.45); }
 
 /* Walkout uses the same tag color as the card it announces. */
 .walkout[class*="grade-"] {

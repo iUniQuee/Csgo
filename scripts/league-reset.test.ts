@@ -10,6 +10,19 @@ import { repairSeasonNumber } from '../src/utils/seasonNumber';
 import { reconcileSerialCards, serialClaimKey } from '../src/services/cardSerialService';
 import { dedupeOwnedCards } from '../src/utils/cardCollection';
 import { mergeUniqueLiveDrops } from '../src/utils/liveDropDedupe';
+import {
+  addLedgerKill,
+  clearTabLedger,
+  createTabLedger,
+  ledgerFromTotals,
+  ledgerTotals,
+  parseTabLedger,
+  readTabLedger,
+  tabLedgerKey,
+  writeTabLedger,
+  type TabStorage,
+} from '../src/utils/radarTabLedger';
+import { COIN_REASONS, coinReasonForQuest } from '../src/utils/coinReason';
 import type { LiveDrop } from '../src/services/liveSocialService';
 import type { LeagueTeam } from '../src/utils/matchmakingEngine';
 
@@ -373,6 +386,53 @@ const makeTeams = (): LeagueTeam[] => Array.from({ length: 16 }, (_, index) => (
     2,
     'two distinct saved Standard copies stay separate pulls',
   );
+}
+
+// 10. Radar Tab K/D/A ledger: totals survive a refresh per round and player,
+// and a new match clears the saved numbers.
+{
+  const ledger = createTabLedger();
+  addLedgerKill(ledger, 1, 'us#0', 'them#0', 'us#1');
+  addLedgerKill(ledger, 1, 'them#2', 'us#2');
+  addLedgerKill(ledger, 2, 'us#0', 'them#3');
+  addLedgerKill(ledger, 2, 'us#0', 'them#4');
+  const round1 = ledger.rounds['1'];
+  assert.equal(round1['us#0'].kills, 1, 'round 1 keeps the killer line');
+  assert.equal(round1['them#0'].deaths, 1, 'round 1 keeps the victim line');
+  assert.equal(round1['us#1'].assists, 1, 'round 1 keeps the assist line');
+  assert.equal(ledger.rounds['2']['us#0'].kills, 2, 'round 2 keeps its own kills');
+  const totals = ledgerTotals(ledger);
+  assert.deepEqual(totals.get('us#0'), { kills: 3, deaths: 0, assists: 0 }, 'totals add every round for the player');
+  assert.equal(totals.get('us#2')?.deaths, 1, 'totals add every round for the victim');
+  assert.equal(totals.get('them#3')?.deaths, 1, 'second round victim is counted');
+  const restored = parseTabLedger(JSON.stringify(ledger));
+  assert.deepEqual(ledgerTotals(restored ?? createTabLedger()).get('us#0'), { kills: 3, deaths: 0, assists: 0 }, 'refresh restores the same totals');
+
+  const memory = new Map<string, string>();
+  const storage: TabStorage = {
+    getItem: (key) => memory.get(key) ?? null,
+    setItem: (key, value) => { memory.set(key, value); },
+    removeItem: (key) => { memory.delete(key); },
+  };
+  writeTabLedger(storage, 'live-radar', ledger);
+  assert.equal(readTabLedger(storage, 'live-radar')?.rounds['2']['us#0'].kills, 2, 'stored ledger reads back');
+  assert.equal(memory.has(tabLedgerKey('live-radar')), true, 'ledger uses its own storage key');
+  clearTabLedger(storage, 'live-radar');
+  assert.equal(readTabLedger(storage, 'live-radar'), null, 'new match clears the old ledger');
+  assert.deepEqual(ledgerTotals(createTabLedger()).size, 0, 'new match starts with empty totals');
+
+  const legacy = new Map([['us#4', { kills: 4, deaths: 2, assists: 1 }]]);
+  assert.deepEqual(ledgerTotals(ledgerFromTotals(legacy)).get('us#4'), { kills: 4, deaths: 2, assists: 1 }, 'older saved tabs still restore');
+}
+
+// 11. Coin ledger reasons cover every client action and quest id.
+{
+  for (const reason of ['league_win', 'league_loss', 'league_draw', 'scrim_win', 'quest_scrim', 'quest_packs', 'quest_train', 'level_reward', 'streak', 'achievement', 'album_milestone', 'pack_buy', 'market_buy', 'market_sell', 'quick_sell', 'trade_up', 'promotion', 'other']) {
+    assert.ok((COIN_REASONS as readonly string[]).includes(reason), `missing coin reason ${reason}`);
+  }
+  assert.equal(coinReasonForQuest('packs'), 'quest_packs');
+  assert.equal(coinReasonForQuest('train'), 'quest_train');
+  assert.equal(coinReasonForQuest('scrim'), 'quest_scrim');
 }
 
 console.log('league reset tests passed');

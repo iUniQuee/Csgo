@@ -1,6 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Volume2, VolumeX } from 'lucide-react';
 import { isSoundMuted, setSoundMuted, subscribeSoundMuted } from '../utils/sound';
+import {
+  addLedgerKill,
+  clearTabLedger,
+  createTabLedger,
+  ledgerFromTotals,
+  ledgerTotals,
+  readTabLedger,
+  writeTabLedger,
+  type TabLedger,
+  type TabStatLine,
+} from '../utils/radarTabLedger';
 import { mulberry32, type Rng, type SimRole } from '../matchEngine';
 import { adrFromDamage, roundMvp } from '../services/matchStats';
 import {
@@ -405,8 +416,6 @@ export type RadarRoundResult = {
   kills: Kill[];
 };
 type Smoke = { id: string; x: number; y: number; radius: number; at: number; until: number };
-/** One player's live Tab-scoreboard line: the radar's own events, round by round. */
-type TabStatLine = { kills: number; deaths: number; assists: number };
 type Fire = { id: string; x: number; y: number; radius: number; at: number; until: number; owner: string };
 type Flash = { id: string; x: number; y: number; at: number; until: number };
 type Clutch = { side: Side; name: string; enemies: number } | null;
@@ -1695,12 +1704,29 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
   useEffect(() => { rngRef.current = rngFor(round); }, [seed, round]);
   // The saved round comes back with its Tab totals, so a reload keeps the whole
   // match's K/D/A instead of only the round that is still live.
-  const initial = useRef<{ state: RadarState; tab: Map<string, TabStatLine> | null } | null>(null);
+  const initial = useRef<{ state: RadarState; tab: Map<string, TabStatLine> | null; ledger: TabLedger } | null>(null);
   if (!initial.current) {
     const saved = readSavedRadarState(storageKey, mapId, round);
-    initial.current = saved
-      ? { state: saved.state, tab: migrateSavedTab(saved.tab, ourRoster, theirRoster) }
-      : { state: createRadarRound(map, ourRoster, theirRoster, swapSides, round), tab: null };
+    let storedLedger: TabLedger | null = null;
+    if (storageKey && typeof window !== 'undefined') {
+      try {
+        storedLedger = readTabLedger(window.localStorage, storageKey);
+      } catch { storedLedger = null; }
+    }
+    const savedTab = saved ? migrateSavedTab(saved.tab, ourRoster, theirRoster) : null;
+    const hasStoredLedger = Boolean(storedLedger && Object.keys(storedLedger.rounds).length);
+    const ledger = hasStoredLedger
+      ? (storedLedger as TabLedger)
+      : savedTab && savedTab.size
+        ? ledgerFromTotals(savedTab)
+        : createTabLedger();
+    const totals = ledgerTotals(ledger);
+    const restoredTab = totals.size ? totals : savedTab;
+    initial.current = {
+      state: saved ? saved.state : createRadarRound(map, ourRoster, theirRoster, swapSides, round),
+      tab: restoredTab && restoredTab.size ? restoredTab : null,
+      ledger,
+    };
   }
   const [state, setState] = useState<RadarState>(() => (initial.current as { state: RadarState }).state);
   const stateRef = useRef(state);
@@ -1770,6 +1796,7 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
   // match starts, sides swap at half-time and cards can change, and none of
   // that may move a line or leave a kill uncounted.
   const tabStatsRef = useRef<Map<string, TabStatLine>>(initial.current?.tab ?? new Map());
+  const tabLedgerRef = useRef<TabLedger>((initial.current as { ledger: TabLedger }).ledger);
   // Every kill already inside the restored totals is marked as counted, so the
   // first effect pass can never count the restored round twice.
   const seenKillsRef = useRef<Set<string>>(new Set(
@@ -1779,11 +1806,15 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
   useEffect(() => {
     // A new map restarts at round 1; a roster update mid-match keeps the totals.
     if (round < lastRoundRef.current) {
+      tabLedgerRef.current = createTabLedger();
       tabStatsRef.current = new Map();
       seenKillsRef.current = new Set();
+      if (storageKey && typeof window !== 'undefined') {
+        try { clearTabLedger(window.localStorage, storageKey); } catch { /* storage unavailable */ }
+      }
     }
     lastRoundRef.current = round;
-  }, [round]);
+  }, [round, storageKey]);
   useEffect(() => {
     const lines = tabStatsRef.current;
     const bump = (slot: string, metric: keyof TabStatLine): void => {
@@ -1802,14 +1833,25 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
       const index = roster.findIndex((player) => player.name === name);
       return slotKey(team, index >= 0 ? index : 0);
     };
+    let changed = false;
     state.kills.forEach((kill) => {
       if (seenKillsRef.current.has(kill.id)) return;
       seenKillsRef.current.add(kill.id);
-      bump(slotOf(kill.killerSide, kill.killerSlot, kill.killer), 'kills');
-      bump(slotOf(kill.victimSide, kill.victimSlot, kill.victim), 'deaths');
-      if (kill.assist) bump(slotOf(kill.assist.side, kill.assist.slot, kill.assist.name), 'assists');
+      const killerSlot = slotOf(kill.killerSide, kill.killerSlot, kill.killer);
+      const victimSlot = slotOf(kill.victimSide, kill.victimSlot, kill.victim);
+      const assistSlot = kill.assist ? slotOf(kill.assist.side, kill.assist.slot, kill.assist.name) : undefined;
+      bump(killerSlot, 'kills');
+      bump(victimSlot, 'deaths');
+      if (assistSlot) bump(assistSlot, 'assists');
+      addLedgerKill(tabLedgerRef.current, state.round, killerSlot, victimSlot, assistSlot);
+      changed = true;
     });
-  }, [state.kills, ourSide]);
+    // Save the per-round ledger right away: a refresh during the settled round
+    // still shows the whole match's K/D/A, even before the next round starts.
+    if (changed && storageKey && typeof window !== 'undefined') {
+      try { writeTabLedger(window.localStorage, storageKey, tabLedgerRef.current); } catch { /* storage unavailable */ }
+    }
+  }, [state.kills, state.round, ourSide, storageKey]);
 
   // Persist the live round so a reload continues it instead of replaying R1.
   // A settled round is never stored: the parent scores it and advances the
