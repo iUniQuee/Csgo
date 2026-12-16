@@ -1514,6 +1514,7 @@ declare
   v_price integer := floor(coalesce(p_price, 0));
   v_listing_id uuid := gen_random_uuid();
   v_club text;
+  v_level integer;
   v_now_ms bigint := (extract(epoch from now()) * 1000)::bigint;
   v_snapshot jsonb;
   v_squad jsonb;
@@ -1532,6 +1533,14 @@ begin
   end if;
   v_save := case when jsonb_typeof(v_profile.save_data) = 'object' then v_profile.save_data else '{}'::jsonb end;
   v_club := coalesce(nullif(v_profile.club_name, ''), 'CLUB');
+  v_level := public.srv_manager_level(greatest(0, coalesce(
+    case when (v_save ->> 'managerXp') ~ '^[0-9]+$' then (v_save ->> 'managerXp')::integer end,
+    v_profile.xp,
+    0
+  )));
+  if v_level < 6 then
+    raise exception using errcode = 'P0001', message = 'MARKET_LEVEL_REQUIRED';
+  end if;
 
   if p_kind = 'card' then
     v_owned := case when jsonb_typeof(v_save -> 'owned') = 'array' then v_save -> 'owned'
@@ -1627,6 +1636,7 @@ declare
   v_coaches jsonb;
   v_is_coach boolean;
   v_instance text;
+  v_xp integer;
 begin
   if v_uid is null then
     raise exception using errcode = 'P0001', message = 'UNAUTHORIZED';
@@ -1637,6 +1647,14 @@ begin
   end if;
   select * into v_profile from public.profiles where id = v_uid for update;
   v_save := case when jsonb_typeof(v_profile.save_data) = 'object' then v_profile.save_data else '{}'::jsonb end;
+  v_xp := greatest(0, coalesce(
+    case when (v_save ->> 'managerXp') ~ '^[0-9]+$' then (v_save ->> 'managerXp')::integer end,
+    v_profile.xp,
+    0
+  ));
+  if public.srv_manager_level(v_xp) < 6 then
+    raise exception using errcode = 'P0001', message = 'MARKET_LEVEL_REQUIRED';
+  end if;
   v_snapshot := v_listing.card_snapshot;
   v_is_coach := coalesce(v_snapshot ->> 'kind', '') = 'coach';
   v_instance := coalesce(v_snapshot ->> 'instanceId', '');
@@ -1688,6 +1706,7 @@ declare
   v_pulls jsonb;
   v_new_ids jsonb;
   v_instance text;
+  v_xp integer;
 begin
   if v_uid is null then
     raise exception using errcode = 'P0001', message = 'UNAUTHORIZED';
@@ -1722,6 +1741,14 @@ begin
   end if;
   v_new_coins := v_old_coins - v_price;
   v_save := case when jsonb_typeof(v_profile.save_data) = 'object' then v_profile.save_data else '{}'::jsonb end;
+  v_xp := greatest(0, coalesce(
+    case when (v_save ->> 'managerXp') ~ '^[0-9]+$' then (v_save ->> 'managerXp')::integer end,
+    v_profile.xp,
+    0
+  ));
+  if public.srv_manager_level(v_xp) < 6 then
+    raise exception using errcode = 'P0001', message = 'MARKET_LEVEL_REQUIRED';
+  end if;
   if v_is_coach then
     v_import := v_import - 'kind';
     v_coaches := case when jsonb_typeof(v_save -> 'ownedCoaches') = 'array' then v_save -> 'ownedCoaches' else '[]'::jsonb end;
@@ -1792,6 +1819,14 @@ begin
   select * into v_profile from public.profiles where id = v_uid for update;
   if not found then
     raise exception using errcode = 'P0001', message = 'PROFILE_NOT_FOUND';
+  end if;
+  v_level := public.srv_manager_level(greatest(0, coalesce(
+    case when jsonb_typeof(v_profile.save_data) = 'object' and (v_profile.save_data ->> 'managerXp') ~ '^[0-9]+$' then (v_profile.save_data ->> 'managerXp')::integer end,
+    v_profile.xp,
+    0
+  )));
+  if v_level < 6 then
+    raise exception using errcode = 'P0001', message = 'MARKET_LEVEL_REQUIRED';
   end if;
   if p_kind = 'coach' then
     select ovr into v_ovr from public.coach_catalog where id = coalesce(v_import ->> 'id', '');
@@ -1894,8 +1929,15 @@ begin
   v_payout := floor(greatest(0, coalesce(v_listing.price, 0)) * 0.95)::integer;
   update public.market_listings set claimed = true where id = p_listing_id;
   select * into v_profile from public.profiles where id = v_uid for update;
-  v_new_coins := greatest(0, coalesce(v_profile.coins, 0)) + v_payout;
   v_save := case when jsonb_typeof(v_profile.save_data) = 'object' then v_profile.save_data else '{}'::jsonb end;
+  if public.srv_manager_level(greatest(0, coalesce(
+    case when (v_save ->> 'managerXp') ~ '^[0-9]+$' then (v_save ->> 'managerXp')::integer end,
+    v_profile.xp,
+    0
+  ))) < 6 then
+    raise exception using errcode = 'P0001', message = 'MARKET_LEVEL_REQUIRED';
+  end if;
+  v_new_coins := greatest(0, coalesce(v_profile.coins, 0)) + v_payout;
   v_save := jsonb_set(v_save, '{coins}', to_jsonb(v_new_coins), true);
   update public.profiles
      set coins = v_new_coins,

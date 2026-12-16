@@ -394,6 +394,7 @@ const cardPower = (card: { ovr: number; aim: number; rfl: number; sns: number; c
 const ownedCardTag = (card: OwnedCard): CardTag =>
   cardTagForCard({ ovr: card.myPro ? card.ovr : cardPower(card).ovr, myPro: card.myPro, oneOfOne: card.oneOfOne, rarity: card.rarity, serial: card.serial });
 const MY_PRO_MIN_LEVEL = 5;
+const MARKET_MIN_LEVEL = 6;
 const MY_PRO_MAX_RANK = 49;
 const MY_PRO_COUNTRIES = ['MN', 'SE', 'DK', 'FI', 'NO', 'GB', 'FR', 'DE', 'PL', 'CZ', 'SK', 'UA', 'RU', 'KZ', 'TR', 'ES', 'PT', 'BR', 'US', 'CA', 'AU', 'CN'];
 const MY_PRO_BASE: Record<Role, Pick<CardPower, 'aim' | 'rfl' | 'sns' | 'clt'>> = {
@@ -5075,6 +5076,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
   };
   const equipClubBadge = (team?: string): void => setProfile((current) => ({ ...current, badge: team }));
   const listOnMarket = async (card: OwnedCard, price: number): Promise<boolean> => {
+    if (level < MARKET_MIN_LEVEL) { setToast(t('Market unlocks at Manager Level 6.')); return false; }
     if (albumLockedIds.has(card.instanceId)) { setToast(t('🔒 Locked to the album — unlock it before listing it on the market.')); return false; }
     if (card.myPro) { setToast(t('MY PRO cards are permanent and cannot be traded.')); return false; }
     if (!cloudUserId) { setToast(t('Sign in with Supabase to trade on the transfer market.')); return false; }
@@ -5092,6 +5094,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     return true;
   };
   const listCoachOnMarket = async (coach: CoachCard, price: number): Promise<boolean> => {
+    if (level < MARKET_MIN_LEVEL) { setToast(t('Market unlocks at Manager Level 6.')); return false; }
     if (ownedCoaches.length <= 1) { setToast(t('Your club needs at least one coach.')); return false; }
     if (coach.instanceId === coachCard) { setToast(t('Unequip the coach before listing it on the market.')); return false; }
     if (coach.instanceId && savedCoaches.includes(coach.instanceId)) { setToast(t('🔒 This coach is in your album — unlock it first.')); return false; }
@@ -5107,6 +5110,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     return true;
   };
   const buyMarketCard = async (listing: MarketListing): Promise<boolean> => {
+    if (level < MARKET_MIN_LEVEL) { setToast(t('Market unlocks at Manager Level 6.')); return false; }
     if ((listing.card as { myPro?: boolean } | null)?.myPro) { setToast(t('MY PRO cards are permanent and cannot be traded.')); return false; }
     if (listing.sellerId === cloudUserId) { setToast(t('That is your own listing.')); return false; }
     if (coins < listing.price) { setToast(`${t('Not enough coins — this card costs')} ${listing.price.toLocaleString()}.`); return false; }
@@ -5140,6 +5144,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     return true;
   };
   const cancelMarketListing = async (listing: MarketListing): Promise<boolean> => {
+    if (level < MARKET_MIN_LEVEL) { setToast(t('Market unlocks at Manager Level 6.')); return false; }
     if (!cloudUserId) return false;
     const persisted = savedMarketListings.find((item) => item.id === listing.id);
     const localOnly = Boolean(listing.local || persisted?.local);
@@ -5234,6 +5239,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     playSound('win');
   };
   const claimMarketSale = async (listing: MarketListing): Promise<boolean> => {
+    if (level < MARKET_MIN_LEVEL) { setToast(t('Market unlocks at Manager Level 6.')); return false; }
     if (!cloudUserId) return false;
     if (marketSaleClaimRef.current.has(listing.id)) return false;
     const persisted = savedMarketListings.find((item) => item.id === listing.id);
@@ -5509,7 +5515,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
         {page === 'squad' && <SquadPage owned={inventory} squad={squad} setSquad={updateSquad} coachCard={coachCard} setCoachCard={setCoachCard} ownedCoaches={ownedCoachCards} coins={coins} coachStars={coachStars} coachWins={coachWins} onEvolveCoach={evolveCoachCard} tactic={tactic} setTactic={setTactic} teamRating={displayTeamOvr} chemistry={chemistry} perks={perks} tactChemBonus={perkValues.chemistry} profile={profile} onGoClub={() => setPage('club')} rosterSync={rosterSync} myPro={myProCard} managerLevel={level} onCreateMyPro={() => setMyProOpen(true)} onInspectMyPro={() => { if (myProCard) { setLiveInspectOnly(false); setLiveInspect(myProCard); } }} onAbsorbMyPro={() => setMyProAbsorbOpen(true)} onMyProPhotoChange={updateMyProPhoto} />}
         {page === 'store' && <StorePage coins={coins} level={level} dailyReadyAt={dailyReadyAt} onBuyPack={purchasePack} rosterSync={rosterSync} streak={streak} onClaimStreak={claimDailyStreak} />}
         {page === 'club' && <ClubPage coins={coins} owned={owned} albumLocks={albumLocks} albumBonusClubs={albumBonusClubs} onToggleAlbumLock={toggleAlbumLock} squad={squad} coachCard={coachCard} ownedCoaches={ownedCoachCards} savedCoaches={savedCoaches} onToggleCoachSave={toggleCoachSave} coachStars={coachStars} coachWins={coachWins} onEvolveCoach={evolveCoachCard} onEquipCoach={setCoachCard} setSquad={updateSquad} newCardIds={newCardIds} badge={profile.badge} albumCoachBonusClubs={albumCoachBonusClubs} albumMilestoneClaims={albumMilestoneClaims} onClaimAlbumMilestone={claimAlbumMilestone} onEquipBadge={equipClubBadge} onSell={quickSell} onSellCoach={quickSellCoach} onUpgrade={upgradeCard} onTradeUp={tradeUpCards} />}
-        {page === 'market' && <MarketPage userId={cloudUserId} coins={coins} owned={inventory} ownedCoaches={ownedCoachCards} coachCard={coachCard} squad={squad} saved={savedMarketListings} savedCoaches={savedCoaches} quickSellPct={perkValues.quickSellPct} onList={listOnMarket} onListCoach={listCoachOnMarket} onBuy={buyMarketCard} onCancel={cancelMarketListing} onClaim={claimMarketSale} />}
+        {page === 'market' && (level < MARKET_MIN_LEVEL ? <MarketLockedPage managerXp={managerXp} /> : <MarketPage userId={cloudUserId} coins={coins} owned={inventory} ownedCoaches={ownedCoachCards} coachCard={coachCard} squad={squad} saved={savedMarketListings} savedCoaches={savedCoaches} quickSellPct={perkValues.quickSellPct} onList={listOnMarket} onListCoach={listCoachOnMarket} onBuy={buyMarketCard} onCancel={cancelMarketListing} onClaim={claimMarketSale} />)}
         {page === 'arena' && <ArenaPage managerTitle={profile.title} managerName={profile.nickname || 'NEW MANAGER'} displayOvr={displayTeamOvr} userId={cloudUserId} serverDivision={serverDivision} teamRating={teamRating} chemistry={chemistry} perks={perks} teamName={profile.teamName} emblem={profile.emblem} accent={profile.accent} league={league} setLeague={applyLeague} onWin={awardArenaWin} onMvpBonus={awardMvpBonus} squad={squadDuelists} ecosystem={ecosystem.teams} scrimWins={quests.day === dayKeyOf(Date.now()) ? quests.scrimWins : 0} scrimsPlayed={quests.day === dayKeyOf(Date.now()) ? quests.scrims : 0} onScrimmage={resolveScrimmage} onCareerMatch={recordCareerMatch} recentForm={career.recent} liveSlotRef={liveSlotRef} tactic={tactic} setTactic={setTactic} coachTactical={coachTacticalBonus} onTrade={openTradeWith} lastMatchReport={lastMatchReport} onSaveMatchReport={recordMatchReport} />}
         {page === 'profile' && <ErrorBoundary
           title={t('Profile could not load')}
@@ -7429,6 +7435,24 @@ const readBotMarket = (): BotMarketRotation => {
   } catch { /* storage unavailable: rotate in memory */ }
   return freshBotMarket();
 };
+
+function MarketLockedPage({ managerXp }: { managerXp: number }) {
+  const { t } = useI18n();
+  const level = managerLevel(managerXp);
+  const xpToNext = Math.max(0, levelFloorXp(MARKET_MIN_LEVEL) - Math.max(0, managerXp));
+  return <><PageTitle eyebrow="TRANSFERS" title="Market" />
+    <section className="market-locked-panel">
+      <span className="market-locked-icon" aria-hidden="true">🔒</span>
+      <div className="eyebrow orange">{t('MANAGER LEVEL 6 REQUIRED')}</div>
+      <h3>{t('Market unlocks at Manager Level 6')}</h3>
+      <p>{t('Reach Manager Level 6 to buy and sell cards.')}</p>
+      <div className="market-locked-stats">
+        <span>{t('Current level')} <b>LV {level} / {MARKET_MIN_LEVEL}</b></span>
+        <span>{t('XP to next level')} <b>{xpToNext.toLocaleString()} XP</b></span>
+      </div>
+    </section>
+  </>;
+}
 
 function MarketPage({ userId, coins, owned, ownedCoaches, coachCard, squad, saved = [], savedCoaches = [], quickSellPct = 0, onList, onListCoach, onBuy, onCancel, onClaim }: { userId: string | null; coins: number; owned: OwnedCard[]; ownedCoaches: CoachCard[]; coachCard: string; squad: Record<Role, string>; saved?: MarketListing[]; savedCoaches?: string[]; quickSellPct?: number; onList: (card: OwnedCard, price: number) => Promise<boolean>; onListCoach: (coach: CoachCard, price: number) => Promise<boolean>; onBuy: (listing: MarketListing) => Promise<boolean>; onCancel: (listing: MarketListing) => Promise<boolean>; onClaim: (listing: MarketListing) => Promise<boolean> }) {
   const { t } = useI18n();

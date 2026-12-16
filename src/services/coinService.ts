@@ -36,10 +36,11 @@ const ERROR_MESSAGES: Record<string, string> = {
   SCRIM_CAP: 'Daily paid-win cap reached.',
   TRADE_NOT_FOUND: 'That trade is no longer available.',
   INVALID_KIND: 'Unknown action.',
+  MARKET_LEVEL_REQUIRED: 'Market unlocks at Manager Level 6.',
   CONFIG_MISSING: 'Run supabase/profile-server.sql in the Supabase SQL editor first.',
 };
 
-const CODE_PATTERN = /(UNAUTHORIZED|PROFILE_NOT_FOUND|CARD_NOT_FOUND|COACH_NOT_FOUND|MY_PRO_PROTECTED|MY_PRO_MISSING|ALBUM_LOCKED|CARD_IN_SQUAD|LAST_COACH|COACH_EQUIPPED|INVALID_FODDER|INSUFFICIENT_COINS|MAX_STAR|NOT_ENOUGH_WINS|INVALID_PRICE|LISTING_NOT_FOUND|OWN_LISTING|INVALID_IMPORT|ALREADY_CLAIMED|NO_LEVEL_REWARD|INVALID_REWARD|NOT_ELIGIBLE|SCRIM_CAP|TRADE_NOT_FOUND|INVALID_KIND|INVALID_REQUEST)/;
+const CODE_PATTERN = /(UNAUTHORIZED|PROFILE_NOT_FOUND|CARD_NOT_FOUND|COACH_NOT_FOUND|MY_PRO_PROTECTED|MY_PRO_MISSING|ALBUM_LOCKED|CARD_IN_SQUAD|LAST_COACH|COACH_EQUIPPED|INVALID_FODDER|INSUFFICIENT_COINS|MAX_STAR|NOT_ENOUGH_WINS|INVALID_PRICE|LISTING_NOT_FOUND|OWN_LISTING|INVALID_IMPORT|ALREADY_CLAIMED|NO_LEVEL_REWARD|INVALID_REWARD|NOT_ELIGIBLE|SCRIM_CAP|TRADE_NOT_FOUND|INVALID_KIND|MARKET_LEVEL_REQUIRED|INVALID_REQUEST)/;
 const CONFIG_PATTERN = /(quick_sell_card_atomic|quick_sell_coach_atomic|evolve_card_atomic|evolve_coach_atomic|absorb_my_pro_atomic|claim_reward|market_list_atomic|market_cancel_atomic|market_buy_atomic|market_buy_bot_atomic|market_claim_atomic|trade_escrow_coins|trade_settle_coins|save_profile|does not exist|schema cache)/i;
 
 const readErrorCode = (message: string, fallback = 'SERVER_ERROR'): string => {
