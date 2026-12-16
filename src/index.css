@@ -5672,10 +5672,10 @@ html[lang="mn"] .coach-fut-card .card-stats.coach-fut-stats { font-size: 6px; le
   align-items: center;
   justify-content: center;
   padding: 0.9cqw 2.1cqw;
-  border: 1.2px solid rgba(245, 196, 81, .96);
+  border: none;
   border-radius: .85cqw;
   background: transparent;
-  color: #fde68a;
+  color: #78350f;
   font-size: 5.2cqw;
   font-weight: 900;
   line-height: 1.2;
