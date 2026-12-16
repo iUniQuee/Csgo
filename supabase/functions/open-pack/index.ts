@@ -63,7 +63,7 @@ Deno.serve(async (req: Request) => {
     async getProfile(id) {
       const { data, error } = await admin
         .from('profiles')
-        .select('id, coins, level, xp, manager_name, club_name, save_data')
+        .select('id, coins, level, xp, manager_name, club_name, save_data, free_packs, daily_claim_at, icon_pity')
         .eq('id', id)
         .maybeSingle();
       if (error) throw error;

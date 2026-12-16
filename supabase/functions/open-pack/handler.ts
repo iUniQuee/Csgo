@@ -16,6 +16,10 @@ export type PackProfileRow = {
   manager_name?: string | null;
   club_name?: string | null;
   save_data?: Record<string, unknown> | null;
+  /** Server-only pack state columns (see supabase/profile-server.sql). */
+  free_packs?: unknown;
+  daily_claim_at?: number | null;
+  icon_pity?: number | null;
 };
 
 export type ExistingPurchase = {
@@ -121,8 +125,9 @@ export async function handleOpenPack(
     if (!profile) return errorResult(404, 'PROFILE_NOT_FOUND', 'Club profile not found.');
     const saveData = readSaveData(profile);
     const now = deps.now ? deps.now() : Date.now();
-    const dailyClaimAt = Math.max(0, Math.floor(Number(saveData.dailyClaimAt) || 0));
-    const storedPity = saveData.iconPity;
+    // Pack state lives in server columns only; save_data is never trusted.
+    const dailyClaimAt = Math.max(0, Math.floor(Number(profile.daily_claim_at) || 0));
+    const storedPity = profile.icon_pity;
     const pity = typeof storedPity === 'number' && Number.isFinite(storedPity)
       ? Math.max(0, Math.min(30, Math.floor(storedPity)))
       : clientPity;
@@ -133,8 +138,8 @@ export async function handleOpenPack(
     const ownedCoachIds = ownedCoaches
       .map((coach) => (coach && typeof coach === 'object' ? String((coach as { id?: unknown }).id ?? '') : String(coach ?? '')))
       .filter(Boolean);
-    const freePacks = Array.isArray(saveData.freePacks)
-      ? saveData.freePacks.filter((entry): entry is string => typeof entry === 'string')
+    const freePacks = Array.isArray(profile.free_packs)
+      ? profile.free_packs.filter((entry): entry is string => typeof entry === 'string')
       : [];
 
     const plan = planPackOpen(

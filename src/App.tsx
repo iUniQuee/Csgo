@@ -217,7 +217,7 @@ const clearLiveResult = (userId: string | null): void => {
 };
 import { DEFAULT_ACCENT, EMBLEM_ACCENTS, EMBLEMS, TeamEmblem, type EmblemId } from './emblems';
 import { loadCloudProfile, saveCloudProfile } from './services/profileService';
-import { quickSellCardOnServer } from './services/coinService';
+import { absorbMyProOnServer, claimRewardOnServer, evolveCardOnServer, evolveCoachOnServer, marketBuyBotOnServer, marketBuyOnServer, marketCancelOnServer, marketClaimOnServer, marketListOnServer, quickSellCardOnServer, quickSellCoachOnServer, tradeEscrowCoinsOnServer, tradeSettleCoinsOnServer } from './services/coinService';
 import { isSupabaseConfigured } from './services/supabase';
 import { fetchMonthlyRoster, fallbackRosterSync, monthYearLabel, syncStateFromRoster, type MonthlyRoster, type RosterSyncState } from './services/rosterService';
 import { authErrorMessage, authService, type AuthSession } from './services/authService';
@@ -1597,16 +1597,16 @@ type PriceableCard = { tier: Tier; ovr?: number; oneOfOne?: boolean; rarity?: st
  */
 type EconomyBand = { rarity: string; quickSell: number; min: number; max: number };
 const ECONOMY_BANDS = {
-  ovr45: { rarity: 'Common', quickSell: 80, min: 90, max: 300 },
-  ovr50: { rarity: 'Common', quickSell: 230, min: 300, max: 800 },
-  ovr55: { rarity: 'Uncommon', quickSell: 600, min: 800, max: 1_500 },
-  ovr60: { rarity: 'Uncommon', quickSell: 1_150, min: 1_500, max: 3_000 },
-  ovr65: { rarity: 'Uncommon', quickSell: 2_250, min: 3_000, max: 6_000 },
-  ovr70: { rarity: 'Rare', quickSell: 4_500, min: 6_000, max: 12_000 },
-  ovr75: { rarity: 'Rare', quickSell: 8_500, min: 12_000, max: 22_000 },
-  ovr80: { rarity: 'Legendary', quickSell: 16_500, min: 22_000, max: 45_000 },
-  ovr85: { rarity: 'Epic', quickSell: 33_500, min: 45_000, max: 90_000 },
-  ovr90: { rarity: 'Mythic', quickSell: 70_000, min: 90_000, max: 400_000 },
+  ovr45: { rarity: 'Common', quickSell: 40, min: 90, max: 300 },
+  ovr50: { rarity: 'Common', quickSell: 60, min: 300, max: 800 },
+  ovr55: { rarity: 'Uncommon', quickSell: 120, min: 800, max: 1_500 },
+  ovr60: { rarity: 'Uncommon', quickSell: 240, min: 1_500, max: 3_000 },
+  ovr65: { rarity: 'Uncommon', quickSell: 450, min: 3_000, max: 6_000 },
+  ovr70: { rarity: 'Rare', quickSell: 750, min: 6_000, max: 12_000 },
+  ovr75: { rarity: 'Rare', quickSell: 1_250, min: 12_000, max: 22_000 },
+  ovr80: { rarity: 'Legendary', quickSell: 1_800, min: 22_000, max: 45_000 },
+  ovr85: { rarity: 'Epic', quickSell: 3_000, min: 45_000, max: 90_000 },
+  ovr90: { rarity: 'Mythic', quickSell: 5_000, min: 90_000, max: 400_000 },
 } satisfies Record<string, EconomyBand>;
 const economyBandForOvr = (ovr: number): EconomyBand =>
   ovr >= 90 ? ECONOMY_BANDS.ovr90
@@ -2950,7 +2950,7 @@ const PACK_DESCRIPTIONS: Record<PackId, { description: string; odds: string }> =
 };
 const packDefinitions: PackDefinition[] = [
   { id: 'daily', name: 'Daily Free Pack', price: 0, tier: 'Common', art: 'FREE', tagline: 'Every day at 00:00', ...PACK_DESCRIPTIONS.daily, count: 3, badge: 'FREE DAILY', color: '#34d399', soft: 'rgba(52,211,153,.14)' },
-  { id: 'starter', name: 'Starter Pack', price: 550, tier: 'Common', art: 'STARTER', tagline: 'Build the base', ...PACK_DESCRIPTIONS.starter, count: 3, badge: 'BEST VALUE', color: '#cbd5e1', soft: 'rgba(203,213,225,.14)' },
+  { id: 'starter', name: 'Starter Pack', price: 1000, tier: 'Common', art: 'STARTER', tagline: 'Build the base', ...PACK_DESCRIPTIONS.starter, count: 3, badge: 'BEST VALUE', color: '#cbd5e1', soft: 'rgba(203,213,225,.14)' },
   { id: 'prime', name: 'Prime Pack', price: 1200, tier: 'Rare', art: 'PRIME', tagline: 'Prime talent', ...PACK_DESCRIPTIONS.prime, count: 3, badge: 'MOST POPULAR', color: '#facc15', soft: 'rgba(250,204,21,.14)' },
   { id: 'wonderkid', name: 'Wonderkid Pack', price: 3000, tier: 'Mythic', art: 'WONDER', tagline: 'Diamond chase', ...PACK_DESCRIPTIONS.wonderkid, count: 3, badge: 'DIAMOND CHASE', color: '#3b82f6', soft: 'rgba(59,130,246,.16)' },
   { id: 'legend', name: 'Legend Pack', price: 22000, tier: '1 of 1', art: 'LEGEND', tagline: 'The summit', ...PACK_DESCRIPTIONS.legend, count: 3, badge: 'CHASE PACK', color: '#ef4444', soft: 'rgba(239,68,68,.16)' },
@@ -3138,6 +3138,7 @@ function App() {
   const coinReasonRef = useRef<{ reason: CoinReason; ref: string | null } | null>(null);
   const coinReasonStampRef = useRef(0);
   const saveErrorToastRef = useRef(false);
+  const levelRewardClaimRef = useRef(false);
   /** Every balance change names its ledger reason before the save reads it. */
   const setCoins = useCallback((next: number | ((current: number) => number), reason: CoinReason = 'other', ref?: string): void => {
     coinReasonStampRef.current += 1;
@@ -3624,7 +3625,7 @@ function App() {
         setAlbumBonusClubs(Array.isArray(snapshot.albumBonusClubs) ? snapshot.albumBonusClubs.filter((club): club is string => typeof club === 'string') : []);
         setAlbumCoachBonusClubs(Array.isArray(snapshot.albumCoachBonusClubs) ? snapshot.albumCoachBonusClubs.filter((club): club is string => typeof club === 'string') : []);
         setAlbumMilestoneClaims(normalizeAlbumMilestoneClaims(snapshot.albumMilestoneClaims));
-        setFreePacks(Array.isArray(snapshot.freePacks) ? snapshot.freePacks.filter((id): id is PackId => packCatalog.some((item) => item.id === id)) : []);
+        setFreePacks(remote.packFreePacks.filter((id): id is PackId => packCatalog.some((item) => item.id === id)));
         setSquad(restoredSquad);
         const coachSave = readOwnedCoaches(
           progressRestore ? [...(Array.isArray(snapshot.ownedCoaches) ? snapshot.ownedCoaches : []), RESTORE_COACH_ID] : snapshot.ownedCoaches,
@@ -3643,8 +3644,9 @@ function App() {
         setPage(snapshot.page ?? 'squad');
         setNewCardIds([]);
         setManagerXp(xp);
-        setRewardedLevel(progressRestore ? Math.max(managerLevel(xp), Math.floor(Number(snapshot.rewardedLevel) || 1)) : Math.max(1, Math.floor(Number(snapshot.rewardedLevel) || managerLevel(xp))));
-        setDailyClaimAt(Math.max(0, Number(snapshot.dailyClaimAt) || 0));
+        setRewardedLevel(Math.max(1, Math.floor(remote.packRewardedLevel || 1)));
+        setDailyClaimAt(Math.max(0, Number(remote.packDailyClaimAt) || 0));
+        setIconPity(Math.max(0, Math.min(PITY_LIMIT, Number(remote.packIconPity) || 0)));
         setQuests(restoredQuests);
         setClaimedClubs(Array.isArray(snapshot.claimedClubs) ? snapshot.claimedClubs : remote.claimedClubs);
         setCareer(restoredCareer);
@@ -3716,8 +3718,10 @@ function App() {
       setTactic('Balanced');
       setQuiz(createQuizState(today));
       setManagerXp(restoredXp);
-      setRewardedLevel(managerLevel(restoredXp));
-      setDailyClaimAt(0);
+      setRewardedLevel(Math.max(1, Math.floor(remote.packRewardedLevel || 1)));
+      setDailyClaimAt(Math.max(0, Number(remote.packDailyClaimAt) || 0));
+      setIconPity(Math.max(0, Math.min(PITY_LIMIT, Number(remote.packIconPity) || 0)));
+      setFreePacks(remote.packFreePacks.filter((id): id is PackId => packCatalog.some((item) => item.id === id)));
       setQuests(restoredQuests);
       setCareer(restoredCareer);
       setLeague(restoredLeague);
@@ -3981,10 +3985,22 @@ function App() {
         const coins = usedServer && serverMatches.length
           ? serverMatches.reduce((sum, match) => sum + match.coins, 0)
           : result.coins;
-        if (coins) setCoins((value) => value + coins, leagueCoinReason(matches, Boolean(result.dayResult?.promoted)), `league:${recapDayKey}`);
+        if (coins) {
+          if (cloudUserId) {
+            const reward = await claimRewardOnServer(leagueCoinReason(matches, Boolean(result.dayResult?.promoted)), `league:${recapDayKey}`, coins);
+            if (reward.ok) applyServerCoins(reward.coins);
+          } else {
+            setCoins((value) => value + coins, leagueCoinReason(matches, Boolean(result.dayResult?.promoted)), `league:${recapDayKey}`);
+          }
+        }
         setRecap({ matches, coins, day: result.dayResult });
       } else if (result.coins) {
-        setCoins((value) => value + result.coins, 'other', `league:${recapDayKey}`);
+        if (cloudUserId) {
+          const reward = await claimRewardOnServer('league', `league:${recapDayKey}`, result.coins);
+          if (reward.ok) applyServerCoins(reward.coins);
+        } else {
+          setCoins((value) => value + result.coins, 'other', `league:${recapDayKey}`);
+        }
       }
     }
     // Automatic league slots keep MY PRO progressing while the manager is away.
@@ -4118,6 +4134,12 @@ function App() {
     setRecap((current) => current ?? { matches: [], coins: 0, day: notice });
   }, [hydrated, showCreation, league.movementNotice]);
 
+  /** Applies a server reward result: coins, free packs and rewarded level. */
+  const adoptReward = useCallback((result: { coins: number; freePacks: string[] | null; rewardedLevel?: number }): void => {
+    applyServerCoins(result.coins);
+    if (result.freePacks) setFreePacks(result.freePacks.filter((id): id is PackId => packCatalog.some((item) => item.id === id)));
+    if (typeof result.rewardedLevel === 'number') setRewardedLevel(result.rewardedLevel);
+  }, [applyServerCoins]);
   const level = managerLevel(managerXp);
   const perks = useMemo<Perk[]>(() => [profile.perk, ...(profile.perk2 ? [profile.perk2] : [])], [profile.perk, profile.perk2]);
   // Slot 1 scales at LVL 15 / 30, Slot 2 (unlocked LVL 5) at LVL 20 / 40.
@@ -4167,27 +4189,43 @@ function App() {
     divisionRank,
     bestStreak: Math.max(achievements.stats.bestStreak, streak.count),
   };
-  const claimAchievement = (id: string): void => {
+  const claimAchievement = async (id: string): Promise<void> => {
     const def = ACHIEVEMENTS.find((entry) => entry.id === id);
     if (!def || achievements.claimed.includes(id) || achievementClaimRef.current.has(id)) return;
     if (achievementProgress(def, achievementCtx) < def.target) return;
     achievementClaimRef.current.add(id);
+    let reward = def.reward;
+    if (cloudUserId) {
+      const result = await claimRewardOnServer('achievement', def.id);
+      if (!result.ok) { achievementClaimRef.current.delete(id); setToast(result.message); return; }
+      reward = result.amount;
+      adoptReward(result);
+    } else {
+      setCoins((value) => value + def.reward, 'achievement', def.id);
+    }
     setAchievements((current) => current.claimed.includes(id) ? current : { ...current, claimed: [...current.claimed, id] });
-    setCoins((value) => value + def.reward, 'achievement', def.id);
-    setToast(`🏆 ${t(def.name)} · +${def.reward.toLocaleString()} ${t('coins')}${def.title ? ` · ${t('Title unlocked:')} ${t(def.title)}` : ''}`);
+    setToast(`🏆 ${t(def.name)} · +${reward.toLocaleString()} ${t('coins')}${def.title ? ` · ${t('Title unlocked:')} ${t(def.title)}` : ''}`);
   };
   const equipTitle = (title?: string): void => {
     setProfile((current) => ({ ...current, title }));
     setToast(title ? `🏅 ${t('Title equipped:')} ${t(title)}` : t('Profile title removed.'));
   };
   const albumCardCount = Object.keys(albumLocks).length;
-  const claimAlbumMilestone = (target: number): void => {
+  const claimAlbumMilestone = async (target: number): Promise<void> => {
     const reward = ALBUM_MILESTONES.find((item) => item.target === target);
     if (!reward || albumMilestoneClaims.includes(target) || albumCardCount < target) return;
+    let coinsReward = reward.coins;
+    if (cloudUserId) {
+      const result = await claimRewardOnServer('album_milestone', String(target));
+      if (!result.ok) { setToast(result.message); return; }
+      coinsReward = result.amount;
+      adoptReward(result);
+    } else {
+      setCoins((current) => current + reward.coins, 'album_milestone', `album:${target}`);
+      if (reward.pack) setFreePacks((current) => [...current, reward.pack as PackId]);
+    }
     setAlbumMilestoneClaims((current) => current.includes(target) ? current : [...current, target]);
-    setCoins((current) => current + reward.coins, 'album_milestone', `album:${target}`);
-    if (reward.pack) setFreePacks((current) => [...current, reward.pack as PackId]);
-    setToast(`📚 ${target === ALBUM_TOTAL_CARDS ? t('FULL ALBUM COMPLETE') : `${target.toLocaleString()} ${t('album cards')}`} · +${reward.coins.toLocaleString()} ${t('coins')}${reward.pack ? ` · 1× ${t(reward.pack === 'legend' ? 'Legend Pack' : 'Prime Pack')}` : ''}${reward.title ? ` · ${t('Title unlocked:')} ${GRAND_COLLECTOR_TITLE}` : ''}`);
+    setToast(`📚 ${target === ALBUM_TOTAL_CARDS ? t('FULL ALBUM COMPLETE') : `${target.toLocaleString()} ${t('album cards')}`} · +${coinsReward.toLocaleString()} ${t('coins')}${reward.pack ? ` · 1× ${t(reward.pack === 'legend' ? 'Legend Pack' : 'Prime Pack')}` : ''}${reward.title ? ` · ${t('Title unlocked:')} ${GRAND_COLLECTOR_TITLE}` : ''}`);
     playSound('win');
   };
   // 6/6 = all five album players plus the club's head coach. The reward is
@@ -4201,6 +4239,25 @@ function App() {
     });
     if (!newly.length) return;
     setAlbumCoachBonusClubs((current) => [...new Set([...current, ...newly])]);
+    if (cloudUserId) {
+      void (async () => {
+        let lastCoins = coins;
+        let lastPacks: string[] | null = null;
+        let total = 0;
+        for (const clubName of newly) {
+          const result = await claimRewardOnServer('album_coach', clubName);
+          if (!result.ok) { setToast(result.message); return; }
+          lastCoins = result.coins;
+          lastPacks = result.freePacks;
+          total += result.amount;
+        }
+        applyServerCoins(lastCoins);
+        if (lastPacks) setFreePacks(lastPacks.filter((id): id is PackId => packCatalog.some((item) => item.id === id)));
+        setToast(`🎧 ${newly.join(', ')} · 6/6 ${t('TEAM + COACH')} · +${total.toLocaleString()} ${t('coins')} · 1× ${t('Prime Pack')}`);
+        playSound('win');
+      })();
+      return;
+    }
     setCoins((current) => current + newly.length * ALBUM_COACH_COIN_BONUS, 'album_milestone', `album-coach:${newly.join(',')}`);
     setFreePacks((current) => [...current, ...newly.map(() => 'prime' as PackId)]);
     setToast(`🎧 ${newly.join(', ')} · 6/6 ${t('TEAM + COACH')} · +${(newly.length * ALBUM_COACH_COIN_BONUS).toLocaleString()} ${t('coins')} · 1× ${t('Prime Pack')}`);
@@ -4208,27 +4265,37 @@ function App() {
   }, [hydrated, albumBonusClubs, albumCoachBonusClubs, ownedCoaches]);
 
   /* ---------------------------------------------------- daily streak ----- */
-  const claimDailyStreak = (): void => {
+  const claimDailyStreak = async (): Promise<void> => {
     const now = Date.now();
     const today = dayKeyOf(now);
     const yesterday = dayKeyOf(now - 86400000);
-    const day = streakClaimDay(streak, today, yesterday);
-    if (!day || streakLockRef.current === today) { setToast(t('Today\'s streak reward is already claimed.')); return; }
+    const localDay = streakClaimDay(streak, today, yesterday);
+    if (!localDay || streakLockRef.current === today) { setToast(t('Today\'s streak reward is already claimed.')); return; }
     streakLockRef.current = today;
-    const reward = STREAK_REWARDS[day - 1];
+    let day = localDay;
+    let coinsReward: number = STREAK_REWARDS[localDay - 1].coins;
+    const rewardPack = STREAK_REWARDS[localDay - 1].pack;
+    if (cloudUserId) {
+      const result = await claimRewardOnServer('streak');
+      if (!result.ok) { streakLockRef.current = ''; setToast(result.message); return; }
+      day = result.day > 0 ? result.day : localDay;
+      coinsReward = result.amount;
+      applyServerCoins(result.coins);
+    } else {
+      setCoins((current) => current + coinsReward, 'streak', today);
+    }
     setStreak({ count: day, lastDay: today, best: Math.max(streak.best, day) });
-    setCoins((current) => current + reward.coins, 'streak', today);
     setAchievements((current) => ({ ...current, stats: { ...current.stats, bestStreak: Math.max(current.stats.bestStreak, day) } }));
-    if (reward.pack) {
+    if (rewardPack || day === 7) {
       const cards = generatePack('prime').map((card) => { const copy = { ...card, level: cardLevel(card.level) }; delete copy.revealed; return withCardOrigin(copy, profile.nickname || t('Manager'), '7-Day Login Streak'); });
       setOwned((current) => [...current, ...cards]);
       setNewCardIds((current) => [...current, ...cards.map((card) => card.instanceId)]);
       setPackCoaches([]);
       setPack(cards);
       bumpQuest('packs');
-      setToast(`📅 ${t('Day 7 streak reward')} · +${reward.coins.toLocaleString()} ${t('coins')} + ${t('Prime Pack')}`);
+      setToast(`📅 ${t('Day 7 streak reward')} · +${coinsReward.toLocaleString()} ${t('coins')} + ${t('Prime Pack')}`);
     } else {
-      setToast(`📅 ${t('Day')} ${day} ${t('streak reward')} · +${reward.coins.toLocaleString()} ${t('coins')}`);
+      setToast(`📅 ${t('Day')} ${day} ${t('streak reward')} · +${coinsReward.toLocaleString()} ${t('coins')}`);
     }
   };
 
@@ -4253,34 +4320,42 @@ function App() {
       return kept.length ? [...kept, ...incomingCoaches] : current;
     });
   };
-  const settleTrade = (trade: P2PTrade): void => {
+  const settleTrade = async (trade: P2PTrade): Promise<void> => {
     if (!cloudUserId || trade.status === 'pending' || tradeSettledRef.current.has(trade.id)) return;
     const isSender = trade.senderId === cloudUserId;
     if (isSender ? trade.senderApplied : trade.recipientApplied) return;
+    tradeSettledRef.current.add(trade.id);
     if (trade.status === 'accepted') {
       if (isSender) {
         // The offer was escrowed when it was sent; the sender only receives now.
+        const settled = await tradeSettleCoinsOnServer(trade.id, 'sender');
+        if (!settled.ok) { tradeSettledRef.current.delete(trade.id); setToast(settled.message); return; }
+        applyServerCoins(settled.coins);
         grantBundle(trade.request);
-        setCoins((current) => current + trade.request.coins, 'other', `trade:${trade.id}`);
       } else {
         const requestIds = trade.request.cards.map((card) => String(card.instanceId ?? '')).filter(Boolean);
         const ownedIds = new Set(owned.map((card) => card.instanceId));
         if (requestIds.some((id) => !ownedIds.has(id)) || trade.request.coins > coins || trade.request.coaches.some((id) => !ownedCoaches.some((coach) => coach.id === id))) {
+          tradeSettledRef.current.delete(trade.id);
           setToast(t('This trade can no longer settle — a requested item moved.'));
           return;
         }
+        const settled = await tradeSettleCoinsOnServer(trade.id, 'recipient');
+        if (!settled.ok) { tradeSettledRef.current.delete(trade.id); setToast(settled.message); return; }
+        applyServerCoins(settled.coins);
         grantBundle(trade.offer, trade.request);
-        setCoins((current) => current - trade.request.coins + trade.offer.coins, 'other', `trade:${trade.id}`);
       }
       setAchievements((current) => ({ ...current, stats: { ...current.stats, trades: current.stats.trades + 1 } }));
     } else if (isSender) {
       // Declined or cancelled: return the escrowed offer to the sender.
+      const settled = await tradeSettleCoinsOnServer(trade.id, 'sender');
+      if (!settled.ok) { tradeSettledRef.current.delete(trade.id); setToast(settled.message); return; }
+      applyServerCoins(settled.coins);
       grantBundle(trade.offer);
-      setCoins((current) => current + trade.offer.coins, 'other', `trade:${trade.id}`);
     } else {
+      tradeSettledRef.current.delete(trade.id);
       return;
     }
-    tradeSettledRef.current.add(trade.id);
     const nextTrade = { ...trade, [isSender ? 'senderApplied' : 'recipientApplied']: true } as P2PTrade;
     setTrades((current) => current.map((entry) => entry.id === trade.id ? nextTrade : entry));
     void markTradeApplied(trade.id, isSender ? 'sender' : 'recipient');
@@ -4297,11 +4372,11 @@ function App() {
       setToast(`🔔 ${t('You received a trade offer!')}`);
       playSound('click');
     }
-    settleTrade(event.trade);
+    void settleTrade(event.trade);
   };
   tradeSyncRef.current = (rows: P2PTrade[]): void => {
     mergeTrades(rows);
-    rows.forEach((trade) => settleTrade(trade));
+    rows.forEach((trade) => { void settleTrade(trade); });
   };
   useEffect(() => {
     if (!cloudUserId) { setTrades([]); return; }
@@ -4332,13 +4407,20 @@ function App() {
       request,
     });
     if (!trade) { setToast(t('Could not send the offer. Run the p2p_trades SQL and try again.')); return false; }
-    // Escrow the offer so the same card cannot be promised twice.
+    // The server escrows the coins; it rejects the offer when the balance is short.
+    const escrowed = await tradeEscrowCoinsOnServer(trade.id, offer.coins);
+    if (!escrowed.ok) {
+      await respondTrade(trade.id, cloudUserId, 'cancelled');
+      setToast(escrowed.message);
+      return false;
+    }
+    applyServerCoins(escrowed.coins);
+    // Escrow the cards so the same card cannot be promised twice.
     const outIds = new Set(offer.cards.map((card) => String(card.instanceId ?? '')).filter(Boolean));
     setOwned((current) => current.filter((card) => !outIds.has(card.instanceId)));
     setNewCardIds((current) => current.filter((id) => !outIds.has(id)));
     setSquad((current) => Object.fromEntries(Object.entries(current).map(([role, id]) => [role, outIds.has(id) ? '' : id])) as Record<Role, string>);
     if (offer.coaches.length) setOwnedCoaches((current) => removeCoachCopies(current, offer.coaches, savedCoaches, coachCard));
-    if (offer.coins) setCoins((current) => current - offer.coins, 'other', `trade:${trade.id}`);
     mergeTrades([trade]);
     void broadcastTrade({ type: 'created', trade });
     setToast(`🤝 ${t('Trade offer sent to')} ${tradeTarget.managerName}.`);
@@ -4362,17 +4444,31 @@ function App() {
     mergeTrades([updated]);
     void broadcastTrade({ type: status, trade: updated });
     if (status !== 'accepted') setToast(status === 'declined' ? t('Trade declined.') : t('Trade offer cancelled.'));
-    settleTrade(updated);
+    void settleTrade(updated);
   };
 
   useEffect(() => {
-    if (!hydrated || showCreation || level <= rewardedLevel) return;
+    if (!hydrated || showCreation || level <= rewardedLevel || levelRewardClaimRef.current) return;
+    if (cloudUserId) {
+      levelRewardClaimRef.current = true;
+      void claimRewardOnServer('level_reward', String(level)).then((result) => {
+        levelRewardClaimRef.current = false;
+        if (!result.ok) {
+          if (result.code !== 'NO_LEVEL_REWARD') setToast(result.message);
+          return;
+        }
+        applyServerCoins(result.coins);
+        setRewardedLevel(result.rewardedLevel);
+        setLevelUp({ level: result.rewardedLevel, coins: result.amount });
+      });
+      return;
+    }
     let bonus = 0;
     for (let next = rewardedLevel + 1; next <= level; next += 1) bonus += levelReward(next);
     setCoins((current) => current + bonus, 'level_reward', String(level));
     setRewardedLevel(level);
     setLevelUp({ level, coins: bonus });
-  }, [hydrated, showCreation, level, rewardedLevel]);
+  }, [hydrated, showCreation, level, rewardedLevel, cloudUserId]);
 
   useEffect(() => {
     if (!levelUp) return;
@@ -4509,6 +4605,14 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
           }
           return;
         }
+        if (!cancelled) {
+          // Server-owned pack state always wins over the local copy.
+          if (saved.dailyClaimAt !== dailyClaimAt) setDailyClaimAt(saved.dailyClaimAt);
+          if (saved.iconPity !== iconPity) setIconPity(saved.iconPity);
+          if (saved.rewardedLevel !== rewardedLevel) setRewardedLevel(saved.rewardedLevel);
+          const serverPacks = saved.freePacks.filter((id): id is PackId => packCatalog.some((item) => item.id === id));
+          if (serverPacks.join(',') !== freePacks.join(',')) setFreePacks(serverPacks);
+        }
         // The server owns coins. When its balance differs from this tab, adopt it.
         if (!cancelled && saved.coins !== coins) {
           applyServerCoins(saved.coins);
@@ -4528,7 +4632,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
       })();
     }, 1000);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [hydrated, showCreation, cloudUserId, cloudReadyFor, packBusy, canonicalSeat, profile, managerXp, perks, coins, level, teamRating, league, page, newCardIds, dailyClaimAt, rewardedLevel, owned, squad, albumLocks, albumBonusClubs, albumCoachBonusClubs, albumMilestoneClaims, freePacks, coachCard, ownedCoaches, savedCoaches, coachPulls, coachStars, coachWins, tactic, quests, quiz, claimedClubs, career, streak, achievements, savedMarketListings, lastMatchReport, matchHistory, pullsRestored, progressRestored]);
+  }, [hydrated, showCreation, cloudUserId, cloudReadyFor, packBusy, canonicalSeat, profile, managerXp, perks, coins, level, teamRating, league, page, newCardIds, dailyClaimAt, rewardedLevel, iconPity, owned, squad, albumLocks, albumBonusClubs, albumCoachBonusClubs, albumMilestoneClaims, freePacks, coachCard, ownedCoaches, savedCoaches, coachPulls, coachStars, coachWins, tactic, quests, quiz, claimedClubs, career, streak, achievements, savedMarketListings, lastMatchReport, matchHistory, pullsRestored, progressRestored]);
 
   // Live division: every real manager registered in this division shares one
   // 16-seat table (PLAYER rows) and only the remaining seats are AI clubs.
@@ -4649,19 +4753,34 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     setQuests(next);
     if (count === definition.target) setToast(`${t('Daily quest ready to claim:')} ${t(definition.title)} · +${definition.reward} ${t('coins')}`);
   };
-  const claimQuest = (id: QuestId): void => {
+  const claimQuest = async (id: QuestId): Promise<void> => {
     const current = questsRef.current;
     const today = dayKeyOf(Date.now());
     const base = current.day === today ? current : createQuestState(today);
     const definition = questDef(id);
     if (base.claimed.includes(id) || base[id] < definition.target) return;
+    let reward = definition.reward;
+    if (cloudUserId) {
+      const result = await claimRewardOnServer(coinReasonForQuest(id), id);
+      if (!result.ok) { setToast(result.message); return; }
+      reward = result.amount;
+      applyServerCoins(result.coins);
+    } else {
+      setCoins((value) => value + definition.reward, coinReasonForQuest(id), id);
+    }
     const next: QuestState = { ...base, claimed: [...base.claimed, id] };
     questsRef.current = next;
     setQuests(next);
-    setCoins((value) => value + definition.reward, coinReasonForQuest(id), id);
-    setToast(`${t('Quest claimed:')} ${t(definition.title)} · +${definition.reward} ${t('coins')}`);
+    setToast(`${t('Quest claimed:')} ${t(definition.title)} · +${reward} ${t('coins')}`);
   };
-  const awardMvpBonus = (amount: number): void => {
+  const awardMvpBonus = async (amount: number): Promise<void> => {
+    if (cloudUserId) {
+      const result = await claimRewardOnServer('mvp', '', amount);
+      if (!result.ok) { setToast(result.message); return; }
+      applyServerCoins(result.coins);
+      setToast(`${t('Match MVP bonus')} · +${result.amount} ${t('coins')}`);
+      return;
+    }
     setCoins((value) => value + amount, 'other', 'mvp');
     setToast(`${t('Match MVP bonus')} · +${amount} ${t('coins')}`);
   };
@@ -4754,7 +4873,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     setToast(`✨ ${name} · ${t('MY PRO card created')} · OVR 50 · ${t(roleLabel(card.role))}`);
   };
   const updateSquad = (next: Record<Role, string>): void => { setSquad(next); };
-  const resolveScrimmage = (won: boolean, asScrim = true): void => {
+  const resolveScrimmage = async (won: boolean, asScrim = true): Promise<void> => {
     const today = dayKeyOf(Date.now());
     const current = questsRef.current;
     const base = current.day === today ? current : createQuestState(today);
@@ -4786,8 +4905,15 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     const next: QuestState = { ...afterPlay, scrimWins: afterPlay.scrimWins + 1 };
     questsRef.current = next;
     setQuests(next);
-    const prize = Math.round(SCRIM_WIN_COINS * (1 + perkValues.matchPrizePct / 100));
-    setCoins((value) => value + prize, 'scrim_win');
+    let prize = Math.round(SCRIM_WIN_COINS * (1 + perkValues.matchPrizePct / 100));
+    if (cloudUserId) {
+      const result = await claimRewardOnServer('scrim_win');
+      if (!result.ok) { setToast(result.message); return; }
+      prize = result.amount;
+      applyServerCoins(result.coins);
+    } else {
+      setCoins((value) => value + prize, 'scrim_win');
+    }
     setToast(`${t('Scrimmage win:')} +${prize} ${t('coins')} · +${SCRIM_CARD_XP} XP ${t('per starter')} · +${managerXpGain} ${t('Manager XP')} · ${next.scrimWins}/${SCRIM_WIN_CAP} ${t('paid wins')}${scrimNote}`);
   };
   // Sticker Album vault. Locked copies stay in the club but are hidden from
@@ -4824,7 +4950,14 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     setAlbumLocks(nextLocks);
     if (completeClub) setAlbumBonusClubs((current) => current.includes(completeClub) ? current : [...current, completeClub]);
     const bonusXp = completeClub ? MANAGER_XP.albumTeam : 0;
-    if (completeClub) setCoins((value) => value + ALBUM_TEAM_COIN_BONUS, 'album_milestone', completeClub);
+    if (completeClub && cloudUserId) {
+      void claimRewardOnServer('album_team', completeClub).then((result) => {
+        if (!result.ok) { setToast(result.message); return; }
+        adoptReward(result);
+      });
+    } else if (completeClub) {
+      setCoins((value) => value + ALBUM_TEAM_COIN_BONUS, 'album_milestone', completeClub);
+    }
     setManagerXp((value) => value + MANAGER_XP.albumLock + bonusXp);
     setToast(completeClub
       ? `🔒 ${card.name} ${t('locked to the album. It cannot be sold, traded, traded up or sacrificed.')} · +${MANAGER_XP.albumLock} ${t('Manager XP')} · 👑 ${completeClub} 5/5 ${t('ALBUM TEAM')} · +${ALBUM_TEAM_COIN_BONUS.toLocaleString()} ${t('coins')} · ${t('Official Crest unlocked')} · +${bonusXp} ${t('Manager XP')}`
@@ -4850,7 +4983,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     setSquad((current) => Object.fromEntries(Object.entries(current).map(([role, id]) => [role, id === card.instanceId ? '' : id])) as Record<Role, string>);
     setToast(`${card.name} ${t('sold for')} ${value.toLocaleString()} ${t('coins')}`);
   };
-  const absorbIntoMyPro = (cards: OwnedCard[]): void => {
+  const absorbIntoMyPro = async (cards: OwnedCard[]): Promise<void> => {
     const pro = myProRef.current;
     if (!pro) { setToast(t('Create your MY PRO card first.')); return; }
     const inSquad = new Set(Object.values(squad).filter(Boolean));
@@ -4859,7 +4992,13 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
       && card.ovr >= MY_PRO_FODDER_MIN && card.ovr <= MY_PRO_FODDER_MAX
       && !inSquad.has(card.instanceId) && !albumLockedIds.has(card.instanceId));
     if (!eligible.length) { setToast(`${t('Choose spare')} ${MY_PRO_FODDER_MIN}–${MY_PRO_FODDER_MAX} ${t('OVR cards outside your squad.')}`); return; }
-    const gained = eligible.reduce((sum, card) => sum + myProFodderXp(card.ovr), 0);
+    let gained = eligible.reduce((sum, card) => sum + myProFodderXp(card.ovr), 0);
+    if (cloudUserId) {
+      const result = await absorbMyProOnServer(eligible.map((card) => card.instanceId));
+      if (!result.ok) { setToast(result.message); return; }
+      applyServerCoins(result.coins);
+      gained = result.gained;
+    }
     const oldRank = myProRankForXp(pro.myProXp);
     const result = withMyProXp(pro, gained);
     const consumed = new Set(eligible.map((card) => card.instanceId));
@@ -4886,7 +5025,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     setManagerXp((value) => value + MANAGER_XP.tradeUp);
     setTradeUpReveal({ cards: [...cards], reward });
   };
-  const upgradeCard = (card: OwnedCard, fodder: OwnedCard[]): void => {
+  const upgradeCard = async (card: OwnedCard, fodder: OwnedCard[]): Promise<void> => {
     if (card.myPro) { setToast(t('MY PRO levels up through match XP, not star evolution.')); return; }
     const target = owned.find((item) => item.instanceId === card.instanceId) ?? card;
     const currentLevel = cardLevel(target.level);
@@ -4907,7 +5046,13 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
       return;
     }
     const consumed = new Set(uniqueFodder.map((item) => item.instanceId));
-    setCoins((current) => current - requirement.coins, 'promotion', card.instanceId);
+    if (cloudUserId) {
+      const result = await evolveCardOnServer(target.instanceId, [...consumed]);
+      if (!result.ok) { setToast(result.message); return; }
+      applyServerCoins(result.coins);
+    } else {
+      setCoins((current) => current - requirement.coins, 'promotion', card.instanceId);
+    }
     setOwned((current) => current.filter((item) => !consumed.has(item.instanceId)).map((item) => item.instanceId === target.instanceId ? { ...item, level: requirement.star } : item));
     setSquad((current) => Object.fromEntries(Object.entries(current).map(([role, id]) => [role, consumed.has(id) ? '' : id])) as Record<Role, string>);
     setNewCardIds((current) => current.filter((id) => !consumed.has(id)));
@@ -4919,12 +5064,11 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     if (albumLockedIds.has(card.instanceId)) { setToast(t('🔒 Locked to the album — unlock it before listing it on the market.')); return false; }
     if (card.myPro) { setToast(t('MY PRO cards are permanent and cannot be traded.')); return false; }
     if (!cloudUserId) { setToast(t('Sign in with Supabase to trade on the transfer market.')); return false; }
-    const input = { sellerId: cloudUserId, sellerClub: clubLabel(profile.teamName), price, cardId: card.id, card: { ...card } };
-    // Try the shared table first; if it is missing or blocked, the listing lives
-    // in this manager's save_data and rides the realtime channel instead, so
-    // LIST ON MARKET always succeeds without manual SQL.
-    const remoteListing = await createListing(input);
-    const listing = remoteListing ?? makeLocalListing(input);
+    // The server validates the price band, takes the card and returns the listing.
+    const result = await marketListOnServer('card', card.instanceId, price);
+    if (!result.ok) { setToast(result.message); return false; }
+    applyServerCoins(result.coins);
+    const listing = result.listing;
     setSavedMarketListings((current) => [listing, ...current.filter((item) => item.id !== listing.id)].slice(0, 60));
     setOwned((current) => current.filter((item) => item.instanceId !== card.instanceId));
     setNewCardIds((current) => current.filter((id) => id !== card.instanceId));
@@ -4938,9 +5082,10 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     if (coach.instanceId === coachCard) { setToast(t('Unequip the coach before listing it on the market.')); return false; }
     if (coach.instanceId && savedCoaches.includes(coach.instanceId)) { setToast(t('🔒 This coach is in your album — unlock it first.')); return false; }
     if (!cloudUserId) { setToast(t('Sign in with Supabase to trade on the transfer market.')); return false; }
-    const input = { sellerId: cloudUserId, sellerClub: clubLabel(profile.teamName), price, cardId: coach.id, card: coachSnapshot(coach) };
-    const remoteListing = await createListing(input);
-    const listing = remoteListing ?? makeLocalListing(input);
+    const result = await marketListOnServer('coach', coach.instanceId ?? '', price);
+    if (!result.ok) { setToast(result.message); return false; }
+    applyServerCoins(result.coins);
+    const listing = result.listing;
     setSavedMarketListings((current) => [listing, ...current.filter((item) => item.id !== listing.id)].slice(0, 60));
     setOwnedCoaches((current) => current.filter((copy) => copy.instanceId !== coach.instanceId));
     void broadcastMarketEvent({ type: 'created', listing });
@@ -4951,56 +5096,44 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     if ((listing.card as { myPro?: boolean } | null)?.myPro) { setToast(t('MY PRO cards are permanent and cannot be traded.')); return false; }
     if (listing.sellerId === cloudUserId) { setToast(t('That is your own listing.')); return false; }
     if (coins < listing.price) { setToast(`${t('Not enough coins — this card costs')} ${listing.price.toLocaleString()}.`); return false; }
+    if (!cloudUserId) { setToast(t('Sign in with Supabase to trade on the transfer market.')); return false; }
     const coach = coachFromSnapshot(listing.card);
     if (coach) {
-      if (listing.sellerId.startsWith('bot:')) {
-        setOwnedCoaches((current) => [...current, coachCopy(coach)]); rememberCoachPull(coach.id);
-        setCoins((current) => current - listing.price, 'market_buy', listing.id);
-        setToast(`${coach.name} ${t('joined your club as head coach')} · ${listing.price.toLocaleString()} ${t('coins spent')}`);
-        return true;
-      }
-      if (!cloudUserId) { setToast(t('Sign in with Supabase to buy real player listings.')); return false; }
-      // Local (save_data) listings have no row to guard: the broadcast is the
-      // sale record and the seller's client clears it on receipt.
-      if (!listing.local) {
-        const coachOk = await buyListing(listing.id);
-        if (!coachOk) { setToast(t('That listing is no longer available.')); return false; }
-      }
-      void broadcastMarketEvent({ type: 'sold', listing: { ...listing, status: 'sold', buyerId: cloudUserId } });
-      setOwnedCoaches((current) => [...current, coachCopy(coach)]); rememberCoachPull(coach.id);
-      setCoins((current) => current - listing.price, 'market_buy', listing.id);
-      setToast(`${coach.name} ${t('joined your club as head coach')} · ${listing.price.toLocaleString()} ${t('coins spent')}`);
+      const copy = coachCopy(coach);
+      const bought = listing.sellerId.startsWith('bot:')
+        ? await marketBuyBotOnServer('coach', listing.price, { ...copy, kind: 'coach' })
+        : await marketBuyOnServer(listing.id, { ...copy, kind: 'coach' });
+      if (!bought.ok) { setToast(bought.message); return false; }
+      applyServerCoins(bought.coins);
+      if (!listing.sellerId.startsWith('bot:')) void broadcastMarketEvent({ type: 'sold', listing: { ...listing, status: 'sold', buyerId: cloudUserId } });
+      setOwnedCoaches((current) => [...current, copy]); rememberCoachPull(coach.id);
+      setToast(`${coach.name} ${t('joined your club as head coach')} · ${bought.price.toLocaleString()} ${t('coins spent')}`);
       return true;
     }
     const imported = cardFromSnapshot(listing.card, 'market');
     if (!imported) { setToast(t('That listing could not be read.')); return false; }
-    if (listing.sellerId.startsWith('bot:')) {
-      setOwned((current) => [...current, imported]);
-      setNewCardIds((current) => [...current, imported.instanceId]);
-      setCoins((current) => current - listing.price, 'market_buy', listing.id);
-      setToast(`${imported.name} ${t('joined your club from')} ${listing.sellerClub} · ${listing.price.toLocaleString()} ${t('coins spent')}`);
-      return true;
-    }
-    if (!cloudUserId) { setToast(t('Sign in with Supabase to buy real player listings.')); return false; }
-    if (!listing.local) {
-      const ok = await buyListing(listing.id);
-      if (!ok) { setToast(t('That listing is no longer available.')); return false; }
-    }
-    void broadcastMarketEvent({ type: 'sold', listing: { ...listing, status: 'sold', buyerId: cloudUserId } });
+    const bought = listing.sellerId.startsWith('bot:')
+      ? await marketBuyBotOnServer('card', listing.price, imported as unknown as Record<string, unknown>)
+      : await marketBuyOnServer(listing.id, imported as unknown as Record<string, unknown>);
+    if (!bought.ok) { setToast(bought.message); return false; }
+    applyServerCoins(bought.coins);
+    if (!listing.sellerId.startsWith('bot:')) void broadcastMarketEvent({ type: 'sold', listing: { ...listing, status: 'sold', buyerId: cloudUserId } });
     setOwned((current) => [...current, imported]);
     setNewCardIds((current) => [...current, imported.instanceId]);
-    setCoins((current) => current - listing.price, 'market_buy', listing.id);
-    setToast(`${imported.name} ${t('joined your club for')} ${listing.price.toLocaleString()} ${t('coins')}`);
+    setToast(listing.sellerId.startsWith('bot:')
+      ? `${imported.name} ${t('joined your club from')} ${listing.sellerClub} · ${bought.price.toLocaleString()} ${t('coins spent')}`
+      : `${imported.name} ${t('joined your club for')} ${bought.price.toLocaleString()} ${t('coins')}`);
     return true;
   };
   const cancelMarketListing = async (listing: MarketListing): Promise<boolean> => {
     if (!cloudUserId) return false;
     const persisted = savedMarketListings.find((item) => item.id === listing.id);
     const localOnly = Boolean(listing.local || persisted?.local);
-    const ok = localOnly ? false : await cancelListing(listing.id, cloudUserId);
-    // A locally persisted listing (or a table row we already mirror) can always
-    // be cancelled, even when the table is absent and the delete returns false.
-    if (!ok && !persisted && !localOnly) { setToast(t('Could not cancel this listing.')); return false; }
+    if (!localOnly) {
+      const cancelled = await marketCancelOnServer(listing.id);
+      if (!cancelled.ok) { setToast(cancelled.message); return false; }
+      applyServerCoins(cancelled.coins);
+    }
     setSavedMarketListings((current) => current.filter((item) => item.id !== listing.id));
     void broadcastMarketEvent({ type: 'cancelled', listing });
     const restored = cardFromSnapshot(listing.card, 'cancel');
@@ -5016,16 +5149,23 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     setToast(`${restored?.name ?? coachFromSnapshot(listing.card)?.name ?? t('Card')} ${t('returned to your club.')}`);
     return true;
   };
-  const quickSellCoach = (coach: CoachCard): void => {
+  const quickSellCoach = async (coach: CoachCard): Promise<void> => {
     const instanceId = coach.instanceId ?? '';
     if (!instanceId) return;
     if (ownedCoaches.length <= 1) { setToast(t('Your club needs at least one coach.')); return; }
     if (savedCoaches.includes(instanceId)) { setToast(t('🔒 This coach is in your album — unlock it in the coach collection first.')); return; }
     if (instanceId === coachCard) { setToast(t('Unequip the coach before selling it.')); return; }
-    const value = coachQuickSellValue(coach);
+    let value = coachQuickSellValue(coach);
+    if (cloudUserId) {
+      const sold = await quickSellCoachOnServer(instanceId);
+      if (!sold.ok) { setToast(sold.message); return; }
+      applyServerCoins(sold.coins);
+      value = sold.value;
+    } else {
+      setCoins((current) => current + value, 'quick_sell', instanceId);
+    }
     setOwnedCoaches((current) => current.filter((copy) => copy.instanceId !== instanceId));
     setCoachStars((current) => { const next = { ...current }; delete next[instanceId]; return next; });
-    setCoins((current) => current + value, 'quick_sell', instanceId);
     setToast(`${coach.name} ${t('sold for')} ${value.toLocaleString()} ${t('coins')}`);
   };
   /** Album copies are vaulted per coach: one locked copy per coach, like player cards. */
@@ -5046,7 +5186,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
       : `🔒 ${coach.name} ${t('saved. It cannot be quick sold or used as coach evolution fodder.')}`);
   };
   /** Coach star evolution: team wins + same-tier spare coaches + coins for +1 OVR/CHEM/TACT. */
-  const evolveCoachCard = (coach: CoachCard, fodder: CoachCard[]): void => {
+  const evolveCoachCard = async (coach: CoachCard, fodder: CoachCard[]): Promise<void> => {
     const instanceId = coach.instanceId ?? '';
     if (!instanceId) return;
     const stars = coachStarCount(coachStars[instanceId]);
@@ -5062,7 +5202,13 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
       && coachTierFor(baseOvr(item)) === coachTierFor(baseOvr(coach)));
     if (spare.length < next.fodder) { setToast(`${t('Choose')} ${next.fodder} ${t('same-tier spare coach cards.')}`); return; }
     const consumed = new Set(spare.slice(0, next.fodder).map((item) => item.instanceId as string));
-    setCoins((current) => current - next.coins, 'promotion', instanceId);
+    if (cloudUserId) {
+      const result = await evolveCoachOnServer(instanceId, [...consumed]);
+      if (!result.ok) { setToast(result.message); return; }
+      applyServerCoins(result.coins);
+    } else {
+      setCoins((current) => current - next.coins, 'promotion', instanceId);
+    }
     setOwnedCoaches((current) => current.filter((copy) => !consumed.has(copy.instanceId)));
     setCoachStars((current) => {
       const updated: Record<string, number> = { ...current };
@@ -5078,12 +5224,13 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     if (marketSaleClaimRef.current.has(listing.id)) return false;
     const persisted = savedMarketListings.find((item) => item.id === listing.id);
     const localSale = Boolean(listing.local || persisted?.local);
-    const ok = localSale ? false : await claimSale(listing.id, cloudUserId);
-    if (!ok && !localSale) { setToast(t('This payout was already claimed.')); return false; }
+    if (localSale) { setToast(t('This payout was already claimed.')); return false; }
+    const claimed = await marketClaimOnServer(listing.id);
+    if (!claimed.ok) { setToast(claimed.message); return false; }
     marketSaleClaimRef.current.add(listing.id);
+    applyServerCoins(claimed.coins);
     setSavedMarketListings((current) => current.filter((item) => item.id !== listing.id));
-    const payout = marketPayout(listing.price);
-    setCoins((current) => current + payout, 'market_sell', listing.id);
+    const payout = claimed.payout;
     setAchievements((current) => ({ ...current, stats: { ...current.stats, marketSales: current.stats.marketSales + 1 } }));
     setToast(`${t('Sale payout claimed')} · +${payout.toLocaleString()} ${t('coins')} ${t('after')} ${Math.round(MARKET_TAX * 100)}% ${t('market tax')}`);
     return true;
@@ -5100,12 +5247,8 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     packPurchaseRef.current = true;
     if (cloudUserId) {
       const source = id === 'daily' ? 'daily' : free ? 'reward' : 'paid';
-      // A reward pack was granted in local state just before this effect runs;
-      // give the 1-second cloud save a moment to write save_data.freePacks so
-      // the server can consume it atomically.
-      if (source === 'reward') {
-        await new Promise((resolve) => window.setTimeout(resolve, 1600));
-      }
+      // The server stores freePacks in profiles.free_packs, so reward packs can
+      // be consumed at once without waiting for a save.
       packBusyRef.current = true;
       setPackBusy(true);
       try {
@@ -5124,6 +5267,10 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
         const packXp = Math.max(0, Math.floor(Number(result.xpGain) || 0));
         applyServerCoins(result.coins);
         setManagerXp((value) => value + packXp);
+        if (Array.isArray((result as { freePacks?: unknown }).freePacks)) {
+          const serverPacks = ((result as { freePacks?: unknown }).freePacks as unknown[]).filter((entry): entry is string => typeof entry === 'string');
+          setFreePacks(serverPacks.filter((entry): entry is PackId => packCatalog.some((item) => item.id === entry)));
+        }
         if (id === 'daily') setDailyClaimAt(Math.max(0, Number(result.dailyClaimAt) || 0));
         else setIconPity(Math.max(0, Math.min(PITY_LIMIT, Math.floor(Number(result.pity) || 0))));
         const rareDrops = serverCards
@@ -5263,11 +5410,12 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     });
     return () => { active = false; };
   }, [hydrated, showCreation, pack, freePacks]);
-  const answerQuiz = (name: string): void => {
+  const answerQuiz = async (name: string): Promise<void> => {
     if (quiz.completed || quizLockRef.current === quiz.day) return;
     quizLockRef.current = quiz.day;
     const daily = dailyQuizFor(quiz.day);
     const correct = name === daily.answer.name;
+    let quizReward = correct && daily.rewardKind === 'coins' ? daily.reward : 0;
     let rewardCards: PackCard[] = [];
     if (correct && daily.rewardKind === 'pack') {
       rewardCards = generatePack('starter').map((card) => { const copy = { ...card, level: cardLevel(card.level) }; delete copy.revealed; return withCardOrigin(copy, profile.nickname || t('Manager'), 'Daily Quiz reward'); });
@@ -5275,9 +5423,20 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
       setNewCardIds((current) => [...current, ...rewardCards.map((card) => card.instanceId)]);
       bumpQuest('packs');
     } else if (correct) {
-      setCoins((current) => current + daily.reward, 'other', 'daily_quiz');
+      if (cloudUserId) {
+        const result = await claimRewardOnServer('daily_quiz', quiz.day, daily.reward);
+        if (!result.ok) {
+          setQuiz({ ...quiz, completed: true, guess: name, correct, rewardKind: daily.rewardKind, reward: 0 });
+          setToast(result.message);
+          return;
+        }
+        quizReward = result.amount;
+        applyServerCoins(result.coins);
+      } else {
+        setCoins((current) => current + daily.reward, 'other', 'daily_quiz');
+      }
     }
-    setQuiz({ ...quiz, completed: true, guess: name, correct, rewardKind: daily.rewardKind, reward: correct && daily.rewardKind === 'coins' ? daily.reward : 0 });
+    setQuiz({ ...quiz, completed: true, guess: name, correct, rewardKind: daily.rewardKind, reward: correct && daily.rewardKind === 'coins' ? quizReward : 0 });
     if (correct && daily.rewardKind === 'pack') {
       setQuizOpen(false);
       setPackCoaches([]);
@@ -5285,18 +5444,28 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
       setToast(t('Daily Quiz correct — free Starter Pack unlocked.'));
       playSound('reveal', rewardCards.reduce((best, card) => (RARITY_RANK[cardTagForCard(card).name] > RARITY_RANK[best] ? card.tier : best), 'Common' as Tier));
     } else if (correct) {
-      setToast(`${t('Daily Quiz correct —')} +${daily.reward.toLocaleString()} ${t('coins')}.`);
+      setToast(`${t('Daily Quiz correct —')} +${quizReward.toLocaleString()} ${t('coins')}.`);
       playSound('win');
     } else {
       setToast(`${t('Not quite. Today\'s pro was')} ${daily.answer.name}. ${t('Come back tomorrow.')}`);
     }
   };
-  const awardArenaWin = (reward: number, xp: number, message?: string, reason: CoinReason = 'other'): void => {
+  const awardArenaWin = async (reward: number, xp: number, message?: string, reason: CoinReason = 'other'): Promise<void> => {
     const boosted = Math.round(reward * (1 + perkValues.matchPrizePct / 100));
-    setCoins((current) => current + boosted, reason, 'arena_win');
+    let finalReward = boosted;
+    if (cloudUserId) {
+      const kind = reason === 'other' ? 'arena_win' : reason;
+      const ref = kind === 'arena_win' ? '' : `arena:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+      const result = await claimRewardOnServer(kind, ref, boosted);
+      if (!result.ok) { setToast(result.message); return; }
+      finalReward = result.amount;
+      applyServerCoins(result.coins);
+    } else {
+      setCoins((current) => current + boosted, reason, 'arena_win');
+    }
     setManagerXp((current) => current + xp);
     playSound('win');
-    setToast(message ?? `${t('Victory reward:')} +${boosted.toLocaleString()} ${t('coins')} · +${xp} XP`);
+    setToast(message ?? `${t('Victory reward:')} +${finalReward.toLocaleString()} ${t('coins')} · +${xp} XP`);
   };
 
   if (!authReady) return <div className="auth-boot"><div className="auth-spinner" /><span>{t('LOADING ULTIMATE TEAM')}</span></div>;

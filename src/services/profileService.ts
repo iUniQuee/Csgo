@@ -37,10 +37,15 @@ export type CloudProfile = {
   losses: number;
   roundDiff: number;
   points: number;
+  /** Server-owned pack state from profiles columns (never from save_data). */
+  packFreePacks: string[];
+  packDailyClaimAt: number;
+  packIconPity: number;
+  packRewardedLevel: number;
   updatedAt: number;
 };
 
-export type CloudProfileSave = Omit<CloudProfile, 'updatedAt'> & {
+export type CloudProfileSave = Omit<CloudProfile, 'updatedAt' | 'packFreePacks' | 'packDailyClaimAt' | 'packIconPity' | 'packRewardedLevel'> & {
   /** Ledger reason and optional reference written with the new coin balance. */
   coinReason?: string | null;
   coinRef?: string | null;
@@ -69,12 +74,16 @@ type ProfileRow = {
   losses?: number | null;
   round_diff?: number | null;
   points?: number | null;
+  free_packs?: unknown;
+  daily_claim_at?: number | null;
+  icon_pity?: number | null;
+  rewarded_level?: number | null;
   updated_at?: string | null;
 };
 
 const BASE_PROFILE_COLUMNS = 'club_name, manager_name, avatar, level, xp, perks, coins, division, zone, owned_cards, active_squad, daily_quests, updated_at';
 const SAVE_DATA_COLUMNS = `${BASE_PROFILE_COLUMNS}, save_data`;
-const PROFILE_COLUMNS = `${SAVE_DATA_COLUMNS}, club_badge, claimed_clubs, emblem, accent, team_ovr, wins, losses, round_diff, points`;
+const PROFILE_COLUMNS = `${SAVE_DATA_COLUMNS}, club_badge, claimed_clubs, emblem, accent, team_ovr, wins, losses, round_diff, points, free_packs, daily_claim_at, icon_pity, rewarded_level`;
 
 /** Older installs may not have run the optional-column migration yet. */
 const isMissingOptionalColumn = (error: unknown): boolean => {
@@ -140,6 +149,10 @@ export async function loadCloudProfile(userId: string): Promise<CloudProfile | n
       losses: number(row.losses, 0),
       roundDiff: number(row.round_diff, 0),
       points: number(row.points, 0),
+      packFreePacks: list(row.free_packs).filter((entry): entry is string => typeof entry === 'string'),
+      packDailyClaimAt: number(row.daily_claim_at, 0),
+      packIconPity: number(row.icon_pity, 0),
+      packRewardedLevel: number(row.rewarded_level, 1),
       updatedAt: row.updated_at ? Date.parse(row.updated_at) : 0,
     };
   } catch (error) {
@@ -149,7 +162,7 @@ export async function loadCloudProfile(userId: string): Promise<CloudProfile | n
 }
 
 export type CloudProfileSaveResult =
-  | { ok: true; coins: number; flagged: boolean }
+  | { ok: true; coins: number; flagged: boolean; freePacks: string[]; dailyClaimAt: number; iconPity: number; rewardedLevel: number }
   | { ok: false; code: string; message: string };
 
 /**
@@ -198,13 +211,21 @@ export async function saveCloudProfile(userId: string, snapshot: CloudProfileSav
       report('[profiles] Could not save to the cloud. Did you run supabase/profile-server.sql?', error);
       return result;
     }
-    const row = data && typeof data === 'object' ? data as { ok?: unknown; coins?: unknown; flagged?: unknown } : null;
+    const row = data && typeof data === 'object' ? data as { ok?: unknown; coins?: unknown; flagged?: unknown; freePacks?: unknown; dailyClaimAt?: unknown; iconPity?: unknown; rewardedLevel?: unknown } : null;
     const coins = Number(row?.coins);
     if (!row || row.ok !== true || !Number.isFinite(coins)) {
       report('[profiles] The save RPC returned an invalid result.', data);
       return { ok: false, code: 'SERVER_ERROR', message: 'The server returned an invalid save result.' };
     }
-    return { ok: true, coins: Math.max(0, Math.floor(coins)), flagged: Boolean(row.flagged) };
+    return {
+      ok: true,
+      coins: Math.max(0, Math.floor(coins)),
+      flagged: Boolean(row.flagged),
+      freePacks: Array.isArray(row.freePacks) ? row.freePacks.filter((entry): entry is string => typeof entry === 'string') : [],
+      dailyClaimAt: Math.max(0, Math.floor(Number(row.dailyClaimAt) || 0)),
+      iconPity: Math.max(0, Math.min(30, Math.floor(Number(row.iconPity) || 0))),
+      rewardedLevel: Math.max(1, Math.floor(Number(row.rewardedLevel) || 1)),
+    };
   } catch (error) {
     report('[profiles] Could not save to the cloud. Did you run supabase/profile-server.sql?', error);
     return { ok: false, code: 'NETWORK', message: error instanceof Error ? error.message : 'Could not save to the server.' };
