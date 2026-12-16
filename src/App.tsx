@@ -217,12 +217,13 @@ const clearLiveResult = (userId: string | null): void => {
 };
 import { DEFAULT_ACCENT, EMBLEM_ACCENTS, EMBLEMS, TeamEmblem, type EmblemId } from './emblems';
 import { loadCloudProfile, saveCloudProfile } from './services/profileService';
+import { quickSellCardOnServer } from './services/coinService';
 import { isSupabaseConfigured } from './services/supabase';
 import { fetchMonthlyRoster, fallbackRosterSync, monthYearLabel, syncStateFromRoster, type MonthlyRoster, type RosterSyncState } from './services/rosterService';
 import { authErrorMessage, authService, type AuthSession } from './services/authService';
 import { advanceEcoState, BRONZE_DB, ecoCoachTactical, ecoLineup, ecoTeamById, ecoTeamsInDivision, ECO_CHEMISTRY, REAL_DB, readEcoState, saveEcoState, SILVER_DB, teamAvgOvr, teamRoster, teamTier, WORLD_PLAYERS, type EcoState, type EcoPlayer, type EcoTeam, type OvrRange } from './ecosystem';
 import { HLTV_NUMBER_ONE_CHAMPIONS, PRO_PLAYERS_2026, championPortraitFor, coachPortraitFor, forOvr, hltvChampionFor, hltvChampionYear, isTier1Star, proOverrideFor, proPortraitFor, rarityForOvr, scaleLegacyOvr, type RarityBand } from './data/playerPhotos';
-import { CARD_TAGS, CARD_TAG_FILTER_ORDER, cardTagFor, cardTagForCard, cardTagNamed, isOneOfOneCard, normalizeSerialForOvr, rollSerialForOvr, serialForOvr, type CardTag, type CardTagName } from './data/cardTags';
+import { CARD_TAGS, CARD_TAG_FILTER_ORDER, cardTagFor, cardTagForCard, cardTagNamed, isOneOfOneCard, normalizeSerialForOvr, rollSerialForOvr, type CardTag, type CardTagName } from './data/cardTags';
 import {
   ArrowLeftRight,
   BadgeCheck,
@@ -2431,7 +2432,7 @@ const normalizeMyProCard = (card: OwnedCard): OwnedCard => {
     myProPicks: Math.max(0, Math.floor(Number(card.myProPicks) || 0)),
   };
   const ovr = 50 + rank;
-  const myProSerial = ovr >= 85 ? serialForOvr(Math.min(96, ovr), `my-pro-${card.instanceId || card.id || card.name}`) : 'MY PRO';
+  const myProSerial = 'MY PRO';
   return {
     ...rest,
     ...counters,
@@ -3136,6 +3137,7 @@ function App() {
   const [coins, setCoinsState] = useState(() => startingCoins());
   const coinReasonRef = useRef<{ reason: CoinReason; ref: string | null } | null>(null);
   const coinReasonStampRef = useRef(0);
+  const saveErrorToastRef = useRef(false);
   /** Every balance change names its ledger reason before the save reads it. */
   const setCoins = useCallback((next: number | ((current: number) => number), reason: CoinReason = 'other', ref?: string): void => {
     coinReasonStampRef.current += 1;
@@ -4495,14 +4497,23 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     const timer = window.setTimeout(() => {
       if (packBusyRef.current) return;
       void (async () => {
-        const ok = await saveCloudProfile(userId, snapshot);
+        const saved = await saveCloudProfile(userId, snapshot);
         // The trigger already cleared these columns; drop the local copy only
         // when no newer coin change arrived while the save was in flight.
-        if (ok && coinReasonStampRef.current === coinStamp) coinReasonRef.current = null;
-        if (!cancelled) setCloudSync(ok ? 'synced' : 'error');
-        // The league row has a foreign key to profiles; write it only after the
-        // profile upsert has succeeded so a first-time manager never hits an FK race.
-        if (!ok) return;
+        if (saved.ok && coinReasonStampRef.current === coinStamp) coinReasonRef.current = null;
+        if (!cancelled) setCloudSync(saved.ok ? 'synced' : 'error');
+        if (!saved.ok) {
+          if (!cancelled && !saveErrorToastRef.current) {
+            saveErrorToastRef.current = true;
+            setToast(saved.message);
+          }
+          return;
+        }
+        // The server owns coins. When its balance differs from this tab, adopt it.
+        if (!cancelled && saved.coins !== coins) {
+          applyServerCoins(saved.coins);
+          return;
+        }
         await leagueService.saveMyTeam({
           userId,
           clubName: snapshot.clubName,
@@ -4819,10 +4830,21 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
       ? `🔒 ${card.name} ${t('locked to the album. It cannot be sold, traded, traded up or sacrificed.')} · +${MANAGER_XP.albumLock} ${t('Manager XP')} · 👑 ${completeClub} 5/5 ${t('ALBUM TEAM')} · +${ALBUM_TEAM_COIN_BONUS.toLocaleString()} ${t('coins')} · ${t('Official Crest unlocked')} · +${bonusXp} ${t('Manager XP')}`
       : `🔒 ${card.name} ${t('locked to the album. It cannot be sold, traded, traded up or sacrificed.')} · +${MANAGER_XP.albumLock} ${t('Manager XP')}`);
   };
-  const quickSell = (card: OwnedCard): void => {
+  const quickSell = async (card: OwnedCard): Promise<void> => {
     if (albumLockedIds.has(card.instanceId)) { setToast(t('🔒 Locked to the album — unlock it from All Players Catalog first.')); return; }
     if (card.myPro) { setToast(t('MY PRO cards are permanent and cannot be sold.')); return; }
     if (Object.values(squad).includes(card.instanceId) || card.id === coachCard) { setToast(t('Active lineup and coach cards cannot be sold.')); return; }
+    if (cloudUserId) {
+      // Supabase clubs sell through the server transaction: the price, the
+      // ownership check and the new balance all come back from the database.
+      const sold = await quickSellCardOnServer(card.instanceId);
+      if (!sold.ok) { setToast(sold.message); return; }
+      applyServerCoins(sold.coins);
+      setOwned((current) => current.filter((item) => item.instanceId !== card.instanceId));
+      setSquad((current) => Object.fromEntries(Object.entries(current).map(([role, id]) => [role, id === card.instanceId ? '' : id])) as Record<Role, string>);
+      setToast(`${card.name} ${t('sold for')} ${sold.value.toLocaleString()} ${t('coins')}`);
+      return;
+    }
     const value = quickSellValue(card, perkValues.quickSellPct);
     setCoins((current) => current + value, 'quick_sell', card.instanceId); setOwned((current) => current.filter((item) => item.instanceId !== card.instanceId));
     setSquad((current) => Object.fromEntries(Object.entries(current).map(([role, id]) => [role, id === card.instanceId ? '' : id])) as Record<Role, string>);
@@ -5163,6 +5185,8 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     const claimCard = { puller: profile.nickname || t('Manager'), clubName: clubLabel(profile.teamName) };
     for (let index = 0; index < generated.length; index += 1) {
       let card = generated[index];
+      // MY PRO is a club-made card and never has a numbered serial to claim.
+      if (card.myPro) continue;
       if (card.oneOfOne) {
         const claim = await claimCardSerial({
           season: claimSeason,
@@ -8963,7 +8987,7 @@ const rosterVisualCard = (input: {
     sns: Math.max(1, Math.min(99, Math.round(input.sns ?? stats.sns))),
     clt: Math.max(1, Math.min(99, Math.round(input.clt ?? stats.clt))),
     portrait: input.portrait || base?.portrait || proPortraitFor(input.name),
-    serial: isMyPro ? (ovr >= 85 ? serialForOvr(Math.min(96, ovr), `roster-${input.name}`) : 'MY PRO') : (Boolean(input.oneOfOne) ? '1 OF 1' : normalizeSerialForOvr(ovr, input.serial, `roster-${input.name}`)),
+    serial: isMyPro ? 'MY PRO' : (Boolean(input.oneOfOne) ? '1 OF 1' : normalizeSerialForOvr(ovr, input.serial, `roster-${input.name}`)),
     rarity: isMyPro ? undefined : cardTagForCard({ ovr, oneOfOne: Boolean(input.oneOfOne), serial: input.serial }).name,
     oneOfOne: isMyPro ? false : Boolean(input.oneOfOne),
     myPro: isMyPro,

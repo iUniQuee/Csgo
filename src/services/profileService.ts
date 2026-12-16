@@ -148,14 +148,22 @@ export async function loadCloudProfile(userId: string): Promise<CloudProfile | n
   }
 }
 
-export async function saveCloudProfile(userId: string, snapshot: CloudProfileSave): Promise<boolean> {
+export type CloudProfileSaveResult =
+  | { ok: true; coins: number; flagged: boolean }
+  | { ok: false; code: string; message: string };
+
+/**
+ * Saves the club through the `save_profile` RPC. The browser has no write
+ * policy on `profiles`, and the server keeps `coins` from the database: the
+ * returned balance is the one to display. Client coins are never trusted.
+ */
+export async function saveCloudProfile(userId: string, snapshot: CloudProfileSave): Promise<CloudProfileSaveResult> {
   const client = getSupabase();
-  if (!client) return false;
+  if (!client) return { ok: false, code: 'NO_SUPABASE', message: 'Supabase is not configured.' };
   try {
-    const base = {
-      id: userId,
-      club_name: snapshot.clubName,
-      manager_name: snapshot.managerName,
+    const payload = {
+      clubName: snapshot.clubName,
+      managerName: snapshot.managerName,
       avatar: snapshot.avatar,
       level: snapshot.level,
       xp: snapshot.xp,
@@ -165,38 +173,40 @@ export async function saveCloudProfile(userId: string, snapshot: CloudProfileSav
       // division/zone must never write NULL and push a manager out of the room.
       division: Math.max(0, Math.floor(Number(snapshot.division) || 0)),
       zone: 0,
-      owned_cards: snapshot.ownedCards,
-      active_squad: snapshot.activeSquad,
-      daily_quests: snapshot.dailyQuests,
-      updated_at: new Date().toISOString(),
-    };
-    const saveDataBase = { ...base, save_data: snapshot.saveData ?? {} };
-    const full = {
-      ...saveDataBase,
-      club_badge: snapshot.clubBadge,
-      claimed_clubs: snapshot.claimedClubs,
+      ownedCards: snapshot.ownedCards,
+      activeSquad: snapshot.activeSquad,
+      dailyQuests: snapshot.dailyQuests,
+      saveData: snapshot.saveData ?? {},
+      clubBadge: snapshot.clubBadge,
+      claimedClubs: snapshot.claimedClubs,
       emblem: snapshot.emblem,
       accent: snapshot.accent,
-      team_ovr: Math.max(0, Math.floor(Number(snapshot.teamOvr) || 50)),
+      teamOvr: Math.max(0, Math.floor(Number(snapshot.teamOvr) || 50)),
       wins: Math.max(0, Math.floor(Number(snapshot.wins) || 0)),
       losses: Math.max(0, Math.floor(Number(snapshot.losses) || 0)),
-      round_diff: Math.floor(Number(snapshot.roundDiff) || 0),
+      roundDiff: Math.floor(Number(snapshot.roundDiff) || 0),
       points: Math.max(0, Math.floor(Number(snapshot.points) || 0)),
-      coin_reason: snapshot.coinReason ?? null,
-      coin_ref: snapshot.coinRef ?? null,
     };
-    let result = await client.from('profiles').upsert(full, { onConflict: 'id' });
-    if (result.error && isMissingOptionalColumn(result.error)) {
-      // Older schema: keep the full snapshot if save_data exists, then fall back to core columns.
-      result = await client.from('profiles').upsert(saveDataBase, { onConflict: 'id' });
+    const { data, error } = await client.rpc('save_profile', { p_snapshot: payload });
+    if (error) {
+      const raw = error.message ?? 'Could not save to the server.';
+      const missing = error.code === 'PGRST202' || error.code === '42883'
+        || /save_profile|does not exist|schema cache/i.test(`${raw} ${error.details ?? ''}`);
+      const result = missing
+        ? { ok: false as const, code: 'CONFIG_MISSING', message: 'Run supabase/profile-server.sql in the Supabase SQL editor first.' }
+        : { ok: false as const, code: 'SERVER_ERROR', message: raw };
+      report('[profiles] Could not save to the cloud. Did you run supabase/profile-server.sql?', error);
+      return result;
     }
-    if (result.error && isMissingOptionalColumn(result.error)) {
-      result = await client.from('profiles').upsert(base, { onConflict: 'id' });
+    const row = data && typeof data === 'object' ? data as { ok?: unknown; coins?: unknown; flagged?: unknown } : null;
+    const coins = Number(row?.coins);
+    if (!row || row.ok !== true || !Number.isFinite(coins)) {
+      report('[profiles] The save RPC returned an invalid result.', data);
+      return { ok: false, code: 'SERVER_ERROR', message: 'The server returned an invalid save result.' };
     }
-    if (result.error) throw result.error;
-    return true;
+    return { ok: true, coins: Math.max(0, Math.floor(coins)), flagged: Boolean(row.flagged) };
   } catch (error) {
-    report('[profiles] Could not save to the cloud. Did you run the SQL script?', error);
-    return false;
+    report('[profiles] Could not save to the cloud. Did you run supabase/profile-server.sql?', error);
+    return { ok: false, code: 'NETWORK', message: error instanceof Error ? error.message : 'Could not save to the server.' };
   }
 }

@@ -86,6 +86,8 @@ const insertClaim = async (
 };
 
 export async function claimCardSerial(input: SerialClaimInput): Promise<SerialClaimResult> {
+  // MY PRO is a club-made card: it is never registered as a numbered copy.
+  if (input.card && (input.card as { myPro?: boolean }).myPro) return 'unavailable';
   const client = getSupabase();
   if (!client) return 'unavailable';
   try {
@@ -116,6 +118,7 @@ export async function claimNumberedSerial(input: {
   ovr: number;
   preferred?: string;
 }): Promise<string | undefined | null> {
+  if (input.card && (input.card as { myPro?: boolean }).myPro) return null;
   const total = serialTotalForOvr(input.ovr);
   if (!total) return undefined;
   const client = getSupabase();
