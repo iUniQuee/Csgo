@@ -983,7 +983,10 @@
 .catalog-show-more span{ font-size:.7rem; font-weight:900; color:#d4af37; }
 .catalog-show-more-empty{ cursor:default; border-color:#1e293b; color:#64748b; }
 .catalog-show-more-empty:hover{ transform:none; border-color:#1e293b; }
-.catalog-item,.club-item{ content-visibility:auto; contain-intrinsic-size:0 320px; }
+/* Collection cards use the same MasterCard as Squad, packs and Market. Do not
+   add content-visibility or size containment here: on iOS Safari it breaks the
+   card's container query units (cqw), which collapses the role pill and pushes
+   the serial badge outside the frame. */
 
 /* Cloud save status in the header (Supabase live / syncing / local mode). */
 .cloud-state{ display:inline-flex; align-items:center; gap:6px; height:32px; padding:0 11px; border:1px solid #1e293b; border-radius:999px; background:rgba(255,255,255,.03); color:#94a3b8; font-size:.58rem; font-weight:900; letter-spacing:.14em; white-space:nowrap; }
@@ -5562,10 +5565,12 @@ html[lang="mn"] .coach-fut-card .card-stats.coach-fut-stats { font-size: 6px; le
   justify-self: center;
   /* Sit beside the OVR word, not level with the big number. */
   align-self: end;
-  max-width: 50.435cqw;
+  /* The role always prints in full: never clip it to an ellipsis or a first
+     letter, and keep its min-content width so the grid cannot squeeze it. */
+  max-width: none;
   margin: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow: visible;
+  text-overflow: clip;
   white-space: nowrap;
   padding: 1.304cqw 3.652cqw;
   font-size: 3.913cqw;
@@ -5693,8 +5698,14 @@ html[lang="mn"] .coach-fut-card .card-stats.coach-fut-stats { font-size: 6px; le
 .fut-card.master-card .card-stats b { font-size: 7.1739cqw; line-height: .95; }
 /* No compact size table: a narrow card is the same card scaled by its width. */
 .fut-card.master-card > .card-serial {
-  top: 6.087cqw;
-  right: 5.913cqw;
+  /* Same inset on every surface. Percent keeps the badge inside the frame
+     even if cqw units are unavailable or resolve late. top 6.087cqw of a .68
+     card equals 4.139% of its height; right is 5.913% of its width. */
+  top: 4.139%;
+  right: 5.913%;
+  max-width: 42%;
+  overflow: hidden;
+  white-space: nowrap;
   z-index: 12;
   display: inline-flex;
   align-items: center;
