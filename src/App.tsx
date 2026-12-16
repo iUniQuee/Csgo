@@ -22,10 +22,13 @@ import {
   buildSchedule,
   emptyTeamStats,
   hashSeed,
+  isTwoStageSlot,
   leagueDayKey,
   leagueFixtureScores,
   leaguePoints,
+  leagueRoundFixtures,
   leagueRoundsElapsed,
+  planLeagueRoundFixtures,
   LEAGUE_DRAW_CHANCE,
   seededRandom,
   simulateLeagueTable,
@@ -1220,9 +1223,22 @@ const questDef = (id: QuestId): QuestDefinition => dailyQuests.find((quest) => q
 const questValue = (quests: QuestState, id: QuestId): number => quests[id];
 const promotionCoins = (divisionIndex: number): number => Math.round(divisions[Math.max(0, Math.min(divisions.length - 1, divisionIndex))].reward * 0.15);
 
-function leagueSlotPairs(league: LeagueState): [string, string][] {
-  const schedule = buildSchedule(league.teams.map((team) => team.id));
+function leagueSlotPairs(league: LeagueState, own?: OwnLineup, teamRating = 0): [string, string][] {
   const slot = league.slot ?? 0;
+  const dayKey = league.dayKey ?? leagueDayKey();
+  if (isTwoStageSlot(dayKey, slot)) {
+    // Rounds 16–24: rank from the first 15 rounds of the day's round-robin.
+    const rated = league.teams.map((team) => {
+      if (team.id !== 'user') return team;
+      const next = own
+        ? { ...team, lineup: own.lineup, chemistry: own.chemistry, coachTactical: own.coachTactical }
+        : team;
+      return teamRating > 0 ? { ...next, ovr: teamRating, strength: teamRating } : next;
+    });
+    return leagueRoundFixtures(rated, slot, dayKey, league.division, league.season)
+      .map(({ homeId, awayId }) => [homeId, awayId]);
+  }
+  const schedule = buildSchedule(league.teams.map((team) => team.id));
   return schedule[slot % schedule.length] ?? [];
 }
 
@@ -1286,7 +1302,7 @@ function applyLeaguePairs(teams: LeagueTeam[], pairs: [string, string][], ctx: {
 
 function playLeagueSlot(league: LeagueState, teamRating: number, own?: OwnLineup): { league: LeagueState; log: LeagueMatchLog; coins: number } {
   const slot = league.slot ?? 0;
-  const pairs = leagueSlotPairs(league);
+  const pairs = leagueSlotPairs(league, own, teamRating);
   const teams = league.teams.map((team) => ({ ...team }));
   const user = teams.find((team) => team.id === 'user');
   if (user) {
@@ -1530,7 +1546,7 @@ function settleLiveLeagueSlot(league: LeagueState, slotStart: number, teamRating
   const caught = catchUpLeagueSlots(league, liveIndex, teamRating, own);
   const base = caught.league;
   const slot = base.slot ?? liveIndex;
-  const pairs = leagueSlotPairs(base);
+  const pairs = leagueSlotPairs(base, own, teamRating);
   const teams = base.teams.map((team) => ({ ...team }));
   const user = teams.find((team) => team.id === 'user');
   if (user) {
@@ -7939,7 +7955,15 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
   // `league_standings.club_id` each club is recorded under. `readDivisionTables`
   // reads this club's division first, so index 0 is always its own table.
   const canonicalRowsRef = useRef<SharedStanding[]>([]);
-  const pairs = leagueSlotPairs(league);
+  // The day's recorded `league_rounds` rows for this division. Rounds 16–24
+  // rank the 16 clubs from the real slots 0–14 results kept here.
+  const [divisionFixtures, setDivisionFixtures] = useState<{ dayKey: string; division: number; rows: LockedFixture[] }>({ dayKey: '', division: -1, rows: [] });
+  // Every seat in the live room is stamped with the same season round, so the
+  // table can never mix a 3/0 BOT with a 1/0 manager who just joined.
+  const ownLineup: OwnLineup | undefined = squad.length
+    ? { lineup: squad.map((player) => ({ ...player })), chemistry, coachTactical }
+    : undefined;
+  const pairs = leagueSlotPairs(league, ownLineup, teamRating);
   const leagueOpponentId = pairs.find((pair) => pair.includes('user'))?.find((id) => id !== 'user');
   const localOpponentTeam = league.teams.find((team) => team.id === leagueOpponentId);
   /**
@@ -7960,9 +7984,40 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
     if (!userId || rows.length < 2) return null;
     const ownRow = rows.find((row) => row.userId === userId);
     if (!ownRow) return null;
-    const schedule = buildSchedule(rows.map((row) => row.clubId));
-    const slotPairs = schedule[(league.slot ?? 0) % Math.max(1, schedule.length)] ?? [];
-    const pair = slotPairs.find((entry) => entry.includes(ownRow.clubId));
+    const slot = league.slot ?? 0;
+    const dayKey = league.dayKey ?? leagueDayKey();
+    let pair: [string, string] | undefined;
+    if (isTwoStageSlot(dayKey, slot)) {
+      // Rounds 16–24 rank the day's 16 clubs from the recorded slots 0–14
+      // results; the live fixture is the ranked bracket's pair for us.
+      const teams: LeagueTeam[] = rows.map((row) => ({
+        id: row.clubId,
+        name: row.clubName,
+        kind: row.userId ? 'human' : 'bot',
+        ovr: row.ovr,
+        played: 0, wins: 0, losses: 0, draws: 0, roundDiff: 0, points: 0,
+      }));
+      const recorded = divisionFixtures.dayKey === dayKey && divisionFixtures.division === league.division
+        ? divisionFixtures.rows
+        : [];
+      // Same plan the hourly lock uses: recorded rounds stay frozen, missing
+      // earlier rounds are generated, and this slot is ranked from slots 0–14.
+      const plan = planLeagueRoundFixtures({
+        teams,
+        round: slot + 1,
+        dayKey,
+        division: league.division,
+        season: league.season,
+        existing: recorded,
+      });
+      const found = plan.fixtures.find((fixture) => fixture.round === slot
+        && (fixture.homeId === ownRow.clubId || fixture.awayId === ownRow.clubId));
+      if (found) pair = [found.homeId, found.awayId];
+    } else {
+      const schedule = buildSchedule(rows.map((row) => row.clubId));
+      const slotPairs = schedule[slot % Math.max(1, schedule.length)] ?? [];
+      pair = slotPairs.find((entry) => entry.includes(ownRow.clubId));
+    }
     if (!pair) return null;
     const rivalId = pair.find((entry) => entry !== ownRow.clubId) ?? '';
     const rival = rows.find((row) => row.clubId === rivalId);
@@ -7975,7 +8030,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
       rivalOvr: rival.ovr,
       weAreHome: pair[0] === ownRow.clubId,
     };
-  }, [userId, league.slot, league.division, sharedStandings]);
+  }, [userId, league.slot, league.division, league.season, league.dayKey, sharedStandings, divisionFixtures]);
   // The canonical rival is seated read-only; the local room supplies the same
   // club's roster when it has one.
   const canonicalRival: LeagueTeam | null = canonicalFixture
@@ -8000,11 +8055,6 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
   const displayOpponent = finished
     ? { ...opponent, name: finished.opponent.name, ovr: finished.opponent.ovr, reward: finished.opponent.reward }
     : opponent;
-  // Every seat in the live room is stamped with the same season round, so the
-  // table can never mix a 3/0 BOT with a 1/0 manager who just joined.
-  const ownLineup: OwnLineup | undefined = squad.length
-    ? { lineup: squad.map((player) => ({ ...player })), chemistry, coachTactical }
-    : undefined;
   const seasonRound = league.slot ?? 0;
   const localTeams = sortLeague(alignDivisionTable(league.teams, seasonRound, league.dayKey ?? leagueDayKey(), league.division, league.season));
   const sharedOwn = sharedStandings[league.division];
@@ -8143,8 +8193,16 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
         // 1. The canonical rows come first. This is the only read the table needs,
         //    so 16 clubs appear the moment Supabase answers — the season recompute
         //    below can never hold the first paint back.
+        const readFixtures = async (): Promise<void> => {
+          if (!active) return;
+          const dayKey = leagueDayKey();
+          const rows = await standingsService.fetchLockedFixtures(dayKey, league.division, league.season);
+          if (!active) return;
+          setDivisionFixtures({ dayKey, division: league.division, rows });
+        };
         let tables = await Promise.all(readDivisionTables());
         if (tables.some((rows) => rows.length)) applyTables(tables);
+        await readFixtures();
         // 2. Recompute + persist the elapsed :30 rounds only when a division is
         //    missing from the shared table or this device has not synced this
         //    signature yet. The signature is recorded even when a write fails, so
@@ -8155,6 +8213,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
         if (!active) return;
         tables = await Promise.all(readDivisionTables());
         applyTables(tables);
+        await readFixtures();
       })()
         .catch((error) => {
           console.warn('[league_standings] Could not read the canonical table.', error);
@@ -8322,8 +8381,12 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
     const synced = kind === 'league' || kind === 'challenge';
     const rivalId = kind === 'challenge' ? challenged?.userId ?? '' : leagueOpponentTeam?.userId ?? leagueOpponentTeam?.id ?? '';
     const ourId = userId ?? 'local';
-    const pair = leagueSlotPairs(league).find((entry) => entry.includes('user')) ?? [];
-    const weAreHome = kind === 'challenge' ? ourId < rivalId : pair[0] === 'user';
+    const pair = leagueSlotPairs(league, ownLineup, teamRating).find((entry) => entry.includes('user')) ?? [];
+    const weAreHome = kind === 'challenge'
+      ? ourId < rivalId
+      : kind === 'league' && canonicalFixture
+        ? canonicalFixture.weAreHome
+        : pair[0] === 'user';
     // Sorted club/lineup names: both managers know the same locked lineups, so
     // the signature and therefore the seed are identical on both clients.
     const signature = kind === 'challenge'
