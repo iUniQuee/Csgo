@@ -1,5 +1,5 @@
 /* Lightweight offline shell for CS2 Ultimate Team. */
-const CACHE = 'cs2-ut-shell-v1';
+const CACHE = 'cs2-ut-shell-v2';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icons/icon.svg', './icons/icon-192.png'];
 
 self.addEventListener('install', (event) => {

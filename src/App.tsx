@@ -2543,7 +2543,7 @@ const withMyProCards = (cards: OwnedCard[], saved?: OwnedCard | null): OwnedCard
  * the new print run format (85–89 /149, 90–92 /99, 93–94 /75, 95–96 /25,
  * 1 OF 1). A Standard card with no serial stays unnumbered.
  */
-const refreshOwnedCard = (card: OwnedCard): OwnedCard => {
+const refreshOwnedCardRules = (card: OwnedCard): OwnedCard => {
   if (card.myPro) return normalizeMyProCard(card);
   const { variant: _legacyVariant, era: _legacyEra, ...rest } = card as OwnedCard & { variant?: unknown; era?: unknown };
   const serialSeed = card.instanceId || `${card.id}-${card.name}-${card.pulledAt ?? 0}`;
@@ -2602,6 +2602,13 @@ const refreshOwnedCard = (card: OwnedCard): OwnedCard => {
     clt: base.clt,
     portrait: base.portrait,
   };
+};
+/** Restores a saved card, preferring the current pro portrait over any old snapshot image. */
+const refreshOwnedCard = (card: OwnedCard): OwnedCard => {
+  const rebuilt = refreshOwnedCardRules(card);
+  if (rebuilt.myPro) return rebuilt;
+  const portrait = proPortraitFor(card.name);
+  return portrait && rebuilt.portrait !== portrait ? { ...rebuilt, portrait } : rebuilt;
 };
 
 /**
@@ -2778,7 +2785,7 @@ const cardFromSnapshot = (snapshot: Record<string, unknown>, prefix: string): Ow
   return {
     id, name, team: typeof snapshot.team === 'string' ? snapshot.team : 'Free agent', country: typeof snapshot.country === 'string' ? snapshot.country : '',
     role, tier: oneOfOne ? '1 of 1' : myPro ? cardTagForCard({ ovr, myPro: true }).name : tag.name, ovr, aim: stat(snapshot.aim, ovr), rfl: stat(snapshot.rfl, ovr), sns: stat(snapshot.sns, ovr), clt: stat(snapshot.clt, ovr),
-    portrait: typeof snapshot.portrait === 'string' ? snapshot.portrait : proPortraitFor(name),
+    portrait: proPortraitFor(name) ?? (typeof snapshot.portrait === 'string' ? snapshot.portrait : undefined),
     serial: myPro ? 'MY PRO' : oneOfOne ? '1 OF 1' : normalizeSerialForOvr(ovr, typeof snapshot.serial === 'string' ? snapshot.serial : undefined, serialSeed),
     rarity: myPro ? undefined : oneOfOne ? '1 of 1' : tag.name,
     oneOfOne,
@@ -6657,7 +6664,7 @@ function MyProAbsorbModal({ owned, squad, onAbsorb, onClose }: { owned: OwnedCar
  * before the card settles for the photo-less artwork.
  */
 const cardPortraitSrc = (card: PlayerCard): string | undefined =>
-  card.portrait || proPortraitFor(card.name) || undefined;
+  proPortraitFor(card.name) || card.portrait || undefined;
 
 /** Monogram printed behind the silhouette on a card whose player has no photo. */
 const portraitInitials = (name: string): string => {
@@ -6775,7 +6782,7 @@ const toInspectCard = (value: unknown): InspectCard | null => {
     rfl: num(raw.rfl, ovr),
     sns: num(raw.sns, ovr),
     clt: num(raw.clt, ovr),
-    portrait: typeof raw.portrait === 'string' ? raw.portrait : proPortraitFor(name),
+    portrait: proPortraitFor(name) ?? (typeof raw.portrait === 'string' ? raw.portrait : undefined),
     serial: oneOfOne ? '1 OF 1' : normalizeSerialForOvr(ovr, typeof raw.serial === 'string' ? raw.serial : undefined, serialSeed),
     rarity: oneOfOne ? '1 of 1' : tag.name,
     oneOfOne,
@@ -9536,7 +9543,7 @@ const rosterVisualCard = (input: {
     rfl: Math.max(1, Math.min(99, Math.round(input.rfl ?? stats.rfl))),
     sns: Math.max(1, Math.min(99, Math.round(input.sns ?? stats.sns))),
     clt: Math.max(1, Math.min(99, Math.round(input.clt ?? stats.clt))),
-    portrait: input.portrait || base?.portrait || proPortraitFor(input.name),
+    portrait: proPortraitFor(input.name) || input.portrait || base?.portrait,
     serial: isMyPro ? 'MY PRO' : (Boolean(input.oneOfOne) ? '1 OF 1' : normalizeSerialForOvr(ovr, input.serial, `roster-${input.name}`)),
     rarity: isMyPro ? undefined : cardTagForCard({ ovr, oneOfOne: Boolean(input.oneOfOne), serial: input.serial }).name,
     oneOfOne: isMyPro ? false : Boolean(input.oneOfOne),

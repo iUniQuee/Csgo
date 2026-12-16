@@ -10,6 +10,7 @@
  */
 import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js';
 import { getSupabase } from './supabase';
+import { proPortraitFor } from '../data/playerPhotos';
 
 export const MARKET_TAX = 0.05;
 /** Public channel every open market tab joins for instant listing updates. */
@@ -61,12 +62,19 @@ const report = (message: string, error: unknown): void => {
   console.warn(message, error);
 };
 
+/** Prefer the current pro portrait over any old snapshot image. */
+const withCurrentPortrait = (card: Record<string, unknown>): Record<string, unknown> => {
+  const name = typeof card.name === 'string' ? card.name : '';
+  const portrait = name ? proPortraitFor(name) : undefined;
+  return portrait && card.portrait !== portrait ? { ...card, portrait } : card;
+};
+
 const toListing = (row: ListingRow): MarketListing => ({
   id: String(row.id ?? ''),
   sellerId: String(row.seller_id ?? ''),
   sellerClub: String(row.seller_club ?? 'CLUB'),
   cardId: String(row.card_id ?? ''),
-  card: row.card_snapshot && typeof row.card_snapshot === 'object' ? (row.card_snapshot as Record<string, unknown>) : {},
+  card: withCurrentPortrait(row.card_snapshot && typeof row.card_snapshot === 'object' ? (row.card_snapshot as Record<string, unknown>) : {}),
   price: Math.max(0, Math.floor(Number(row.price) || 0)),
   status: row.status === 'sold' ? 'sold' : 'open',
   buyerId: typeof row.buyer_id === 'string' ? row.buyer_id : null,
@@ -194,7 +202,7 @@ export const normalizeSavedListings = (value: unknown): MarketListing[] => {
     && ((item as MarketListing).status === 'open' || (item as MarketListing).status === 'sold')
     && Number((item as MarketListing).createdAt) > cutoff))
     .slice(0, 60)
-    .map((listing) => ({ ...listing, local: Boolean(listing.local) }));
+    .map((listing) => ({ ...listing, card: withCurrentPortrait(listing.card), local: Boolean(listing.local) }));
 };
 
 /**
