@@ -9556,6 +9556,7 @@ function ProfilePage({ profile, setProfile, managerXp, trophies, career, myPro, 
   return <>
     <PageTitle eyebrow="MANAGER HUB" title="Profile" action={<div className="page-title-actions"><button className="outline-button level-rewards-button" onClick={() => setRewardsOpen(true)}><Gift size={14} /> {t('Level Rewards')}</button><button className="outline-button profile-edit-toggle" onClick={() => editing ? setEditing(false) : beginEdit()}><Pencil size={14} /> {editing ? t('Close Editor') : t('Edit Profile')}</button></div>} />
     <div className="profile-layout">
+      <div className="profile-left">
       <div className="profile-card">
         <div className="eyebrow profile-card-eyebrow">{t('MANAGER IDENTITY')}</div>
         <div className="profile-portrait" style={{ backgroundColor: safeAvatar.color }}>{safeAvatar.icon}</div>
@@ -9585,6 +9586,19 @@ function ProfilePage({ profile, setProfile, managerXp, trophies, career, myPro, 
           </aside>}
         </div>
       </div>
+      <div className="match-history-card">
+          <div className="career-card-head"><div><div className="eyebrow orange">{t('MATCH HISTORY')}</div><h3>{t('LAST 20 MATCHES')}</h3></div><Swords size={22} /></div>
+          {safeHistory.length === 0
+            ? <p className="match-history-empty">{t('No finished match yet.')}</p>
+            : <ul className="match-history-list">{safeHistory.map((report) => (
+              <li key={report.id} className={report.won ? 'win' : report.draw ? 'draw' : 'loss'}>
+                <span className="match-history-result">{report.won ? 'W' : report.draw ? 'D' : 'L'}</span>
+                <span className="match-history-copy"><strong>{report.opponent}</strong><small>{report.map.toUpperCase()} · {report.kind === 'league' ? `${t(divisions[Math.max(0, Math.min(divisions.length - 1, report.division ?? division ?? 0))]?.name ?? divisions[0].name)} · ${t('League match')}` : report.kind === 'challenge' ? t('Challenge') : t('Scrimmage')} · {new Date(report.at).toLocaleDateString()}</small></span>
+                <b>{report.score.us}–{report.score.them}</b>
+              </li>
+            ))}</ul>}
+        </div>
+      </div>
       <div className="profile-settings">
         <MyProPanel card={myPro} managerLevel={level} onCreate={onCreateMyPro} onInspect={onInspectMyPro} onAbsorb={onAbsorbMyPro} onPhotoChange={onMyProPhotoChange} />
         <div className="career-card">
@@ -9599,18 +9613,6 @@ function ProfilePage({ profile, setProfile, managerXp, trophies, career, myPro, 
         <div className="profile-crest-card">
           <span className="profile-crest-emblem"><TeamEmblem emblem={profile.emblem} accent={profile.accent} size={46} /></span>
           <div><div className="eyebrow">{t('CLUB CREST')}</div><strong>{t(activeEmblem.label)}</strong><small>{clubLabel(profile.teamName)} · {t('Accent')} <i className="profile-accent-dot" style={{ backgroundColor: profile.accent || DEFAULT_ACCENT }} /></small></div>
-        </div>
-        <div className="match-history-card">
-          <div className="career-card-head"><div><div className="eyebrow orange">{t('MATCH HISTORY')}</div><h3>{t('LAST 20 MATCHES')}</h3></div><Swords size={22} /></div>
-          {safeHistory.length === 0
-            ? <p className="match-history-empty">{t('No finished match yet.')}</p>
-            : <ul className="match-history-list">{safeHistory.map((report) => (
-              <li key={report.id} className={report.won ? 'win' : report.draw ? 'draw' : 'loss'}>
-                <span className="match-history-result">{report.won ? 'W' : report.draw ? 'D' : 'L'}</span>
-                <span className="match-history-copy"><strong>{report.opponent}</strong><small>{report.map.toUpperCase()} · {report.kind === 'league' ? `${t(divisions[Math.max(0, Math.min(divisions.length - 1, report.division ?? division ?? 0))]?.name ?? divisions[0].name)} · ${t('League match')}` : report.kind === 'challenge' ? t('Challenge') : t('Scrimmage')} · {new Date(report.at).toLocaleDateString()}</small></span>
-                <b>{report.score.us}–{report.score.them}</b>
-              </li>
-            ))}</ul>}
         </div>
         {editing && <div className="profile-edit-panel">
           <div className="settings-block">
