@@ -1472,12 +1472,15 @@ export const COACH_PORTRAITS: Record<string, string> = {
  * card is visually its own collectible.
  */
 export const CHAMPION_PORTRAITS: Record<string, string> = {
-  ZywOo: photo('https://csdb.gg/images/players/zywoo.webp'),
-  donk: photo('https://csdb.gg/images/players/donk.webp'),
-  s1mple: photo('https://csdb.gg/images/players/s1mple.webp'),
-  coldzera: photo('https://csdb.gg/images/players/coldzera.webp'),
-  olofmeister: photo('https://csdb.gg/images/players/olofmeister.webp'),
-  GeT_RiGhT: photo('https://csdb.gg/images/players/get_right.webp'),
+  ZywOo: photo('/portraits/champion-zywoo.webp'),
+  donk: photo('/portraits/champion-donk.webp'),
+  s1mple: photo('/portraits/champion-s1mple.webp'),
+  coldzera: photo('/portraits/champion-coldzera.webp'),
+  olofmeister: photo('/portraits/champion-olofmeister.webp'),
+  GeT_RiGhT: photo('/portraits/champion-get-right.webp'),
+  markeloff: photo('/portraits/champion-markeloff.webp'),
+  ANa: photo('/portraits/champion-ana.webp'),
+  ASTRA: photo('/portraits/champion-astra.webp'),
 };
 const CHAMPION_PORTRAIT_BY_LOWER = new Map(Object.entries(CHAMPION_PORTRAITS).map(([name, url]) => [name.toLowerCase(), url]));
 export const championPortraitFor = (name: string): string | undefined =>
