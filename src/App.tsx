@@ -1585,9 +1585,9 @@ const tierLook = (tier: Tier): TierLook => {
 };
 /** Ceilings kept for the premium collectibles, independent of the quick-sell band. */
 const PREMIUM_MARKET_CEILINGS: Partial<Record<EvolutionProfile, number>> = {
-  legendary: 36_000,
-  mythic: 90_000,
-  oneOfOne: 450_000,
+  legendary: 9_000,
+  mythic: 50_000,
+  oneOfOne: 550_000,
 };
 type PriceableCard = { tier: Tier; ovr?: number; oneOfOne?: boolean; rarity?: string; serial?: string };
 /**
@@ -1597,35 +1597,42 @@ type PriceableCard = { tier: Tier; ovr?: number; oneOfOne?: boolean; rarity?: st
  */
 type EconomyBand = { rarity: string; quickSell: number; min: number; max: number };
 const ECONOMY_BANDS = {
-  ovr45: { rarity: 'Common', quickSell: 40, min: 90, max: 300 },
-  ovr50: { rarity: 'Common', quickSell: 60, min: 300, max: 800 },
-  ovr55: { rarity: 'Uncommon', quickSell: 120, min: 800, max: 1_500 },
-  ovr60: { rarity: 'Uncommon', quickSell: 240, min: 1_500, max: 3_000 },
-  ovr65: { rarity: 'Uncommon', quickSell: 450, min: 3_000, max: 6_000 },
-  ovr70: { rarity: 'Rare', quickSell: 750, min: 6_000, max: 12_000 },
-  ovr75: { rarity: 'Rare', quickSell: 1_250, min: 12_000, max: 22_000 },
-  ovr80: { rarity: 'Legendary', quickSell: 1_800, min: 22_000, max: 45_000 },
-  ovr85: { rarity: 'Epic', quickSell: 3_000, min: 45_000, max: 90_000 },
-  ovr90: { rarity: 'Mythic', quickSell: 5_000, min: 90_000, max: 400_000 },
+  ovr40: { rarity: 'Common', quickSell: 50, min: 60, max: 150 },
+  ovr50: { rarity: 'Common', quickSell: 88, min: 110, max: 280 },
+  ovr55: { rarity: 'Uncommon', quickSell: 143, min: 180, max: 450 },
+  ovr60: { rarity: 'Uncommon', quickSell: 209, min: 260, max: 650 },
+  ovr65: { rarity: 'Uncommon', quickSell: 286, min: 350, max: 900 },
+  ovr70: { rarity: 'Rare', quickSell: 605, min: 750, max: 2_000 },
+  ovr75: { rarity: 'Rare', quickSell: 990, min: 1_200, max: 3_600 },
+  ovr80: { rarity: 'Legendary', quickSell: 2_420, min: 3_000, max: 9_000 },
+  ovr85: { rarity: 'Epic', quickSell: 5_280, min: 6_500, max: 21_000 },
+  ovr90: { rarity: 'Mythic', quickSell: 12_100, min: 15_000, max: 50_000 },
+  oneOfOne: { rarity: '1 of 1', quickSell: 121_000, min: 150_000, max: 550_000 },
 } satisfies Record<string, EconomyBand>;
 const economyBandForOvr = (ovr: number): EconomyBand =>
-  ovr >= 90 ? ECONOMY_BANDS.ovr90
-    : ovr >= 85 ? ECONOMY_BANDS.ovr85
-      : ovr >= 80 ? ECONOMY_BANDS.ovr80
-        : ovr >= 75 ? ECONOMY_BANDS.ovr75
-          : ovr >= 70 ? ECONOMY_BANDS.ovr70
-            : ovr >= 65 ? ECONOMY_BANDS.ovr65
-              : ovr >= 60 ? ECONOMY_BANDS.ovr60
-                : ovr >= 55 ? ECONOMY_BANDS.ovr55
-                  : ovr >= 50 ? ECONOMY_BANDS.ovr50
-                    : ECONOMY_BANDS.ovr45;
+  ovr >= 99 ? ECONOMY_BANDS.oneOfOne
+    : ovr >= 90 ? ECONOMY_BANDS.ovr90
+      : ovr >= 85 ? ECONOMY_BANDS.ovr85
+        : ovr >= 80 ? ECONOMY_BANDS.ovr80
+          : ovr >= 75 ? ECONOMY_BANDS.ovr75
+            : ovr >= 70 ? ECONOMY_BANDS.ovr70
+              : ovr >= 65 ? ECONOMY_BANDS.ovr65
+                : ovr >= 60 ? ECONOMY_BANDS.ovr60
+                  : ovr >= 55 ? ECONOMY_BANDS.ovr55
+                    : ovr >= 50 ? ECONOMY_BANDS.ovr50
+                      : ECONOMY_BANDS.ovr40;
 /** Cards without an OVR (coach-style listings) use their tier's mid-band value. */
 const TIER_SAMPLE_OVR: Record<Tier, number> = { Common: 50, Uncommon: 62, Rare: 75, Legendary: 82, Epic: 87, Mythic: 91, Wonderkid: 93, OTW: 95, '1 of 1': 99 };
 const cardEconomyOvr = (card: PriceableCard): number =>
-  card.ovr ?? (card.oneOfOne ? 96 : TIER_SAMPLE_OVR[card.tier]);
+  card.ovr ?? (card.oneOfOne ? 99 : TIER_SAMPLE_OVR[card.tier]);
+/** 1 OF 1 uses its own band; all other cards follow their OVR slice. */
+const economyBandForCard = (card: PriceableCard): EconomyBand =>
+  card.oneOfOne || card.rarity === '1 of 1' || String(card.serial ?? '').toUpperCase() === '1 OF 1'
+    ? ECONOMY_BANDS.oneOfOne
+    : economyBandForOvr(cardEconomyOvr(card));
 /** The exact Quick Sell value a manager would receive, including Scout Master. */
 const quickSellValue = (card: PriceableCard, quickSellPct = 0): number =>
-  Math.round(economyBandForOvr(cardEconomyOvr(card)).quickSell * (1 + Math.max(0, quickSellPct) / 100));
+  Math.round(economyBandForCard(card).quickSell * (1 + Math.max(0, quickSellPct) / 100));
 type MarketPriceBand = { quickSell: number; min: number; suggestedMin: number; suggestedMax: number; max: number };
 /**
  * Market band tied to the card's economy slice: the fixed min/max from the OVR
@@ -1633,7 +1640,7 @@ type MarketPriceBand = { quickSell: number; min: number; suggestedMin: number; s
  */
 const marketPriceBand = (card: PriceableCard, quickSellPct = 0): MarketPriceBand => {
   const multiplier = 1 + Math.max(0, quickSellPct) / 100;
-  const economy = economyBandForOvr(cardEconomyOvr(card));
+  const economy = economyBandForCard(card);
   const quickSell = Math.round(economy.quickSell * multiplier);
   const premium = PREMIUM_MARKET_CEILINGS[evolutionProfileFor(card)] ?? 0;
   const min = Math.max(1, Math.round(economy.min * multiplier));
@@ -2951,8 +2958,8 @@ const PACK_DESCRIPTIONS: Record<PackId, { description: string; odds: string }> =
 const packDefinitions: PackDefinition[] = [
   { id: 'daily', name: 'Daily Free Pack', price: 0, tier: 'Common', art: 'FREE', tagline: 'Every day at 00:00', ...PACK_DESCRIPTIONS.daily, count: 3, badge: 'FREE DAILY', color: '#34d399', soft: 'rgba(52,211,153,.14)' },
   { id: 'starter', name: 'Starter Pack', price: 1000, tier: 'Common', art: 'STARTER', tagline: 'Build the base', ...PACK_DESCRIPTIONS.starter, count: 3, badge: 'BEST VALUE', color: '#cbd5e1', soft: 'rgba(203,213,225,.14)' },
-  { id: 'prime', name: 'Prime Pack', price: 1200, tier: 'Rare', art: 'PRIME', tagline: 'Prime talent', ...PACK_DESCRIPTIONS.prime, count: 3, badge: 'MOST POPULAR', color: '#facc15', soft: 'rgba(250,204,21,.14)' },
-  { id: 'wonderkid', name: 'Wonderkid Pack', price: 3000, tier: 'Mythic', art: 'WONDER', tagline: 'Diamond chase', ...PACK_DESCRIPTIONS.wonderkid, count: 3, badge: 'DIAMOND CHASE', color: '#3b82f6', soft: 'rgba(59,130,246,.16)' },
+  { id: 'prime', name: 'Prime Pack', price: 1800, tier: 'Rare', art: 'PRIME', tagline: 'Prime talent', ...PACK_DESCRIPTIONS.prime, count: 3, badge: 'MOST POPULAR', color: '#facc15', soft: 'rgba(250,204,21,.14)' },
+  { id: 'wonderkid', name: 'Wonderkid Pack', price: 3800, tier: 'Mythic', art: 'WONDER', tagline: 'Diamond chase', ...PACK_DESCRIPTIONS.wonderkid, count: 3, badge: 'DIAMOND CHASE', color: '#3b82f6', soft: 'rgba(59,130,246,.16)' },
   { id: 'legend', name: 'Legend Pack', price: 22000, tier: '1 of 1', art: 'LEGEND', tagline: 'The summit', ...PACK_DESCRIPTIONS.legend, count: 3, badge: 'CHASE PACK', color: '#ef4444', soft: 'rgba(239,68,68,.16)' },
 ];
 // Packs are shown cheapest first, so the free daily pack always leads the row.

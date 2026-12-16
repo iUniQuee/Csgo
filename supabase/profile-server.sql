@@ -365,16 +365,20 @@ begin
   end if;
 
   v_band := case
-    when v_ovr >= 90 then 5000
-    when v_ovr >= 85 then 3000
-    when v_ovr >= 80 then 1800
-    when v_ovr >= 75 then 1250
-    when v_ovr >= 70 then 750
-    when v_ovr >= 65 then 450
-    when v_ovr >= 60 then 240
-    when v_ovr >= 55 then 120
-    when v_ovr >= 50 then 60
-    else 40
+    when lower(coalesce(v_card ->> 'oneOfOne', '')) = 'true'
+      or coalesce(v_card ->> 'rarity', '') = '1 of 1'
+      or upper(coalesce(v_card ->> 'serial', '')) = '1 OF 1'
+      or v_ovr >= 99 then 121000
+    when v_ovr >= 90 then 12100
+    when v_ovr >= 85 then 5280
+    when v_ovr >= 80 then 2420
+    when v_ovr >= 75 then 990
+    when v_ovr >= 70 then 605
+    when v_ovr >= 65 then 286
+    when v_ovr >= 60 then 209
+    when v_ovr >= 55 then 143
+    when v_ovr >= 50 then 88
+    else 50
   end;
 
   -- Manager level (same ladder as open_pack_atomic) decides Scout Master.
@@ -738,16 +742,16 @@ language sql
 immutable
 as $
   select case
-    when p_ovr >= 90 then 5000
-    when p_ovr >= 85 then 3000
-    when p_ovr >= 80 then 1800
-    when p_ovr >= 75 then 1250
-    when p_ovr >= 70 then 750
-    when p_ovr >= 65 then 450
-    when p_ovr >= 60 then 240
-    when p_ovr >= 55 then 120
-    when p_ovr >= 50 then 60
-    else 40
+    when p_ovr >= 90 then 12100
+    when p_ovr >= 85 then 5280
+    when p_ovr >= 80 then 2420
+    when p_ovr >= 75 then 990
+    when p_ovr >= 70 then 605
+    when p_ovr >= 65 then 286
+    when p_ovr >= 60 then 209
+    when p_ovr >= 55 then 143
+    when p_ovr >= 50 then 88
+    else 50
   end;
 $;
 
@@ -1811,11 +1815,17 @@ begin
   if v_perks ? 'Scout Master' then
     v_pct := case when v_level >= 30 then 40 when v_level >= 15 then 25 else 15 end;
   end if;
-  v_min := case when v_ovr >= 90 then 90000 when v_ovr >= 85 then 45000 when v_ovr >= 80 then 22000 when v_ovr >= 75 then 12000 when v_ovr >= 70 then 6000 when v_ovr >= 65 then 3000 when v_ovr >= 60 then 1500 when v_ovr >= 55 then 800 when v_ovr >= 50 then 300 else 90 end;
-  v_max := case when v_ovr >= 90 then 400000 when v_ovr >= 85 then 90000 when v_ovr >= 80 then 45000 when v_ovr >= 75 then 22000 when v_ovr >= 70 then 12000 when v_ovr >= 65 then 6000 when v_ovr >= 60 then 3000 when v_ovr >= 55 then 1500 when v_ovr >= 50 then 800 else 300 end;
-  if lower(coalesce(v_import ->> 'oneOfOne', '')) = 'true' then v_premium := 450000;
-  elsif v_ovr >= 90 then v_premium := 90000;
-  elsif v_ovr >= 87 then v_premium := 36000;
+  v_min := case when v_ovr >= 90 then 15000 when v_ovr >= 85 then 6500 when v_ovr >= 80 then 3000 when v_ovr >= 75 then 1200 when v_ovr >= 70 then 750 when v_ovr >= 65 then 350 when v_ovr >= 60 then 260 when v_ovr >= 55 then 180 when v_ovr >= 50 then 110 else 60 end;
+  v_max := case when v_ovr >= 90 then 50000 when v_ovr >= 85 then 21000 when v_ovr >= 80 then 9000 when v_ovr >= 75 then 3600 when v_ovr >= 70 then 2000 when v_ovr >= 65 then 900 when v_ovr >= 60 then 650 when v_ovr >= 55 then 450 when v_ovr >= 50 then 280 else 150 end;
+  if lower(coalesce(v_import ->> 'oneOfOne', '')) = 'true'
+     or coalesce(v_import ->> 'rarity', '') = '1 of 1'
+     or upper(coalesce(v_import ->> 'serial', '')) = '1 OF 1'
+     or v_ovr >= 99 then
+    v_min := 150000;
+    v_max := 550000;
+    v_premium := 550000;
+  elsif v_ovr >= 90 then v_premium := 50000;
+  elsif v_ovr >= 87 then v_premium := 21000;
   end if;
   v_min := round(v_min * (1 + v_pct / 100.0))::integer;
   v_max := greatest(round(v_max * (1 + v_pct / 100.0))::integer, v_premium);
@@ -2167,8 +2177,8 @@ begin
   v_base_price := case p_pack_id
     when 'daily' then 0
     when 'starter' then 1000
-    when 'prime' then 1200
-    when 'wonderkid' then 3000
+    when 'prime' then 1800
+    when 'wonderkid' then 3800
     when 'legend' then 22000
     else null
   end;

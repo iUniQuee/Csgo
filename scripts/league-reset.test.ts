@@ -457,7 +457,7 @@ const makeTeams = (): LeagueTeam[] => Array.from({ length: 16 }, (_, index) => (
     assert.ok(Math.abs(packOddsTotal(id as keyof typeof PACK_ODDS) - 1) < 1e-9, `${id} chances sum to 100%`);
     assert.ok(odds.bands.every((band) => band.min <= band.max && band.chance > 0), `${id} bands are valid`);
   }
-  assert.deepEqual(PACK_PRICES, { daily: 0, starter: 1000, prime: 1200, wonderkid: 3000, legend: 22000 });
+  assert.deepEqual(PACK_PRICES, { daily: 0, starter: 1000, prime: 1800, wonderkid: 3800, legend: 22000 });
   assert.deepEqual(PACK_XP, { daily: 40, starter: 75, prime: 75, wonderkid: 150, legend: 150 });
   assert.equal(PACK_PITY_LIMIT, 30, 'pity limit stays 30');
   assert.equal(storeDiscount(1), 0);
@@ -466,6 +466,8 @@ const makeTeams = (): LeagueTeam[] => Array.from({ length: 16 }, (_, index) => (
   assert.equal(packUnitPrice('starter', 1), 1000);
   assert.equal(packUnitPrice('starter', 10), 850);
   assert.equal(packUnitPrice('starter', 35), 750);
+  assert.equal(packUnitPrice('prime', 1), 1800);
+  assert.equal(packUnitPrice('wonderkid', 1), 3800);
   assert.equal(packUnitPrice('legend', 35), 16500);
   assert.equal(managerLevel(0), 1);
   assert.equal(managerLevel(2300), 5, '400+500+600+800 XP reaches level 5');

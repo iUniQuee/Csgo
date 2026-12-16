@@ -2092,8 +2092,8 @@ var PACK_NAMES = {
 var PACK_PRICES = {
   daily: 0,
   starter: 1e3,
-  prime: 1200,
-  wonderkid: 3e3,
+  prime: 1800,
+  wonderkid: 3800,
   legend: 22e3
 };
 var PACK_XP = {
