@@ -16,11 +16,12 @@ import {
   type SquadCard,
 } from './utils/matchmakingEngine';
 import { leagueService, type OnlineTeamRow, type TopClubRow } from './services/leagueService';
-import { chooseLeaderboardSnapshot, registerClubRatings, standingsService, standingToLeagueTeam, type ClubRating, type LockedFixture, type SharedStanding } from './services/standingsService';
+import { chooseLeaderboardSnapshot, registerClubRatings, standingsService, standingToLeagueTeam, type ClubRating, type LockedFixture, type SeasonLockedFixture, type SharedStanding } from './services/standingsService';
 import {
   alignDivisionTable,
   buildSchedule,
   emptyTeamStats,
+  fixtureSeed,
   hashSeed,
   isTwoStageSlot,
   leagueDayKey,
@@ -721,6 +722,40 @@ const normalizeMatchHistory = (value?: Array<Partial<SavedMatchReport>> | null):
   .map((item) => normalizeMatchReport(item))
   .filter((item): item is SavedMatchReport => Boolean(item))
   .slice(0, 20);
+/** One auto-simulated league round (recorded or seeded) for the Profile history. */
+type LeagueAutoMatch = {
+  id: string;
+  at: number;
+  division: number;
+  opponent: string;
+  map: RadarMapId;
+  score: { us: number; them: number };
+  won: boolean;
+  draw: boolean;
+};
+type LeagueHistoryData = {
+  season: number;
+  dayKey: string;
+  division: number;
+  clubId: string;
+  seasonFixtures: SeasonLockedFixture[];
+  todayFixtures: LockedFixture[];
+  divisionRows: SharedStanding[];
+  clubNames: Record<string, string>;
+};
+/** Match-history dedupe key of a league day round (live report and auto row share it). */
+const leagueRoundKey = (dayKey: string, slot: number): string => `league|${dayKey}|${slot}`;
+/** Best-effort day and slot of an older live league report without a league match id. */
+const liveLeagueRound = (report: SavedMatchReport): { dayKey: string; slot: number } | null => {
+  const match = /^league:\d+:\d+:([^:]+):(\d+):/.exec(report.id);
+  if (match) return { dayKey: match[1], slot: Number(match[2]) };
+  if (!Number.isFinite(report.at)) return null;
+  const dayKey = leagueDayKey(report.at);
+  const date = new Date(report.at + 8 * 60 * 60 * 1000);
+  const hour = date.getUTCHours();
+  const slot = date.getUTCMinutes() >= SLOT_OFFSET_MIN ? hour : (hour + 23) % SLOTS_PER_DAY;
+  return { dayKey, slot };
+};
 type Division = { name: string; ovr: number; ovrMin: number; ovrMax: number; reward: number };
 type LeagueTrophy = { season: number; division: string; place: number };
 type LeagueMatchLog = { dayKey: string; slot: number; opponent: string; won: boolean; draw?: boolean; us: number; them: number; coins: number };
@@ -3576,6 +3611,100 @@ function App() {
     return () => { active = false; window.clearInterval(timer); };
   }, [hydrated, showCreation, cloudUserId, league.division, league.season, league.dayKey]);
 
+  // Auto-simulated league rounds for the Profile match history: the club's
+  // season `league_rounds` rows plus today's elapsed rounds not recorded yet.
+  const [leagueHistoryData, setLeagueHistoryData] = useState<LeagueHistoryData | null>(null);
+  useEffect(() => {
+    if (!hydrated || showCreation) return;
+    const season = league.season;
+    const division = league.division;
+    const dayKey = league.dayKey ?? leagueDayKey();
+    const clubId = cloudUserId ? (canonicalSeat?.clubId ?? `online-${cloudUserId}`) : 'user';
+    let active = true;
+    const read = (): void => {
+      void (async () => {
+        const [seasonFixtures, todayFixtures, divisionRows, registry] = await Promise.all([
+          cloudUserId ? standingsService.fetchClubLockedFixtures(clubId, season) : Promise.resolve<SeasonLockedFixture[]>([]),
+          cloudUserId ? standingsService.fetchLockedFixtures(dayKey, division, season) : Promise.resolve<LockedFixture[]>([]),
+          cloudUserId ? standingsService.fetchDivision(division, { season }) : Promise.resolve<SharedStanding[]>([]),
+          cloudUserId ? standingsService.fetchClubDivisions(season) : Promise.resolve(null),
+        ]);
+        if (!active) return;
+        const clubNames: Record<string, string> = {};
+        registry?.clubs.forEach((club) => { clubNames[club.clubId] = club.clubName; });
+        divisionRows.forEach((row) => { clubNames[row.clubId] = row.clubName; });
+        setLeagueHistoryData({ season, dayKey, division, clubId, seasonFixtures, todayFixtures, divisionRows, clubNames });
+      })();
+    };
+    read();
+    const timer = window.setInterval(read, 60000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [hydrated, showCreation, cloudUserId, canonicalSeat?.clubId, league.season, league.division, league.dayKey, league.slot]);
+  const leagueAutoHistory = useMemo<LeagueAutoMatch[]>(() => {
+    const data = leagueHistoryData;
+    if (!data) return [];
+    const canonicalTeams = data.divisionRows.length >= 2;
+    const ownId = cloudUserId ? data.clubId : 'user';
+    const clubName = clubLabel(profile.teamName);
+    const teams: LeagueTeam[] = canonicalTeams
+      ? data.divisionRows.map((row) => standingToLeagueTeam(row))
+      : league.teams.map((team) => (team.id === 'user' ? { ...team, name: clubName || team.name } : team));
+    const names = new Map<string, string>(Object.entries(data.clubNames));
+    teams.forEach((team) => { if (!names.has(team.id)) names.set(team.id, team.name); });
+    if (!names.has(ownId)) names.set(ownId, clubName || 'YOUR CLUB');
+    const entries: Array<{ dayKey: string; fixture: LockedFixture }> = data.seasonFixtures.map((fixture) => ({
+      dayKey: fixture.dayKey,
+      fixture: {
+        division: fixture.division,
+        round: fixture.round,
+        homeId: fixture.homeId,
+        awayId: fixture.awayId,
+        homeScore: fixture.homeScore,
+        awayScore: fixture.awayScore,
+      },
+    }));
+    const completed = Math.min(SLOTS_PER_DAY, Math.max(0, Math.floor(Number(league.slot) || 0)));
+    if (completed > 0 && teams.some((team) => team.id === ownId)) {
+      const plan = planLeagueRoundFixtures({
+        teams,
+        round: completed,
+        dayKey: data.dayKey,
+        division: data.division,
+        season: data.season,
+        existing: canonicalTeams ? data.todayFixtures : [],
+      });
+      plan.missing.forEach((fixture) => entries.push({
+        dayKey: data.dayKey,
+        fixture: { ...fixture, division: data.division },
+      }));
+    }
+    const byKey = new Map<string, LeagueAutoMatch>();
+    const joinRound = Math.max(0, Math.floor(Number(league.joinRound) || 0));
+    entries.forEach(({ dayKey, fixture }) => {
+      if (fixture.homeId !== ownId && fixture.awayId !== ownId) return;
+      if (dayKey === data.dayKey && fixture.round < joinRound) return;
+      const key = leagueRoundKey(dayKey, fixture.round);
+      if (byKey.has(key)) return;
+      const home = fixture.homeId === ownId;
+      const us = home ? fixture.homeScore : fixture.awayScore;
+      const them = home ? fixture.awayScore : fixture.homeScore;
+      const opponentId = home ? fixture.awayId : fixture.homeId;
+      const division = Number.isFinite(fixture.division) ? fixture.division : data.division;
+      const dayStart = Date.parse(`${dayKey}T00:00:00+08:00`);
+      byKey.set(key, {
+        id: key,
+        at: (Number.isFinite(dayStart) ? dayStart : Date.now()) + (fixture.round * 60 + SLOT_OFFSET_MIN) * 60000,
+        division,
+        opponent: names.get(opponentId) ?? 'Club',
+        map: pickRadarMap(hashSeed(fixtureSeed(data.season, dayKey, division, fixture.round, fixture.homeId, fixture.awayId))),
+        score: { us, them },
+        won: us > them,
+        draw: us === them,
+      });
+    });
+    return [...byKey.values()].sort((a, b) => b.at - a.at);
+  }, [leagueHistoryData, league.slot, league.joinRound, league.teams, profile.teamName, cloudUserId]);
+
   // Cloud restore: hydrate the newest full snapshot on sign-in or a new device.
   useEffect(() => {
     if (!hydrated || !cloudUserId) return;
@@ -5575,7 +5704,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
           retryLabel={t('Retry Profile')}
           extraAction={{ label: t('Back to My Squad'), onClick: () => setPage('squad') }}
         >
-          <ProfilePage profile={profile} setProfile={setProfile} managerXp={managerXp} trophies={normalizeTrophies(league.trophies)} career={career} myPro={myProCard} onCreateMyPro={() => setMyProOpen(true)} onInspectMyPro={() => { if (myProCard) { setLiveInspectOnly(false); setLiveInspect(myProCard); } }} onAbsorbMyPro={() => setMyProAbsorbOpen(true)} onMyProPhotoChange={updateMyProPhoto} albumMilestoneClaims={albumMilestoneClaims} achievements={achievements} achievementCtx={achievementCtx} onClaimAchievement={claimAchievement} onEquipTitle={equipTitle} matchHistory={matchHistory} division={league.division} />
+          <ProfilePage profile={profile} setProfile={setProfile} managerXp={managerXp} trophies={normalizeTrophies(league.trophies)} career={career} myPro={myProCard} onCreateMyPro={() => setMyProOpen(true)} onInspectMyPro={() => { if (myProCard) { setLiveInspectOnly(false); setLiveInspect(myProCard); } }} onAbsorbMyPro={() => setMyProAbsorbOpen(true)} onMyProPhotoChange={updateMyProPhoto} albumMilestoneClaims={albumMilestoneClaims} achievements={achievements} achievementCtx={achievementCtx} onClaimAchievement={claimAchievement} onEquipTitle={equipTitle} matchHistory={matchHistory} leagueHistory={leagueAutoHistory} division={league.division} />
         </ErrorBoundary>}
       </div>
     </main>
@@ -9518,7 +9647,7 @@ function ArenaLive({ opponent, score, round, roundLog, ourSide, alive, paused, s
     <div className="arena-live-grid"><div><TacticalRadar mapId={radarMap} ours={lineup} theirs={opponentRoster} opponentName={opponent.name} round={round} paused={paused || Boolean(result)} speed={speed} broadcast={broadcast} economy={economy} tactic={tactic} coachTactical={coachTactical} chemistry={chemistry} opponentTactic={opponentStance} swapSides={ourSide === 't'} seed={seed} storageKey={radarStorageKey} onRoundEnd={onRound} /><div className="arena-round-history"><span className="arena-round-history-label">{t('ROUND HISTORY')}</span><div className="arena-round-history-strip">{roundLog.length === 0 ? <span className="arena-round-history-empty">{t('R1')} — · {t('R2')} —</span> : roundLog.slice(-16).map((entry) => <span key={entry.round} className={`arena-history-pill ${entry.usWon ? 'win' : 'loss'}`} title={`Round ${entry.round} · ${entry.us}:${entry.them}`}><b>R{entry.round}</b><i>{entry.usWon ? 'W' : 'L'}</i></span>)}</div></div><div className="arena-controls"><button onClick={onPause} className="control-button">{paused ? <Play size={14} fill="currentColor" /> : <span>Ⅱ</span>} {paused ? t('Play') : t('Pause')}</button>{broadcast && <span className="broadcast-controls"><span className="broadcast-dot" /> {t('LIVE')} · {speed}x {t('speed')}</span>}<button onClick={() => setSpeed(speed === 1 ? 2 : speed === 2 ? 4 : 1)} className={`control-button ${speed > 1 ? 'selected' : ''}`}><Zap size={14} /> {speed}x {t('Speed')}</button><button onClick={onSkip} className="control-button accent">{t('Skip to Result')} <Trophy size={14} /></button></div></div></div>{result && <div className="arena-result"><div className={`result-icon ${result}`}>{result === 'win' ? <Trophy size={28} /> : result === 'draw' ? <BadgeCheck size={28} /> : <Shield size={28} />}</div><div className="eyebrow">{t('MATCH COMPLETE · MR12')}</div><h2>{result === 'win' ? t('VICTORY') : result === 'draw' ? t('DRAW') : t('DEFEAT')}</h2><p>{resultNote || (result === 'draw' ? `${score.us}–${score.them} · ${t('Both clubs take 1 point from the 12–12 draw.')}` : result === 'win' ? `${t('You beat')} ${opponent.name} ${score.us}–${score.them} ${t('and earned')} ${opponent.reward.toLocaleString()} ${t('coins')}.` : `${opponent.name} ${t('takes the map')} ${score.them}–${score.us}. ${t('Rebuild and try again.')}`)}</p><button className="primary-button" onClick={onExit}>{t('Return to Arena')} <ChevronRight size={15} /></button></div>}</div>;
 }
 
-function ProfilePage({ profile, setProfile, managerXp, trophies, career, myPro, onCreateMyPro, onInspectMyPro, onAbsorbMyPro, onMyProPhotoChange, albumMilestoneClaims, achievements, achievementCtx, onClaimAchievement, onEquipTitle, matchHistory = [], division = 0 }: { profile: Profile; setProfile: (profile: Profile) => void; managerXp: number; trophies: LeagueTrophy[]; career: CareerStats; myPro: OwnedCard | null; onCreateMyPro: () => void; onInspectMyPro: () => void; onAbsorbMyPro: () => void; onMyProPhotoChange: MyProPhotoChange; albumMilestoneClaims: number[]; achievements: AchievementState; achievementCtx: AchievementContext; onClaimAchievement: (id: string) => void; onEquipTitle: (title?: string) => void; matchHistory?: SavedMatchReport[]; division?: number }) {
+function ProfilePage({ profile, setProfile, managerXp, trophies, career, myPro, onCreateMyPro, onInspectMyPro, onAbsorbMyPro, onMyProPhotoChange, albumMilestoneClaims, achievements, achievementCtx, onClaimAchievement, onEquipTitle, matchHistory = [], leagueHistory = [], division = 0 }: { profile: Profile; setProfile: (profile: Profile) => void; managerXp: number; trophies: LeagueTrophy[]; career: CareerStats; myPro: OwnedCard | null; onCreateMyPro: () => void; onInspectMyPro: () => void; onAbsorbMyPro: () => void; onMyProPhotoChange: MyProPhotoChange; albumMilestoneClaims: number[]; achievements: AchievementState; achievementCtx: AchievementContext; onClaimAchievement: (id: string) => void; onEquipTitle: (title?: string) => void; matchHistory?: SavedMatchReport[]; leagueHistory?: LeagueAutoMatch[]; division?: number }) {
   const { t } = useI18n();
   // Every value below can arrive from an older local save or cloud row, so the
   // Profile view never trusts a prop to be the shape it was typed as.
@@ -9531,6 +9660,24 @@ function ProfilePage({ profile, setProfile, managerXp, trophies, career, myPro, 
   const totalWins = Math.max(0, Number(safeCareer.wins) || 0);
   const winRate = totalMatches > 0 ? Math.round((totalWins / totalMatches) * 100) : 0;
   const safeHistory = normalizeMatchHistory(matchHistory);
+  // Live reports and auto league rounds share the league day|slot key, so a
+  // match that appears in both sources is shown only once.
+  const historyRows: Array<{ key: string; at: number; kind: SavedMatchReport['kind']; division?: number; opponent: string; map: RadarMapId; score: { us: number; them: number }; won: boolean; draw?: boolean }> = [];
+  const historyKeys = new Set<string>();
+  safeHistory.forEach((report) => {
+    const round = report.kind === 'league' ? liveLeagueRound(report) : null;
+    const key = round ? leagueRoundKey(round.dayKey, round.slot) : `live|${report.id}`;
+    if (historyKeys.has(key)) return;
+    historyKeys.add(key);
+    historyRows.push({ key: `live-${report.id}`, at: report.at, kind: report.kind, division: report.division, opponent: report.opponent, map: report.map, score: report.score, won: report.won, draw: report.draw });
+  });
+  (Array.isArray(leagueHistory) ? leagueHistory : []).forEach((entry) => {
+    if (!entry || typeof entry !== 'object' || !entry.id) return;
+    if (historyKeys.has(entry.id)) return;
+    historyKeys.add(entry.id);
+    historyRows.push({ key: `auto-${entry.id}`, at: Number(entry.at) || 0, kind: 'league', division: entry.division, opponent: String(entry.opponent || 'Club'), map: entry.map, score: entry.score, won: Boolean(entry.won), draw: Boolean(entry.draw) });
+  });
+  const recentHistory = historyRows.sort((a, b) => b.at - a.at).slice(0, 20);
   const mapCounts = safeCareer.mapCounts ?? {};
   const favoriteMap = Object.entries(mapCounts).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0] ?? '—';
   const [draft, setDraft] = useState<Profile>(profile);
@@ -9588,12 +9735,12 @@ function ProfilePage({ profile, setProfile, managerXp, trophies, career, myPro, 
       </div>
       <div className="match-history-card">
           <div className="career-card-head"><div><div className="eyebrow orange">{t('MATCH HISTORY')}</div><h3>{t('LAST 20 MATCHES')}</h3></div><Swords size={22} /></div>
-          {safeHistory.length === 0
+          {recentHistory.length === 0
             ? <p className="match-history-empty">{t('No finished match yet.')}</p>
-            : <ul className="match-history-list">{safeHistory.map((report) => (
-              <li key={report.id} className={report.won ? 'win' : report.draw ? 'draw' : 'loss'}>
+            : <ul className="match-history-list">{recentHistory.map((report) => (
+              <li key={report.key} className={report.won ? 'win' : report.draw ? 'draw' : 'loss'}>
                 <span className="match-history-result">{report.won ? 'W' : report.draw ? 'D' : 'L'}</span>
-                <span className="match-history-copy"><strong>{report.opponent}</strong><small>{report.map.toUpperCase()} · {report.kind === 'league' ? `${t(divisions[Math.max(0, Math.min(divisions.length - 1, report.division ?? division ?? 0))]?.name ?? divisions[0].name)} · ${t('League match')}` : report.kind === 'challenge' ? t('Challenge') : t('Scrimmage')} · {new Date(report.at).toLocaleDateString()}</small></span>
+                <span className="match-history-copy"><strong>{report.opponent}</strong><small>{String(report.map).toUpperCase()} · {report.kind === 'league' ? `${t(divisions[Math.max(0, Math.min(divisions.length - 1, report.division ?? division ?? 0))]?.name ?? divisions[0].name)} · ${t('League match')}` : report.kind === 'challenge' ? t('Challenge') : t('Scrimmage')} · {new Date(report.at).toLocaleDateString()}</small></span>
                 <b>{report.score.us}–{report.score.them}</b>
               </li>
             ))}</ul>}

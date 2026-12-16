@@ -138,6 +138,9 @@ type LeagueSeatRow = {
 /** A locked fixture together with the division it belongs to. */
 export type LockedFixture = LeagueFixture & { division: number };
 
+/** A `league_rounds` row read across the season, so it carries its day too. */
+export type SeasonLockedFixture = LockedFixture & { dayKey: string };
+
 type ClubDivisionRow = {
   club_id?: string | null;
   division?: number | null;
@@ -1084,6 +1087,50 @@ export const standingsService = {
       });
     } catch (error) {
       report('[league_rounds] Could not load the locked fixtures. Did you run supabase/league-round-lock.sql?', error);
+      return [];
+    }
+  },
+
+  /**
+   * Every locked `league_rounds` fixture of one club in a season, newest first.
+   *
+   * The Profile match history reads this so auto-simulated league rounds count
+   * as finished matches too. A missing table or a failed read returns no rows.
+   */
+  async fetchClubLockedFixtures(clubId: string, season = INITIAL_SEASON): Promise<SeasonLockedFixture[]> {
+    const client = getSupabase();
+    if (!client || !clubId || !/^[A-Za-z0-9_-]+$/.test(clubId)) return [];
+    try {
+      const { data, error } = await deadlined(
+        client
+          .from(ROUND_TABLE)
+          .select(ROUND_COLUMNS)
+          .eq('season', clampSeason(season))
+          .or(`home_id.eq.${clubId},away_id.eq.${clubId}`)
+          .order('day_key', { ascending: false })
+          .order('round', { ascending: false })
+          .limit(400)
+          .then((response) => response as { data: RoundDbRow[] | null; error: unknown }),
+        { data: null, error: TIMEOUT_ERROR },
+      );
+      if (error) throw error;
+      return ((data ?? []) as RoundDbRow[]).flatMap((raw) => {
+        const homeId = text(raw.home_id);
+        const awayId = text(raw.away_id);
+        const dayKey = text(raw.day_key);
+        if (!homeId || !awayId || !dayKey) return [];
+        return [{
+          dayKey,
+          division: clampDivision(raw.division),
+          round: int(raw.round),
+          homeId,
+          awayId,
+          homeScore: int(raw.home_score),
+          awayScore: int(raw.away_score),
+        }];
+      });
+    } catch (error) {
+      report('[league_rounds] Could not load the club fixtures.', error);
       return [];
     }
   },
