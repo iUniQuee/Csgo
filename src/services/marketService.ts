@@ -11,6 +11,7 @@
 import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js';
 import { getSupabase } from './supabase';
 import { proPortraitFor } from '../data/playerPhotos';
+import { legacyNigmaCardPatch } from '../data/legacyNigma';
 
 export const MARKET_TAX = 0.05;
 /** Public channel every open market tab joins for instant listing updates. */
@@ -62,14 +63,28 @@ const report = (message: string, error: unknown): void => {
   console.warn(message, error);
 };
 
-/** Prefer the current pro portrait over any old snapshot image. */
+/**
+ * Prefer the current pro portrait over any old snapshot image, and move old
+ * Nigma Galaxy snapshots to their new catalog card (female-* / 1 OF 1 ANa).
+ */
 const withCurrentPortrait = (card: Record<string, unknown>): Record<string, unknown> => {
   const name = typeof card.name === 'string' ? card.name : '';
+  const patch = legacyNigmaCardPatch(name);
+  const base = patch ? { ...card, ...patch } : card;
   const portrait = name ? proPortraitFor(name) : undefined;
-  return portrait && card.portrait !== portrait ? { ...card, portrait } : card;
+  if (patch) return base;
+  return portrait && base.portrait !== portrait ? { ...base, portrait } : base;
 };
 
-const toListing = (row: ListingRow): MarketListing => ({
+/** A listing snapshot keeps its id, price and seller; only the card face is migrated. */
+const migrateListing = (listing: MarketListing): MarketListing => {
+  const name = typeof listing.card?.name === 'string' ? listing.card.name : '';
+  const patch = legacyNigmaCardPatch(name);
+  if (!patch) return listing;
+  return { ...listing, cardId: patch.id, card: { ...listing.card, ...patch } };
+};
+
+const toListing = (row: ListingRow): MarketListing => migrateListing({
   id: String(row.id ?? ''),
   sellerId: String(row.seller_id ?? ''),
   sellerClub: String(row.seller_club ?? 'CLUB'),
@@ -202,7 +217,7 @@ export const normalizeSavedListings = (value: unknown): MarketListing[] => {
     && ((item as MarketListing).status === 'open' || (item as MarketListing).status === 'sold')
     && Number((item as MarketListing).createdAt) > cutoff))
     .slice(0, 60)
-    .map((listing) => ({ ...listing, card: withCurrentPortrait(listing.card), local: Boolean(listing.local) }));
+    .map((listing) => migrateListing({ ...listing, card: withCurrentPortrait(listing.card), local: Boolean(listing.local) }));
 };
 
 /**
@@ -303,7 +318,8 @@ const emitMarket = (payload: unknown): void => {
   const type = raw.type === 'cancelled' || raw.type === 'sold' ? raw.type : raw.type === 'created' ? 'created' : null;
   const listing = raw.listing && typeof raw.listing === 'object' ? raw.listing as MarketListing : null;
   if (!type || !listing?.id) return;
-  marketListeners.forEach((listener) => listener({ type, listing }));
+  const migrated = migrateListing({ ...listing, card: withCurrentPortrait(listing.card ?? {}) });
+  marketListeners.forEach((listener) => listener({ type, listing: migrated }));
 };
 
 const marketChannelFor = (client: SupabaseClient): RealtimeChannel => {

@@ -230,6 +230,7 @@ import { authErrorMessage, authService, type AuthSession } from './services/auth
 import { advanceEcoState, BRONZE_DB, ecoCoachTactical, ecoLineup, ecoTeamById, ecoTeamsInDivision, ECO_CHEMISTRY, REAL_DB, readEcoState, saveEcoState, SILVER_DB, teamAvgOvr, teamRoster, teamTier, WORLD_PLAYERS, type EcoState, type EcoPlayer, type EcoTeam, type OvrRange } from './ecosystem';
 import { HLTV_NUMBER_ONE_CHAMPIONS, PRO_PLAYERS_2026, championPortraitFor, coachPortraitFor, forOvr, hltvChampionFor, hltvChampionYear, isTier1Star, proOverrideFor, proPortraitFor, rarityForOvr, scaleLegacyOvr, type RarityBand } from './data/playerPhotos';
 import { FEMALE_PLAYERS, FEMALE_TEAM_NAMES, REPLACED_FEMALE_TEAM_NAMES } from './data/femalePlayers';
+import { championBaseCard, legacyNigmaCardPatch } from './data/legacyNigma';
 import { CARD_TAGS, CARD_TAG_FILTER_ORDER, cardTagFor, cardTagForCard, cardTagNamed, isOneOfOneCard, normalizeSerialForOvr, rollSerialForOvr, type CardTag, type CardTagName } from './data/cardTags';
 import {
   ArrowLeftRight,
@@ -1896,8 +1897,13 @@ const femaleCatalogExtra: PlayerCard[] = FEMALE_PLAYERS.map((player, index) => (
 const database: PlayerCard[] = [...maleCatalog, ...femaleCatalogExtra];
 const femaleCatalog: PlayerCard[] = database.filter((card) => card.category === 'female');
 const catalogPlayerTotal = database.length;
+const catalogByName = new Map<string, PlayerCard>();
+database.forEach((card) => {
+  const key = playerNameKey(card.name);
+  if (!catalogByName.has(key)) catalogByName.set(key, card);
+});
 /** The card of a player that survived the dedupe, by any known spelling. */
-const canonicalCardFor = (name: string): PlayerCard | undefined => leadCardByName.get(playerNameKey(name));
+const canonicalCardFor = (name: string): PlayerCard | undefined => catalogByName.get(playerNameKey(name)) ?? leadCardByName.get(playerNameKey(name));
 
 const emptySquad: Record<Role, string> = { Entry: '', AWPer: '', IGL: '', Rifler: '', Lurker: '' };
 
@@ -1928,14 +1934,14 @@ type AlbumLocks = Record<string, string>;
 const sanitizeAlbumLocks = (value: unknown, cards: OwnedCard[]): AlbumLocks => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
   const cardByInstance = new Map(cards.map((card) => [card.instanceId, card]));
-  const lockIds = new Set(database.map((card) => card.id));
   return Object.fromEntries(Object.entries(value as Record<string, unknown>).flatMap(([baseId, instanceId]) => {
     if (typeof instanceId !== 'string' || !instanceId || !cardByInstance.has(instanceId)) return [];
     // The slot follows the card it holds: a lock keyed on a retired duplicate
-    // (or on an id a roster edit moved to another player) lands on the one real
-    // card of that player, so album progress is never lost or misattributed.
+    // (or on an old Nigma Galaxy row) lands on the migrated catalog card, so
+    // album progress is never lost or misattributed. A retired card outside
+    // the catalog keeps its own id so it can never mark another player owned.
     const held = cardByInstance.get(instanceId)!;
-    const canonicalId = canonicalCardFor(held.name)?.id ?? (lockIds.has(baseId) ? baseId : held.id || baseId);
+    const canonicalId = held.id || canonicalCardFor(held.name)?.id || baseId;
     return [[canonicalId, instanceId] as [string, string]];
   }));
 };
@@ -2590,6 +2596,21 @@ const withMyProCards = (cards: OwnedCard[], saved?: OwnedCard | null): OwnedCard
 const refreshOwnedCardRules = (card: OwnedCard): OwnedCard => {
   if (card.myPro) return normalizeMyProCard(card);
   const { variant: _legacyVariant, era: _legacyEra, ...rest } = card as OwnedCard & { variant?: unknown; era?: unknown };
+  // ANa was a Nigma Galaxy row before she became the 1 OF 1 HLTV #1 champion:
+  // move the saved copy to the champion card and keep its instance, level, XP
+  // and career counters untouched.
+  const legacyPatch = legacyNigmaCardPatch(card.name);
+  if (legacyPatch?.oneOfOne) {
+    return {
+      ...rest,
+      ...legacyPatch,
+      tier: '1 of 1',
+      rarity: '1 of 1',
+      serial: '1 OF 1',
+      oneOfOne: true,
+      champion: 'HLTV #1',
+    } as OwnedCard;
+  }
   const serialSeed = card.instanceId || `${card.id}-${card.name}-${card.pulledAt ?? 0}`;
   // The seven champion 1 OF 1 cards are the only 99 OVR editions that survive.
   if (card.oneOfOne || card.serial === '1 OF 1' || card.rarity === '1 of 1') {
@@ -2627,8 +2648,13 @@ const refreshOwnedCardRules = (card: OwnedCard): OwnedCard => {
     oneOfOne: false,
   };
   if (!base) {
+    // A retired player (for example vilga from the old Nigma Galaxy lineup) is
+    // no longer in the catalog. Keep the saved card, but give it a stable
+    // non-catalog id so old row-number ids cannot collide with another card.
+    const slug = playerNameKey(card.name).replace(/[^a-z0-9]+/g, '-') || 'card';
     return {
       ...shared,
+      id: `legacy-${slug}`,
       ...roleSubStats(ovr, card.role, card.name),
     };
   }
@@ -2639,6 +2665,7 @@ const refreshOwnedCardRules = (card: OwnedCard): OwnedCard => {
     team: base.team,
     country: base.country,
     role: base.role,
+    category: base.category,
     ovr: base.ovr,
     aim: base.aim,
     rfl: base.rfl,
@@ -3148,39 +3175,8 @@ const createLiveDrop = (card: PlayerCard, puller: string, clubName: string): Liv
  * each is a 99 OVR champion edition with its own passport.
  */
 const championCard = (): PackCard => {
-  const cap = (value: number): number => Math.min(99, Math.max(1, value));
   const champion = HLTV_NUMBER_ONE_CHAMPIONS[Math.floor(Math.random() * HLTV_NUMBER_ONE_CHAMPIONS.length)];
-  const ovr = champion.ovr;
-  return toPackCard({
-    id: `hltv-number-one-${champion.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
-    name: champion.name,
-    team: champion.team,
-    country: champion.country,
-    category: champion.category ?? 'male',
-    role: roleFromEco(champion.role),
-    tier: '1 of 1',
-    ovr,
-    aim: cap(ovr + 2),
-    rfl: cap(ovr + 1),
-    sns: cap(ovr + 1),
-    clt: cap(ovr + 2),
-    // Never replace an existing portrait: reuse the champion/pro portrait and
-    // otherwise fall back to the card's silhouette.
-    portrait: championPortraitFor(champion.name) ?? proPortraitFor(champion.name),
-    rarity: '1 of 1',
-    oneOfOne: true,
-    serial: '1 OF 1',
-    champion: 'HLTV #1',
-    realName: champion.realName,
-    hltvYears: champion.years,
-    hltvAdr: champion.adr,
-    hltvKast: champion.kast,
-    hltvMajors: champion.majors,
-    hltvMajorsNote: champion.majorsNote,
-    hltvTop20: champion.top20,
-    hltvMvps: champion.mvps,
-    careerSummary: champion.summary,
-  });
+  return toPackCard(championBaseCard(champion) as PlayerCard);
 };
 /** Trade-Up reward: the next tier's catalog card, printed at its own OVR. */
 const randomTierCard = (tier: Tier): PackCard => {
