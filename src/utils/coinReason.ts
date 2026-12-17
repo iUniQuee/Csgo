@@ -17,6 +17,7 @@ export const COIN_REASONS = [
   'quick_sell',
   'trade_up',
   'promotion',
+  'season_prize',
   'other',
 ] as const;
 

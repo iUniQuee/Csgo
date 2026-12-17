@@ -275,7 +275,7 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
       }
       return;
     }
-    const interval = speed >= 4 ? 60 : speed === 2 ? 125 : 250;
+    const interval = speed >= 4 ? 50 : speed === 2 ? 100 : 200;
     // The headless server replay advances exactly 250 ms per step. Keep the
     // simulation step fixed at every speed so live and stored replays agree.
     const gameStep = 250;

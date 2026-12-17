@@ -226,7 +226,7 @@ const clearLiveResult = (userId: string | null): void => {
 };
 import { DEFAULT_ACCENT, EMBLEM_ACCENTS, EMBLEMS, TeamEmblem, type EmblemId } from './emblems';
 import { loadCloudProfile, saveCloudProfile } from './services/profileService';
-import { absorbMyProOnServer, claimRewardOnServer, evolveCardOnServer, evolveCoachOnServer, marketBuyBotOnServer, marketBuyOnServer, marketCancelOnServer, marketClaimOnServer, marketListOnServer, quickSellCardOnServer, quickSellCoachOnServer, tradeEscrowCoinsOnServer, tradeSettleCoinsOnServer } from './services/coinService';
+import { absorbMyProOnServer, claimRewardOnServer, claimSeasonPrizeOnServer, evolveCardOnServer, evolveCoachOnServer, marketBuyBotOnServer, marketBuyOnServer, marketCancelOnServer, marketClaimOnServer, marketListOnServer, quickSellCardOnServer, quickSellCoachOnServer, tradeEscrowCoinsOnServer, tradeSettleCoinsOnServer } from './services/coinService';
 import { isSupabaseConfigured } from './services/supabase';
 import { fetchMonthlyRoster, fallbackRosterSync, monthYearLabel, syncStateFromRoster, type MonthlyRoster, type RosterSyncState } from './services/rosterService';
 import { authErrorMessage, authService, type AuthSession } from './services/authService';
@@ -3522,9 +3522,14 @@ function App() {
 
   // Each signed-in manager gets their own club save, with the legacy single save migrated.
   useEffect(() => {
+    let cancelled = false;
+    const hydrate = async (): Promise<void> => {
     resetClub();
     localSaveAtRef.current = 0;
     if (!session) { setHydrated(false); return; }
+    const isCloudSession = Boolean(session.provider !== 'local' && isSupabaseConfigured);
+    const pendingSeasonClaims: Array<{ monthKey: string; season: number; division: number; place: number }> = [];
+    let pendingSeasonNotice: { season: number; from: number; to: number; packs: number } | null = null;
     const now = Date.now();
     const perUserSave = localStorage.getItem(`${SAVE_KEY}:${session.userId}`);
     const legacySave = perUserSave ? null : localStorage.getItem(SAVE_KEY);
@@ -3591,6 +3596,7 @@ function App() {
       const elapsedMonths = data.league.monthKey ? monthsBetween(data.league.monthKey, monthKeyOf(now)) : 0;
       if (elapsedMonths > 0) {
         const startDivision = nextLeague.division;
+        const startMonthKey = nextLeague.monthKey ?? monthKeyOf(now);
         let division = nextLeague.division;
         let season = nextLeague.season;
         let working = nextLeague;
@@ -3599,10 +3605,12 @@ function App() {
         for (let month = 0; month < elapsedMonths; month += 1) {
           const table = sortLeague(working.teams);
           const place = Math.max(1, table.findIndex((team) => team.id === 'user') + 1);
-          // Season close pays the division's placement prize. The division itself
-          // does not move here: `finalize_league_day` is the only mover (top 3 up,
-          // bottom 3 down), so a client cannot invent a second ladder.
-          coinsEarned += seasonPayout(divisions[division].reward, place);
+          const closedMonthKey = monthKeyOfIndex(monthIndex(startMonthKey) + month);
+          // Season close pays the division's placement prize. Cloud saves must
+          // claim it through the server RPC so save_profile cannot drop the coins.
+          const payout = seasonPayout(divisions[division].reward, place);
+          if (isCloudSession) pendingSeasonClaims.push({ monthKey: closedMonthKey, season, division, place });
+          else coinsEarned += payout;
           // End-of-season rewards are Top-3 only: 4th–16th keep their match coins.
           // Season rewards are granted offline, so they never mint the exclusive
           // 1 OF 1: a rolled champion becomes an OTW 95–96 card with its serial.
@@ -3610,13 +3618,14 @@ function App() {
             ? { ...pullBand(95, 96), instanceId: card.instanceId }
             : card)));
           season += 1;
-          working = createSeason(division, season, working.trophies);
+          working = { ...createSeason(division, season, working.trophies), monthKey: monthKeyOfIndex(monthIndex(startMonthKey) + month + 1) };
         }
         nextLeague = working;
-        nextCoins += coinsEarned;
+        if (!isCloudSession) nextCoins += coinsEarned;
         nextOwned = [...nextOwned, ...bonusCards.map((card) => { const copy = { ...card, level: cardLevel(card.level) }; delete copy.revealed; return copy; })];
         freshIds.push(...bonusCards.map((card) => card.instanceId));
-        setSeasonNotice({ season, from: startDivision, to: division, coins: coinsEarned, packs: bonusCards.length });
+        if (isCloudSession) pendingSeasonNotice = { season, from: startDivision, to: division, packs: bonusCards.length };
+        else setSeasonNotice({ season, from: startDivision, to: division, coins: coinsEarned, packs: bonusCards.length });
       }
     } else {
       nextLeague = createSeason(0, 0, normalizeTrophies(data.league?.trophies));
@@ -3667,7 +3676,25 @@ function App() {
       perk2: savedSlot2Perk(data.profile.perk2),
     }); setCoins(nextCoins, 'other'); setOwned(nextOwned); setAlbumLocks(nextLocks); setAlbumBonusClubs(Array.isArray(data.albumBonusClubs) ? data.albumBonusClubs.filter((club): club is string => typeof club === 'string') : []); setAlbumCoachBonusClubs(Array.isArray(data.albumCoachBonusClubs) ? data.albumCoachBonusClubs.filter((club): club is string => typeof club === 'string') : []); setAlbumMilestoneClaims(normalizeAlbumMilestoneClaims(data.albumMilestoneClaims)); setFreePacks(Array.isArray(data.freePacks) ? data.freePacks.filter((id): id is PackId => packCatalog.some((item) => item.id === id)) : []); setSquad(fillMissingSquad(sanitizeSquad(data.squad, nextLocks), nextOwned, nextLocks)); setPage(data.page); setNewCardIds(freshIds); setManagerXp(nextXp); setRewardedLevel(progressRestore ? Math.max(managerLevel(nextXp), Math.floor(Number(data.rewardedLevel) || 1)) : (data.rewardedLevel ?? managerLevel(savedXp))); setDailyClaimAt(data.dailyClaimAt ?? 0); setLeague(nextLeague); setClaimedClubs(Array.isArray(data.claimedClubs) ? data.claimedClubs : []);     setCareer(nextCareer); setStreak(normalizeStreak(data.streak)); setAchievements(normalizeAchievements(data.achievements)); setSavedMarketListings(normalizeSavedListings(data.marketListings)); setLastMatchReport(normalizeMatchReport(data.lastMatchReport)); setMatchHistory(normalizeMatchHistory(data.matchHistory)); setLastActiveAt(now);
     setShowCreation(!profileConfirmed(data.profile));
+    if (pendingSeasonClaims.length) {
+      let claimedCoins = 0;
+      let serverCoins: number | null = null;
+      for (const claim of pendingSeasonClaims) {
+        const claimResult = await claimSeasonPrizeOnServer(claim.monthKey, claim.season, claim.division, claim.place);
+        if (claimResult.ok) {
+          claimedCoins += claimResult.amount;
+          serverCoins = claimResult.coins;
+        }
+      }
+      if (cancelled) return;
+      if (serverCoins !== null) applyServerCoins(serverCoins);
+      if (pendingSeasonNotice) setSeasonNotice({ ...pendingSeasonNotice, coins: claimedCoins });
+    }
+    if (cancelled) return;
     setHydrated(true);
+    };
+    void hydrate();
+    return () => { cancelled = true; };
   }, [session?.userId]);
 
   useEffect(() => {
@@ -4226,11 +4253,43 @@ function App() {
     // without needing a reload if the app stays open across midnight on the 1st.
     const elapsedMonths = monthsBetween(next.monthKey ?? monthKeyOf(now), monthKeyOf(now));
     if (elapsedMonths > 0) {
-      const season = Math.max(1, Number(next.season) || 0) + elapsedMonths;
-      // The division does not slide on a new month: the server's daily
-      // promotion/relegation pass owns it, and the room only resets its records.
-      next = createSeason(next.division, season, next.trophies);
-      setSeasonNotice({ season, from: next.division, to: next.division, coins: 0, packs: 0 });
+      const startMonthKey = next.monthKey ?? monthKeyOf(now);
+      const startSeason = Math.max(1, Number(next.season) || 0);
+      const closedDivision = result.dayResult?.division ?? opening.division;
+      const closedTable = sortLeague(opening.teams);
+      const fallbackPlace = Math.max(1, closedTable.findIndex((team) => team.id === 'user') + 1);
+      const closedPlace = result.dayResult?.rank ?? fallbackPlace;
+      let season = startSeason;
+      let working = next;
+      let localCoins = 0;
+      const prizeClaims: Array<{ monthKey: string; season: number; division: number; place: number }> = [];
+      for (let month = 0; month < elapsedMonths; month += 1) {
+        const closedMonthKey = monthKeyOfIndex(monthIndex(startMonthKey) + month);
+        if (cloudUserId) prizeClaims.push({ monthKey: closedMonthKey, season, division: closedDivision, place: closedPlace });
+        else localCoins += seasonPayout(divisions[closedDivision].reward, closedPlace);
+        season += 1;
+        // The division does not slide on a new month: the server's daily
+        // promotion/relegation pass owns it, and the room only resets its records.
+        working = { ...createSeason(next.division, season, working.trophies), monthKey: monthKeyOfIndex(monthIndex(startMonthKey) + month + 1) };
+      }
+      next = working;
+      let noticeCoins = localCoins;
+      if (cloudUserId) {
+        let claimedCoins = 0;
+        let serverCoins: number | null = null;
+        for (const claim of prizeClaims) {
+          const claimResult = await claimSeasonPrizeOnServer(claim.monthKey, claim.season, claim.division, claim.place);
+          if (claimResult.ok) {
+            claimedCoins += claimResult.amount;
+            serverCoins = claimResult.coins;
+          }
+        }
+        if (serverCoins !== null) applyServerCoins(serverCoins);
+        noticeCoins = claimedCoins;
+      } else if (localCoins > 0) {
+        setCoins((value) => value + localCoins, 'season_prize', monthKeyOfIndex(monthIndex(startMonthKey)));
+      }
+      setSeasonNotice({ season, from: next.division, to: next.division, coins: noticeCoins, packs: 0 });
     }
     // Seat the new day's promoted/relegated AI clubs in the live room.
     next = reconcileLeagueTeams(next, ecoRef.current.teams);
@@ -4373,7 +4432,7 @@ function App() {
       const division = await leagueService.fetchMyDivision(sessionRef.current);
       applyServerDivision(division);
     });
-  }, [syncEcosystem, adoptServerDivision, applyServerDivision]);
+  }, [syncEcosystem, adoptServerDivision, applyServerDivision, applyServerCoins, cloudUserId]);
   /** Serializes the async league-clock pass so a slow read cannot double-advance. */
   const settleLeagueClock = useCallback(async (now: number): Promise<void> => {
     if (settleBusyRef.current) return;
@@ -4408,13 +4467,15 @@ function App() {
   useEffect(() => { if (!toast) return; const timeout = window.setTimeout(() => setToast(''), 2600); return () => window.clearTimeout(timeout); }, [toast]);
 
   // A promotion/relegation summary is saved with the league so it survives a
-  // reload or a fresh device; show it once the club is hydrated.
+  // reload or a fresh device; show it once, then clear it so a refresh does not
+  // replay the same popup.
   useEffect(() => {
     if (!hydrated || showCreation) return;
     const notice = league.movementNotice;
     if (!notice) return;
-    setRecap((current) => current ?? { matches: [], coins: 0, day: notice });
-  }, [hydrated, showCreation, league.movementNotice]);
+    setRecap((current) => current ?? { matches: [], coins: notice.coins, day: notice });
+    if (leagueRef.current.movementNotice) applyLeague({ ...leagueRef.current, movementNotice: null });
+  }, [hydrated, showCreation, league.movementNotice, applyLeague]);
 
   /** Applies a server reward result: coins, free packs and rewarded level. */
   const adoptReward = useCallback((result: { coins: number; freePacks: string[] | null; rewardedLevel?: number }): void => {
@@ -6414,7 +6475,6 @@ function CoachInspectModal({ coach, onClose, action, evolution, save, pull }: { 
               { label: 'PULLED DATE', value: formatCardBackDate(pullRecord?.at) || '—' },
               { label: 'PACK SOURCE', value: coach.packSource ? t(coach.packSource) : t('Coach') },
             ]}
-            note={`${t('Head Coach')} · ${coach.specialty}`}
           />}
         />
       </div>
@@ -6946,21 +7006,6 @@ const toInspectCard = (value: unknown): InspectCard | null => {
   };
 };
 
-/** A short, deterministic scouting line for the card-back certificate. */
-const cardScoutingNote = (card: InspectCard): string => {
-  if (card.myPro) return 'Club-crafted prodigy: created at Manager LV 5 and grown inside your own academy — every stat earned on your squad.';
-  const tag = cardTagForCard(card);
-  if (tag.name === '1 of 1') return 'Server-unique 1 OF 1 — one single copy per champion; there is no unnumbered 1 of 1.';
-  if (tag.name === 'Mythic') return 'Mythic 90–92: amethyst tag. Standard unnumbered by default — 20% of pulls are numbered NN/99 from that player\'s unused numbers.';
-  if (tag.name === 'Wonderkid') return 'Wonderkid 93–94: diamond tag. Standard unnumbered by default — 15% of pulls are numbered NN/75 from that player\'s unused numbers.';
-  if (tag.name === 'OTW') return 'OTW 95–96: red tag. Standard unnumbered by default — 10% of pulls are numbered NN/25 from that player\'s unused numbers.';
-  if (tag.name === 'Epic') return 'Epic 85–89: ruby tag, an elite starter. Standard unnumbered by default — 25% of pulls are numbered NN/149 from that player\'s unused numbers.';
-  if (tag.name === 'Legendary') return 'Legendary 80–84: gold tag and elite fragging output. Always Standard unnumbered.';
-  if (tag.name === 'Rare') return 'Rare 70–79: emerald tag, a dependable role player. Always Standard unnumbered.';
-  if (tag.name === 'Uncommon') return 'Uncommon 55–69: silver tag, a solid rotation piece. Always Standard unnumbered.';
-  return 'Common 40–54: bronze tag, solid utility. Always Standard unnumbered.';
-};
-
 /** Rarity colors used by the redesigned card back. Epic is neon pink here even
  * though the front face keeps its ruby tag. */
 const CARD_BACK_RARITY_COLORS: Record<string, string> = {
@@ -6972,7 +7017,7 @@ const CARD_BACK_RARITY_COLORS: Record<string, string> = {
   Mythic: '#a855f7',
   Wonderkid: '#3b82f6',
   OTW: '#ef4444',
-  '1 of 1': '#f8fafc',
+  '1 of 1': '#e2b246',
 };
 const CARD_BACK_RARITY_LABELS: Record<string, string> = {
   Common: 'ЭНГИЙН',
@@ -6994,9 +7039,10 @@ const formatCardBackDate = (at?: number): string => {
   return `${month}/${day}/${date.getFullYear()}`;
 };
 
-/** The official card back. 1 OF 1 keeps the classic gold certificate markup,
- * while every other rarity, MY PRO and coach card use the carbon-fiber design. */
-function CardBackFace({ serial, oneOfOne = false, rarity = 'COMMON', accent = CARD_BACK_RARITY_COLORS.Common, rows, stats, career, note }: {
+/** The official card back. Every rarity, including 1 OF 1, MY PRO and coach
+ * cards, uses the carbon-fiber certificate structure; 1 OF 1 keeps the
+ * gold/black treatment through `.is-one-of-one-back`. */
+function CardBackFace({ serial, oneOfOne = false, rarity = 'COMMON', accent = CARD_BACK_RARITY_COLORS.Common, rows, stats, career }: {
   serial: string;
   oneOfOne?: boolean;
   rarity?: string;
@@ -7004,18 +7050,8 @@ function CardBackFace({ serial, oneOfOne = false, rarity = 'COMMON', accent = CA
   rows: Array<{ label: string; value: string | number }>;
   stats: Array<{ label: string; value: string | number }>;
   career: Array<{ label: string; value: string | number }>;
-  note: string;
 }) {
   const { t } = useI18n();
-  if (oneOfOne) return <div className="card-back is-one-of-one-back">
-    <div className="card-back-head"><span>{t('OFFICIAL CARD BACK')}</span><i>CS2 UT</i></div>
-    <div className="card-back-serial"><small>{t('SERIAL')}</small><strong className="one-of-one">{serial}</strong></div>
-    <div className={`card-back-stats ${stats.length === 2 ? 'is-two' : ''}`}>{stats.map((stat) => <span key={stat.label}><small>{t(stat.label)}</small><b>{stat.value}</b></span>)}</div>
-    <div className="card-back-rows">{rows.map((row) => <div key={row.label}><small>{t(row.label)}</small><b>{row.value}</b></div>)}</div>
-    <div className="card-back-career">{career.map((stat) => <span key={`career-${stat.label}`}><small>{t(stat.label)}</small><b>{stat.value}</b></span>)}</div>
-    <p className="card-back-note">{t(note)}</p>
-    <div className="card-back-foot">{t('CERTIFIED · CS2 ULTIMATE TEAM')}</div>
-  </div>;
   const trimmedSerial = serial.trim();
   const numbered = /^(\d+)\s*\/\s*(\d+)$/.exec(trimmedSerial);
   const serialText = numbered
@@ -7029,7 +7065,7 @@ function CardBackFace({ serial, oneOfOne = false, rarity = 'COMMON', accent = CA
     '--cb-accent-border': `${accent}80`,
     '--cb-accent-glow': `${accent}66`,
   } as React.CSSProperties;
-  return <div className="card-back cb-back" style={backStyle}>
+  return <div className={`card-back cb-back${oneOfOne ? ' is-one-of-one-back' : ''}`} style={backStyle}>
     <div className="cb-top"><span>{t('OFFICIAL CARD BACK')}</span><i>CS2 UT</i></div>
     <div className="cb-serial-frame">
       <span className="cb-serial-kicker">{t('SERIAL')}</span>
@@ -7130,7 +7166,6 @@ function CardInspectModal({ card, slot, onClose, action, album, inspectOnly = fa
               { label: 'PULLED DATE', value: pulledOn },
               { label: 'PACK SOURCE', value: t(packSource) },
             ]}
-            note={cardScoutingNote(card)}
           />}
         />
       </div>
@@ -8293,7 +8328,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
   const [replayError, setReplayError] = useState('');
   const [live, setLive] = useState(Boolean(restoredLive));
   const [paused, setPaused] = useState(restoredLive?.paused ?? false);
-  const [speed, setSpeed] = useState(1);
+  const [speed, setSpeed] = useState(2);
   const [round, setRound] = useState(restoredResult?.round ?? restoredLive?.round ?? 1);
   const [score, setScore] = useState(restoredResult?.score ?? restoredLive?.score ?? { us: 0, them: 0 });
   const [feed, setFeed] = useState<FeedLine[]>(() => [{ text: t('R1 [Freeze] Both teams are ready. Choose your pace.') }]);
@@ -10056,19 +10091,21 @@ function TeamRosterModal({ team, onClose }: { team: EcoTeam; onClose: () => void
 
 function MatchRecapModal({ info, onClose }: { info: { matches: LeagueMatchLog[]; coins: number; day: LeagueDayResult | null }; onClose: () => void }) {
   const { t } = useI18n();
-  const wins = info.matches.filter((match) => match.won).length;
+  const hasMatches = info.matches.length > 0;
+  const wins = hasMatches ? info.matches.filter((match) => match.won).length : Math.max(0, Math.floor(Number(info.day?.wins) || 0));
   // A 12:12 draw is a real league result, so it is never counted as a loss.
-  const draws = info.matches.filter((match) => match.draw && !match.won).length;
-  const losses = info.matches.length - wins - draws;
+  const draws = hasMatches ? info.matches.filter((match) => match.draw && !match.won).length : 0;
+  const losses = hasMatches ? info.matches.length - wins - draws : Math.max(0, Math.floor(Number(info.day?.losses) || 0));
+  const matchCount = hasMatches ? info.matches.length : wins + draws + losses;
   const record = draws ? `${wins}W — ${draws}D — ${losses}L` : `${wins}W — ${losses}L`;
   const day = info.day;
   const nextDivision = day ? (day.promoted ? day.division + 2 : day.relegated ? day.division : day.division + 1) : 0;
   return <div className="league-overlay"><div className="recap-modal">
     <div className={`recap-emblem ${day?.promoted ? 'up' : day?.relegated ? 'down' : ''}`}>{day?.promoted ? <Sparkles size={26} /> : day?.relegated ? <RotateCcw size={26} /> : <Trophy size={26} />}</div>
     <div className="eyebrow orange">{t('MATCH RECAP')}{day ? ` · ${day.dayKey}` : ''}</div>
-    <h2>{day?.promoted ? `🎉 ${t('PROMOTED!')}` : day?.relegated ? t('RELEGATED') : info.matches.length ? `${record} ${t('while you were away')}` : t('Daily league report')}</h2>
+    <h2>{day?.promoted ? `🎉 ${t('PROMOTED!')}` : day?.relegated ? t('RELEGATED') : matchCount ? `${record} ${t('while you were away')}` : t('Daily league report')}</h2>
     <p>{day ? (day.promoted ? t('Top 3 in your division — the next tier is waiting.') : day.relegated ? t('Bottom 3 finish — rebuild and climb back.') : t('The table closed and your division seat is secured.')) : t('Missed hourly :30 league matches were simulated automatically and the 16-team table is up to date.')}</p>
-    <div className="recap-stats"><span><small>{t('MATCHES')}</small><strong>{info.matches.length}</strong></span><span><small>{draws ? t('W/D/L') : t('WIN / LOSS')}</small><strong>{draws ? `${wins} / ${draws} / ${losses}` : `${wins} / ${losses}`}</strong></span><span><small>{t('COINS')}</small><strong><Coins size={13} /> +{info.coins.toLocaleString()}</strong></span></div>
+    <div className="recap-stats"><span><small>{t('MATCHES')}</small><strong>{matchCount}</strong></span><span><small>{draws ? t('W/D/L') : t('WIN / LOSS')}</small><strong>{draws ? `${wins} / ${draws} / ${losses}` : `${wins} / ${losses}`}</strong></span><span><small>{t('COINS')}</small><strong><Coins size={13} /> +{info.coins.toLocaleString()}</strong></span></div>
     {info.matches.length > 0 && <div className="match-recap-list">{info.matches.slice(-12).map((match, index) => <div key={`${match.dayKey}-${match.slot}-${index}`} className={`recap-row ${match.won ? 'win' : match.draw ? 'draw' : 'loss'}`}><span className="recap-slot">{slotClockLabel(match.slot)}</span><b>{match.opponent}</b><span className="recap-score">{match.us} : {match.them}</span><span className="recap-coins">+{match.coins.toLocaleString()}</span></div>)}</div>}
     {day && <div className={`recap-day ${day.promoted ? 'up' : day.relegated ? 'down' : ''}`}><div><strong>{day.promoted ? `🎉 ${t('PROMOTED!')}` : day.relegated ? t('RELEGATED') : t('SEASON COMPLETE')} · {day.promoted || day.relegated ? t('division movement confirmed') : t('standings finalized')}</strong><small>{t('Division')} {day.division + 1} · {t('rank')} #{day.rank} / 16 · {day.wins}W {day.losses}L</small></div><b>{day.promoted ? <><Sparkles size={14} /> {t('Promoted to Division')} {nextDivision} · +{day.coins.toLocaleString()} {t('coins')}</> : day.relegated ? <><RotateCcw size={14} /> {t('Relegated to Division')} {nextDivision}</> : <><BadgeCheck size={14} /> {t('Stayed in Division')} {nextDivision}</>}</b></div>}
     <button className="primary-button season-continue" onClick={onClose}>{t('Continue')} <ChevronRight size={15} /></button>
