@@ -1454,29 +1454,39 @@ export const standingsService = {
     if (!legal) return false;
     const dayKey = opts.dayKey ?? leagueDayKey();
     const division = clampDivision(opts.division);
-    // A club may only play once in a round. A played match may refresh its own
-    // locked pairing, but it must never add a second fixture for a club that
-    // already played that round after the seat list changed.
-    const existing = await this.fetchLockedFixtures(dayKey, division, opts.season);
-    const roundRows = existing.filter((fixture) => fixture.round === round);
-    if (roundRows.length && !roundRows.some((fixture) => (
-      fixture.homeId === opts.homeId && fixture.awayId === opts.awayId
-    ))) {
-      const played = new Set<string>();
-      roundRows.forEach((fixture) => {
-        played.add(fixture.homeId);
-        played.add(fixture.awayId);
-      });
-      if (played.has(opts.homeId) || played.has(opts.awayId)) return false;
+    const client = getSupabase();
+    if (!client) return false;
+    // The server function `override_league_round_fixture` takes the same
+    // advisory lock as the hourly lock pass and writes this one pairing under
+    // `engine = 'live-played'`. A club may only play once in a round: a
+    // different pairing already recorded for either club is refused.
+    try {
+      const { data, error } = await deadlined(
+        client.rpc('override_league_round_fixture', {
+          p_season: clampSeason(opts.season),
+          p_day_key: dayKey,
+          p_division: division,
+          p_round: round,
+          p_home_id: opts.homeId,
+          p_away_id: opts.awayId,
+          p_home_score: homeScore,
+          p_away_score: awayScore,
+        }) as unknown as Promise<{ data: unknown; error: unknown }>,
+        { data: null, error: TIMEOUT_ERROR },
+        15000,
+      );
+      if (error) throw error;
+      const result = (Array.isArray(data) ? data[0] : data) as { ok?: boolean; reason?: string } | null;
+      if (result?.ok !== true) {
+        console.warn('[league_rounds] Server refused the live fixture override:', result?.reason ?? 'rejected');
+        return false;
+      }
+      return true;
+    } catch (error) {
+      report('[league_rounds] Could not override the live league fixture. Did you run supabase/league-live-result-override.sql?', error);
+      console.warn('[league_rounds] Could not override the live league fixture:', error);
+      return false;
     }
-    return this.lockFixtures([{
-      round,
-      division,
-      homeId: opts.homeId,
-      awayId: opts.awayId,
-      homeScore,
-      awayScore,
-    }], dayKey, opts.season);
   },
 
   /**

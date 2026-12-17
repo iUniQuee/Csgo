@@ -8316,6 +8316,10 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
    * plays the canonical pair, and `finish` freezes its score into
    * `league_rounds` before the hourly pass can.
    */
+  // During the live :30–:40 window the canonical round is the hour on the
+  // clock, not the locally saved slot, so both clients play the same fixture
+  // and seed.
+  const liveSlot = liveSlotHour(now) ?? league.slot ?? 0;
   const canonicalFixture = useMemo(() => {
     const rows = canonicalRowsRef.current;
     // A division can have fewer than 16 clubs (for example 13 AI clubs + one
@@ -8323,7 +8327,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
     if (!userId || rows.length < 2) return null;
     const ownRow = rows.find((row) => row.userId === userId);
     if (!ownRow) return null;
-    const slot = league.slot ?? 0;
+    const slot = liveSlot;
     const dayKey = league.dayKey ?? leagueDayKey();
     let pair: [string, string] | undefined;
     if (isTwoStageSlot(dayKey, slot)) {
@@ -8369,7 +8373,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
       rivalOvr: rival.ovr,
       weAreHome: pair[0] === ownRow.clubId,
     };
-  }, [userId, league.slot, league.division, league.season, league.dayKey, sharedStandings, divisionFixtures]);
+  }, [userId, liveSlot, league.division, league.season, league.dayKey, sharedStandings, divisionFixtures]);
   // The canonical rival is seated read-only; the local room supplies the same
   // club's roster when it has one.
   const canonicalRival: LeagueTeam | null = canonicalFixture
@@ -8707,6 +8711,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
 
   const beginMatch = (kind: 'quick' | 'league' | 'scrim' | 'challenge', challenged?: ChallengeManager): void => {
     if (kind === 'scrim' && scrimLimitReached) return;
+    if (kind === 'league' && userId && !canonicalFixture) return;
     if (matchLockRef.current) return;
     matchLockRef.current = true;
     setLeagueLive(kind === 'league');
@@ -8734,7 +8739,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
         ? [canonicalFixture.ownClubId, canonicalFixture.rivalClubId].sort().join('|')
         : [teamName, leagueOpponentTeam?.name ?? opponent.name].sort().join('|');
     const matchId = synced
-      ? `${kind}:${league.season}:${league.division}:${kind === 'league' ? `${league.dayKey ?? ''}:${league.slot ?? 0}` : challenged?.userId ?? ''}:${[ourId, rivalId].sort().join(':')}`
+      ? `${kind}:${league.season}:${league.division}:${kind === 'league' ? `${league.dayKey ?? ''}:${liveSlot}` : challenged?.userId ?? ''}:${[ourId, rivalId].sort().join(':')}`
       : '';
     const seed = matchSeed(matchId, league.season, 0, signature);
     // AI opponents keep their real strength edge. Against a real manager the
@@ -8815,10 +8820,10 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
     if (live || result) return;
     if (!liveReady || liveWindowStart === null) return;
     if (slotStartRef.current === liveWindowStart) return;
-    // A signed-in club waits briefly for the canonical fixture so both clients
-    // start the same opponent, match id and seed. If the table cannot load in
-    // time, the local room starts the match instead of leaving the slot idle.
-    if (userId && !canonicalFixture && now - liveWindowStart < 6000) return;
+    // A signed-in club waits for the canonical fixture so both clients start
+    // the same opponent, match id and seed. The local room never starts the
+    // live league match for a signed-in manager.
+    if (userId && !canonicalFixture) return;
     slotStartRef.current = liveWindowStart;
     // Claim the slot for the player: the App clock will not simulate it while
     // this live match is on screen.
