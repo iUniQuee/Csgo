@@ -9440,11 +9440,15 @@ function LeagueScheduleModal({ teams, ownId, dayKey, division, season, slot, cur
   const { t } = useI18n();
   const twoStageDay = isTwoStageSlot(dayKey, 15);
   const stageOneComplete = !twoStageDay || slot >= 15;
-  const fixtures = useMemo(() => {
+  const { fixtures, firstStage } = useMemo(() => {
     if (stageOneComplete) {
-      return planLeagueRoundFixtures({
+      const planned = planLeagueRoundFixtures({
         teams, round: SLOTS_PER_DAY, dayKey, division, season, existing: recorded,
       }).fixtures;
+      return {
+        fixtures: planned,
+        firstStage: planned.filter((fixture) => fixture.round >= 0 && fixture.round < 15),
+      };
     }
     // Round 15 is not finished yet: show the fixed first stage and the second
     // stage pairs ranked by the standings of the rounds completed so far.
@@ -9456,8 +9460,23 @@ function LeagueScheduleModal({ teams, ownId, dayKey, division, season, slot, cur
     }).fixtures;
     const secondStage = Array.from({ length: SLOTS_PER_DAY - 15 }, (_, index) => index + 15)
       .flatMap((round) => leagueRoundFixtures(teams, round, dayKey, division, season, current));
-    return [...fixed, ...secondStage];
+    return {
+      fixtures: [...fixed, ...secondStage],
+      firstStage: current.filter((fixture) => fixture.round >= 0 && fixture.round < 15),
+    };
   }, [teams, dayKey, division, season, slot, recorded, stageOneComplete]);
+  const rankById = useMemo(() => {
+    if (!twoStageDay) return new Map<string, number>();
+    const table = simulateLeagueTable(teams, 15, dayKey, division, season, undefined, firstStage);
+    const ranked = [...table].sort((a, b) =>
+      b.points - a.points
+      || b.roundDiff - a.roundDiff
+      || b.wins - a.wins
+      || b.ovr - a.ovr
+      || a.id.localeCompare(b.id),
+    );
+    return new Map(ranked.map((team, index) => [team.id, index + 1]));
+  }, [teams, dayKey, division, season, firstStage, twoStageDay]);
   const byRound = new Map<number, typeof fixtures>();
   fixtures.forEach((fixture) => {
     const group = byRound.get(fixture.round);
@@ -9480,10 +9499,11 @@ function LeagueScheduleModal({ teams, ownId, dayKey, division, season, slot, cur
           <p>{t('League time (UTC+8)')} · {t('Round')} 1 00:30 – 24 23:30</p>
         </div>
       </div>
+      {twoStageDay && <div className="schedule-stage-intro">{t('The first 15 rounds set the ranking. Rounds 16–24 are paired by rank (#1 vs #10).')}</div>}
       <div className="schedule-rounds">
         {rounds.map((round) => (
           <Fragment key={round.slot}>
-            {round.slot === 15 && !stageOneComplete && <div className="schedule-stage-note">{t('Determined after round 15')}</div>}
+            {twoStageDay && round.slot === 15 && <div className="schedule-stage-note">{t('Determined after round 15')}</div>}
             <article className={`schedule-round ${round.number === currentRound ? 'is-current' : ''}`}>
               <header className="schedule-round-head">
                 <span>{t('Round')} {round.number}</span>
@@ -9495,10 +9515,19 @@ function LeagueScheduleModal({ teams, ownId, dayKey, division, season, slot, cur
                 {round.fixtures.map((fixture) => {
                   const homeOwn = fixture.homeId === ownId;
                   const awayOwn = fixture.awayId === ownId;
+                  const showRank = twoStageDay && round.slot >= 15;
+                  const homeRank = showRank ? rankById.get(fixture.homeId) : undefined;
+                  const awayRank = showRank ? rankById.get(fixture.awayId) : undefined;
                   return <div className="schedule-pair" key={`${round.slot}|${fixture.homeId}|${fixture.awayId}`}>
-                    <span className={`schedule-team ${homeOwn ? 'is-own' : ''}`}>{nameById.get(fixture.homeId) ?? 'BYE'}</span>
+                    <span className={`schedule-team ${homeOwn ? 'is-own' : ''}`}>
+                      <span className="schedule-team-name">{nameById.get(fixture.homeId) ?? 'BYE'}</span>
+                      {homeRank !== undefined && <span className="schedule-rank">#{homeRank}</span>}
+                    </span>
                     <i>vs</i>
-                    <span className={`schedule-team ${awayOwn ? 'is-own' : ''}`}>{nameById.get(fixture.awayId) ?? 'BYE'}</span>
+                    <span className={`schedule-team ${awayOwn ? 'is-own' : ''}`}>
+                      <span className="schedule-team-name">{nameById.get(fixture.awayId) ?? 'BYE'}</span>
+                      {awayRank !== undefined && <span className="schedule-rank">#{awayRank}</span>}
+                    </span>
                   </div>;
                 })}
               </div>

@@ -438,6 +438,7 @@ const MN_EXTRA: Record<string, string> = {
   'Fixtures': 'Хос',
   'Current round': 'Одоогийн тойрог',
   'Determined after round 15': '15 тойргийн дараа тодорно',
+  'The first 15 rounds set the ranking. Rounds 16–24 are paired by rank (#1 vs #10).': 'Эхний 15 тойрог байрлал тогтооно. 16–24-р тойрог байрлалаар (#1 vs #10) хослогдоно.',
   'League time (UTC+8)': 'Лигийн цаг (UTC+8)',
   'Top': 'Эхний',
   'places promote after': 'байр',
