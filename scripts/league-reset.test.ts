@@ -44,6 +44,14 @@ import { radarRoundPlan } from '../src/utils/radarSeries';
 import { teamPower } from '../src/utils/tacticalPower';
 import { skipScoreFromPlan } from '../src/utils/liveMatchPlan';
 import type { LeagueTeam } from '../src/utils/matchmakingEngine';
+import {
+  advanceRadar,
+  createRadarRound,
+  radarMapById,
+  radarRngFor,
+  runRadarHeadless,
+  type RadarDuelist,
+} from '../src/radarEngine';
 
 const dayKey = '2026-12-15';
 const season = 1;
@@ -743,6 +751,52 @@ const makeTeams = (): LeagueTeam[] => Array.from({ length: 16 }, (_, index) => (
   const resumed = skipScoreFromPlan(homeLocalPlan, { score: { us: 2, them: 1 }, round: 4 });
   assert.equal(resumed.rounds[0].round, 4, 'skip resumes at the current round');
   assert.equal(resumed.score.us + resumed.score.them, homeSkip.score.us + homeSkip.score.them, 'resumed skip ends with the same total rounds');
+}
+
+
+const radarRoster = (prefix: string): RadarDuelist[] => [
+  { name: `${prefix} Entry`, role: 'Entry', ovr: 78, aim: 80, rfl: 76, sns: 70, clt: 72 },
+  { name: `${prefix} AWPer`, role: 'AWPer', ovr: 80, aim: 84, rfl: 74, sns: 68, clt: 78 },
+  { name: `${prefix} IGL`, role: 'IGL', ovr: 74, aim: 72, rfl: 74, sns: 76, clt: 80 },
+  { name: `${prefix} Rifler`, role: 'Rifler', ovr: 77, aim: 78, rfl: 78, sns: 72, clt: 70 },
+  { name: `${prefix} Lurker`, role: 'Lurker', ovr: 76, aim: 74, rfl: 74, sns: 78, clt: 74 },
+];
+for (const mapId of ['Mirage', 'Ancient', 'Dust2', 'Anubis'] as const) {
+  for (const seed of [101, 202, 303]) {
+    const map = radarMapById(mapId);
+    const ours = radarRoster('Us');
+    const theirs = radarRoster('Them');
+    const economy = { ours: 'Full Buy', theirs: 'Full Buy' };
+    const tactic = 'Balanced' as const;
+    const startNow = 1_700_000_000_000;
+    // Live path: one advanceRadar tick at a time with the component's clock.
+    const liveRng = radarRngFor(seed, 1);
+    let live = createRadarRound(map, ours, theirs, false, 1);
+    let now = startNow;
+    for (let step = 0; step < 2000 && live.respawnAt === null; step += 1) {
+      live = advanceRadar(live, map, ours, theirs, economy, tactic, false, 250, liveRng, undefined, now);
+      now += 250;
+    }
+    // Headless path: the same seed, roster and initial state stepped to the end.
+    const headless = runRadarHeadless({ map, ours, theirs, economy, tactic, seed, round: 1, startNow });
+    assert.ok(live.respawnAt !== null, 'radar round settles');
+    assert.ok(headless.respawnAt !== null, 'headless radar round settles');
+    assert.equal(headless.winner, live.winner, `${mapId}/${seed}: same round winner`);
+    assert.equal(headless.event, live.event, `${mapId}/${seed}: same round event`);
+    assert.deepEqual(
+      headless.kills.map((kill) => [kill.killer, kill.victim, kill.weapon, kill.at]),
+      live.kills.map((kill) => [kill.killer, kill.victim, kill.weapon, kill.at]),
+      `${mapId}/${seed}: same kills`,
+    );
+    assert.deepEqual(
+      headless.agents.filter((agent) => agent.alive).map((agent) => agent.id),
+      live.agents.filter((agent) => agent.alive).map((agent) => agent.id),
+      `${mapId}/${seed}: same survivors`,
+    );
+    assert.equal(headless.roundElapsed, live.roundElapsed, `${mapId}/${seed}: same elapsed game clock`);
+    assert.equal(headless.tick, live.tick, `${mapId}/${seed}: same tick count`);
+    assert.deepEqual(headless, live, `${mapId}/${seed}: live and headless states match`);
+  }
 }
 
 console.log('league reset tests passed');
