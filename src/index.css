@@ -8502,3 +8502,12 @@ html[lang="mn"] .fut-card.master-card.coach-fut-card .card-body .card-stats.coac
   text-shadow: none !important;
   filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .95)) drop-shadow(0 0 6px color-mix(in srgb, var(--coach-accent) 58%, transparent)) !important;
 }
+
+/* Coach COACH pill sits at the horizontal centre of the card on every rarity. */
+.fut-card.master-card.coach-fut-card .card-body .card-top {
+  justify-content: center !important;
+}
+.fut-card.master-card.coach-fut-card .card-body .card-top .card-role {
+  margin-left: auto !important;
+  margin-right: auto !important;
+}
