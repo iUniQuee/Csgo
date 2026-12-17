@@ -39,6 +39,10 @@ import {
 } from '../src/services/packEngine';
 import { handleOpenPack } from '../supabase/functions/open-pack/handler';
 import type { LiveDrop } from '../src/services/liveSocialService';
+import { matchSeed } from '../src/matchEngine';
+import { radarRoundPlan } from '../src/utils/radarSeries';
+import { teamPower } from '../src/utils/tacticalPower';
+import { skipScoreFromPlan } from '../src/utils/liveMatchPlan';
 import type { LeagueTeam } from '../src/utils/matchmakingEngine';
 
 const dayKey = '2026-12-15';
@@ -689,6 +693,56 @@ const makeTeams = (): LeagueTeam[] => Array.from({ length: 16 }, (_, index) => (
       assert.equal(card.champion, 'HLTV #1');
     }
   }
+}
+
+// Skip to Result reads only the canonical matchPlan of the live fixture.
+// Both managers derive the same matchId, seed and home plan from the canonical
+// fixture and skip to the same score from their own side.
+{
+  const seasonNum = 1;
+  const division = 9;
+  const slot = 13;
+  const homeClub = 'eco-eclot';
+  const awayClub = 'online-monque';
+  const homeUser = 'user-monque';
+  const awayUser = 'user-eclot';
+  const signature = [homeClub, awayClub].sort().join('|');
+  const matchIdFor = (ourId: string, rivalId: string) =>
+    `league:${seasonNum}:${division}:${dayKey}:${slot}:${[ourId, rivalId].sort().join(':')}`;
+  assert.equal(
+    matchIdFor(homeUser, awayUser),
+    matchIdFor(awayUser, homeUser),
+    'canonical matchId is the same for both managers',
+  );
+  const seedHome = matchSeed(matchIdFor(homeUser, awayUser), seasonNum, 0, signature);
+  const seedAway = matchSeed(matchIdFor(awayUser, homeUser), seasonNum, 0, signature);
+  assert.equal(seedHome, seedAway, 'canonical seed is the same for both managers');
+  const plan = radarRoundPlan({
+    homePower: teamPower(70),
+    awayPower: teamPower(70),
+    seed: seedHome,
+    homeEdge: 0,
+  }).map((round) => round.homeWon);
+  const homeLocalPlan = plan;
+  const awayLocalPlan = plan.map((won) => !won);
+  const homeSkip = skipScoreFromPlan(homeLocalPlan, { score: { us: 0, them: 0 }, round: 1 });
+  const awaySkip = skipScoreFromPlan(awayLocalPlan, { score: { us: 0, them: 0 }, round: 1 });
+  assert.equal(homeSkip.score.us + homeSkip.score.them, homeSkip.rounds.length + 0, 'skip plays every remaining round once');
+  assert.ok(Math.max(homeSkip.score.us, homeSkip.score.them) >= 13, 'skipped map reaches a final score');
+  assert.ok(Math.abs(homeSkip.score.us - homeSkip.score.them) > 0, 'skipped map has a winner');
+  assert.equal(awaySkip.score.us, homeSkip.score.them, 'away manager sees the same score from the other side');
+  assert.equal(awaySkip.score.them, homeSkip.score.us, 'away manager sees the same score from the other side');
+  assert.equal(homeSkip.rounds.length, awaySkip.rounds.length, 'both sides skip the same number of rounds');
+  homeSkip.rounds.forEach((entry, index) => {
+    const other = awaySkip.rounds[index];
+    assert.equal(other.usWon, !entry.usWon, 'each round has one winner on both sides');
+    assert.equal(other.us, entry.them, 'round score agrees on both sides');
+    assert.equal(other.them, entry.us, 'round score agrees on both sides');
+  });
+  // A completed multi-round state resumes from the same plan.
+  const resumed = skipScoreFromPlan(homeLocalPlan, { score: { us: 2, them: 1 }, round: 4 });
+  assert.equal(resumed.rounds[0].round, 4, 'skip resumes at the current round');
+  assert.equal(resumed.score.us + resumed.score.them, homeSkip.score.us + homeSkip.score.them, 'resumed skip ends with the same total rounds');
 }
 
 console.log('league reset tests passed');

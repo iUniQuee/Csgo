@@ -45,6 +45,7 @@ import { ROLE_EDGE, chemistryPower, lineupPower, slotForRole, teamPower, type Po
 import { roleSubStats } from './utils/cardStats';
 import { PACK_NAMES } from './services/packEngine';
 import { radarRoundPlan } from './utils/radarSeries';
+import { skipScoreFromPlan } from './utils/liveMatchPlan';
 import { isSoundMuted, playSound, setSoundMuted, subscribeSoundMuted } from './utils/sound';
 import { playRadarDefeatChime, playRadarFanfare, playRadarRoundWin, stopRadarAudio } from './utils/radarSound';
 import { repairSeasonNumber } from './utils/seasonNumber';
@@ -9113,22 +9114,44 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
   /** Fast-forward the rest of the MR12 map without skipping the result calculation. */
   const skipToResult = useCallback((): void => {
     if (!live || result) return;
+    const synced = leagueLive || challengeLive;
+    // A signed-in league/challenge match must run on its canonical matchPlan.
+    // Without it the skip would fall back to random or local-room data.
+    if (userId && synced && !matchPlan) return;
+    const localPlan = synced && matchPlan ? matchPlan.localPlan : null;
     skippedRef.current = true;
     let state = { score: { ...matchRef.current.score }, round: matchRef.current.round };
     const summaries: FeedLine[] = [];
     const log: Array<{ round: number; usWon: boolean; us: number; them: number }> = [];
     let alive = { us: 5, them: 5 };
-    let guard = 60;
-    const isDecided = (score: { us: number; them: number }): boolean => (score.us + score.them <= 24
-      ? score.us >= 13 || score.them >= 13
-      : Math.max(score.us, score.them) >= 16 && Math.abs(score.us - score.them) >= 2);
-    while (!isDecided(state.score) && guard-- > 0) {
-      const { sim, roundEconomy, nextScore } = simForRound(state.round, state.score);
-      summaries.push({ tag: 'ROUND', text: `${t('R')}${state.round} [${t(roundEconomy.ours)}] ${sim.usWon ? t('ROUND WON') : t('ROUND LOST')} · ${nextScore.us}:${nextScore.them} · MVP ${sim.mvp}` });
-      log.push({ round: state.round, usWon: sim.usWon, us: nextScore.us, them: nextScore.them });
-      alive = { us: sim.usAlive, them: sim.themAlive };
-      if (state.round === 12 && nextScore.us < 13 && nextScore.them < 13) summaries.push({ tag: 'ROUND', text: `${t('R12 HALF-TIME')} · ${nextScore.us}:${nextScore.them} · ${t('sides swap — CT and T switch.')}` });
-      state = { score: nextScore, round: state.round + 1 };
+    const pushRound = (round: number, usWon: boolean, nextScore: { us: number; them: number }, economy: string, mvp: string) => {
+      summaries.push({ tag: 'ROUND', text: `${t('R')}${round} [${t(economy)}] ${usWon ? t('ROUND WON') : t('ROUND LOST')} · ${nextScore.us}:${nextScore.them} · MVP ${mvp}` });
+      log.push({ round, usWon, us: nextScore.us, them: nextScore.them });
+      if (round === 12 && nextScore.us < 13 && nextScore.them < 13) summaries.push({ tag: 'ROUND', text: `${t('R12 HALF-TIME')} · ${nextScore.us}:${nextScore.them} · ${t('sides swap — CT and T switch.')}` });
+    };
+    if (localPlan) {
+      // Every remaining round comes from the shared canonical plan only.
+      const outcome = skipScoreFromPlan(localPlan, { score: state.score, round: state.round });
+      let previous = state.score;
+      for (const entry of outcome.rounds) {
+        const { sim, roundEconomy } = simForRound(entry.round, previous);
+        sim.usWon = entry.usWon;
+        pushRound(entry.round, entry.usWon, { us: entry.us, them: entry.them }, roundEconomy.ours, sim.mvp);
+        alive = { us: sim.usAlive, them: sim.themAlive };
+        previous = { us: entry.us, them: entry.them };
+      }
+      state = { score: outcome.score, round: state.round + outcome.rounds.length };
+    } else {
+      let guard = 60;
+      const isDecided = (score: { us: number; them: number }): boolean => (score.us + score.them <= 24
+        ? score.us >= 13 || score.them >= 13
+        : Math.max(score.us, score.them) >= 16 && Math.abs(score.us - score.them) >= 2);
+      while (!isDecided(state.score) && guard-- > 0) {
+        const { sim, roundEconomy, nextScore } = simForRound(state.round, state.score);
+        pushRound(state.round, sim.usWon, nextScore, roundEconomy.ours, sim.mvp);
+        alive = { us: sim.usAlive, them: sim.themAlive };
+        state = { score: nextScore, round: state.round + 1 };
+      }
     }
     matchRef.current = state;
     setScore(state.score); setRound(state.round); setAlive(alive);
@@ -9137,7 +9160,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
     setFeed((current) => [...summaries.slice(-8).reverse(), ...current].slice(0, 14));
     playSound('click');
     finishRef.current(state.score.us > state.score.them ? 'win' : 'loss', state.score);
-  }, [live, result, simForRound]);
+  }, [live, result, userId, leagueLive, challengeLive, matchPlan, simForRound, t]);
 
   // Rival-side sync: adopt the other manager's settled rounds for the same
   // fixture. The seeded plan already matches; this covers a paused/slow client.
