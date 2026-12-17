@@ -43,6 +43,7 @@ import {
 } from './utils/leagueTable';
 import { ROLE_EDGE, chemistryPower, lineupPower, slotForRole, teamPower, type PowerPlayer } from './utils/tacticalPower';
 import { roleSubStats } from './utils/cardStats';
+import { PACK_NAMES } from './services/packEngine';
 import { radarRoundPlan } from './utils/radarSeries';
 import { isSoundMuted, playSound, setSoundMuted, subscribeSoundMuted } from './utils/sound';
 import { playRadarDefeatChime, playRadarFanfare, playRadarRoundWin, stopRadarAudio } from './utils/radarSound';
@@ -1972,6 +1973,10 @@ type CoachCard = {
   stars?: number;
   /** Set on owned copies: every coach drop is its own collectible instance. */
   instanceId?: string;
+  /** Pack the coach dropped from, and who pulled it when. */
+  packSource?: string;
+  pulledBy?: string;
+  pulledAt?: number;
 };
 const STARTER_COACH_ID = 'coach-starter';
 type CoachTier = CardTagName;
@@ -2174,7 +2179,14 @@ const coachCopyId = (coach: CoachCard): string => `${coach.id}-${Date.now().toSt
 const coachCopy = (coach: CoachCard): OwnedCoach => {
   // Always start from the catalog card so a listed evolved coach cannot keep baked-in stars.
   const base = coachFor(coach.id) ?? coach;
-  return { ...base, instanceId: coachCopyId(base), stars: 1 };
+  return {
+    ...base,
+    instanceId: coachCopyId(base),
+    stars: 1,
+    ...(coach.packSource ? { packSource: coach.packSource } : {}),
+    ...(coach.pulledBy ? { pulledBy: coach.pulledBy } : {}),
+    ...(coach.pulledAt ? { pulledAt: coach.pulledAt } : {}),
+  };
 };
 const starterCoachCopy = (): OwnedCoach => coachCopy(STARTER_COACH);
 const ELITE_COACHES = COACHES.filter((coach) => !coach.starter);
@@ -2297,6 +2309,12 @@ const readOwnedCoaches = (value: unknown, legacyStars?: Record<string, number>):
     coaches.push({ ...coach, instanceId });
     stars[instanceId] = coachStarCount(level);
   };
+  const withOrigin = (base: CoachCard, record: Partial<OwnedCoach>): CoachCard => ({
+    ...base,
+    ...(typeof record.packSource === 'string' && record.packSource ? { packSource: record.packSource } : {}),
+    ...(typeof record.pulledBy === 'string' && record.pulledBy ? { pulledBy: record.pulledBy } : {}),
+    ...(typeof record.pulledAt === 'number' && Number.isFinite(record.pulledAt) && record.pulledAt > 0 ? { pulledAt: record.pulledAt } : {}),
+  });
   (Array.isArray(value) ? value : []).forEach((item) => {
     if (typeof item === 'string') {
       const base = coachFor(item);
@@ -2308,7 +2326,7 @@ const readOwnedCoaches = (value: unknown, legacyStars?: Record<string, number>):
     const base = typeof record.id === 'string' ? coachFor(record.id) : undefined;
     if (!base) return;
     const instanceId = typeof record.instanceId === 'string' && record.instanceId ? record.instanceId : coachCopyId(base);
-    add(base, instanceId, legacyStars?.[instanceId] ?? record.stars ?? legacyStars?.[base.id] ?? 1);
+    add(withOrigin(base, record), instanceId, legacyStars?.[instanceId] ?? record.stars ?? legacyStars?.[base.id] ?? 1);
   });
   if (!coaches.length) coaches.push(starterCoachCopy());
   coaches.forEach((copy) => { stars[copy.instanceId] = coachStarCount(stars[copy.instanceId]); });
@@ -2374,7 +2392,7 @@ const coachMarketPrice = (coach: CoachCard): number => {
 const coachQuickSellValue = (coach: CoachCard): number => quickSellValue(coachPriceableCard(coach));
 const COACH_PACK_DROP_RATE: Record<PackId, number> = { daily: 0.10, starter: 0.10, prime: 0.11, wonderkid: 0.11, legend: 0.12 };
 const COACH_PACK_RANGE: Record<PackId, [number, number]> = { daily: [45, 64], starter: [45, 64], prime: [55, 82], wonderkid: [65, 88], legend: [80, 92] };
-const rollCoachDrop = (packId: PackId, owned: string[]): CoachCard | null => {
+const rollCoachDrop = (packId: PackId, owned: string[], managerName = 'Manager'): CoachCard | null => {
   if (Math.random() >= COACH_PACK_DROP_RATE[packId]) return null;
   const [min, max] = COACH_PACK_RANGE[packId];
   const inBand = ELITE_COACHES.filter((coach) => coach.ovr >= min && coach.ovr <= max && !owned.includes(coach.id));
@@ -2383,7 +2401,9 @@ const rollCoachDrop = (packId: PackId, owned: string[]): CoachCard | null => {
     ? ELITE_COACHES.filter((coach) => coach.ovr <= max && !owned.includes(coach.id))
     : ELITE_COACHES.filter((coach) => !owned.includes(coach.id));
   const available = inBand.length ? inBand : fallback;
-  return available.length ? available[Math.floor(Math.random() * available.length)] : null;
+  if (!available.length) return null;
+  const coach = available[Math.floor(Math.random() * available.length)];
+  return { ...coach, packSource: PACK_NAMES[packId], pulledBy: managerName || 'Manager', pulledAt: Date.now() };
 };
 /** Coach portrait; falls back to the plain headphone silhouette like a photo-less player card. */
 function CoachPhoto({ coach }: { coach: CoachCard }) {
@@ -3322,9 +3342,9 @@ function App() {
   const [savedCoaches, setSavedCoaches] = useState<string[]>([]);
   const [coachPulls, setCoachPulls] = useState<Record<string, { by: string; at: number }>>({});
   /** Records the manager and moment a coach joined, so its card back is not blank. */
-  const rememberCoachPull = (id: string): void => setCoachPulls((current) => {
+  const rememberCoachPull = (id: string, origin?: { pulledBy?: string; pulledAt?: number }): void => setCoachPulls((current) => {
     if (current[id]) return current;
-    const entry = { by: profile?.nickname || 'Manager', at: Date.now() };
+    const entry = { by: origin?.pulledBy || profile?.nickname || 'Manager', at: origin?.pulledAt || Date.now() };
     coachPullRegistry[id] = entry;
     return { ...current, [id]: entry };
   });
@@ -5542,8 +5562,16 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
           rareDrops.forEach((drop) => { if (isServerRareDrop(drop)) setServerAlert(drop); });
         }
         if (serverCoaches.length) {
-          const incoming: OwnedCoach[] = serverCoaches.map((coach) => ({ ...coach, instanceId: coach.instanceId || coachCopyId(coach), stars: coach.stars ?? 1 }));
+          const incoming: OwnedCoach[] = serverCoaches.map((coach) => ({
+            ...coach,
+            instanceId: coach.instanceId || coachCopyId(coach),
+            stars: coach.stars ?? 1,
+            ...(coach.packSource ? { packSource: coach.packSource } : {}),
+            ...(coach.pulledBy ? { pulledBy: coach.pulledBy } : {}),
+            ...(coach.pulledAt ? { pulledAt: coach.pulledAt } : {}),
+          }));
           setOwnedCoaches((current) => [...current, ...incoming]);
+          incoming.forEach((coach) => rememberCoachPull(coach.id, { pulledBy: coach.pulledBy, pulledAt: coach.pulledAt }));
         }
         setPackCoaches(serverCoaches);
         setPackId(id);
@@ -5567,7 +5595,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
       const guarantee = id !== 'daily' && id !== 'starter' && pity >= PITY_LIMIT;
       const cards = generatePack(id, guarantee);
       generated.push(...cards);
-      const coachDrop = rollCoachDrop(id, coachDrops.map((coach) => coach.id));
+      const coachDrop = rollCoachDrop(id, coachDrops.map((coach) => coach.id), profile?.nickname || 'Manager');
       if (coachDrop) coachDrops.push(coachDrop);
       if (id !== 'daily') {
         if (guarantee) pityHit = true;
@@ -5638,7 +5666,10 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
         if (isServerRareDrop(drop)) setServerAlert(drop);
       });
     }
-    if (coachDrops.length) setOwnedCoaches((current) => [...current, ...coachDrops.map((coach) => coachCopy(coach))]);
+    if (coachDrops.length) {
+      setOwnedCoaches((current) => [...current, ...coachDrops.map((coach) => coachCopy(coach))]);
+      coachDrops.forEach((coach) => rememberCoachPull(coach.id, { pulledBy: coach.pulledBy, pulledAt: coach.pulledAt }));
+    }
     setPackCoaches(coachDrops);
     setPackId(id);
     setPack(generated);
@@ -6288,7 +6319,11 @@ function CoachInspectModal({ coach, onClose, action, evolution, save, pull }: { 
   const { t } = useI18n();
   const [evolveOpen, setEvolveOpen] = useState(false);
   const stars = coachStarCount(evolution?.stars ?? coach.stars);
-  const pullRecord = pull ?? coachPullRegistry[coach.id];
+  const registryPull = coachPullRegistry[coach.id];
+  const pullRecord = pull
+    ?? (coach.pulledBy || coach.pulledAt
+      ? { by: coach.pulledBy || registryPull?.by || '', at: coach.pulledAt || registryPull?.at || 0 }
+      : registryPull);
   const next = coachNextStar(stars);
   const wins = evolution?.wins ?? 0;
   const ready = Boolean(next) && wins >= (next?.wins ?? 0) && (evolution?.coins ?? 0) >= (next?.coins ?? 0);
@@ -6312,8 +6347,8 @@ function CoachInspectModal({ coach, onClose, action, evolution, save, pull }: { 
             ]}
             rows={[
               { label: 'FIRST PULLED BY', value: coach.starter ? t('STARTER') : (pullRecord?.by || t('Unknown manager')) },
-              { label: 'PULLED DATE', value: pullRecord ? new Date(pullRecord.at).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—' },
-              { label: 'PACK SOURCE', value: t('Coach') },
+              { label: 'PULLED DATE', value: pullRecord?.at ? new Date(pullRecord.at).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—' },
+              { label: 'PACK SOURCE', value: coach.packSource ? t(coach.packSource) : t('Coach') },
             ]}
             note={`${t('Head Coach')} · ${coach.specialty}`}
           />}

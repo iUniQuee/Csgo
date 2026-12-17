@@ -2721,7 +2721,14 @@ var rollCoachDrop = (packId, ownedIds, deps) => {
   const available = inBand.length ? inBand : fallback;
   if (!available.length) return null;
   const coach = pickCard(available, deps.rng);
-  return { ...coach, instanceId: `${coach.id}-${deps.nextInstanceId()}`, stars: 1 };
+  return {
+    ...coach,
+    instanceId: `${coach.id}-${deps.nextInstanceId()}`,
+    stars: 1,
+    packSource: PACK_NAMES[packId],
+    pulledBy: deps.managerName || "Manager",
+    pulledAt: deps.now
+  };
 };
 var withOrigin = (card, packName) => ({
   ...card,

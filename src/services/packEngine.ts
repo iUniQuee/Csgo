@@ -90,6 +90,9 @@ export type EngineCoach = {
   tacticalBonus: number;
   instanceId: string;
   stars: number;
+  packSource?: string;
+  pulledBy?: string;
+  pulledAt?: number;
 };
 
 export const PACK_NAMES: Record<PackId, string> = {
@@ -448,7 +451,14 @@ const rollCoachDrop = (packId: PackId, ownedIds: string[], deps: RollDeps): Engi
   const available = inBand.length ? inBand : fallback;
   if (!available.length) return null;
   const coach = pickCard(available, deps.rng);
-  return { ...coach, instanceId: `${coach.id}-${deps.nextInstanceId()}`, stars: 1 };
+  return {
+    ...coach,
+    instanceId: `${coach.id}-${deps.nextInstanceId()}`,
+    stars: 1,
+    packSource: PACK_NAMES[packId],
+    pulledBy: deps.managerName || 'Manager',
+    pulledAt: deps.now,
+  };
 };
 
 const withOrigin = (card: EngineOwnedCard, packName: string): EngineOwnedCard => ({
