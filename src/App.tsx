@@ -2601,7 +2601,10 @@ const refreshOwnedCardRules = (card: OwnedCard): OwnedCard => {
   // move the saved copy to the champion card and keep its instance, level, XP
   // and career counters untouched.
   const legacyPatch = legacyNigmaCardPatch(card.name);
-  if (legacyPatch?.oneOfOne) {
+  // A plain ANa pulled from a pack is just that card: never upgrade a fresh
+  // pack pull into the 1 OF 1 champion. Only a saved legacy copy migrates.
+  const isFreshPackPull = Boolean(card.packSource) && card.packSource !== LEGACY_PULL_SOURCE;
+  if (legacyPatch?.oneOfOne && !isFreshPackPull) {
     return {
       ...rest,
       ...legacyPatch,
@@ -3220,8 +3223,10 @@ const generatePack = (id: PackId, forceIcon = false): PackCard[] => {
   const rollCard = (): PackCard => {
     const band = rollPackBand(id);
     if (id === 'daily' || id === 'starter') return pullAcademy(band.min, band.max);
-    if (band.min === 99 && band.max === 99) return championCard();
-    return pullBand(band.min, band.max);
+    // A 1 OF 1 champion is minted only by the Legend pack's 99 band.
+    if (id === 'legend' && band.min === 99 && band.max === 99) return championCard();
+    const maxOvr = Math.min(band.max, PACK_ODDS[id].maxOvr);
+    return pullBand(band.min, maxOvr);
   };
   const cards = [rollCard(), rollCard(), rollCard()];
   // The 30-pack pity always pays the best legal card the pack may drop:

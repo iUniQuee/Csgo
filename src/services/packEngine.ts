@@ -169,8 +169,18 @@ const patchRealRoster = (): void => {
 };
 patchRealRoster();
 
+/**
+ * Retired Nigma Galaxy rows never enter a pack pool. The old lineup (ANa,
+ * vilga, ...) is gone: tory, Kat and twenty3 live on Clutchain Fe as new
+ * female cards, and ANa exists only as the 1 OF 1 champion.
+ */
+const RETIRED_NIGMA_NAMES = new Set(['ana', 'vilga']);
+const isRetiredNigmaName = (name: string): boolean => RETIRED_NIGMA_NAMES.has(name.trim().toLowerCase());
+const isRetiredNigmaCard = (card: { name: string; team: string }): boolean =>
+  REPLACED_FEMALE_TEAM_NAMES.has(card.team) || isRetiredNigmaName(card.name);
+
 const seededDatabase: EnginePlayerCard[] = WORLD_PLAYERS
-  .filter((player) => !REPLACED_FEMALE_TEAM_NAMES.has(player.team))
+  .filter((player) => !REPLACED_FEMALE_TEAM_NAMES.has(player.team) && !isRetiredNigmaName(player.name))
   .map((player, index) => {
     const role = roleFromEco(player.role);
     const ovr = player.ovr;
@@ -189,7 +199,7 @@ const seededDatabase: EnginePlayerCard[] = WORLD_PLAYERS
 
 const seededNames = new Set(seededDatabase.map((card) => card.name.trim().toLowerCase()));
 const extraPros: EnginePlayerCard[] = PRO_PLAYERS_2026
-  .filter((player) => !seededNames.has(player.name.trim().toLowerCase()))
+  .filter((player) => !seededNames.has(player.name.trim().toLowerCase()) && !isRetiredNigmaName(player.name))
   .map((player, index) => {
     const role = roleFromEco(player.role);
     return {
@@ -219,7 +229,7 @@ const playerNameKey = (name: string): string => {
 };
 const rosterSeedIds = new Set(seededDatabase.map((card) => card.id));
 
-const seedCards: EnginePlayerCard[] = [...seededDatabase, ...extraPros].map((card) => {
+const seedCards: EnginePlayerCard[] = [...seededDatabase, ...extraPros].filter((card) => !isRetiredNigmaCard(card)).map((card) => {
   const override = proOverrideFor(card.name);
   const isLeadCard = bestSeedByName.get(card.name.trim().toLowerCase())?.id === card.id;
   const rosterOvr = isLeadCard && rosterSeedIds.has(card.id) && card.ovr >= 90 && card.ovr <= 96 ? card.ovr : undefined;
@@ -249,7 +259,7 @@ seedCards.forEach((card) => {
   const current = leadCardByName.get(key);
   if (!current || card.ovr > current.ovr) leadCardByName.set(key, card);
 });
-const femaleEngineCards: EnginePlayerCard[] = FEMALE_PLAYERS.map((player, index) => ({
+const femaleEngineCards: EnginePlayerCard[] = FEMALE_PLAYERS.filter((player) => !isRetiredNigmaCard(player)).map((player, index) => ({
   id: `female-${index + 1}`,
   name: player.name,
   team: player.team,
@@ -270,7 +280,7 @@ const femaleEngineCards: EnginePlayerCard[] = FEMALE_PLAYERS.map((player, index)
 export const PACK_CARD_DATABASE: EnginePlayerCard[] = [
   ...seedCards.filter((card) => leadCardByName.get(playerNameKey(card.name)) === card),
   ...femaleEngineCards,
-];
+].filter((card) => !isRetiredNigmaCard(card));
 
 const PRO_2026_NAMES = new Set(PRO_PLAYERS_2026.map((player) => player.name.trim().toLowerCase()));
 const ACADEMY_DB_NAMES = new Set([
@@ -282,6 +292,7 @@ export const FREE_STARTER_POOL: EnginePlayerCard[] = PACK_CARD_DATABASE.filter((
   return (ACADEMY_DB_NAMES.has(name) || card.category === 'female')
     && !PRO_2026_NAMES.has(name)
     && !isTier1Star(card.name)
+    && !isRetiredNigmaCard(card)
     && !card.oneOfOne
     && card.ovr <= 79;
 });
@@ -384,7 +395,7 @@ const championCard = (deps: RollDeps): EngineOwnedCard => {
 };
 
 const bandPool = (min: number, max: number): EnginePlayerCard[] =>
-  PACK_CARD_DATABASE.filter((card) => card.ovr >= min && card.ovr <= max && !card.oneOfOne);
+  PACK_CARD_DATABASE.filter((card) => card.ovr >= min && card.ovr <= max && !card.oneOfOne && !isRetiredNigmaCard(card));
 
 const pullFromPool = (pool: EnginePlayerCard[], min: number, max: number, deps: RollDeps): EngineOwnedCard => {
   const inBand = pool.filter((card) => card.ovr >= min && card.ovr <= max);
@@ -413,8 +424,10 @@ const generatePack = (id: PackId, forceIcon: boolean, deps: RollDeps): EngineOwn
   const rollCard = (): EngineOwnedCard => {
     const band = rollPackBand(id, deps.rng());
     if (id === 'daily' || id === 'starter') return pullAcademy(band.min, band.max, deps);
-    if (band.min === 99 && band.max === 99) return championCard(deps);
-    return pullBand(band.min, band.max, deps);
+    // A 1 OF 1 champion is minted only by the Legend pack's 99 band.
+    if (id === 'legend' && band.min === 99 && band.max === 99) return championCard(deps);
+    const maxOvr = Math.min(band.max, PACK_ODDS[id].maxOvr);
+    return pullBand(band.min, maxOvr, deps);
   };
   const cards = [rollCard(), rollCard(), rollCard()];
   if (forceIcon) {

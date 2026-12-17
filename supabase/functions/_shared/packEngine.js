@@ -1862,15 +1862,29 @@ var COACH_PORTRAITS = {
   meli: photo("/portraits/meli-let-her-cook.webp"),
   ManeschijnX: photo("/portraits/maneschijnx-let-her-cook.webp"),
   kezziwOw: photo("/portraits/kezziwow-let-her-cook.webp"),
-  sofiaxyz: photo("/portraits/sofiaxyz-o-plano.webp")
+  sofiaxyz: photo("/portraits/sofiaxyz-o-plano.webp"),
+  // Wave 22: remaining women's catalog portraits. Sources: HLTV player bodyshots
+  // (JennyR, ujliana, spike, xia), X profile @Lexy15k linked from HLTV (ADK),
+  // X profile @MinxyCS tied to Koi Pond by teammate RushX (Minxy), FACEIT avatar
+  // from the Koi Pond roster page (ElaineKeyCS, aka eLane).
+  JennyR: photo("/portraits/jennyr-let-her-cook.webp"),
+  ujliana: photo("/portraits/ujliana-o-plano.webp"),
+  spike: photo("/portraits/spike-let-her-cook.webp"),
+  xia: photo("/portraits/xia-let-her-cook.webp"),
+  ADK: photo("/portraits/adk-nyx-empyre.jpg"),
+  Minxy: photo("/portraits/minxy-koi-pond.jpg"),
+  ElaineKeyCS: photo("/portraits/elainekeycs-koi-pond.jpg")
 };
 var CHAMPION_PORTRAITS = {
-  ZywOo: photo("https://csdb.gg/images/players/zywoo.webp"),
-  donk: photo("https://csdb.gg/images/players/donk.webp"),
-  s1mple: photo("https://csdb.gg/images/players/s1mple.webp"),
-  coldzera: photo("https://csdb.gg/images/players/coldzera.webp"),
-  olofmeister: photo("https://csdb.gg/images/players/olofmeister.webp"),
-  GeT_RiGhT: photo("https://csdb.gg/images/players/get_right.webp")
+  ZywOo: photo("/portraits/champion-zywoo.webp"),
+  donk: photo("/portraits/champion-donk.webp"),
+  s1mple: photo("/portraits/champion-s1mple.webp"),
+  coldzera: photo("/portraits/champion-coldzera.webp"),
+  olofmeister: photo("/portraits/champion-olofmeister.webp"),
+  GeT_RiGhT: photo("/portraits/champion-get-right.webp"),
+  markeloff: photo("/portraits/champion-markeloff.webp"),
+  ANa: photo("/portraits/champion-ana.webp"),
+  ASTRA: photo("/portraits/champion-astra.webp")
 };
 var CHAMPION_PORTRAIT_BY_LOWER = new Map(Object.entries(CHAMPION_PORTRAITS).map(([name, url]) => [name.toLowerCase(), url]));
 var championPortraitFor = (name) => CHAMPION_PORTRAITS[name.trim()] ?? CHAMPION_PORTRAIT_BY_LOWER.get(name.trim().toLowerCase());
@@ -2478,7 +2492,10 @@ var patchRealRoster = () => {
   if (entry) Object.assign(entry, { name: "apEX", role: "IGL", ovr: 84, country: "FR" });
 };
 patchRealRoster();
-var seededDatabase = WORLD_PLAYERS.filter((player) => !REPLACED_FEMALE_TEAM_NAMES.has(player.team)).map((player, index) => {
+var RETIRED_NIGMA_NAMES = /* @__PURE__ */ new Set(["ana", "vilga"]);
+var isRetiredNigmaName = (name) => RETIRED_NIGMA_NAMES.has(name.trim().toLowerCase());
+var isRetiredNigmaCard = (card) => REPLACED_FEMALE_TEAM_NAMES.has(card.team) || isRetiredNigmaName(card.name);
+var seededDatabase = WORLD_PLAYERS.filter((player) => !REPLACED_FEMALE_TEAM_NAMES.has(player.team) && !isRetiredNigmaName(player.name)).map((player, index) => {
   const role = roleFromEco(player.role);
   const ovr = player.ovr;
   return {
@@ -2494,7 +2511,7 @@ var seededDatabase = WORLD_PLAYERS.filter((player) => !REPLACED_FEMALE_TEAM_NAME
   };
 });
 var seededNames = new Set(seededDatabase.map((card) => card.name.trim().toLowerCase()));
-var extraPros = PRO_PLAYERS_2026.filter((player) => !seededNames.has(player.name.trim().toLowerCase())).map((player, index) => {
+var extraPros = PRO_PLAYERS_2026.filter((player) => !seededNames.has(player.name.trim().toLowerCase()) && !isRetiredNigmaName(player.name)).map((player, index) => {
   const role = roleFromEco(player.role);
   return {
     id: `pro-${player.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${index + 1}`,
@@ -2520,7 +2537,7 @@ var playerNameKey = (name) => {
   return PLAYER_NAME_ALIASES[key] ?? key;
 };
 var rosterSeedIds = new Set(seededDatabase.map((card) => card.id));
-var seedCards = [...seededDatabase, ...extraPros].map((card) => {
+var seedCards = [...seededDatabase, ...extraPros].filter((card) => !isRetiredNigmaCard(card)).map((card) => {
   const override = proOverrideFor(card.name);
   const isLeadCard = bestSeedByName.get(card.name.trim().toLowerCase())?.id === card.id;
   const rosterOvr = isLeadCard && rosterSeedIds.has(card.id) && card.ovr >= 90 && card.ovr <= 96 ? card.ovr : void 0;
@@ -2549,7 +2566,7 @@ seedCards.forEach((card) => {
   const current = leadCardByName.get(key);
   if (!current || card.ovr > current.ovr) leadCardByName.set(key, card);
 });
-var femaleEngineCards = FEMALE_PLAYERS.map((player, index) => ({
+var femaleEngineCards = FEMALE_PLAYERS.filter((player) => !isRetiredNigmaCard(player)).map((player, index) => ({
   id: `female-${index + 1}`,
   name: player.name,
   team: player.team,
@@ -2570,7 +2587,7 @@ var femaleEngineCards = FEMALE_PLAYERS.map((player, index) => ({
 var PACK_CARD_DATABASE = [
   ...seedCards.filter((card) => leadCardByName.get(playerNameKey(card.name)) === card),
   ...femaleEngineCards
-];
+].filter((card) => !isRetiredNigmaCard(card));
 var PRO_2026_NAMES = new Set(PRO_PLAYERS_2026.map((player) => player.name.trim().toLowerCase()));
 var ACADEMY_DB_NAMES = new Set([
   ...Object.values(BRONZE_DB).flat(),
@@ -2578,7 +2595,7 @@ var ACADEMY_DB_NAMES = new Set([
 ].map(([name]) => name.trim().toLowerCase()));
 var FREE_STARTER_POOL = PACK_CARD_DATABASE.filter((card) => {
   const name = card.name.trim().toLowerCase();
-  return (ACADEMY_DB_NAMES.has(name) || card.category === "female") && !PRO_2026_NAMES.has(name) && !isTier1Star(card.name) && !card.oneOfOne && card.ovr <= 79;
+  return (ACADEMY_DB_NAMES.has(name) || card.category === "female") && !PRO_2026_NAMES.has(name) && !isTier1Star(card.name) && !isRetiredNigmaCard(card) && !card.oneOfOne && card.ovr <= 79;
 });
 var coachBonusesFor = (ovr) => ovr <= 54 ? { chemBonus: 1, tacticalBonus: 0 } : ovr <= 64 ? { chemBonus: 2, tacticalBonus: 0 } : ovr <= 79 ? { chemBonus: 3, tacticalBonus: 1 } : ovr <= 87 ? { chemBonus: 4, tacticalBonus: 1 } : { chemBonus: 5, tacticalBonus: 2 };
 var ENGINE_COACHES = COACH_SEEDS.map((coach) => ({
@@ -2657,7 +2674,7 @@ var championCard = (deps) => {
     careerSummary: champion.summary
   }, deps);
 };
-var bandPool = (min, max) => PACK_CARD_DATABASE.filter((card) => card.ovr >= min && card.ovr <= max && !card.oneOfOne);
+var bandPool = (min, max) => PACK_CARD_DATABASE.filter((card) => card.ovr >= min && card.ovr <= max && !card.oneOfOne && !isRetiredNigmaCard(card));
 var pullFromPool = (pool, min, max, deps) => {
   const inBand = pool.filter((card) => card.ovr >= min && card.ovr <= max);
   if (inBand.length) return toPackCard(pickCard(inBand, deps.rng), deps);
@@ -2684,8 +2701,9 @@ var generatePack = (id, forceIcon, deps) => {
   const rollCard = () => {
     const band = rollPackBand(id, deps.rng());
     if (id === "daily" || id === "starter") return pullAcademy(band.min, band.max, deps);
-    if (band.min === 99 && band.max === 99) return championCard(deps);
-    return pullBand(band.min, band.max, deps);
+    if (id === "legend" && band.min === 99 && band.max === 99) return championCard(deps);
+    const maxOvr = Math.min(band.max, PACK_ODDS[id].maxOvr);
+    return pullBand(band.min, maxOvr, deps);
   };
   const cards = [rollCard(), rollCard(), rollCard()];
   if (forceIcon) {

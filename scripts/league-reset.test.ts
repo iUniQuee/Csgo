@@ -641,4 +641,54 @@ const makeTeams = (): LeagueTeam[] => Array.from({ length: 16 }, (_, index) => (
   assert.equal(store.calls, 1, 'rejected reward never calls the atomic writer');
 }
 
+// 13. Retired Nigma Galaxy rows stay out of every pack pool, and 1 OF 1 is
+// legend-only (never wonderkid, prime, starter or daily).
+{
+  for (const pool of [PACK_CARD_DATABASE, FREE_STARTER_POOL]) {
+    assert.equal(pool.some((card) => card.name.trim().toLowerCase() === 'ana'), false, 'ANa is not in a regular pack pool');
+    assert.equal(pool.some((card) => card.name.trim().toLowerCase() === 'vilga'), false, 'vilga is not in a regular pack pool');
+    assert.equal(pool.some((card) => card.team === 'Nigma Galaxy'), false, 'no old Nigma Galaxy row is in a pack pool');
+    for (const name of ['tory', 'kat', 'twenty3']) {
+      const rows = pool.filter((card) => card.name.trim().toLowerCase() === name);
+      assert.equal(rows.every((card) => card.team === 'Clutchain Fe'), true, `${name} only appears on the new Clutchain Fe card`);
+    }
+  }
+
+  const highRng = (): number => 0.999999;
+  const championProfile = { coins: 50000, managerXp: 0, pity: 0, ownedCoachIds: [], managerName: 'MONQUE', clubName: 'MonQue', freePacks: [] };
+  const noChampionProfile = { ...championProfile, pity: 30 };
+  for (const id of ['wonderkid', 'prime', 'starter', 'daily'] as const) {
+    const plan = planPackOpen(noChampionProfile, { requestId: `no-1of1-${id}`, packId: id, quantity: 1, source: id === 'daily' ? 'daily' : 'paid' }, {
+      now: 1_800_000_000_000,
+      rng: highRng,
+      nextInstanceId: (() => { let n = 0; return () => `nc-${id}-${n++}`; })(),
+    });
+    assert.equal(plan.ok, true, `${id} plan succeeds`);
+    if (!plan.ok) continue;
+    for (const card of plan.cards) {
+      assert.equal(card.oneOfOne, false, `${id} never drops a 1 OF 1 champion`);
+      assert.notEqual(card.serial, '1 OF 1', `${id} never prints a 1 OF 1 serial`);
+      assert.ok(card.ovr < 99, `${id} never reaches 99 OVR`);
+      assert.ok(card.ovr <= PACK_ODDS[id].maxOvr, `${id} stays inside its OVR ceiling`);
+    }
+  }
+
+  const legendPlan = planPackOpen(championProfile, { requestId: 'legend-1of1', packId: 'legend', quantity: 1, source: 'paid' }, {
+    now: 1_800_000_000_000,
+    rng: highRng,
+    nextInstanceId: (() => { let n = 0; return () => `lg-${n++}`; })(),
+  });
+  assert.equal(legendPlan.ok, true, 'legend plan succeeds');
+  if (legendPlan.ok) {
+    const champions = legendPlan.cards.filter((card) => card.oneOfOne);
+    assert.ok(champions.length > 0, 'legend 99 band can drop a 1 OF 1 champion');
+    for (const card of champions) {
+      assert.equal(card.ovr, 99);
+      assert.equal(card.serial, '1 OF 1');
+      assert.equal(card.rarity, '1 of 1');
+      assert.equal(card.champion, 'HLTV #1');
+    }
+  }
+}
+
 console.log('league reset tests passed');
