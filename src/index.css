@@ -7528,3 +7528,167 @@ html[lang="mn"] .fut-card.master-card.coach-fut-card .card-body .card-stats.coac
   text-shadow: 0 1px 0 rgba(255, 255, 255, .6) !important;
   filter: none !important;
 }
+
+/* ==== Rare 70-79 edition: cool mint matte + metallic emerald frame ====
+   Only Rare player cards (grade-rare) match these rules. Common, Uncommon, MY PRO,
+   coach, 1 OF 1 and every other rarity stay untouched. Sizes, layout, names and
+   numbers keep the shared master-card template. No neon: dark ink on mint green
+   with a glossy emerald tag. */
+.fut-card.master-card.grade-rare:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) {
+  --frame-metal:
+    repeating-linear-gradient(108deg, rgba(255, 255, 255, .22) 0 1px, rgba(20, 92, 62, .06) 1px 3px, transparent 3px 7px),
+    linear-gradient(135deg,
+      #e8fff3 0%, #a9e5c5 16%, #4fbf8b 34%, #d8f8e6 52%,
+      #2f9b6b 70%, #b6ebd0 86%, #1e7550 100%);
+  --frame-edge: #b9efd2;
+  --frame-line: #5cc18f;
+  --frame-line-2: rgba(14, 74, 50, .5);
+  --frame-glow: rgba(52, 168, 116, .22);
+  --frame-glow-strong: rgba(110, 214, 166, .38);
+  background: var(--frame-metal) !important;
+  background-size: 200% 200% !important;
+  border-color: #aee8c8 !important;
+  box-shadow:
+    0 0 0 1px #d9f9e7,
+    0 0 0 2px rgba(12, 62, 42, .5),
+    0 6px 14px rgba(8, 44, 30, .3),
+    0 14px 26px rgba(2, 6, 23, .32) !important;
+}
+.fut-card.master-card.grade-rare:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card):hover {
+  box-shadow:
+    0 0 0 1px #e6fdf2,
+    0 0 0 2px rgba(12, 62, 42, .55),
+    0 8px 18px rgba(8, 44, 30, .34),
+    0 18px 30px rgba(2, 6, 23, .38) !important;
+}
+/* Metallic emerald bevel: mint highlight edge, green middle line, dark groove. */
+.fut-card.master-card.grade-rare:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) > .card-border.outer { border-color: rgba(235, 255, 245, .94) !important; }
+.fut-card.master-card.grade-rare:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) > .card-border.middle {
+  border-color: rgba(46, 156, 107, .68) !important;
+  box-shadow: inset 0 0 4px rgba(12, 74, 50, .22), 0 1px 0 rgba(255, 255, 255, .42) !important;
+  animation: none !important;
+}
+.fut-card.master-card.grade-rare:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) > .card-border.inner { border-color: rgba(78, 178, 130, .58) !important; }
+.fut-card.master-card.grade-rare:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card)::after { display: none !important; }
+
+/* Matte mint-green card face with a faint brushed grain. */
+.fut-card.master-card.grade-rare:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) > .card-shield {
+  background:
+    repeating-linear-gradient(108deg, rgba(255, 255, 255, .14) 0 1px, transparent 1px 4px),
+    radial-gradient(115% 64% at 50% -8%, rgba(236, 255, 246, .62), transparent 62%),
+    radial-gradient(95% 56% at 50% 112%, rgba(26, 112, 78, .2), transparent 68%),
+    linear-gradient(168deg, #cdf5df 0%, #a9e6c7 46%, #7ecda9 100%) !important;
+  box-shadow: inset 0 0 0 1px rgba(240, 255, 248, .4), inset 0 0 24px rgba(20, 94, 66, .16) !important;
+}
+.fut-card.master-card.grade-rare:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) > .card-shield::before {
+  content: "" !important;
+  display: block !important;
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: .55;
+  background:
+    linear-gradient(115deg, transparent 0 22%, rgba(240, 255, 248, .34) 22% 22.4%, transparent 22.4% 100%),
+    repeating-linear-gradient(90deg, rgba(16, 84, 58, .05) 0 1px, transparent 1px 6px),
+    radial-gradient(60% 34% at 50% 100%, rgba(18, 98, 68, .14), transparent 72%);
+}
+
+/* Portrait panel: cool light backdrop with a soft emerald edge. */
+.fut-card.master-card.grade-rare:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) .card-body > .card-portrait {
+  border-color: rgba(244, 255, 250, .9) !important;
+  background:
+    radial-gradient(90% 60% at 50% 0%, rgba(255, 255, 255, .78), transparent 62%),
+    linear-gradient(180deg, #e6f0ea 0%, #c6d8ce 100%) !important;
+  box-shadow:
+    0 0 0 1px rgba(46, 132, 96, .45),
+    inset 0 0 14px rgba(18, 88, 62, .16) !important;
+}
+.fut-card.master-card.grade-rare:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) .card-portrait::before,
+.fut-card.master-card.grade-rare:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) .card-portrait::after {
+  display: none !important;
+}
+.fut-card.master-card.grade-rare:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) .card-portrait .card-pro-photo {
+  filter: none !important;
+}
+
+/* Glossy emerald "RARE" banner with dark ink. */
+.fut-card.master-card.grade-rare:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) > .card-plaque.is-tag {
+  border: 1px solid #c9f7df !important;
+  background:
+    linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, .62) 46%, transparent 60%),
+    linear-gradient(180deg, #d6fbe8 0%, #8ee3b8 22%, #3fc68c 54%, #1f9a67 82%, #0f6a47 100%) !important;
+  color: #06281a !important;
+  letter-spacing: .16em !important;
+  text-shadow: 0 1px 0 rgba(232, 255, 244, .62) !important;
+  box-shadow:
+    0 2px 5px rgba(8, 48, 32, .4),
+    inset 0 1px 0 rgba(236, 255, 246, .9),
+    inset 0 -1px 0 rgba(10, 68, 46, .45) !important;
+}
+
+/* Dark ink OVR number, role pill and labels. */
+.fut-card.master-card.grade-rare:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) .card-ovr-block .card-ovr {
+  color: #0b1f16 !important;
+  text-shadow: 0 1px 0 rgba(232, 255, 244, .62) !important;
+}
+.fut-card.master-card.grade-rare:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) .card-ovr-block i {
+  color: #1c3f2f !important;
+  text-shadow: 0 1px 0 rgba(232, 255, 244, .5) !important;
+}
+.fut-card.master-card.grade-rare:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) .card-body .card-role {
+  border: 1px solid rgba(32, 112, 80, .68) !important;
+  background: linear-gradient(180deg, #f7fffa 0%, #e2f6eb 55%, #c4e6d4 100%) !important;
+  color: #0b1f16 !important;
+  letter-spacing: .04em !important;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, .8) !important;
+  box-shadow: 0 1px 3px rgba(10, 54, 36, .25), inset 0 1px 0 rgba(255, 255, 255, .85) !important;
+}
+.fut-card.master-card.grade-rare:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) > .card-serial {
+  border: none !important;
+  background: linear-gradient(180deg, #d6fbe8 0%, #8ee3b8 34%, #3fc68c 68%, #1b8a5d 100%) !important;
+  color: #06281a !important;
+  letter-spacing: .06em !important;
+  text-shadow: 0 1px 0 rgba(232, 255, 244, .62) !important;
+  box-shadow:
+    inset 0 0 0 1px #c9f7df,
+    inset 0 1px 0 rgba(236, 255, 246, .85),
+    0 2px 6px rgba(8, 48, 32, .4) !important;
+}
+
+/* Bold dark name, team and stat numbers on mint green. */
+.fut-card.master-card.grade-rare:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) .card-body .card-name {
+  background: none !important;
+  -webkit-background-clip: border-box !important;
+  background-clip: border-box !important;
+  -webkit-text-fill-color: #0b1f16 !important;
+  color: #0b1f16 !important;
+  text-shadow: 0 1px 0 rgba(232, 255, 244, .58) !important;
+  filter: none !important;
+  letter-spacing: .03em !important;
+}
+.fut-card.master-card.grade-rare:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) .card-body .card-team {
+  color: #14372a !important;
+  opacity: 1 !important;
+  text-shadow: 0 1px 0 rgba(232, 255, 244, .52) !important;
+}
+.fut-card.master-card.grade-rare:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) .card-team .country-flag-svg {
+  border-color: rgba(32, 112, 80, .55) !important;
+  box-shadow: none !important;
+}
+.fut-card.master-card.grade-rare:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) .card-body .card-stats {
+  border-top-color: rgba(28, 104, 74, .42) !important;
+  color: #163a2c !important;
+}
+.fut-card.master-card.grade-rare:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) .card-stats > span + span {
+  border-left-color: rgba(28, 104, 74, .32) !important;
+}
+.fut-card.master-card.grade-rare:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) .card-stats b {
+  background: none !important;
+  -webkit-background-clip: border-box !important;
+  background-clip: border-box !important;
+  -webkit-text-fill-color: #0b1f16 !important;
+  color: #0b1f16 !important;
+  text-shadow: 0 1px 0 rgba(232, 255, 244, .58) !important;
+  filter: none !important;
+}
