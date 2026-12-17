@@ -2014,10 +2014,10 @@
 .card-flip-stage:focus-visible { outline: 2px solid #f97316; outline-offset: 4px; border-radius: 18px; }
 .card-flip-toggle { display: inline-flex; width: 100%; max-width: 210px; align-items: center; justify-content: center; gap: .35rem; border: 1px solid rgba(251,146,60,.4); border-radius: .5rem; background: rgba(251,146,60,.1); padding: .4rem .5rem; font-size: 9px; font-weight: 900; letter-spacing: .08em; text-transform: uppercase; color: #fdba74; transition: background .15s, border-color .15s; }
 .card-flip-toggle:hover { border-color: rgba(251,146,60,.75); background: rgba(251,146,60,.2); }
-.card-back { display: flex; height: 100%; flex-direction: column; gap: .4rem; overflow-y: auto; border-radius: 18px; border: 1px solid #3f4c62; background: radial-gradient(circle at 82% -6%, rgba(251,146,60,.2), transparent 55%), linear-gradient(158deg, #16202d, #0a1220 62%, #131d2c); padding: .6rem; color: #e2e8f0; box-shadow: inset 0 0 0 1px rgba(255,255,255,.05), 0 12px 24px rgba(0,0,0,.45); scrollbar-width: thin; }
+.card-back { display: flex; height: 100%; flex-direction: column; gap: .4rem; overflow-y: auto; border-radius: 18px; border: 1px solid #3f4c62; background: radial-gradient(circle at 82% -6%, rgba(251,146,60,.2), transparent 55%), linear-gradient(158deg, #16202d, #0a1220 62%, #131d2c); padding: .6rem; color: #e2e8f0; box-shadow: inset 0 0 0 1px rgba(255,255,255,.05), 0 12px 24px rgba(0,0,0,.45); }
 .card-back-head { display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid rgba(148,163,184,.22); padding-bottom: .3rem; font-size: 6px; font-weight: 900; letter-spacing: .14em; color: #94a3b8; }
 .card-back-head i { font-style: normal; color: #fb923c; }
-.card-back-serial { display: flex; flex-direction: column; align-items: center; gap: .05rem; border: 1px dashed rgba(251,146,60,.5); border-radius: .5rem; background: rgba(251,146,60,.08); padding: .25rem; }
+.card-back-serial { display: flex; flex-direction: column; align-items: center; gap: .05rem; border: 1px dashed rgba(251,146,60,.5); border-radius: .5rem; background: rgba(251,146,60,.08); padding: .15rem; }
 .card-back-serial small { font-size: 5.5px; font-weight: 900; letter-spacing: .16em; color: #fdba74; }
 .card-back-serial strong { font-size: 1rem; font-weight: 900; letter-spacing: .06em; color: #fff; }
 .card-back-serial strong.one-of-one { background: linear-gradient(90deg, #fde68a, #fff6c9, #f7d97f); -webkit-background-clip: text; background-clip: text; color: transparent; }
@@ -2025,12 +2025,12 @@
 .card-back-rows div { display: flex; flex-direction: column; gap: .02rem; }
 .card-back-rows small { font-size: 5.5px; font-weight: 900; letter-spacing: .12em; color: #64748b; }
 .card-back-rows b { font-size: 8px; font-weight: 800; color: #f1f5f9; overflow-wrap: anywhere; }
-.card-back-career { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .22rem; border-top: 1px solid rgba(148,163,184,.22); border-bottom: 1px solid rgba(148,163,184,.22); padding: .3rem 0; }
+.card-back-career { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .08rem; border-top: 1px solid rgba(148,163,184,.22); border-bottom: 1px solid rgba(148,163,184,.22); padding: .16rem 0; }
 .card-back-career span { display: flex; flex-direction: column; gap: .02rem; }
 .card-back-career small { font-size: 5.5px; font-weight: 900; letter-spacing: .1em; color: #64748b; }
 .card-back-career b { font-size: .72rem; font-weight: 900; color: #fdba74; font-variant-numeric: tabular-nums; }
-.card-back-note { font-size: 6.5px; font-weight: 600; line-height: 1.45; color: #94a3b8; }
-.card-back-foot { margin-top: auto; border-top: 1px solid rgba(148,163,184,.18); padding-top: .25rem; text-align: center; font-size: 5.5px; font-weight: 900; letter-spacing: .12em; color: #475569; }
+.card-back-note { font-size: 6px; font-weight: 600; line-height: 1.25; color: #94a3b8; }
+.card-back-foot { margin-top: auto; border-top: 1px solid rgba(148,163,184,.18); padding-top: .14rem; text-align: center; font-size: 5.5px; font-weight: 900; letter-spacing: .12em; color: #475569; }
 @media (max-width: 700px) {
   .card-flip-stage, .card-flip-toggle { max-width: 170px; }
   .card-back { gap: .32rem; padding: .5rem; }
@@ -5750,7 +5750,7 @@ html[lang="mn"] .coach-fut-card .card-stats.coach-fut-stats { font-size: 6px; le
   gap: .18rem;
   border-top: 1px solid rgba(148, 163, 184, .22);
   border-bottom: 1px solid rgba(148, 163, 184, .22);
-  padding: .28rem 0;
+  padding: .16rem 0;
 }
 .card-back-stats.is-two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .card-back-stats span { display: flex; min-width: 0; flex-direction: column; gap: .02rem; text-align: center; }
@@ -5758,8 +5758,8 @@ html[lang="mn"] .coach-fut-card .card-stats.coach-fut-stats { font-size: 6px; le
 .card-back-stats b { font-size: .72rem; font-weight: 900; color: #fdba74; font-variant-numeric: tabular-nums; }
 .card-back { gap: .28rem; }
 .card-back-head { padding-bottom: .24rem; }
-.card-back-rows { gap: .14rem; }
-.card-back-note { line-height: 1.35; }
+.card-back-rows { gap: .08rem; }
+.card-back-note { line-height: 1.25; }
 
 /* Active Squad and MY PRO sit side by side on desktop. */
 .squad-top-grid {
@@ -5835,20 +5835,19 @@ html[lang="mn"] .coach-fut-card .card-stats.coach-fut-stats { font-size: 6px; le
   transform: none;
   flex-direction: column;
   justify-content: flex-start;
-  gap: .3rem;
-  overflow-x: hidden;
-  overflow-y: auto;
+  gap: .2rem;
+  overflow: hidden;
   border: 1px solid #3f4c62;
   border-radius: 18px;
-  padding: .6rem;
+  padding: .42rem;
   background:
     radial-gradient(circle at 82% -6%, rgba(251, 146, 60, .2), transparent 55%),
     linear-gradient(158deg, #16202d, #0a1220 62%, #131d2c);
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .05), 0 12px 24px rgba(0, 0, 0, .45);
   color: #e2e8f0;
   text-align: left;
+  line-height: 1.15;
   transition: none;
-  scrollbar-width: thin;
 }
 
 /* ── Mobile Arena compaction: one league summary, pill tactics, compact actions ── */
