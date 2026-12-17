@@ -7898,3 +7898,208 @@ html[lang="mn"] .fut-card.master-card.coach-fut-card .card-body .card-stats.coac
   text-shadow: none !important;
   filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .95)) drop-shadow(0 0 6px rgba(239, 68, 68, .5)) !important;
 }
+
+/* ==== Epic 85-89 edition: black carbon + magenta neon + dark steel frame ====
+   Only Epic player cards (grade-epic) match these rules. OTW, Mythic, Wonderkid,
+   Common, Uncommon, Rare, MY PRO, coach and 1 OF 1 stay untouched. Sizes, layout,
+   rounded borders, names and numbers keep the shared master-card template. */
+.fut-card.master-card.grade-epic:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) {
+  --frame-metal:
+    repeating-linear-gradient(112deg, rgba(255, 255, 255, .1) 0 1px, rgba(0, 0, 0, .2) 1px 3px, transparent 3px 7px),
+    linear-gradient(135deg,
+      #d1d5db 0%, #6b7280 14%, #1f2937 32%, #9ca3af 48%,
+      #374151 64%, #111827 80%, #7b8494 92%, #0b0f16 100%);
+  --frame-edge: #9ca3af;
+  --frame-line: #ec4899;
+  --frame-line-2: rgba(14, 6, 14, .92);
+  --frame-glow: rgba(236, 72, 153, .62);
+  --frame-glow-strong: rgba(244, 114, 182, .88);
+  background: var(--frame-metal) !important;
+  background-size: 200% 200% !important;
+  box-shadow:
+    0 0 0 1px #cbd5e1,
+    0 0 0 2px rgba(10, 6, 12, .94),
+    0 0 22px rgba(236, 72, 153, .58),
+    0 0 48px rgba(236, 72, 153, .26),
+    0 14px 26px rgba(2, 6, 23, .55) !important;
+}
+.fut-card.master-card.grade-epic:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card):hover {
+  box-shadow:
+    0 0 0 1px #e2e8f0,
+    0 0 0 2px rgba(10, 6, 12, .94),
+    0 0 28px rgba(236, 72, 153, .74),
+    0 0 58px rgba(236, 72, 153, .34),
+    0 18px 30px rgba(2, 6, 23, .58) !important;
+}
+/* Metallic dark steel bevel with a neon pink inner glow. */
+.fut-card.master-card.grade-epic:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) > .card-border.outer { border-color: rgba(203, 213, 225, .94) !important; }
+.fut-card.master-card.grade-epic:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) > .card-border.middle {
+  border-color: #ec4899 !important;
+  box-shadow:
+    0 0 7px rgba(236, 72, 153, .72),
+    inset 0 0 8px rgba(236, 72, 153, .52) !important;
+  animation: none !important;
+}
+.fut-card.master-card.grade-epic:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) > .card-border.inner { border-color: rgba(110, 120, 138, .6) !important; }
+.fut-card.master-card.grade-epic:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card)::after { display: none !important; }
+
+/* Black matte carbon card face with a magenta inner glow. */
+.fut-card.master-card.grade-epic:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) > .card-shield {
+  background:
+    linear-gradient(118deg, transparent 23%, rgba(236, 72, 153, .28) 23.4%, transparent 24.2%),
+    linear-gradient(64deg, transparent 58%, rgba(236, 72, 153, .2) 58.4%, transparent 59.2%),
+    repeating-linear-gradient(135deg, rgba(255, 255, 255, .035) 0 1px, transparent 1px 3px),
+    repeating-linear-gradient(45deg, rgba(0, 0, 0, .55) 0 1px, transparent 1px 3px),
+    radial-gradient(120% 70% at 50% -6%, rgba(236, 72, 153, .26), transparent 62%),
+    radial-gradient(85% 50% at 50% 112%, rgba(236, 72, 153, .2), transparent 72%),
+    linear-gradient(170deg, #16131b 0%, #09080c 48%, #130e15 100%) !important;
+  box-shadow: inset 0 0 0 1px rgba(236, 72, 153, .34), inset 0 0 26px rgba(0, 0, 0, .68) !important;
+}
+.fut-card.master-card.grade-epic:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) > .card-shield::before {
+  content: "" !important;
+  display: block !important;
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: .65;
+  background:
+    linear-gradient(118deg, transparent 0 10%, rgba(236, 72, 153, .34) 10% 10.3%, transparent 10.3% 100%),
+    linear-gradient(62deg, transparent 0 82%, rgba(244, 114, 182, .26) 82% 82.3%, transparent 82.3% 100%),
+    radial-gradient(60% 34% at 50% 100%, rgba(236, 72, 153, .26), transparent 72%);
+}
+
+/* Portrait: magenta backlight and dark smoke behind the player. */
+.fut-card.master-card.grade-epic:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) .card-body > .card-portrait {
+  border-color: #f472b6 !important;
+  background:
+    radial-gradient(48% 40% at 50% 42%, rgba(236, 72, 153, .5), transparent 72%),
+    radial-gradient(70% 46% at 50% 104%, rgba(236, 72, 153, .4), transparent 72%),
+    radial-gradient(70% 62% at 50% 50%, rgba(131, 24, 67, .52), rgba(26, 12, 24, .62) 58%, transparent 86%),
+    linear-gradient(180deg, #130c13 0%, #2a1024 42%, #170c16 72%, #0a070b 100%) !important;
+  box-shadow:
+    inset 0 0 0 1px rgba(16, 6, 14, .82),
+    0 0 0 1px rgba(244, 114, 182, .58),
+    0 0 14px rgba(236, 72, 153, .62),
+    inset 0 0 22px rgba(236, 72, 153, .46) !important;
+}
+.fut-card.master-card.grade-epic:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) .card-portrait::before {
+  content: "" !important;
+  display: block !important;
+  position: absolute;
+  inset: -8%;
+  z-index: 1 !important;
+  pointer-events: none;
+  opacity: .9 !important;
+  background:
+    radial-gradient(46% 34% at 50% 46%, rgba(236, 72, 153, .36), transparent 74%),
+    radial-gradient(34% 26% at 12% 84%, rgba(236, 72, 153, .26), transparent 72%),
+    radial-gradient(34% 26% at 88% 22%, rgba(244, 114, 182, .24), transparent 72%) !important;
+  mix-blend-mode: screen;
+}
+.fut-card.master-card.grade-epic:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) .card-portrait::after {
+  content: "" !important;
+  display: block !important;
+  position: absolute;
+  inset: 0;
+  z-index: 4 !important;
+  pointer-events: none;
+  background:
+    radial-gradient(70% 28% at 50% 108%, rgba(236, 72, 153, .34), transparent 72%),
+    linear-gradient(180deg, rgba(8, 4, 10, .34) 0%, transparent 22%, transparent 72%, rgba(8, 4, 10, .5) 100%) !important;
+}
+.fut-card.master-card.grade-epic:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) .card-portrait .card-pro-photo {
+  filter: saturate(1.04) contrast(1.04) drop-shadow(0 5px 8px rgba(8, 4, 10, .5)) !important;
+}
+
+/* Pink metal "EPIC" pill banner with glowing white ink. */
+.fut-card.master-card.grade-epic:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) > .card-plaque.is-tag {
+  border: 1px solid #fbcfe8 !important;
+  background:
+    linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, .58) 48%, transparent 64%),
+    linear-gradient(180deg, #fce7f3 0%, #f9a8d4 22%, #ec4899 54%, #be185d 82%, #831843 100%) !important;
+  color: #ffffff !important;
+  letter-spacing: .16em !important;
+  text-shadow: 0 1px 2px rgba(70, 8, 40, .9), 0 0 6px rgba(255, 255, 255, .35) !important;
+  box-shadow:
+    0 0 12px rgba(236, 72, 153, .7),
+    inset 0 1px 0 rgba(255, 255, 255, .8),
+    inset 0 -1px 0 rgba(70, 8, 40, .5) !important;
+}
+
+/* Glowing white OVR/name/team/stats and neon pink labels. */
+.fut-card.master-card.grade-epic:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) .card-ovr-block .card-ovr {
+  background: linear-gradient(180deg, #ffffff 0%, #fdf2f8 40%, #f5d0e6 74%, #c99bb8 100%) !important;
+  -webkit-background-clip: text !important;
+  background-clip: text !important;
+  -webkit-text-fill-color: transparent !important;
+  color: #fdf2f8 !important;
+  text-shadow: none !important;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .95)) drop-shadow(0 0 8px rgba(236, 72, 153, .68)) !important;
+}
+.fut-card.master-card.grade-epic:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) .card-ovr-block i {
+  color: #f472b6 !important;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .9), 0 0 7px rgba(236, 72, 153, .65) !important;
+}
+.fut-card.master-card.grade-epic:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) .card-body .card-role {
+  border-color: #ec4899 !important;
+  background:
+    linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, .16) 48%, transparent 64%),
+    linear-gradient(180deg, #3c1129 0%, #240b1a 50%, #150710 100%) !important;
+  color: #fdf2f8 !important;
+  letter-spacing: .06em !important;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .85), 0 0 6px rgba(236, 72, 153, .5) !important;
+  box-shadow:
+    0 0 10px rgba(236, 72, 153, .58),
+    inset 0 1px 0 rgba(251, 207, 232, .35),
+    inset 0 -1px 0 rgba(10, 4, 8, .6) !important;
+}
+.fut-card.master-card.grade-epic:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) > .card-serial {
+  border: none !important;
+  background:
+    linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, .5) 48%, transparent 64%),
+    linear-gradient(180deg, #fce7f3 0%, #f9a8d4 26%, #ec4899 56%, #be185d 82%, #831843 100%) !important;
+  color: #2d0619 !important;
+  letter-spacing: .06em !important;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, .45) !important;
+  box-shadow:
+    inset 0 0 0 1px #fbcfe8,
+    inset 0 1px 0 rgba(255, 255, 255, .75),
+    0 2px 8px rgba(0, 0, 0, .55),
+    0 0 12px rgba(236, 72, 153, .58) !important;
+}
+.fut-card.master-card.grade-epic:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) .card-body .card-name {
+  background: linear-gradient(180deg, #ffffff 0%, #fdf5fa 38%, #e0c3d5 68%, #a37e96 100%) !important;
+  -webkit-background-clip: text !important;
+  background-clip: text !important;
+  -webkit-text-fill-color: transparent !important;
+  color: #fdf5fa !important;
+  text-shadow: none !important;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .92)) drop-shadow(0 0 8px rgba(236, 72, 153, .58)) !important;
+  letter-spacing: .06em !important;
+}
+.fut-card.master-card.grade-epic:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) .card-body .card-team {
+  color: #f8e3ee !important;
+  opacity: 1 !important;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .85), 0 0 8px rgba(236, 72, 153, .45) !important;
+}
+.fut-card.master-card.grade-epic:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) .card-team .country-flag-svg {
+  border-color: rgba(251, 207, 232, .82) !important;
+  box-shadow: 0 0 6px rgba(236, 72, 153, .45) !important;
+}
+.fut-card.master-card.grade-epic:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) .card-body .card-stats {
+  border-top-color: rgba(236, 72, 153, .62) !important;
+  color: #f472b6 !important;
+}
+.fut-card.master-card.grade-epic:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) .card-stats > span + span {
+  border-left-color: rgba(236, 72, 153, .45) !important;
+}
+.fut-card.master-card.grade-epic:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) .card-stats b {
+  background: linear-gradient(180deg, #ffffff 0%, #fdf5fa 40%, #e0c3d5 78%, #a37e96 100%) !important;
+  -webkit-background-clip: text !important;
+  background-clip: text !important;
+  -webkit-text-fill-color: transparent !important;
+  color: #fdf5fa !important;
+  text-shadow: none !important;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .95)) drop-shadow(0 0 6px rgba(236, 72, 153, .58)) !important;
+}
