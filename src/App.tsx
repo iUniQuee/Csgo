@@ -9467,7 +9467,10 @@ function LeagueScheduleModal({ teams, ownId, dayKey, division, season, slot, cur
   }, [teams, dayKey, division, season, slot, recorded, stageOneComplete]);
   const rankById = useMemo(() => {
     if (!twoStageDay) return new Map<string, number>();
-    const table = simulateLeagueTable(teams, 15, dayKey, division, season, undefined, firstStage);
+    // Before round 15 is complete, the bracket pairs clubs by the rounds already
+    // played; simulate only those rounds so the badges match the pairings.
+    const rankRounds = stageOneComplete ? 15 : Math.max(0, Math.min(slot, 15));
+    const table = simulateLeagueTable(teams, rankRounds, dayKey, division, season, undefined, firstStage);
     const ranked = [...table].sort((a, b) =>
       b.points - a.points
       || b.roundDiff - a.roundDiff
@@ -9476,7 +9479,7 @@ function LeagueScheduleModal({ teams, ownId, dayKey, division, season, slot, cur
       || a.id.localeCompare(b.id),
     );
     return new Map(ranked.map((team, index) => [team.id, index + 1]));
-  }, [teams, dayKey, division, season, firstStage, twoStageDay]);
+  }, [teams, dayKey, division, season, firstStage, twoStageDay, stageOneComplete, slot]);
   const byRound = new Map<number, typeof fixtures>();
   fixtures.forEach((fixture) => {
     const group = byRound.get(fixture.round);
