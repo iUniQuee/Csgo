@@ -516,6 +516,9 @@ var SETUP_SPRINT = 1.35;
 var RETAKE_SPRINT = 1.35;
 var SITE_CONTEST_RADIUS = 18;
 var CARRIER_STANDOFF = 11;
+var THINK_INTERVAL_MS = 250;
+var STUCK_LIMIT_MS = 200;
+var JIGGLE_AMPLITUDE = 0.32;
 var SITE_BREACH_RADIUS = 9;
 var PLANT_RADIUS = 5.5;
 var C4_PICKUP_RADIUS = 2.6;
@@ -713,7 +716,16 @@ var createAgent = (player, side, map, index, slotId) => {
     ctCheckUntil: 0,
     ctCheckTo: null,
     smokeWaitUntil: 0,
-    smokeWaitedId: ""
+    smokeWaitedId: "",
+    postPlantRole: null,
+    postPlantWatch: null,
+    postPlantFocus: null,
+    postPlantSpot: null,
+    postPlantReacting: false,
+    thinkAt: 0,
+    thinkEvery: THINK_INTERVAL_MS + index % 2 * THINK_INTERVAL_MS,
+    stuckMs: 0,
+    holdAnchor: null
   };
 };
 var RADAR_ROLES = ["Entry", "AWPer", "IGL", "Rifler", "Lurker"];
@@ -1004,6 +1016,113 @@ var canSee = (viewer, target, smokes, clock) => {
     (smoke) => distance(viewer, smoke) >= smoke.radius && pointSegmentDistance({ x: smoke.x, y: smoke.y }, viewer, target) < smoke.radius
   );
 };
+var openHoldAngle = (agent, map) => {
+  const here = { x: agent.x, y: agent.y };
+  if (agent.postPlantFocus && distance(here, agent.postPlantFocus) > 0.05) {
+    return angleTo(here, agent.postPlantFocus);
+  }
+  const siteKey = agent.lane === "mid" ? nearestSite(map, here) : agent.lane;
+  const sitePoint = map.sites[siteKey];
+  if (agent.side === "ct") {
+    const approach = map.tRoutes[agent.lane];
+    const choke = approach[approach.length - 2] ?? approach[approach.length - 1] ?? sitePoint;
+    if (distance(here, choke) > 0.05) return angleTo(here, choke);
+  } else {
+    const target = distance(here, sitePoint) > 0.6 ? sitePoint : backAlongRoute(map.ctRoutes[siteKey], 5);
+    if (distance(here, target) > 0.05) return angleTo(here, target);
+    const choke = map.ctRoutes[siteKey][map.ctRoutes[siteKey].length - 2] ?? sitePoint;
+    if (distance(here, choke) > 0.05) return angleTo(here, choke);
+  }
+  return agent.baseAngle;
+};
+var postPlantDefensePlan = (map, site, slot) => {
+  const planted = map.sites[site];
+  const ctRoute = map.ctRoutes[site];
+  const tRoute = map.tRoutes[site];
+  const distances = [4.5, 3, 6.5, 2];
+  const samples = distances.map((back) => backAlongRoute(slot % 2 === 0 ? tRoute : ctRoute, back));
+  let spot = samples[Math.floor(slot / 2) % samples.length] ?? planted;
+  if (distance(spot, planted) < 1) {
+    const fallbackRoute = slot % 2 === 0 ? tRoute : ctRoute;
+    spot = fallbackRoute[fallbackRoute.length - 2] ?? planted;
+  }
+  const ctEntry = backAlongRoute(ctRoute, 6);
+  const flankEntry = backAlongRoute(tRoute, 6);
+  const watchSlot = slot % 3;
+  if (watchSlot === 0) return { spot, watch: "ct-entry", focus: ctEntry };
+  if (watchSlot === 1) return { spot, watch: "bomb", focus: planted };
+  return { spot, watch: "flank-entry", focus: flankEntry };
+};
+var assignPostPlantDefender = (agent, map, site, slot) => {
+  const { spot, watch, focus } = postPlantDefensePlan(map, site, slot);
+  agent.postPlantRole = "POST_PLANT_DEFEND";
+  agent.postPlantWatch = watch;
+  agent.postPlantFocus = focus;
+  agent.postPlantSpot = spot;
+  agent.postPlantReacting = false;
+  agent.execRole = void 0;
+  agent.lane = site;
+  agent.site = site;
+  agent.carrier = false;
+  agent.staged = false;
+  agent.holding = false;
+  agent.moving = true;
+  agent.alert = null;
+  agent.alertUntil = 0;
+  agent.holdAnchor = null;
+  agent.stuckMs = 0;
+  agent.silent = false;
+  let path = navRoute(map, agent, spot) ?? [{ x: agent.x, y: agent.y }, { x: spot.x, y: spot.y }];
+  if (path.length < 2) path = [{ x: agent.x, y: agent.y }, { x: spot.x, y: spot.y }];
+  agent.path = path;
+  agent.waypoint = 1;
+  const here = { x: spot.x, y: spot.y };
+  agent.baseAngle = distance(here, focus) > 0.05 ? angleTo(here, focus) : angleTo(here, map.sites[site]);
+  agent.angle = agent.baseAngle;
+};
+var applyHoldPose = (agent, map, tick, roundElapsed, thinking, defusing = false) => {
+  const wasHolding = agent.holding;
+  agent.moving = false;
+  agent.holding = true;
+  if (defusing) return;
+  const naturalHold = agent.path.length > 1;
+  if (!agent.holdAnchor || distance(agent.holdAnchor, agent) > 3) {
+    agent.holdAnchor = { x: agent.x, y: agent.y };
+  }
+  if (naturalHold) {
+    if (thinking || !wasHolding) agent.baseAngle = openHoldAngle(agent, map);
+  } else if (!wasHolding) {
+    return;
+  }
+  const anchor = agent.holdAnchor ?? { x: agent.x, y: agent.y };
+  const radians = agent.baseAngle * Math.PI / 180;
+  const phase = (tick + Math.floor(agent.sweep)) % 2 === 0 ? 1 : -1;
+  const offset = phase * JIGGLE_AMPLITUDE;
+  agent.x = clamp2(anchor.x + Math.cos(radians) * offset, 4, 96);
+  agent.y = clamp2(anchor.y + Math.sin(radians) * offset, 4, 96);
+  agent.angle = agent.baseAngle + Math.sin((tick + agent.sweep) * 0.08) * 8;
+};
+var slideDetour = (agent, target) => {
+  const base = angleTo(agent, target);
+  const candidate = (angle) => ({
+    x: clamp2(agent.x + Math.cos(angle * Math.PI / 180) * 1.8, 4, 96),
+    y: clamp2(agent.y + Math.sin(angle * Math.PI / 180) * 1.8, 4, 96)
+  });
+  const first = candidate(base + 65);
+  const second = candidate(base - 65);
+  const slide = distance(agent, first) >= distance(agent, second) ? first : second;
+  const remaining = agent.path.slice(Math.max(1, agent.waypoint));
+  agent.x = slide.x;
+  agent.y = slide.y;
+  agent.path = [{ x: agent.x, y: agent.y }, ...remaining.length ? remaining : [target]];
+  agent.waypoint = 1;
+  agent.holding = false;
+  agent.moving = true;
+  agent.holdAnchor = null;
+  agent.stuckMs = 0;
+  agent.baseAngle = angleTo(agent, agent.path[1] ?? target);
+  agent.angle = agent.baseAngle;
+};
 var backAlongRoute = (route, back) => {
   let remaining = back;
   for (let index = route.length - 1; index > 0; index -= 1) {
@@ -1093,6 +1212,7 @@ var advanceRadar = (state, map, ours, theirs, economy, tactic, swapSides = false
   let bombDrop = state.bombDrop;
   let postPlant = state.postPlant;
   let defuse = state.defuse;
+  let defuseReactionActive = false;
   let event = state.event;
   let carrierAgent = agents.find((agent) => agent.side === "t" && agent.alive && agent.carrier);
   if (!c4 && bombDrop) {
@@ -1323,6 +1443,8 @@ var advanceRadar = (state, map, ours, theirs, economy, tactic, swapSides = false
   });
   agents.forEach((agent) => {
     if (!agent.alive) return;
+    const thinking = roundElapsed >= agent.thinkAt;
+    if (thinking) agent.thinkAt = roundElapsed + agent.thinkEvery;
     if (agent.forcedOutUntil > roundElapsed) {
       const fire = fires.find((zone) => distance(agent, zone) < zone.radius + 1.6);
       if (fire) {
@@ -1335,23 +1457,29 @@ var advanceRadar = (state, map, ours, theirs, economy, tactic, swapSides = false
             agent.path = retreatLane;
             agent.waypoint = 1;
             agent.holding = false;
+            agent.holdAnchor = null;
             agent.moving = true;
             agent.angle = angleTo(agent, retreatLane[1]);
             event = `MOLOTOV denies cover \u2014 ${agent.name} falls back along the lane.`;
+          } else {
+            const dx2 = agent.x - fire.x;
+            const dy2 = agent.y - fire.y;
+            const gap2 = Math.hypot(dx2, dy2) || 1;
+            agent.x = clamp2(agent.x + dx2 / gap2 * 1.4, 6, 94);
+            agent.y = clamp2(agent.y + dy2 / gap2 * 1.4, 6, 94);
+            const nextStep = {
+              x: clamp2(agent.x + dx2 / gap2 * 1.5, 6, 94),
+              y: clamp2(agent.y + dy2 / gap2 * 1.5, 6, 94)
+            };
+            agent.path = [{ x: agent.x, y: agent.y }, nextStep];
+            agent.waypoint = 1;
+            agent.holding = false;
+            agent.holdAnchor = null;
+            agent.moving = true;
+            agent.angle = Math.atan2(dy2, dx2) * 180 / Math.PI;
+            event = `MOLOTOV denies cover \u2014 ${agent.name} is burned out of the angle.`;
             return;
           }
-          const dx2 = agent.x - fire.x;
-          const dy2 = agent.y - fire.y;
-          const gap2 = Math.hypot(dx2, dy2) || 1;
-          agent.x = clamp2(agent.x + dx2 / gap2 * 1.4, 6, 94);
-          agent.y = clamp2(agent.y + dy2 / gap2 * 1.4, 6, 94);
-          agent.path = [{ x: agent.x, y: agent.y }];
-          agent.waypoint = 1;
-          agent.holding = false;
-          agent.moving = true;
-          agent.angle = Math.atan2(dy2, dx2) * 180 / Math.PI;
-          event = `MOLOTOV denies cover \u2014 ${agent.name} is burned out of the angle.`;
-          return;
         }
         const dx = agent.x - fire.x;
         const dy = agent.y - fire.y;
@@ -1376,10 +1504,12 @@ var advanceRadar = (state, map, ours, theirs, economy, tactic, swapSides = false
         const needsCover = !goal || distance(goal, agent) < 2 || Boolean(nearestEnemy && distance(goal, nearestEnemy) < 6 && distance(goal, agent) < 12);
         if (needsCover) {
           const mate = agents.filter((other) => other.side === agent.side && other.alive && other.id !== agent.id).sort((first, second) => distance(agent, first) - distance(agent, second) || first.id.localeCompare(second.id))[0];
+          let assigned = false;
           if (closeEnemy && mate && distance(agent, mate) > 1.5) {
             const lane = navRoute(map, agent, mate) ?? [{ x: agent.x, y: agent.y }, { x: mate.x, y: mate.y }];
             agent.path = lane;
             event = `${agent.name} backs off toward a teammate.`;
+            assigned = true;
           } else if (nearestEnemy) {
             const awayX = agent.x - nearestEnemy.x;
             const awayY = agent.y - nearestEnemy.y;
@@ -1387,10 +1517,14 @@ var advanceRadar = (state, map, ours, theirs, economy, tactic, swapSides = false
             const cover = { x: clamp2(agent.x + awayX / awayGap * 8, 6, 94), y: clamp2(agent.y + awayY / awayGap * 8, 6, 94) };
             agent.path = [{ x: agent.x, y: agent.y }, cover];
             event = `${agent.name} repositions to cover after the shot.`;
+            assigned = true;
           }
-          agent.waypoint = 1;
-          agent.holding = false;
-          agent.moving = true;
+          if (assigned) {
+            agent.waypoint = 1;
+            agent.holding = false;
+            agent.holdAnchor = null;
+            agent.moving = true;
+          }
         }
       }
     }
@@ -1419,14 +1553,22 @@ var advanceRadar = (state, map, ours, theirs, economy, tactic, swapSides = false
           event = `SMOKE ahead \u2014 ${agent.name} waits for it to clear.`;
         }
         if (roundElapsed < (agent.smokeWaitUntil ?? 0)) {
-          agent.moving = false;
+          applyHoldPose(agent, map, tick, roundElapsed, thinking);
           return;
         }
       }
+      agent.holding = false;
+      agent.holdAnchor = null;
+      agent.moving = true;
       const dx = target.x - agent.x;
       const dy = target.y - agent.y;
       const gap = Math.hypot(dx, dy);
       if (gap < 1.1) {
+        if (gap > 0.02) {
+          agent.x = target.x;
+          agent.y = target.y;
+          agent.stuckMs = 0;
+        }
         agent.waypoint += 1;
         return;
       }
@@ -1436,10 +1578,18 @@ var advanceRadar = (state, map, ours, theirs, economy, tactic, swapSides = false
       const retakeSprint = c4 && agent.side === "ct" ? RETAKE_SPRINT : 1;
       const diveBoost = agent.side === "t" && executeStartedAt !== null && (agent.execRole === "entry" || agent.execRole === "support" || agent.execRole === "igl") && roundElapsed >= executeStartedAt + EXECUTE_DIVE_DELAY_MS ? executeTactic === "Fast Execute" ? 1.45 : 1.25 : 1;
       const step = Math.min(gap, agent.speed * (executing ? tactic === "Aggressive" ? 1.48 : 1.28 : 1) * tacticSpeed * setupSprint * retakeSprint * diveBoost);
+      const beforeX = agent.x;
+      const beforeY = agent.y;
       agent.x += dx / gap * step;
       agent.y += dy / gap * step;
       agent.angle = angleTo(agent, target);
       agent.moving = true;
+      if (Math.hypot(agent.x - beforeX, agent.y - beforeY) < 0.04) {
+        agent.stuckMs += Math.max(0, elapsedMs);
+        if (agent.stuckMs >= STUCK_LIMIT_MS) slideDetour(agent, target);
+      } else {
+        agent.stuckMs = 0;
+      }
       if (agent.alertUntil > roundElapsed && agent.alert) {
         agent.angle = turnToward(agent.angle, angleTo(agent, agent.alert), 13);
       }
@@ -1457,9 +1607,8 @@ var advanceRadar = (state, map, ours, theirs, economy, tactic, swapSides = false
       }
       return;
     }
-    agent.moving = false;
     if (!agent.holding) {
-      agent.holding = true;
+      agent.holdAnchor = null;
       if (agent.side === "ct" && roundElapsed < CT_SETUP_MS) {
         event = `CT ANCHOR \xB7 ${agent.name} holds ${agent.lane === "mid" ? "MID" : `${agent.lane} SITE`} as the T push arrives.`;
       }
@@ -1472,8 +1621,12 @@ var advanceRadar = (state, map, ours, theirs, economy, tactic, swapSides = false
         }
       }
     }
+    const defusing = Boolean(c4 && agent.side === "ct" && defuse?.agentId === agent.id && distance(agent, c4) < 3.6);
+    applyHoldPose(agent, map, tick, roundElapsed, thinking, defusing);
     if (agent.alertUntil > roundElapsed && agent.alert) {
       agent.angle = turnToward(agent.angle, angleTo(agent, agent.alert), 15);
+    } else if (agent.holding && agent.path.length > 1) {
+      agent.angle = agent.baseAngle + Math.sin((tick + agent.sweep) * 0.08) * 8;
     } else {
       agent.angle = agent.baseAngle + Math.sin((tick + agent.sweep) * 0.12) * 24;
     }
@@ -1511,60 +1664,43 @@ var advanceRadar = (state, map, ours, theirs, economy, tactic, swapSides = false
     const planted = map.sites[site];
     postPlant = site;
     defuse = null;
+    const aliveTs = agents.filter((agent) => agent.side === "t" && agent.alive).sort((first, second) => first.id.localeCompare(second.id));
+    aliveTs.forEach((agent, slot) => assignPostPlantDefender(agent, map, site, slot));
     const ctDefuser = agents.filter((agent) => agent.side === "ct" && agent.alive).sort((first, second) => distance(first, planted) - distance(second, planted) || first.id.localeCompare(second.id))[0];
-    let tSlot = 0;
     let ctSlot = 0;
-    agents.forEach((agent) => {
-      if (!agent.alive) return;
-      const isT = agent.side === "t";
-      const slot = isT ? tSlot++ : ctSlot++;
+    agents.filter((agent) => agent.side === "ct" && agent.alive).forEach((agent) => {
+      const slot = ctSlot++;
       const lane = navRoute(map, agent, planted);
-      let goal;
-      if (lane && lane.length > 2) {
-        const end = lane[lane.length - 1];
-        const before = lane[lane.length - 2];
-        if (isT) {
-          const spread = Math.min(0.72, 0.5 + slot * 0.055);
-          goal = { x: before.x + (end.x - before.x) * spread, y: before.y + (end.y - before.y) * spread };
-          agent.path = [...lane.slice(0, -1), goal];
-        } else if (agent.id === ctDefuser?.id) {
-          goal = planted;
-          agent.path = lane;
-        } else {
-          const guard = backAlongRoute(lane, 4);
-          goal = guard;
-          agent.path = [...lane.slice(0, -1), guard];
-        }
-      } else if (lane) {
-        goal = agent.side === "ct" && agent.id !== ctDefuser?.id ? backAlongRoute(lane, 4) : planted;
-        agent.path = lane;
+      if (agent.id === ctDefuser?.id) {
+        agent.path = lane && lane.length >= 2 ? lane : [{ x: agent.x, y: agent.y }, { x: planted.x, y: planted.y }];
+        agent.baseAngle = distance(agent, planted) > 0.1 ? angleTo(agent, planted) : map.holdAngles[site];
       } else {
-        const radius = isT ? 7 : 3.2;
-        const step = isT ? 68 : 52;
-        const deg = (slot - 2) * step;
-        goal = {
-          x: clamp2(planted.x + Math.cos(deg * Math.PI / 180) * radius, 6, 94),
-          y: clamp2(planted.y + Math.sin(deg * Math.PI / 180) * radius, 6, 94)
-        };
-        const route = (isT ? map.tRoutes : map.ctRoutes)[site];
-        let nearest = 0;
-        let nearestGap = Number.POSITIVE_INFINITY;
-        route.forEach((point, index) => {
-          const gap = distance(agent, point);
-          if (gap < nearestGap) {
-            nearestGap = gap;
-            nearest = index;
-          }
-        });
-        agent.path = [{ x: agent.x, y: agent.y }, ...route.slice(Math.min(nearest + 1, route.length - 1)), goal];
+        const route = lane && lane.length > 1 ? lane : map.ctRoutes[site];
+        const guard = backAlongRoute(route, 4 + slot * 2);
+        const guardLane = navRoute(map, agent, guard);
+        agent.path = guardLane && guardLane.length >= 2 ? guardLane : [{ x: agent.x, y: agent.y }, { x: guard.x, y: guard.y }];
+        agent.baseAngle = angleTo(agent, guard);
       }
+      agent.lane = site;
+      agent.site = site;
       agent.waypoint = 1;
       agent.holding = false;
       agent.moving = true;
       agent.alert = null;
-      agent.baseAngle = isT ? angleTo(planted, goal) : angleTo(goal, planted);
+      agent.alertUntil = 0;
+      agent.holdAnchor = null;
+      agent.stuckMs = 0;
+      agent.angle = angleTo(agent, agent.path[1] ?? planted);
     });
-    event = `C4 DOWN at ${site} \xB7 all ${tSlot} Ts collapse onto the site, ${ctSlot} CTs sprint the retake.`;
+    event = `C4 DOWN at ${site} \xB7 all ${aliveTs.length} Ts enter POST_PLANT_DEFEND crossfire, ${ctSlot} CTs sprint the retake.`;
+  }
+  if (c4 && postPlant === c4.site) {
+    const site = c4.site;
+    const missing = agents.filter((agent) => agent.side === "t" && agent.alive && agent.postPlantRole !== "POST_PLANT_DEFEND").sort((first, second) => first.id.localeCompare(second.id));
+    if (missing.length) {
+      const defenders = agents.filter((agent) => agent.side === "t" && agent.alive && agent.postPlantRole === "POST_PLANT_DEFEND").length;
+      missing.forEach((agent, index) => assignPostPlantDefender(agent, map, site, defenders + index));
+    }
   }
   if (c4 && postPlant === c4.site && !c4.retakeFlashed) {
     const bomb = c4;
@@ -1636,20 +1772,23 @@ var advanceRadar = (state, map, ours, theirs, economy, tactic, swapSides = false
   });
   if (c4) {
     const bomb = c4;
-    const defuser = agents.filter((agent) => agent.alive && agent.side === "ct").sort((first, second) => distance(first, bomb) - distance(second, bomb) || first.id.localeCompare(second.id))[0];
+    const aliveCts = agents.filter((agent) => agent.alive && agent.side === "ct").sort((first, second) => distance(first, bomb) - distance(second, bomb) || first.id.localeCompare(second.id));
+    const defuser = aliveCts[0];
+    if (defuse && !aliveCts.some((agent) => agent.id === defuse?.agentId)) defuse = null;
     agents.forEach((agent) => {
       if (!agent.alive || agent.side !== "ct" || agent.id !== defuser?.id) return;
-      if (agent.forcedOutUntil > roundElapsed) return;
       if (distance(agent, bomb) < 3.6) return;
+      if (agent.forcedOutUntil > roundElapsed) return;
       const goal = agent.path[agent.path.length - 1];
-      if (goal && distance(goal, bomb) < 5) return;
+      if (goal && distance(goal, bomb) <= 0.6 && agent.waypoint < agent.path.length) return;
       const lane = navRoute(map, agent, bomb);
-      if (!lane || lane.length < 2) return;
-      agent.path = lane;
+      agent.path = lane && lane.length >= 2 ? lane : [{ x: agent.x, y: agent.y }, { x: bomb.x, y: bomb.y }];
       agent.waypoint = 1;
       agent.holding = false;
+      agent.holdAnchor = null;
       agent.moving = true;
-      agent.angle = angleTo(agent, lane[1]);
+      agent.angle = angleTo(agent, agent.path[1] ?? bomb);
+      agent.baseAngle = agent.angle;
     });
   }
   if (!c4 && roundElapsed >= ROUND_MS) {
@@ -1666,12 +1805,15 @@ var advanceRadar = (state, map, ours, theirs, economy, tactic, swapSides = false
       return finalize(buildState({ winner: roundWinner, defuse: null, respawnAt: now + 1600 }));
     }
     if (postPlant === planted.site) {
-      const defuser = agents.find((agent) => agent.alive && agent.side === "ct" && distance(agent, planted) < 3.6);
+      const nearestCt = agents.filter((agent) => agent.alive && agent.side === "ct").sort((first, second) => distance(first, planted) - distance(second, planted) || first.id.localeCompare(second.id))[0];
+      const defuser = nearestCt && distance(nearestCt, planted) < 3.6 ? nearestCt : void 0;
       if (defuser) {
         defuser.holding = true;
         defuser.moving = false;
+        defuser.holdAnchor = null;
         defuser.path = [{ x: defuser.x, y: defuser.y }];
         defuser.waypoint = 1;
+        if (distance(defuser, planted) > 0.05) defuser.baseAngle = angleTo(defuser, planted);
         if (!defuse || defuse.agentId !== defuser.id) defuse = { agentId: defuser.id, startedAt: roundElapsed };
         const left = Math.max(0, DEFUSE_MS - (roundElapsed - defuse.startedAt));
         if (left <= 0) {
@@ -1685,7 +1827,45 @@ var advanceRadar = (state, map, ours, theirs, economy, tactic, swapSides = false
       }
     }
   }
-  if (tick % 2 === 0) {
+  if (c4 && postPlant === c4.site && defuse) {
+    const activeDefuse = defuse;
+    const defuser = agents.find((agent) => agent.id === activeDefuse.agentId && agent.alive);
+    if (defuser) {
+      defuseReactionActive = true;
+      const target = { x: defuser.x, y: defuser.y };
+      agents.filter((agent) => agent.side === "t" && agent.alive).forEach((agent) => {
+        agent.postPlantRole = "POST_PLANT_DEFEND";
+        agent.postPlantReacting = true;
+        agent.holding = false;
+        agent.moving = true;
+        agent.staged = false;
+        agent.silent = false;
+        agent.holdAnchor = null;
+        agent.alert = { x: target.x, y: target.y };
+        agent.alertUntil = roundElapsed + 1200;
+        if (distance(agent, target) > 0.1) {
+          agent.baseAngle = angleTo(agent, target);
+          agent.angle = agent.baseAngle;
+        }
+        if (distance(agent, target) > 1.4) {
+          const goal = agent.path[agent.path.length - 1];
+          if (!goal || distance(goal, target) > 2) {
+            const lane = navRoute(map, agent, target) ?? [{ x: agent.x, y: agent.y }, target];
+            if (lane.length >= 2) {
+              agent.path = lane;
+              agent.waypoint = 1;
+              agent.stuckMs = 0;
+            }
+          }
+        }
+      });
+    }
+  } else if (c4 && postPlant === c4.site) {
+    agents.forEach((agent) => {
+      if (agent.side === "t" && agent.alive && agent.postPlantReacting) agent.postPlantReacting = false;
+    });
+  }
+  if (tick % 2 === 0 || defuseReactionActive) {
     const pairs = [];
     agents.forEach((ct) => {
       if (ct.side !== "ct" || !ct.alive) return;

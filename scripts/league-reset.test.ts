@@ -1175,6 +1175,208 @@ for (const mapId of ['Mirage', 'Ancient', 'Dust2', 'Anubis'] as const) {
 }
 
 
+// ---- Radar step 4: anti-stuck, post-plant override, crossfire and defuse reaction ----
+{
+  const eco = { ours: 'Full Buy', theirs: 'Full Buy' };
+  const roster = (prefix: string): RadarDuelist[] => [
+    { name: `${prefix} Entry`, role: 'Entry', ovr: 78, aim: 80, rfl: 76, sns: 70, clt: 72 },
+    { name: `${prefix} AWPer`, role: 'AWPer', ovr: 80, aim: 84, rfl: 74, sns: 68, clt: 78 },
+    { name: `${prefix} IGL`, role: 'IGL', ovr: 74, aim: 72, rfl: 74, sns: 76, clt: 80 },
+    { name: `${prefix} Rifler`, role: 'Rifler', ovr: 77, aim: 78, rfl: 78, sns: 72, clt: 70 },
+    { name: `${prefix} Lurker`, role: 'Lurker', ovr: 76, aim: 74, rfl: 74, sns: 78, clt: 74 },
+  ];
+  const angleBetween = (first: { x: number; y: number }, second: { x: number; y: number }): number =>
+    (Math.atan2(second.y - first.y, second.x - first.x) * 180) / Math.PI;
+  const angleDiff = (first: number, second: number): number =>
+    Math.abs((((first - second) % 360) + 540) % 360 - 180);
+
+  // 1) No agent stays at zero speed for more than one 250 ms tick. Defusers are
+  //    excluded only while they are actually holding the bomb to defuse.
+  for (const mapId of ['Mirage', 'Ancient', 'Dust2', 'Anubis'] as const) {
+    for (const seed of [1, 13, 25]) {
+      const map = radarMapById(mapId);
+      const ours = roster('Us');
+      const theirs = roster('Them');
+      const rng = radarRngFor(seed, 1);
+      let state = createRadarRound(map, ours, theirs, false, 1, { coachTactical: 80 });
+      let now = 1_800_000_000_000;
+      const previous = new Map<string, { x: number; y: number; still: number }>();
+      let maxStill = 0;
+      let worst = '';
+      for (let step = 0; step < 3000 && state.respawnAt === null; step += 1) {
+        const before = state;
+        state = advanceRadar(state, map, ours, theirs, eco, 'Balanced', false, 250, rng, undefined, now);
+        now += 250;
+        if (state.respawnAt !== null) break;
+        const defuserId = state.defuse?.agentId;
+        const previousDefuserId = before.defuse?.agentId;
+        for (const agent of state.agents) {
+          if (!agent.alive || agent.id === defuserId || agent.id === previousDefuserId) {
+            previous.delete(agent.id);
+            continue;
+          }
+          const prev = previous.get(agent.id);
+          const moved = prev ? Math.hypot(agent.x - prev.x, agent.y - prev.y) : 1;
+          const still = moved < 0.01 ? (prev?.still ?? 0) + 250 : 0;
+          previous.set(agent.id, { x: agent.x, y: agent.y, still });
+          if (still > maxStill) {
+            maxStill = still;
+            worst = `${mapId}/${seed} tick ${state.tick} ${agent.name}`;
+          }
+        }
+      }
+      assert.ok(state.respawnAt !== null, `${mapId}/${seed}: anti-stuck round settles`);
+      assert.ok(maxStill <= 250, `${mapId}/${seed}: no agent is stuck for >0.2s (${worst})`);
+    }
+  }
+
+  // 2) Global post-plant override: every alive T (lurker/AWPer included) enters
+  //    POST_PLANT_DEFEND on the plant tick, with no stacking and split sightlines.
+  {
+    const map = radarMapById('Mirage');
+    const ours = roster('Us');
+    const theirs = roster('Them');
+    const rng = radarRngFor(1, 1);
+    let state = createRadarRound(map, ours, theirs, false, 1, { coachTactical: 80 });
+    let now = 1_700_000_000_000;
+    let plantedState: RadarState | null = null;
+    for (let step = 0; step < 2000 && state.respawnAt === null && !plantedState; step += 1) {
+      const before = state;
+      state = advanceRadar(state, map, ours, theirs, eco, 'Balanced', false, 250, rng, undefined, now);
+      now += 250;
+      if (state.c4 && !before.c4) plantedState = state;
+    }
+    assert.ok(plantedState && plantedState.c4, 'post-plant test round reaches a plant');
+    const planted = plantedState!.c4!;
+    const sitePoint = map.sites[planted.site];
+    const aliveTs = plantedState!.agents.filter((agent) => agent.side === 't' && agent.alive);
+    assert.ok(aliveTs.length >= 2, 'more than one T survives to defend after the plant');
+    assert.ok(aliveTs.every((agent) => agent.postPlantRole === 'POST_PLANT_DEFEND'), 'every alive T enters POST_PLANT_DEFEND on the plant tick');
+    assert.ok(aliveTs.every((agent) => agent.execRole === undefined), 'the old T execute role is cancelled after the plant');
+    assert.ok(aliveTs.every((agent) => agent.postPlantWatch && agent.postPlantFocus && agent.postPlantSpot), 'every post-plant T gets a watch focus and crossfire spot');
+    assert.ok(aliveTs.every((agent) => agent.moving && !agent.holding), 'no post-plant T is left parked away from the defence');
+    assert.ok(aliveTs.every((agent) => {
+      const goal = agent.path[agent.path.length - 1];
+      return goal && agent.postPlantSpot && Math.hypot(goal.x - agent.postPlantSpot.x, goal.y - agent.postPlantSpot.y) < 0.5
+        && Math.hypot(agent.postPlantSpot.x - planted.x, agent.postPlantSpot.y - planted.y) <= 9
+        && Math.hypot(agent.postPlantSpot.x - sitePoint.x, agent.postPlantSpot.y - sitePoint.y) <= 9;
+    }), 'every T paths to a floor spot around the bomb');
+    const watches = new Set(aliveTs.map((agent) => agent.postPlantWatch));
+    assert.ok(watches.has('bomb'), 'one post-plant defender watches the bomb');
+    assert.ok(watches.has('ct-entry'), 'another post-plant defender watches the CT entry');
+    const spots = new Set(aliveTs.map((agent) => `${agent.postPlantSpot!.x.toFixed(1)},${agent.postPlantSpot!.y.toFixed(1)}`));
+    assert.equal(spots.size, aliveTs.length, 'post-plant defenders hold distinct crossfire spots');
+    const angles = new Set(aliveTs.map((agent) => agent.baseAngle.toFixed(1)));
+    assert.ok(angles.size >= 2, 'post-plant defenders hold different crossfire angles');
+  }
+
+  // 3) CT defuse starts: Ts leave cover and fire on the same tick; nearest CT is
+  //    the defuser, and the next nearest takes over if the defuser dies.
+  {
+    const stepRound = (
+      map: ReturnType<typeof radarMapById>,
+      ours: RadarDuelist[],
+      theirs: RadarDuelist[],
+      seed: number,
+      onState: (before: RadarState, after: RadarState, now: number) => void,
+    ): RadarState => {
+      const rng = radarRngFor(seed, 1);
+      let state = createRadarRound(map, ours, theirs, false, 1, { coachTactical: 80 });
+      let now = 1_900_000_000_000;
+      for (let step = 0; step < 2500 && state.respawnAt === null; step += 1) {
+        const before = state;
+        state = advanceRadar(state, map, ours, theirs, eco, 'Balanced', false, 250, rng, undefined, now);
+        onState(before, state, now);
+        now += 250;
+      }
+      return state;
+    };
+
+    let defuseState: RadarState | null = null;
+    let defuseNow = 0;
+    let defuseTick = -1;
+    let tFiredSoon = false;
+    stepRound(radarMapById('Mirage'), roster('Us'), roster('Them'), 1, (before, after, tickNow) => {
+      if (!defuseState && after.defuse && !before.defuse) {
+        defuseState = after;
+        defuseNow = tickNow;
+        defuseTick = after.tick;
+      }
+      if (defuseState && after.tick >= defuseTick && after.tick <= defuseTick + 4) {
+        if (after.tracers.some((tracer) => tracer.side === 't' && tracer.at === tickNow)
+          || after.kills.some((kill) => kill.at === tickNow && kill.killerSide === 't')) {
+          tFiredSoon = true;
+        }
+      }
+    });
+    assert.ok(defuseState && defuseState.defuse, 'Mirage/1 reaches a defuse');
+    const bomb = defuseState!.c4!;
+    const defuserId = defuseState!.defuse!.agentId;
+    const nearestCt = defuseState!.agents
+      .filter((agent) => agent.side === 'ct' && agent.alive)
+      .sort((first, second) => Math.hypot(first.x - bomb.x, first.y - bomb.y) - Math.hypot(second.x - bomb.x, second.y - bomb.y) || first.id.localeCompare(second.id))[0];
+    const defuser = defuseState!.agents.find((agent) => agent.id === defuserId)!;
+    if (defuser.alive) {
+      assert.equal(defuserId, nearestCt?.id, 'the nearest CT starts the defuse');
+    } else {
+      assert.ok(defuseState!.kills.some((kill) => kill.at === defuseNow && kill.victim === defuser.name), 'a T kills the defuser on the defuse tick');
+    }
+    const aliveTs = defuseState!.agents.filter((agent) => agent.side === 't' && agent.alive);
+    assert.ok(aliveTs.length > 0, 'at least one T is alive when the defuse starts');
+    assert.ok(aliveTs.every((agent) => agent.postPlantRole === 'POST_PLANT_DEFEND'), 'post-plant T stays in POST_PLANT_DEFEND during the defuse');
+    assert.ok(aliveTs.every((agent) => agent.postPlantReacting && !agent.holding), 'Ts leave cover as soon as the defuse starts');
+    assert.ok(aliveTs.every((agent) => angleDiff(agent.angle, angleBetween(agent, defuser)) <= 1.5), 'Ts face the defuser immediately');
+    assert.ok(
+      tFiredSoon
+        || defuseState!.tracers.some((tracer) => tracer.side === 't' && tracer.at === defuseNow)
+        || defuseState!.kills.some((kill) => kill.at === defuseNow && kill.killerSide === 't'),
+      'Ts fire at the defuser immediately (within 1s of the defuse starting)',
+    );
+
+    const defusers: string[] = [];
+    let finalState: RadarState | null = null;
+    finalState = stepRound(radarMapById('Mirage'), roster('Us'), roster('Them'), 12, (before, after, tickNow) => {
+      if (!after.defuse) return;
+      if (before.defuse && before.defuse.agentId === after.defuse.agentId && before.defuse.startedAt === after.defuse.startedAt) return;
+      const activeBomb = after.c4!;
+      const activeDefuser = after.agents.find((agent) => agent.id === after.defuse!.agentId)!;
+      if (activeDefuser.alive) {
+        const nearest = after.agents
+          .filter((agent) => agent.side === 'ct' && agent.alive)
+          .sort((first, second) => Math.hypot(first.x - activeBomb.x, first.y - activeBomb.y) - Math.hypot(second.x - activeBomb.x, second.y - activeBomb.y) || first.id.localeCompare(second.id))[0];
+        assert.equal(activeDefuser.id, nearest?.id, 'each defuse is started by the nearest alive CT');
+      } else {
+        assert.ok(after.kills.some((kill) => kill.at === tickNow && kill.victim === activeDefuser.name), 'a dead defuser is killed on the tick he started');
+      }
+      if (!defusers.includes(activeDefuser.id)) defusers.push(activeDefuser.id);
+    });
+    assert.ok(finalState && finalState.respawnAt !== null, 'defuser replacement round settles');
+    assert.ok(defusers.length >= 2, 'after the nearest defuser dies the next nearest CT takes over');
+    assert.equal(finalState!.winner, 'ct', 'the replacement defuser can complete the retake');
+    assert.ok(finalState!.event.includes('DEFUSED'), 'replacement defuse ends with C4 DEFUSED');
+  }
+
+  // 4) The new post-plant logic stays fully deterministic for headless replay.
+  {
+    const options = {
+      map: radarMapById('Mirage'),
+      ours: roster('Us'),
+      theirs: roster('Them'),
+      economy: eco,
+      tactic: 'Balanced' as const,
+      seed: 11,
+      round: 1,
+      coachTactical: 80,
+      startNow: 1_234_567,
+    };
+    const first = runRadarHeadless(options);
+    const second = runRadarHeadless(options);
+    assert.notEqual(first.respawnAt, null, 'deterministic headless radar round settles');
+    assert.deepEqual(second, first, 'headless radar replay is deterministic after the post-plant changes');
+  }
+}
+
+
 // Radar step 3: server-authoritative stored replay (human fixtures).
 {
   const input = { season: 1, dayKey: '2026-12-17', division: 3, round: 5, homeId: 'online-user-a', awayId: 'online-user-b' };
