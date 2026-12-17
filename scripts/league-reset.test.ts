@@ -9,7 +9,7 @@ import {
   buildSchedule,
   type LeagueFixture,
 } from '../src/utils/leagueTable';
-import { dayClubDivisions, divisionSeats, type SharedStanding } from '../src/services/standingsService';
+import { dayClubDivisions, divisionSeats, humanStandingMatchesFixtures, recordedPlayedByClub, type SharedStanding } from '../src/services/standingsService';
 import { repairSeasonNumber } from '../src/utils/seasonNumber';
 import { reconcileSerialCards, serialClaimKey } from '../src/services/cardSerialService';
 import { dedupeOwnedCards } from '../src/utils/cardCollection';
@@ -1420,6 +1420,98 @@ for (const mapId of ['Mirage', 'Ancient', 'Dust2', 'Anubis'] as const) {
     execFileSync(esbuild, [entry, '--bundle', '--format=esm', '--platform=neutral', '--target=es2020', `--outfile=${outfile}`], { stdio: 'pipe' });
     assert.equal(readFileSync(outfile, 'utf8'), readFileSync(tracked, 'utf8'), `${tracked} matches build:edge output`);
   }
+}
+
+
+// League standings repair: recorded human fixtures always count, stale human
+// rows are not persisted, and the SQL repair is idempotent and non-destructive.
+{
+  // A human seat with a late joinRound still counts every recorded fixture.
+  const teams = makeTeams().map((team, index) => index === 0
+    ? { ...team, id: 'online-human', userId: 'human-1', name: 'Human', kind: 'human' as const, joinRound: 8 }
+    : team);
+  const schedule = buildSchedule(teams.map((team) => team.id));
+  const recorded: LeagueFixture[] = [];
+  for (let round = 0; round < 16; round += 1) {
+    const pairs = schedule[round % schedule.length];
+    pairs.forEach(([homeId, awayId], index) => {
+      recorded.push({
+        round, homeId, awayId,
+        homeScore: index % 2 === 0 ? 13 : 7,
+        awayScore: index % 2 === 0 ? 7 : 13,
+      });
+    });
+  }
+  const table = simulateLeagueTable(teams, 16, dayKey, 0, season, undefined, recorded, 0);
+  const human = table.find((team) => team.id === 'online-human');
+  assert.ok(human, 'human seat is in the table');
+  assert.equal(human!.played, 16, 'human counts all 16 recorded fixtures despite joinRound');
+  assert.equal(human!.played, human!.wins + human!.losses + (human!.draws ?? 0));
+  assert.equal(human!.points, human!.wins * 3 + (human!.draws ?? 0));
+  for (const team of table) assert.equal(team.played, 16, `${team.id} counts all 16 recorded fixtures`);
+
+  // A late club must not receive a retroactive fixture in an already recorded round.
+  const lateTeams = makeTeams().map((team, index) => index === 0
+    ? { ...team, id: 'online-late', userId: 'late-1', name: 'Late', kind: 'human' as const, joinRound: 8 }
+    : team);
+  const lateSchedule = buildSchedule(lateTeams.map((team) => team.id));
+  const round0 = lateSchedule[0]
+    .filter(([homeId, awayId]) => homeId !== 'online-late' && awayId !== 'online-late')
+    .map(([homeId, awayId]) => ({ round: 0, homeId, awayId, homeScore: 13, awayScore: 7 }));
+  const latePlan = planLeagueRoundFixtures({
+    teams: lateTeams, round: 1, dayKey, division: 0, season,
+    existing: round0, frozenRounds: [0],
+  });
+  assert.ok(
+    !latePlan.missing.some((fixture) => fixture.homeId === 'online-late' || fixture.awayId === 'online-late'),
+    'late club gets no retroactive round 0 fixture',
+  );
+  assert.ok(latePlan.fixtures.every((fixture) => fixture.round === 0), 'only recorded round 0 is present');
+
+  // Client guard: a stale/partial human row does not match the recorded fixtures.
+  const humanFixtures: LeagueFixture[] = Array.from({ length: 16 }, (_, round) => ({
+    round, homeId: 'online-human', awayId: 'eco-club-02', homeScore: 13, awayScore: 7,
+  }));
+  const counts = recordedPlayedByClub(humanFixtures);
+  assert.equal(counts.get('online-human'), 16);
+  const baseRow: SharedStanding = {
+    season, dayKey, division: 0, clubId: 'online-human', userId: 'human-1',
+    clubName: 'Human', managerName: 'MANAGER', kind: 'human', ovr: 70,
+    played: 16, wins: 16, draws: 0, losses: 0, roundDiff: 96, points: 48,
+    form: [], updatedAt: 0,
+  };
+  assert.equal(humanStandingMatchesFixtures(baseRow, 16), true, 'complete human row is safe');
+  assert.equal(
+    humanStandingMatchesFixtures({ ...baseRow, played: 8, wins: 8, losses: 0, roundDiff: 48, points: 24 }, 16),
+    false,
+    'stale 8-played human row is rejected',
+  );
+  assert.equal(
+    humanStandingMatchesFixtures({ ...baseRow, clubId: 'eco-bot', userId: null, kind: 'bot', played: 0, wins: 0, losses: 0, roundDiff: 0, points: 0 }, 0),
+    true,
+    'AI row is not blocked by the human guard',
+  );
+
+  // AI vs AI generated table stays unchanged.
+  const aiTable = simulateLeagueTable(makeTeams(), 16, dayKey, 0, season);
+  for (const team of aiTable) assert.equal(team.played, 16, 'AI vs AI still plays every elapsed round');
+
+  // SQL: sync recomputes human rows from league_rounds and guards regression.
+  const syncSql = readFileSync('supabase/league-standings-sync.sql', 'utf8');
+  assert.match(syncSql, /human_matches as/i);
+  assert.match(syncSql, /from public\.league_rounds lr/i);
+  assert.match(syncSql, /existing_played > coalesce\(h_played, 0\)/i);
+  assert.match(syncSql, /human_row/i);
+  assert.match(syncSql, /on conflict \(season, day_key, division, club_id\) do update/i);
+
+  // SQL: the one-time repair is idempotent and does not delete history/cards/coins.
+  const fixSql = readFileSync('supabase/league-standings-human-fix.sql', 'utf8');
+  assert.match(fixSql, /2026-12-17/);
+  assert.match(fixSql, /from public\.league_rounds lr/i);
+  assert.match(fixSql, /update public\.league_standings/i);
+  assert.doesNotMatch(fixSql, /delete\s+from\s+public\.league_rounds/i);
+  assert.doesNotMatch(fixSql, /delete\s+from\s+public\.league_round_replay/i);
+  assert.doesNotMatch(fixSql, /delete\s+from\s+public\.(cards|owned|coins)/i);
 }
 
 console.log('league reset tests passed');

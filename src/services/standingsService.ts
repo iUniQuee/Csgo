@@ -668,6 +668,38 @@ const seatManagerName = (opts: { managers: ManagerSeat[]; own?: OwnSeat | null }
   return names;
 };
 
+/** True when a standings row belongs to a real manager, not an AI club. */
+export const isHumanStanding = (row: SharedStanding): boolean =>
+  Boolean(row.userId) || row.kind !== 'bot' || row.clubId.startsWith('online-');
+
+/** Number of recorded fixtures each club has in the supplied fixture list. */
+export const recordedPlayedByClub = (fixtures: Iterable<LeagueFixture>): Map<string, number> => {
+  const counts = new Map<string, number>();
+  const seen = new Set<string>();
+  const add = (clubId: string, round: number): void => {
+    const key = `${round}|${clubId}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    counts.set(clubId, (counts.get(clubId) ?? 0) + 1);
+  };
+  for (const fixture of fixtures) {
+    add(fixture.homeId, fixture.round);
+    add(fixture.awayId, fixture.round);
+  }
+  return counts;
+};
+
+/**
+ * A human row is safe to persist only when its played count matches the
+ * recorded fixtures and its W/D/L and points add up.
+ */
+export const humanStandingMatchesFixtures = (row: SharedStanding, expectedPlayed: number): boolean =>
+  !isHumanStanding(row) || (
+    row.played === expectedPlayed
+    && row.played === row.wins + row.losses + row.draws
+    && row.points === row.wins * 3 + row.draws
+  );
+
 /**
  * Build one division's canonical 16-club table. Every fixture comes from the
  * OVR-weighted engine the first time it is played and from the locked
@@ -1615,6 +1647,7 @@ export const standingsService = {
     ownUserId?: string | null,
     season?: number,
     currentDivisions?: Map<string, number>,
+    lockedFixtures?: LockedFixture[],
   ): Promise<boolean> {
     const client = getSupabase();
     if (!client || !rows.length) return false;
@@ -1630,7 +1663,16 @@ export const standingsService = {
       const wanted = currentDivisions?.get(row.clubId);
       if (wanted !== undefined && row.division === wanted && existing.division !== wanted) unique.set(key, row);
     });
-    const payload = [...unique.values()].map(dbPayload);
+    // Never write a stale/partial human row. The recorded fixtures are the
+    // authority; a row whose played count does not match them is skipped.
+    const expectedPlayed = lockedFixtures ? recordedPlayedByClub(lockedFixtures) : null;
+    const safeRows = [...unique.values()].filter((row) => {
+      if (!isHumanStanding(row)) return true;
+      if (!expectedPlayed) return false;
+      return humanStandingMatchesFixtures(row, expectedPlayed.get(row.clubId) ?? 0);
+    });
+    if (!safeRows.length) return false;
+    const payload = safeRows.map(dbPayload);
     let serverError: unknown = null;
     try {
       const { error } = await deadlined(
@@ -2104,7 +2146,7 @@ export const standingsService = {
         });
         const currentDivisions = new Map<string, number>();
         lock.seats.forEach((seats, division) => seats.forEach((seat) => currentDivisions.set(seat.id, division)));
-        if (live.length) await this.persistDivisionTable(live, self?.userId, season, currentDivisions);
+        if (live.length) await this.persistDivisionTable(live, self?.userId, season, currentDivisions, lock.fixtures);
       }
     } catch (error) {
       report('[league_standings] Could not align the global leaderboard to the division tables.', error);
@@ -2222,7 +2264,7 @@ export const standingsService = {
     // Division Standings and `Дэлхийн шилдэг клубүүд` read the same live records.
     const currentDivisions = new Map<string, number>();
     lock.seats.forEach((seats, division) => seats.forEach((seat) => currentDivisions.set(seat.id, division)));
-    if (tableRows.length && !(await this.persistDivisionTable(tableRows, opts.own?.userId, season, currentDivisions))) ok = false;
+    if (tableRows.length && !(await this.persistDivisionTable(tableRows, opts.own?.userId, season, currentDivisions, lock.fixtures))) ok = false;
     return { ok, divisions: 15, bots: botRows.length, own: ownRows.length > 0, locked: lockedCount };
   },
 };

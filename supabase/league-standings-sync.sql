@@ -35,6 +35,9 @@
 --     this function cannot change a locked fixture, only the readable cache
 --     derived from it. A forged cache row is corrected by the next client that
 --     recomputes the same division from those locked rounds.
+--   * Human rows are recomputed from `league_rounds` inside this function, not
+--     trusted from the payload. A stale/old client cannot reduce a human row's
+--     played count; the monotonic guard keeps the larger recorded count.
 --
 -- Played days are permanent:
 --   * A completed :30 is history the managers already saw. `reset_league_day`
@@ -84,45 +87,244 @@ begin
     raise exception 'A standings sync may carry at most 512 rows.';
   end if;
 
+  with incoming as (
+    select
+      v_season as season,
+      row_data ->> 'day_key' as day_key,
+      least(14, greatest(0, coalesce(nullif(row_data ->> 'division', '')::integer, 0))) as division,
+      row_data ->> 'club_id' as club_id,
+      nullif(row_data ->> 'user_id', '')::uuid as user_id,
+      coalesce(nullif(row_data ->> 'club_name', ''), 'CLUB') as club_name,
+      coalesce(nullif(row_data ->> 'manager_name', ''), 'MANAGER') as manager_name,
+      case
+        when row_data ->> 'kind' in ('human', 'player') then row_data ->> 'kind'
+        else 'bot'
+      end as kind,
+      least(99, greatest(1, coalesce(nullif(row_data ->> 'ovr', '')::integer, 50))) as ovr,
+      greatest(0, coalesce(nullif(row_data ->> 'played', '')::integer, 0)) as played,
+      greatest(0, coalesce(nullif(row_data ->> 'wins', '')::integer, 0)) as wins,
+      greatest(0, coalesce(nullif(row_data ->> 'draws', '')::integer, 0)) as draws,
+      greatest(0, coalesce(nullif(row_data ->> 'losses', '')::integer, 0)) as losses,
+      coalesce(nullif(row_data ->> 'round_diff', '')::integer, 0) as round_diff,
+      greatest(0, coalesce(nullif(row_data ->> 'points', '')::integer, 0)) as points,
+      case
+        when jsonb_typeof(row_data -> 'form') = 'array' then row_data -> 'form'
+        else '[]'::jsonb
+      end as form,
+      coalesce(nullif(row_data ->> 'updated_at', '')::timestamptz, now()) as updated_at,
+      coalesce(
+        nullif(row_data ->> 'user_id', '') is not null
+        or row_data ->> 'kind' in ('human', 'player')
+        or coalesce(row_data ->> 'club_id', '') like 'online-%',
+        false
+      ) as is_human
+    from jsonb_array_elements(p_rows) as row_data
+    where row_data ->> 'day_key' = v_today
+      and coalesce(nullif(row_data ->> 'season', '')::integer, v_season) = v_season
+      and coalesce(row_data ->> 'club_id', '') <> ''
+      -- A club whose account is gone must not fail the whole refresh on the FK.
+      and (
+        nullif(row_data ->> 'user_id', '') is null
+        or exists (
+          select 1 from public.profiles p where p.id = nullif(row_data ->> 'user_id', '')::uuid
+        )
+      )
+  ),
+  existing as (
+    select
+      ls.season, ls.day_key, ls.division, ls.club_id,
+      ls.user_id as existing_user_id,
+      ls.kind as existing_kind,
+      ls.played as existing_played,
+      ls.wins as existing_wins,
+      ls.draws as existing_draws,
+      ls.losses as existing_losses,
+      ls.round_diff as existing_round_diff,
+      ls.points as existing_points,
+      ls.form as existing_form
+    from public.league_standings ls
+    where ls.season = v_season
+      and ls.day_key = v_today
+  ),
+  -- `league_rounds` is the authority for every played human fixture. Count
+  -- each club once per round (a club can never play two fixtures in one round)
+  -- and ignore the payload's stale played/W/D/L numbers for human rows.
+  human_matches as (
+    select distinct on (lr.division, lr.round, m.club_id)
+      lr.division,
+      lr.round,
+      m.club_id,
+      m.gf,
+      m.ga
+    from public.league_rounds lr
+    cross join lateral (
+      values
+        (lr.home_id, lr.home_score, lr.away_score),
+        (lr.away_id, lr.away_score, lr.home_score)
+    ) as m(club_id, gf, ga)
+    where lr.season = v_season
+      and lr.day_key = v_today
+    order by lr.division, lr.round, m.club_id, lr.locked_at, lr.home_id, lr.away_id
+  ),
+  human_agg as (
+    select
+      hm.division,
+      hm.club_id,
+      count(*)::integer as played,
+      count(*) filter (where hm.gf > hm.ga)::integer as wins,
+      count(*) filter (where hm.gf = hm.ga)::integer as draws,
+      count(*) filter (where hm.gf < hm.ga)::integer as losses,
+      coalesce(sum(hm.gf - hm.ga), 0)::integer as round_diff,
+      (count(*) filter (where hm.gf > hm.ga) * 3
+        + count(*) filter (where hm.gf = hm.ga))::integer as points,
+      array_agg(
+        case
+          when hm.gf > hm.ga then 'W'
+          when hm.gf = hm.ga then 'D'
+          else 'L'
+        end
+        order by hm.round, hm.club_id
+      ) as form_all
+    from human_matches hm
+    group by hm.division, hm.club_id
+  ),
+  joined as (
+    select
+      i.*,
+      e.existing_user_id,
+      e.existing_kind,
+      e.existing_played,
+      e.existing_wins,
+      e.existing_draws,
+      e.existing_losses,
+      e.existing_round_diff,
+      e.existing_points,
+      e.existing_form,
+      ha.played as h_played,
+      ha.wins as h_wins,
+      ha.draws as h_draws,
+      ha.losses as h_losses,
+      ha.round_diff as h_round_diff,
+      ha.points as h_points,
+      ha.form_all as h_form_all,
+      coalesce(
+        i.is_human
+        or e.existing_user_id is not null
+        or e.existing_kind in ('human', 'player')
+        or e.club_id like 'online-%',
+        false
+      ) as human_row
+    from incoming i
+    left join existing e
+      on e.season = i.season
+     and e.day_key = i.day_key
+     and e.division = i.division
+     and e.club_id = i.club_id
+    left join human_agg ha
+      on ha.division = i.division
+     and ha.club_id = i.club_id
+  ),
+  final_rows as (
+    select
+      season,
+      day_key,
+      division,
+      club_id,
+      coalesce(existing_user_id, user_id) as user_id,
+      club_name,
+      manager_name,
+      case
+        when human_row then
+          case
+            when existing_kind in ('human', 'player') then existing_kind
+            when kind in ('human', 'player') then kind
+            else 'human'
+          end
+        else kind
+      end as kind,
+      ovr,
+      -- Monotonic guard: a stale/old client can never reduce a human row's
+      -- played count. When league_rounds has more games, its count wins.
+      case
+        when human_row then
+          case
+            when existing_played is not null and existing_played > coalesce(h_played, 0)
+              then existing_played
+            else coalesce(h_played, 0)
+          end
+        else played
+      end as played,
+      case
+        when human_row then
+          case
+            when existing_played is not null and existing_played > coalesce(h_played, 0)
+              then existing_wins
+            else coalesce(h_wins, 0)
+          end
+        else wins
+      end as wins,
+      case
+        when human_row then
+          case
+            when existing_played is not null and existing_played > coalesce(h_played, 0)
+              then existing_draws
+            else coalesce(h_draws, 0)
+          end
+        else draws
+      end as draws,
+      case
+        when human_row then
+          case
+            when existing_played is not null and existing_played > coalesce(h_played, 0)
+              then existing_losses
+            else coalesce(h_losses, 0)
+          end
+        else losses
+      end as losses,
+      case
+        when human_row then
+          case
+            when existing_played is not null and existing_played > coalesce(h_played, 0)
+              then existing_round_diff
+            else coalesce(h_round_diff, 0)
+          end
+        else round_diff
+      end as round_diff,
+      case
+        when human_row then
+          case
+            when existing_played is not null and existing_played > coalesce(h_played, 0)
+              then existing_points
+            else coalesce(h_points, 0)
+          end
+        else points
+      end as points,
+      case
+        when human_row then
+          case
+            when existing_played is not null and existing_played > coalesce(h_played, 0)
+              then existing_form
+            when h_form_all is null then '[]'::jsonb
+            else to_jsonb(
+              h_form_all[
+                greatest(1, array_length(h_form_all, 1) - 4)
+                : array_length(h_form_all, 1)
+              ]
+            )
+          end
+        else form
+      end as form,
+      updated_at
+    from joined
+  )
   insert into public.league_standings (
     season, day_key, division, club_id, user_id, club_name, manager_name, kind,
     ovr, played, wins, draws, losses, round_diff, points, form, updated_at
   )
   select
-    v_season,
-    row_data ->> 'day_key',
-    least(14, greatest(0, coalesce(nullif(row_data ->> 'division', '')::integer, 0))),
-    row_data ->> 'club_id',
-    nullif(row_data ->> 'user_id', '')::uuid,
-    coalesce(nullif(row_data ->> 'club_name', ''), 'CLUB'),
-    coalesce(nullif(row_data ->> 'manager_name', ''), 'MANAGER'),
-    case
-      when row_data ->> 'kind' in ('human', 'player') then row_data ->> 'kind'
-      else 'bot'
-    end,
-    least(99, greatest(1, coalesce(nullif(row_data ->> 'ovr', '')::integer, 50))),
-    greatest(0, coalesce(nullif(row_data ->> 'played', '')::integer, 0)),
-    greatest(0, coalesce(nullif(row_data ->> 'wins', '')::integer, 0)),
-    greatest(0, coalesce(nullif(row_data ->> 'draws', '')::integer, 0)),
-    greatest(0, coalesce(nullif(row_data ->> 'losses', '')::integer, 0)),
-    coalesce(nullif(row_data ->> 'round_diff', '')::integer, 0),
-    greatest(0, coalesce(nullif(row_data ->> 'points', '')::integer, 0)),
-    case
-      when jsonb_typeof(row_data -> 'form') = 'array' then row_data -> 'form'
-      else '[]'::jsonb
-    end,
-    coalesce(nullif(row_data ->> 'updated_at', '')::timestamptz, now())
-  from jsonb_array_elements(p_rows) as row_data
-  where row_data ->> 'day_key' = v_today
-    and coalesce(nullif(row_data ->> 'season', '')::integer, v_season) = v_season
-    and coalesce(row_data ->> 'club_id', '') <> ''
-    -- A club whose account is gone must not fail the whole refresh on the FK.
-    and (
-      nullif(row_data ->> 'user_id', '') is null
-      or exists (
-        select 1 from public.profiles p where p.id = nullif(row_data ->> 'user_id', '')::uuid
-      )
-    )
+    season, day_key, division, club_id, user_id, club_name, manager_name, kind,
+    ovr, played, wins, draws, losses, round_diff, points, form, updated_at
+  from final_rows
   on conflict (season, day_key, division, club_id) do update set
     user_id      = excluded.user_id,
     club_name    = excluded.club_name,

@@ -381,7 +381,8 @@ const twoStagePairsFor = (
       const home = byId.get(fixture.homeId);
       const away = byId.get(fixture.awayId);
       if (!home || !away || home === away) return;
-      if (fixture.round < (home.joinRound ?? 0) || fixture.round < (away.joinRound ?? 0)) return;
+      // Recorded fixtures are real played matches; joinRound only skips
+      // generated fixtures for a club that had not joined yet.
       applyFixture(home, away, fixture.homeScore, fixture.awayScore);
     });
   const ranked = [...table]
@@ -482,6 +483,13 @@ export function planLeagueRoundFixtures(opts: {
       if (round === slot && round < rounds) frozen.add(round);
     }
   }
+  const teamById = new Map(opts.teams.map((team) => [team.id, team]));
+  const eligibleForSlot = (fixture: LeagueFixture, slot: number): boolean => {
+    const home = teamById.get(fixture.homeId);
+    const away = teamById.get(fixture.awayId);
+    if (!home || !away) return false;
+    return slot >= (home.joinRound ?? 0) && slot >= (away.joinRound ?? 0);
+  };
   const existingByRound = new Map<number, LeagueFixture[]>();
   if (opts.existing) {
     for (const fixture of opts.existing) {
@@ -520,6 +528,9 @@ export function planLeagueRoundFixtures(opts: {
       );
       fullRound.forEach((fixture) => {
         if (used.has(fixture.homeId) || used.has(fixture.awayId)) return;
+        // A club that joined later must not receive a retroactive fixture in
+        // an already recorded round. Recorded rows above always count.
+        if (!eligibleForSlot(fixture, slot)) return;
         used.add(fixture.homeId);
         used.add(fixture.awayId);
         fixtures.push(fixture);
@@ -536,7 +547,7 @@ export function planLeagueRoundFixtures(opts: {
       division,
       season,
       isTwoStageSlot(opts.dayKey, slot) ? firstStage : undefined,
-    );
+    ).filter((fixture) => eligibleForSlot(fixture, slot));
     fixtures.push(...generated);
     missing.push(...generated);
     if (slot < TWO_STAGE_START_SLOT) firstStage.push(...generated);
@@ -613,7 +624,8 @@ export function simulateLeagueTable(
         const home = byId.get(fixture.homeId);
         const away = byId.get(fixture.awayId);
         if (!home || !away || home === away) return;
-        if (slot < (home.joinRound ?? 0) || slot < (away.joinRound ?? 0)) return;
+        // A recorded fixture is a played match. Never drop it because a stale
+        // or late joinRound says the club joined after this round.
         used.add(fixture.homeId);
         used.add(fixture.awayId);
         const recorded = locked?.(slot, fixture.homeId, fixture.awayId) ?? {
