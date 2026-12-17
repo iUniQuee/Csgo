@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { Radio, Sparkles } from 'lucide-react';
 import { cardTagForCard } from '../data/cardTags';
+import { coachPortraitFor } from '../data/playerPhotos';
 import { mergeUniqueLiveDrops } from '../utils/liveDropDedupe';
 import {
   fetchLiveDropsFeed,
@@ -37,6 +38,14 @@ const dropTag = (drop: LiveDrop) => {
 };
 
 const dropLabel = (drop: LiveDrop): string => dropTag(drop).name.toUpperCase();
+
+/** Coach pulls carry a coach snapshot instead of a player card. */
+const isCoachDrop = (drop: LiveDrop): boolean => {
+  const card = drop.card ?? {};
+  return card.kind === 'coach' || card.category === 'coach';
+};
+
+const serialLabel = (drop: LiveDrop): string => (isCoachDrop(drop) ? 'COACH' : drop.serial || 'STANDARD');
 
 /** One row per saved card copy, or the server row id when no copy exists. */
 const dropKey = (drop: LiveDrop): string => {
@@ -99,7 +108,8 @@ const writeCachedDrops = (drops: LiveDrop[]): void => {
 
 function DropThumb({ drop }: { drop: LiveDrop }) {
   const card = drop.card;
-  const portrait = typeof card.portrait === 'string' ? card.portrait : '';
+  const storedPortrait = typeof card.portrait === 'string' ? card.portrait : '';
+  const portrait = storedPortrait || (isCoachDrop(drop) ? coachPortraitFor(String(card.name ?? drop.playerName ?? '')) ?? '' : '');
   return <span className="live-drop-thumb" style={{ '--tag-color': dropTag(drop).color } as CSSProperties} aria-hidden="true">
     {portrait ? <img src={portrait} alt="" loading="lazy" /> : <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
       <path d="M4 15v-3a8 8 0 0 1 16 0v3" />
@@ -173,13 +183,13 @@ export function LiveDropsTicker({ ownDrops = [], onInspect, onServerAlert }: {
             style={{ '--tag-color': dropTag(drop).color } as CSSProperties}
             key={dropKey(drop)}
             onClick={() => onInspect(drop.card, drop)}
-            title={`${drop.puller} pulled ${drop.playerName} ${drop.serial || 'STANDARD'}`}
+            title={`${drop.puller} pulled ${drop.playerName} ${serialLabel(drop)}`}
           >
             <DropThumb drop={drop} />
             <span className="live-drop-copy">
               <span className="live-drop-rarity"><Sparkles size={9} /> {dropLabel(drop)}</span>
               <strong>{drop.playerName}</strong>
-              <span className="live-drop-serial">{drop.serial || 'STANDARD'}</span>
+              <span className="live-drop-serial">{serialLabel(drop)}</span>
               <small>{drop.puller} · {drop.clubName} · {timeAgo(drop.createdAt || now, now)}</small>
             </span>
           </button>;

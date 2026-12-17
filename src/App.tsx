@@ -3194,6 +3194,24 @@ const createLiveDrop = (card: PlayerCard, puller: string, clubName: string): Liv
   card: { ...card, level: 1, xp: 0, kills: 0, wins: 0 },
   createdAt: Date.now(),
 });
+/** A coach pack pull in the LIVE DROPS feed: 85+ OVR coaches ride like player cards. */
+const createCoachLiveDrop = (coach: CoachCard | OwnedCoach, puller: string, clubName: string): LiveDrop => {
+  const tag = cardTagForCard({ ovr: coach.ovr }).name;
+  const fallbackPortrait = (coach as { portrait?: string }).portrait;
+  return {
+    id: `coach-${coach.instanceId ?? coach.id}`,
+    playerName: coach.name,
+    cardName: coach.name,
+    puller,
+    clubName,
+    serial: '',
+    tier: tag,
+    rarity: tag,
+    ovr: coach.ovr,
+    card: { kind: 'coach', ...coach, portrait: coachPortraitFor(coach.name) || fallbackPortrait },
+    createdAt: coach.pulledAt || Date.now(),
+  };
+};
 /**
  * 1 OF 1 belongs exclusively to the seven official HLTV #1 Players of the Year:
  * each is a 99 OVR champion edition with its own passport.
@@ -3332,6 +3350,7 @@ function App() {
   const [serverAlert, setServerAlert] = useState<LiveDrop | null>(null);
   const [liveInspect, setLiveInspect] = useState<InspectCard | null>(null);
   const [liveInspectOnly, setLiveInspectOnly] = useState(true);
+  const [liveCoachInspect, setLiveCoachInspect] = useState<CoachCard | null>(null);
   /** Club · manager of a feed card that is not in this club, shown on the card. */
   const [liveInspectOwner, setLiveInspectOwner] = useState('');
   const [tradeUpReveal, setTradeUpReveal] = useState<{ cards: OwnedCard[]; reward: PackCard } | null>(null);
@@ -4750,7 +4769,7 @@ function App() {
   // rebuilt from the save (certificate dates) until the server feed catches up.
   const ownedRareDrops = useMemo<LiveDrop[]>(() => {
     if (!hydrated) return [];
-    return dedupeOwnedCards(owned)
+    const playerDrops = dedupeOwnedCards(owned)
       // A club-made MY PRO card is not a pack pull, so it never joins the feed.
       .filter((card) => !card.myPro && isTickerRareDrop(card))
       .map((card) => ({
@@ -4765,10 +4784,15 @@ function App() {
         ovr: card.ovr,
         card: { ...card } as Record<string, unknown>,
         createdAt: card.pulledAt || lastActiveAt,
-      }))
+      }));
+    // This club's 85+ OVR coaches keep their feed rows after a reload.
+    const coachDrops = ownedCoaches
+      .filter((coach) => coach.ovr >= 85)
+      .map((coach) => createCoachLiveDrop(coach, coach.pulledBy || profile.nickname || 'Manager', clubLabel(profile.teamName)));
+    return [...playerDrops, ...coachDrops]
       .sort((left, right) => right.createdAt - left.createdAt)
       .slice(0, 20);
-  }, [hydrated, owned, profile.nickname, profile.teamName, lastActiveAt]);
+  }, [hydrated, owned, ownedCoaches, profile.nickname, profile.teamName, lastActiveAt]);
   const liveDropFeed = useMemo(() => [...myLiveDrops, ...ownedRareDrops], [myLiveDrops, ownedRareDrops]);
   const myProRef = useRef<OwnedCard | null>(null);
   myProRef.current = myProCard;
@@ -5570,6 +5594,13 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
             ...(coach.pulledBy ? { pulledBy: coach.pulledBy } : {}),
             ...(coach.pulledAt ? { pulledAt: coach.pulledAt } : {}),
           }));
+          const coachLiveDrops = incoming
+            .filter((coach) => coach.ovr >= 85)
+            .map((coach) => createCoachLiveDrop(coach, coach.pulledBy || profile.nickname || t('Manager'), clubLabel(profile.teamName)));
+          if (coachLiveDrops.length) {
+            setMyLiveDrops((current) => [...coachLiveDrops, ...current].slice(0, 12));
+            coachLiveDrops.forEach((drop) => { void publishLiveDrop(drop); });
+          }
           setOwnedCoaches((current) => [...current, ...incoming]);
           incoming.forEach((coach) => rememberCoachPull(coach.id, { pulledBy: coach.pulledBy, pulledAt: coach.pulledAt }));
         }
@@ -5667,7 +5698,15 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
       });
     }
     if (coachDrops.length) {
-      setOwnedCoaches((current) => [...current, ...coachDrops.map((coach) => coachCopy(coach))]);
+      const coachCopies = coachDrops.map((coach) => coachCopy(coach));
+      const coachLiveDrops = coachCopies
+        .filter((coach) => coach.ovr >= 85)
+        .map((coach) => createCoachLiveDrop(coach, coach.pulledBy || profile.nickname || t('Manager'), clubLabel(profile.teamName)));
+      if (coachLiveDrops.length) {
+        setMyLiveDrops((current) => [...coachLiveDrops, ...current].slice(0, 12));
+        coachLiveDrops.forEach((drop) => { void publishLiveDrop(drop); });
+      }
+      setOwnedCoaches((current) => [...current, ...coachCopies]);
       coachDrops.forEach((coach) => rememberCoachPull(coach.id, { pulledBy: coach.pulledBy, pulledAt: coach.pulledAt }));
     }
     setPackCoaches(coachDrops);
@@ -5762,6 +5801,24 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
       <SeasonLaunchBanner />
       <Header profile={profile} coins={coins} cloud={cloudSync} quests={quests} tradeCount={incomingTradeCount} onOpenTrades={() => { if (!cloudUserId) setToast(t('Sign in with Supabase to trade with real managers.')); else setTradeInboxOpen(true); }} onOpenQuests={() => setQuestsOpen(true)} quizDone={quizDone} onOpenQuiz={() => setQuizOpen(true)} onLogout={handleLogout} />
       <LiveDropsTicker ownDrops={liveDropFeed} onInspect={(snapshot, drop) => {
+        if (snapshot.kind === 'coach' || snapshot.category === 'coach') {
+          const resolved = coachFromSnapshot({ kind: 'coach', ...snapshot })
+            ?? COACHES.find((coach) => coach.name === String(snapshot.name ?? drop.playerName ?? ''))
+            ?? null;
+          if (resolved) {
+            const snapshotPuller = typeof snapshot.pulledBy === 'string' ? snapshot.pulledBy : '';
+            const snapshotPulledAt = Number(snapshot.pulledAt);
+            const snapshotSource = typeof snapshot.packSource === 'string' ? snapshot.packSource : '';
+            setLiveCoachInspect({
+              ...resolved,
+              ...(typeof snapshot.instanceId === 'string' && snapshot.instanceId ? { instanceId: snapshot.instanceId } : {}),
+              ...(snapshotPuller ? { pulledBy: snapshotPuller } : {}),
+              ...(Number.isFinite(snapshotPulledAt) && snapshotPulledAt > 0 ? { pulledAt: snapshotPulledAt } : {}),
+              ...(snapshotSource ? { packSource: snapshotSource } : {}),
+            });
+          }
+          return;
+        }
         // The feed carries every manager's rare pulls, so only a card this club
         // actually owns is yours: anything else is inspect-only and names its
         // real club, even when another manager happens to share your nickname.
@@ -5775,6 +5832,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
         setLiveInspectOwner(mine ? '' : `${drop.clubName} · ${drop.puller}`);
         setLiveInspect(toInspectCard(snapshot));
       }} onServerAlert={setServerAlert} />
+      {liveCoachInspect && <CoachInspectModal coach={liveCoachInspect} onClose={() => setLiveCoachInspect(null)} />}
       <div className="ultimate-content">
         {page === 'squad' && <SquadPage owned={inventory} squad={squad} setSquad={updateSquad} coachCard={coachCard} setCoachCard={setCoachCard} ownedCoaches={ownedCoachCards} coins={coins} coachStars={coachStars} coachWins={coachWins} onEvolveCoach={evolveCoachCard} tactic={tactic} setTactic={setTactic} teamRating={displayTeamOvr} chemistry={chemistry} perks={perks} tactChemBonus={perkValues.chemistry} profile={profile} onGoClub={() => setPage('club')} rosterSync={rosterSync} myPro={myProCard} onMyProPhotoChange={updateMyProPhoto} />}
         {page === 'store' && <StorePage coins={coins} level={level} dailyReadyAt={dailyReadyAt} onBuyPack={purchasePack} rosterSync={rosterSync} streak={streak} onClaimStreak={claimDailyStreak} />}

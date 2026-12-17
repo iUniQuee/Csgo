@@ -9,6 +9,7 @@
 import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js';
 import { getSupabase } from './supabase';
 import { cardTagForCard, normalizeSerialForOvr } from '../data/cardTags';
+import { coachPortraitFor } from '../data/playerPhotos';
 
 export type LiveDrop = {
   id: string;
@@ -154,22 +155,29 @@ const toDrop = (row: DropRow): LiveDrop => {
   const cardName = String(row.card_name ?? row.player_name ?? snapshot.name ?? 'Unknown card');
   const storedSerial = String(row.serial ?? snapshot.serial ?? '');
   const ovr = Math.max(0, Math.round(Number(row.ovr ?? snapshot.ovr) || 0));
-  const oneOfOne = Boolean(snapshot.oneOfOne) || storedSerial.toUpperCase() === '1 OF 1' || String(row.rarity ?? snapshot.rarity ?? '') === '1 of 1';
-  const tag = oneOfOne ? cardTagForCard({ ovr: 99, oneOfOne: true }) : cardTagForCard({ ovr, serial: storedSerial });
-  const serial = oneOfOne ? '1 OF 1' : normalizeSerialForOvr(ovr, storedSerial, String(row.id ?? snapshot.instanceId ?? cardName)) ?? '';
+  const isCoach = snapshot.kind === 'coach' || snapshot.category === 'coach';
+  const oneOfOne = !isCoach && (Boolean(snapshot.oneOfOne) || storedSerial.toUpperCase() === '1 OF 1' || String(row.rarity ?? snapshot.rarity ?? '') === '1 of 1');
+  const tag = isCoach
+    ? cardTagForCard({ ovr })
+    : oneOfOne ? cardTagForCard({ ovr: 99, oneOfOne: true }) : cardTagForCard({ ovr, serial: storedSerial });
+  const serial = isCoach ? '' : oneOfOne ? '1 OF 1' : normalizeSerialForOvr(ovr, storedSerial, String(row.id ?? snapshot.instanceId ?? cardName)) ?? '';
   const rarity = tag.name;
   const tier = tag.name;
   // The server feed can carry only the card identity columns, so rebuild a
   // minimal inspectable card from the row when there is no full snapshot.
+  const snapshotPortrait = typeof snapshot.portrait === 'string' && snapshot.portrait ? snapshot.portrait : '';
+  const coachPortrait = isCoach ? coachPortraitFor(playerName) ?? '' : '';
+  const portrait = snapshotPortrait || portraitUrl || coachPortrait;
   const card: Record<string, unknown> = {
     ...snapshot,
+    ...(isCoach ? { kind: 'coach', category: 'coach' } : {}),
     name: snapshot.name ?? playerName,
     ovr: snapshot.ovr ?? ovr,
     rarity,
     serial,
     tier,
     ...(oneOfOne ? { oneOfOne: true } : {}),
-    ...(portraitUrl ? { portrait: snapshot.portrait ?? portraitUrl } : {}),
+    ...(portrait ? { portrait } : {}),
   };
   return {
     id: String(row.id ?? `remote-${playerName}-${row.created_at ?? ''}`),
@@ -226,6 +234,7 @@ type ProfileRow = {
   club_name?: string | null;
   manager_name?: string | null;
   owned_cards?: unknown;
+  owned_coaches?: unknown;
   save_data?: unknown;
   updated_at?: string | null;
 };
@@ -263,7 +272,14 @@ const collectProfileDrops = (rows: ProfileRow[], limit: number, accept: (card: P
       Array.isArray(saving?.owned) ? saving.owned : [],
       Array.isArray(saving?.ownedCards) ? saving.ownedCards : [],
     ].flat() as Record<string, unknown>[];
-    if (!cards.length) return;
+    // Coach copies: current saves use `ownedCoaches`; older layouts use
+    // `owned_coaches` and may hold plain id strings, which are skipped.
+    const coachCopies = [
+      Array.isArray(saving?.ownedCoaches) ? saving.ownedCoaches : [],
+      Array.isArray(saving?.owned_coaches) ? saving.owned_coaches : [],
+      Array.isArray(row.owned_coaches) ? row.owned_coaches : [],
+    ].flat().filter((coach): coach is Record<string, unknown> => Boolean(coach) && typeof coach === 'object');
+    if (!cards.length && !coachCopies.length) return;
     const profile = saving?.profile && typeof saving.profile === 'object' ? saving.profile as Record<string, unknown> : null;
     const clubName = String(row.club_name ?? profile?.teamName ?? 'Club');
     const managerName = String(row.manager_name ?? profile?.nickname ?? 'A manager');
@@ -299,8 +315,51 @@ const collectProfileDrops = (rows: ProfileRow[], limit: number, accept: (card: P
         createdAt: Number.isFinite(pulledAt) && pulledAt > 0 ? pulledAt : asTime(row.updated_at) || Date.now(),
       });
     });
+    // 85+ OVR coaches saved as object copies join the server feed too.
+    coachCopies.forEach((coach) => {
+      const name = typeof coach.name === 'string' ? coach.name : '';
+      const id = typeof coach.id === 'string' ? coach.id : '';
+      if (!name || !id) return;
+      const ovr = Math.max(0, Math.round(Number(coach.ovr) || 0));
+      if (ovr < 85) return;
+      const rarity = cardTagForCard({ ovr }).name;
+      const tier = rarity;
+      if (!accept({ rarity, serial: '', tier, ovr, oneOfOne: false })) return;
+      const puller = String(coach.pulledBy ?? managerName);
+      const key = `${clubName}|coach|${String(coach.instanceId ?? id)}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      const pulledAt = Number(coach.pulledAt);
+      const portrait = coachPortraitFor(name) ?? (typeof coach.portrait === 'string' ? coach.portrait : '');
+      const normalizedCoach = {
+        ...coach,
+        kind: 'coach',
+        category: 'coach',
+        serial: '',
+        rarity,
+        tier,
+        ...(portrait ? { portrait } : {}),
+      };
+      drops.push({
+        id: `profile-coach-${String(coach.instanceId ?? id)}`,
+        playerName: name,
+        cardName: name,
+        puller,
+        clubName,
+        serial: '',
+        tier,
+        rarity,
+        ovr,
+        card: normalizedCoach,
+        createdAt: Number.isFinite(pulledAt) && pulledAt > 0 ? pulledAt : asTime(row.updated_at) || Date.now(),
+      });
+    });
   });
   return drops.filter(isSeasonOneDrop).sort((left, right) => right.createdAt - left.createdAt).slice(0, limit);
+};
+
+/**
+ * Reads every recent manager's saved cards.  return drops.filter(isSeasonOneDrop).sort((left, right) => right.createdAt - left.createdAt).slice(0, limit);
 };
 
 /**
@@ -344,13 +403,15 @@ export async function publishLiveDrop(input: LiveDropInput): Promise<boolean> {
     const user = await client.auth.getUser();
     const userId = user.data.user?.id;
     if (!userId) return false;
+    const isCoach = input.card?.kind === 'coach' || input.card?.category === 'coach';
+    const serial = isCoach ? '' : input.serial;
     // The deployed shared schema: identity plus the card's result columns.
     const sharedPayload: Record<string, unknown> = {
       user_id: userId,
       player_name: input.playerName,
       ovr: input.ovr,
       rarity: input.rarity,
-      serial: input.serial,
+      serial,
       portrait_url: portraitOf(input.card),
     };
     // Older installs created by a previous live-drops.sql still require
@@ -361,7 +422,7 @@ export async function publishLiveDrop(input: LiveDropInput): Promise<boolean> {
       card_name: input.cardName || input.playerName,
       puller: input.puller,
       club_name: input.clubName,
-      serial: input.serial,
+      serial,
       tier: input.tier,
       rarity: input.rarity,
       ovr: input.ovr,
