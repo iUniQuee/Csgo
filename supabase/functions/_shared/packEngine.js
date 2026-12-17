@@ -2446,10 +2446,10 @@ var PACK_NAMES = {
 };
 var PACK_PRICES = {
   daily: 0,
-  starter: 1e3,
-  prime: 1800,
-  wonderkid: 3800,
-  legend: 22e3
+  starter: 1500,
+  prime: 4e3,
+  wonderkid: 7500,
+  legend: 25e3
 };
 var PACK_XP = {
   daily: 40,

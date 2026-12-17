@@ -457,18 +457,18 @@ const makeTeams = (): LeagueTeam[] => Array.from({ length: 16 }, (_, index) => (
     assert.ok(Math.abs(packOddsTotal(id as keyof typeof PACK_ODDS) - 1) < 1e-9, `${id} chances sum to 100%`);
     assert.ok(odds.bands.every((band) => band.min <= band.max && band.chance > 0), `${id} bands are valid`);
   }
-  assert.deepEqual(PACK_PRICES, { daily: 0, starter: 1000, prime: 1800, wonderkid: 3800, legend: 22000 });
+  assert.deepEqual(PACK_PRICES, { daily: 0, starter: 1500, prime: 4000, wonderkid: 7500, legend: 25000 });
   assert.deepEqual(PACK_XP, { daily: 40, starter: 75, prime: 75, wonderkid: 150, legend: 150 });
   assert.equal(PACK_PITY_LIMIT, 30, 'pity limit stays 30');
   assert.equal(storeDiscount(1), 0);
   assert.equal(storeDiscount(10), 0.15);
   assert.equal(storeDiscount(35), 0.25);
-  assert.equal(packUnitPrice('starter', 1), 1000);
-  assert.equal(packUnitPrice('starter', 10), 850);
-  assert.equal(packUnitPrice('starter', 35), 750);
-  assert.equal(packUnitPrice('prime', 1), 1800);
-  assert.equal(packUnitPrice('wonderkid', 1), 3800);
-  assert.equal(packUnitPrice('legend', 35), 16500);
+  assert.equal(packUnitPrice('starter', 1), 1500);
+  assert.equal(packUnitPrice('starter', 10), 1275);
+  assert.equal(packUnitPrice('starter', 35), 1125);
+  assert.equal(packUnitPrice('prime', 1), 4000);
+  assert.equal(packUnitPrice('wonderkid', 1), 7500);
+  assert.equal(packUnitPrice('legend', 35), 18750);
   assert.equal(managerLevel(0), 1);
   assert.equal(managerLevel(2300), 5, '400+500+600+800 XP reaches level 5');
   assert.equal(managerLevel(3300), 6, 'later levels cost 1000 XP');
@@ -621,19 +621,19 @@ const makeTeams = (): LeagueTeam[] => Array.from({ length: 16 }, (_, index) => (
   const first = await handleOpenPack(body, 'u1', deps);
   assert.equal(first.status, 200, 'first request succeeds');
   assert.equal(store.calls, 1, 'first request writes once');
-  assert.equal(store.coins, 4000, '1000 coins are deducted once');
+  assert.equal(store.coins, 3500, '1500 coins are deducted once');
   const replay = await handleOpenPack(body, 'u1', deps);
   assert.equal(replay.status, 200, 'duplicate request succeeds with the stored result');
   assert.deepEqual(replay.body, first.body, 'duplicate returns the first result');
   assert.equal(store.calls, 1, 'duplicate does not call the atomic writer');
-  assert.equal(store.coins, 4000, 'duplicate does not deduct coins again');
+  assert.equal(store.coins, 3500, 'duplicate does not deduct coins again');
 
   const poorId = '22222222-2222-4222-8222-222222222222';
   const poorResult = await handleOpenPack({ requestId: poorId, packId: 'legend', quantity: 1, source: 'paid', clientPity: 0 }, 'u1', deps);
   assert.equal(poorResult.status, 402, 'short balance is rejected');
   assert.equal((poorResult.body.error as { code: string }).code, 'INSUFFICIENT_COINS');
   assert.equal(store.calls, 1, 'rejected purchase never calls the atomic writer');
-  assert.equal(store.coins, 4000, 'rejected purchase leaves coins untouched');
+  assert.equal(store.coins, 3500, 'rejected purchase leaves coins untouched');
   assert.equal(store.purchases.has(poorId), false, 'rejected purchase stores no idempotency row');
 
   const rewardResult = await handleOpenPack({ requestId: '33333333-3333-4333-8333-333333333333', packId: 'prime', quantity: 1, source: 'reward', clientPity: 0 }, 'u1', deps);

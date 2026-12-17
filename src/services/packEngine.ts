@@ -102,10 +102,10 @@ export const PACK_NAMES: Record<PackId, string> = {
 
 export const PACK_PRICES: Record<PackId, number> = {
   daily: 0,
-  starter: 1000,
-  prime: 1800,
-  wonderkid: 3800,
-  legend: 22000,
+  starter: 1500,
+  prime: 4000,
+  wonderkid: 7500,
+  legend: 25000,
 };
 
 export const PACK_XP: Record<PackId, number> = {
