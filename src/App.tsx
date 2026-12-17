@@ -6432,7 +6432,6 @@ function CoachInspectModal({ coach, onClose, action, evolution, save, pull }: { 
             <button type="button" className="primary-button coach-evolve-button" disabled={!ready} onClick={() => setEvolveOpen(true)}>{ready ? <><Star size={14} /> {t('Evolve to')} ★{next.star}</> : <><Lock size={13} /> {t('Wins or coins not met')}</>}</button>
           </div>
           : <div className="coach-maxed"><Star size={14} /> {t('★5 MAX · fully evolved')}</div>)}
-        <p className="card-inspect-note">{t('Head coaches fill the sixth squad slot: chemistry and tactical OVR boosts apply to your active five.')}</p>
         {save && <>
           <button
             type="button"
@@ -9989,9 +9988,9 @@ function ProfilePage({ profile, setProfile, managerXp, trophies, career, myPro, 
             <button type="button" onClick={save} className="primary-button profile-save"><Pencil size={14} /> {t('Save')}</button>
           </div>
         </div>}
+        <AchievementsPanel ctx={achievementCtx} state={safeAchievements} activeTitle={profile?.title} extraTitles={safeClaims.includes(ALBUM_TOTAL_CARDS) ? [GRAND_COLLECTOR_TITLE] : []} onClaim={onClaimAchievement} onEquipTitle={onEquipTitle} />
       </div>
     </div>
-    <AchievementsPanel ctx={achievementCtx} state={safeAchievements} activeTitle={profile?.title} extraTitles={safeClaims.includes(ALBUM_TOTAL_CARDS) ? [GRAND_COLLECTOR_TITLE] : []} onClaim={onClaimAchievement} onEquipTitle={onEquipTitle} />
     {saved && <div className="toast profile-save-toast" role="status"><BadgeCheck size={17} /> {t('Profile Saved!')}</div>}
     {rewardsOpen && <LevelRewardsModal managerXp={managerXp} onClose={() => setRewardsOpen(false)} />}
   </>;
