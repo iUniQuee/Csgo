@@ -9,7 +9,7 @@ import {
   buildSchedule,
   type LeagueFixture,
 } from '../src/utils/leagueTable';
-import { dayClubDivisions, divisionSeats, humanStandingMatchesFixtures, recordedPlayedByClub, type SharedStanding } from '../src/services/standingsService';
+import { dayClubDivisions, divisionSeats, fetchAllPages, humanStandingMatchesFixtures, recordedPlayedByClub, type SharedStanding } from '../src/services/standingsService';
 import { repairSeasonNumber } from '../src/utils/seasonNumber';
 import { reconcileSerialCards, serialClaimKey } from '../src/services/cardSerialService';
 import { dedupeOwnedCards } from '../src/utils/cardCollection';
@@ -1512,6 +1512,20 @@ for (const mapId of ['Mirage', 'Ancient', 'Dust2', 'Anubis'] as const) {
   assert.doesNotMatch(fixSql, /delete\s+from\s+public\.league_rounds/i);
   assert.doesNotMatch(fixSql, /delete\s+from\s+public\.league_round_replay/i);
   assert.doesNotMatch(fixSql, /delete\s+from\s+public\.(cards|owned|coins)/i);
+}
+
+
+// Supabase caps one response at 1,000 rows; fetchLockedFixtures must page.
+{
+  const allRows = Array.from({ length: 1895 }, (_, index) => ({ index }));
+  const calls: Array<[number, number]> = [];
+  const fetched = await fetchAllPages(async (from, to) => {
+    calls.push([from, to]);
+    return allRows.slice(from, to + 1);
+  }, 1000);
+  assert.equal(fetched.length, 1895, 'all 1,895 league_rounds rows are fetched');
+  assert.deepEqual(calls, [[0, 999], [1000, 1999]], 'two 1,000-row pages are requested');
+  assert.deepEqual(fetched, allRows, 'page order and contents are preserved');
 }
 
 console.log('league reset tests passed');

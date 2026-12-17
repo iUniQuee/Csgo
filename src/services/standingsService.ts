@@ -227,6 +227,25 @@ const deadlined = <T>(task: PromiseLike<T>, fallback: T, ms = NETWORK_DEADLINE_M
     .finally(() => { if (timer !== undefined) clearTimeout(timer); });
 };
 
+/**
+ * Reads every page of a Supabase query. Supabase caps one response at 1,000
+ * rows, so a single `.limit(4000)` silently drops the rest of a league day.
+ */
+export const fetchAllPages = async <T>(
+  fetchPage: (from: number, to: number) => Promise<T[]>,
+  pageSize = 1000,
+): Promise<T[]> => {
+  const size = Math.max(1, Math.floor(pageSize));
+  const rows: T[] = [];
+  for (let pageIndex = 0; pageIndex < 100; pageIndex += 1) {
+    const from = pageIndex * size;
+    const page = await fetchPage(from, from + size - 1);
+    rows.push(...page);
+    if (page.length < size) break;
+  }
+  return rows;
+};
+
 /** A rival club's true Team OVR and the power its fixtures are weighted by. */
 export type ClubRating = {
   ovr: number;
@@ -1093,19 +1112,27 @@ export const standingsService = {
     const client = getSupabase();
     if (!client) return [];
     try {
-      let query = client
-        .from(ROUND_TABLE)
-        .select(ROUND_COLUMNS)
-        .eq('season', clampSeason(season))
-        .eq('day_key', dayKey);
-      if (division !== undefined) query = query.eq('division', clampDivision(division));
-      const { data, error } = await deadlined(
-        query.order('round', { ascending: true }).limit(4000)
-          .then((response) => response as { data: RoundDbRow[] | null; error: unknown }),
-        { data: null, error: TIMEOUT_ERROR },
-      );
-      if (error) throw error;
-      return ((data ?? []) as RoundDbRow[]).flatMap((raw) => {
+      const rows = await fetchAllPages<RoundDbRow>(async (from, to) => {
+        let query = client
+          .from(ROUND_TABLE)
+          .select(ROUND_COLUMNS)
+          .eq('season', clampSeason(season))
+          .eq('day_key', dayKey);
+        if (division !== undefined) query = query.eq('division', clampDivision(division));
+        const { data, error } = await deadlined(
+          query
+            .order('division', { ascending: true })
+            .order('round', { ascending: true })
+            .order('home_id', { ascending: true })
+            .order('away_id', { ascending: true })
+            .range(from, to)
+            .then((response) => response as { data: RoundDbRow[] | null; error: unknown }),
+          { data: null, error: TIMEOUT_ERROR },
+        );
+        if (error) throw error;
+        return (data ?? []) as RoundDbRow[];
+      }, 1000);
+      return rows.flatMap((raw) => {
         const homeId = text(raw.home_id);
         const awayId = text(raw.away_id);
         if (!homeId || !awayId) return [];
