@@ -8311,66 +8311,76 @@ html[lang="mn"] .fut-card.master-card.coach-fut-card .card-body .card-stats.coac
   filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .95)) drop-shadow(0 0 6px rgba(226, 184, 90, .5)) !important;
 }
 
-/* ==== Coach luxury edition: black marble, gold veins, ornate gold frame ====
+
+/* ==== Coach luxury edition: black marble + rarity-accent frame, pill and ink ====
    Applies to every coach card (coach-fut-card). Player grade-* rules are not
-   touched. Each coach keeps its OVR/rarity accent via --tier-color, set inline
+   touched. Each coach takes its OVR/rarity accent from --tier-color, set inline
    by MasterCard (Common bronze, Uncommon silver, Rare emerald, Legendary gold,
-   Epic ruby, Mythic violet, Wonderkid blue, OTW red, 1 OF 1 platinum). */
+   Epic ruby, Mythic violet, Wonderkid blue, OTW red, 1 OF 1 platinum). The
+   accent drives the frame, COACH pill, name, divider, face tint and portrait
+   backlight, while the marble base stays black. */
 .fut-card.master-card.coach-fut-card {
   --coach-accent: var(--tier-color, #d4af37);
+  --coach-light: color-mix(in srgb, var(--coach-accent) 30%, #ffffff);
+  --coach-deep: color-mix(in srgb, var(--coach-accent) 62%, #08070a);
   --frame-metal:
-    repeating-linear-gradient(112deg, rgba(255, 246, 214, .22) 0 1px, rgba(70, 46, 8, .12) 1px 3px, transparent 3px 7px),
+    repeating-linear-gradient(112deg, rgba(255, 255, 255, .2) 0 1px, rgba(0, 0, 0, .16) 1px 3px, transparent 3px 7px),
     linear-gradient(135deg,
-      #fff6d5 0%, #e6c069 12%, #a8792a 24%, #f7de9a 38%, #c4943c 52%,
-      #8a6220 66%, #f0d384 80%, #7a5518 92%, #c9a04c 100%);
-  --frame-edge: #f5dc9b;
-  --frame-line: #e2b85a;
-  --frame-line-2: rgba(52, 34, 6, .88);
-  --frame-glow: rgba(226, 184, 90, .55);
-  --frame-glow-strong: rgba(250, 214, 130, .85);
+      var(--coach-light) 0%,
+      var(--coach-accent) 14%,
+      var(--coach-deep) 30%,
+      color-mix(in srgb, var(--coach-accent) 32%, #ffffff) 46%,
+      color-mix(in srgb, var(--coach-accent) 76%, #0b1220) 62%,
+      var(--coach-accent) 78%,
+      color-mix(in srgb, var(--coach-accent) 45%, #000000) 100%);
+  --frame-edge: var(--coach-light);
+  --frame-line: var(--coach-accent);
+  --frame-line-2: rgba(12, 8, 6, .88);
+  --frame-glow: color-mix(in srgb, var(--coach-accent) 60%, transparent);
+  --frame-glow-strong: color-mix(in srgb, var(--coach-accent) 85%, #ffffff);
   background: var(--frame-metal) !important;
   background-size: 200% 200% !important;
-  border-color: #e9c877 !important;
+  border-color: var(--coach-light) !important;
   box-shadow:
-    0 0 0 1px #f7e3a8,
-    0 0 0 2px rgba(30, 20, 4, .92),
-    0 0 18px color-mix(in srgb, var(--coach-accent) 55%, rgba(226, 184, 90, .35)),
-    0 0 42px color-mix(in srgb, var(--coach-accent) 26%, transparent),
+    0 0 0 1px var(--coach-light),
+    0 0 0 2px rgba(16, 12, 6, .92),
+    0 0 18px color-mix(in srgb, var(--coach-accent) 55%, transparent),
+    0 0 42px color-mix(in srgb, var(--coach-accent) 28%, transparent),
     0 14px 26px rgba(2, 6, 23, .55) !important;
 }
 .fut-card.master-card.coach-fut-card:hover {
   box-shadow:
-    0 0 0 1px #fff0c2,
-    0 0 0 2px rgba(30, 20, 4, .92),
-    0 0 24px color-mix(in srgb, var(--coach-accent) 65%, rgba(226, 184, 90, .3)),
-    0 0 52px color-mix(in srgb, var(--coach-accent) 34%, transparent),
+    0 0 0 1px var(--coach-light),
+    0 0 0 2px rgba(16, 12, 6, .92),
+    0 0 24px color-mix(in srgb, var(--coach-accent) 68%, transparent),
+    0 0 52px color-mix(in srgb, var(--coach-accent) 36%, transparent),
     0 18px 30px rgba(2, 6, 23, .58) !important;
 }
-/* Ornate gold bevel: pale gold outer edge, gold middle line with accent glow, dark groove. */
-.fut-card.master-card.coach-fut-card > .card-border.outer { border-color: rgba(255, 240, 196, .96) !important; }
+/* Rarity-coloured bevel: bright accent edge, accent middle line, dark groove. */
+.fut-card.master-card.coach-fut-card > .card-border.outer { border-color: color-mix(in srgb, var(--coach-accent) 45%, #ffffff) !important; }
 .fut-card.master-card.coach-fut-card > .card-border.middle {
-  border-color: #e2b85a !important;
+  border-color: var(--coach-accent) !important;
   box-shadow:
-    0 0 6px color-mix(in srgb, var(--coach-accent) 55%, transparent),
-    inset 0 0 5px color-mix(in srgb, var(--coach-accent) 40%, transparent) !important;
+    0 0 7px color-mix(in srgb, var(--coach-accent) 70%, transparent),
+    inset 0 0 6px color-mix(in srgb, var(--coach-accent) 50%, transparent) !important;
   animation: none !important;
 }
-.fut-card.master-card.coach-fut-card > .card-border.inner { border-color: rgba(200, 160, 74, .6) !important; }
+.fut-card.master-card.coach-fut-card > .card-border.inner { border-color: color-mix(in srgb, var(--coach-accent) 70%, #0b1220) !important; }
 .fut-card.master-card.coach-fut-card::after { display: none !important; }
 
-/* Black marble face with gold veins, gold dust and a faint rarity accent glow. */
+/* Black marble face with accent-tinted veins, dust and rarity wash. */
 .fut-card.master-card.coach-fut-card > .card-shield {
   background:
-    radial-gradient(1.2px 1.2px at 14% 22%, rgba(255, 228, 150, .9), transparent 100%),
-    radial-gradient(1px 1px at 82% 18%, rgba(255, 236, 176, .75), transparent 100%),
-    radial-gradient(1.4px 1.4px at 68% 74%, rgba(255, 224, 140, .7), transparent 100%),
-    radial-gradient(1px 1px at 26% 84%, rgba(255, 236, 176, .65), transparent 100%),
-    linear-gradient(118deg, transparent 20%, rgba(226, 184, 90, .38) 20.3%, transparent 21.2%, transparent 62%, rgba(240, 204, 120, .26) 62.4%, transparent 63.4%),
-    linear-gradient(64deg, transparent 34%, rgba(240, 204, 120, .24) 34.4%, transparent 35.4%),
-    radial-gradient(120% 70% at 50% -6%, rgba(226, 184, 90, .24), transparent 62%),
-    radial-gradient(85% 50% at 50% 112%, color-mix(in srgb, var(--coach-accent) 34%, transparent), transparent 72%),
-    linear-gradient(170deg, #17130c 0%, #0a0806 48%, #14100a 100%) !important;
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--coach-accent) 45%, rgba(226, 184, 90, .3)), inset 0 0 26px rgba(0, 0, 0, .68) !important;
+    radial-gradient(1.2px 1.2px at 14% 22%, color-mix(in srgb, var(--coach-accent) 35%, #ffffff), transparent 100%),
+    radial-gradient(1px 1px at 82% 18%, color-mix(in srgb, var(--coach-accent) 45%, #ffffff), transparent 100%),
+    radial-gradient(1.4px 1.4px at 68% 74%, color-mix(in srgb, var(--coach-accent) 55%, #ffffff), transparent 100%),
+    radial-gradient(1px 1px at 26% 84%, color-mix(in srgb, var(--coach-accent) 45%, #ffffff), transparent 100%),
+    linear-gradient(118deg, transparent 20%, color-mix(in srgb, var(--coach-accent) 62%, transparent) 20.3%, transparent 21.4%, transparent 62%, color-mix(in srgb, var(--coach-accent) 38%, transparent) 62.4%, transparent 63.6%),
+    linear-gradient(64deg, transparent 34%, color-mix(in srgb, var(--coach-accent) 32%, transparent) 34.4%, transparent 35.6%),
+    radial-gradient(120% 70% at 50% -6%, color-mix(in srgb, var(--coach-accent) 34%, transparent), transparent 62%),
+    radial-gradient(85% 50% at 50% 112%, color-mix(in srgb, var(--coach-accent) 30%, transparent), transparent 72%),
+    linear-gradient(170deg, #15120f 0%, #090807 48%, #12100c 100%) !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--coach-accent) 45%, transparent), inset 0 0 26px rgba(0, 0, 0, .68) !important;
 }
 .fut-card.master-card.coach-fut-card > .card-shield::before {
   content: "" !important;
@@ -8379,28 +8389,28 @@ html[lang="mn"] .fut-card.master-card.coach-fut-card .card-body .card-stats.coac
   inset: 0;
   border-radius: inherit;
   pointer-events: none;
-  opacity: .7;
+  opacity: .72;
   background:
-    linear-gradient(124deg, transparent 0 14%, rgba(240, 204, 120, .44) 14% 14.25%, transparent 14.25% 32%, rgba(255, 228, 150, .28) 32% 32.2%, transparent 32.2% 100%),
-    linear-gradient(56deg, transparent 0 70%, rgba(226, 184, 90, .4) 70% 70.25%, transparent 70.25% 84%, rgba(255, 236, 176, .24) 84% 84.2%, transparent 84.2% 100%),
-    radial-gradient(60% 34% at 50% 100%, rgba(226, 184, 90, .26), transparent 72%);
+    linear-gradient(124deg, transparent 0 14%, color-mix(in srgb, var(--coach-accent) 66%, #ffffff) 14% 14.25%, transparent 14.25% 32%, color-mix(in srgb, var(--coach-accent) 44%, transparent) 32% 32.2%, transparent 32.2% 100%),
+    linear-gradient(56deg, transparent 0 70%, color-mix(in srgb, var(--coach-accent) 58%, transparent) 70% 70.25%, transparent 70.25% 84%, color-mix(in srgb, var(--coach-accent) 40%, #ffffff) 84% 84.2%, transparent 84.2% 100%),
+    radial-gradient(60% 34% at 50% 100%, color-mix(in srgb, var(--coach-accent) 30%, transparent), transparent 72%);
 }
 
-/* Portrait: dark tactical command room + golden backlight + rarity accent glow. */
+/* Portrait: dark tactical command room + rarity accent backlight. */
 .fut-card.master-card.coach-fut-card .card-body > .coach-fut-portrait {
-  border-color: #e6c069 !important;
+  border-color: color-mix(in srgb, var(--coach-accent) 55%, #ffffff) !important;
   background:
-    repeating-linear-gradient(0deg, rgba(226, 184, 90, .08) 0 1px, transparent 1px 14px),
-    repeating-linear-gradient(90deg, rgba(226, 184, 90, .08) 0 1px, transparent 1px 14px),
-    radial-gradient(48% 42% at 50% 38%, rgba(244, 210, 126, .44), transparent 72%),
-    radial-gradient(70% 46% at 50% 104%, color-mix(in srgb, var(--coach-accent) 38%, rgba(226, 184, 90, .25)), transparent 72%),
-    radial-gradient(70% 62% at 50% 50%, rgba(110, 76, 20, .48), rgba(22, 16, 9, .68) 58%, transparent 86%),
-    linear-gradient(180deg, #100d09 0%, #241b0f 42%, #15110b 72%, #090705 100%) !important;
+    repeating-linear-gradient(0deg, color-mix(in srgb, var(--coach-accent) 18%, transparent) 0 1px, transparent 1px 14px),
+    repeating-linear-gradient(90deg, color-mix(in srgb, var(--coach-accent) 18%, transparent) 0 1px, transparent 1px 14px),
+    radial-gradient(48% 42% at 50% 38%, color-mix(in srgb, var(--coach-accent) 58%, transparent), transparent 72%),
+    radial-gradient(70% 46% at 50% 104%, color-mix(in srgb, var(--coach-accent) 52%, transparent), transparent 72%),
+    radial-gradient(70% 62% at 50% 50%, color-mix(in srgb, var(--coach-accent) 36%, #1a1209), rgba(18, 14, 10, .7) 58%, transparent 86%),
+    linear-gradient(180deg, #0e0c0a 0%, #1e1811 42%, #13100c 72%, #080706 100%) !important;
   box-shadow:
-    inset 0 0 0 1px rgba(18, 12, 4, .82),
-    0 0 0 1px color-mix(in srgb, var(--coach-accent) 50%, rgba(240, 204, 120, .4)),
-    0 0 14px color-mix(in srgb, var(--coach-accent) 48%, rgba(226, 184, 90, .25)),
-    inset 0 0 22px rgba(226, 184, 90, .38) !important;
+    inset 0 0 0 1px rgba(14, 10, 6, .84),
+    0 0 0 1px color-mix(in srgb, var(--coach-accent) 65%, transparent),
+    0 0 14px color-mix(in srgb, var(--coach-accent) 60%, transparent),
+    inset 0 0 22px color-mix(in srgb, var(--coach-accent) 42%, transparent) !important;
 }
 .fut-card.master-card.coach-fut-card .coach-fut-portrait::before {
   content: "" !important;
@@ -8410,9 +8420,9 @@ html[lang="mn"] .fut-card.master-card.coach-fut-card .card-body .card-stats.coac
   z-index: 3 !important;
   pointer-events: none;
   background:
-    linear-gradient(90deg, transparent 0 6%, rgba(226, 184, 90, .16) 6% 6.5%, transparent 6.5% 93.5%, rgba(226, 184, 90, .16) 93.5% 94%, transparent 94% 100%),
-    linear-gradient(0deg, transparent 0 90%, rgba(226, 184, 90, .14) 90% 91%, transparent 91% 100%),
-    radial-gradient(46% 34% at 50% 42%, color-mix(in srgb, var(--coach-accent) 24%, transparent), transparent 74%) !important;
+    linear-gradient(90deg, transparent 0 6%, color-mix(in srgb, var(--coach-accent) 28%, transparent) 6% 6.5%, transparent 6.5% 93.5%, color-mix(in srgb, var(--coach-accent) 28%, transparent) 93.5% 94%, transparent 94% 100%),
+    linear-gradient(0deg, transparent 0 90%, color-mix(in srgb, var(--coach-accent) 24%, transparent) 90% 91%, transparent 91% 100%),
+    radial-gradient(46% 34% at 50% 42%, color-mix(in srgb, var(--coach-accent) 28%, transparent), transparent 74%) !important;
   mix-blend-mode: screen;
 }
 .fut-card.master-card.coach-fut-card .coach-fut-portrait::after {
@@ -8423,56 +8433,65 @@ html[lang="mn"] .fut-card.master-card.coach-fut-card .card-body .card-stats.coac
   z-index: 4 !important;
   pointer-events: none;
   background:
-    radial-gradient(70% 28% at 50% 108%, color-mix(in srgb, var(--coach-accent) 30%, rgba(226, 184, 90, .2)), transparent 72%),
-    linear-gradient(180deg, rgba(10, 8, 4, .34) 0%, transparent 22%, transparent 72%, rgba(10, 8, 4, .5) 100%) !important;
+    radial-gradient(70% 28% at 50% 108%, color-mix(in srgb, var(--coach-accent) 40%, transparent), transparent 72%),
+    linear-gradient(180deg, rgba(8, 6, 4, .36) 0%, transparent 22%, transparent 72%, rgba(8, 6, 4, .52) 100%) !important;
 }
 .fut-card.master-card.coach-fut-card .coach-fut-portrait .coach-portrait-img {
   position: relative;
   z-index: 2;
-  filter: saturate(1.04) contrast(1.04) drop-shadow(0 5px 8px rgba(10, 8, 4, .5)) !important;
+  filter: saturate(1.04) contrast(1.04) drop-shadow(0 5px 8px rgba(8, 6, 4, .5)) !important;
 }
 
-/* Gold metal COACH pill with dark ink and rarity accent glow. */
+/* Rarity-metal COACH pill with glowing white ink. */
 .fut-card.master-card.coach-fut-card .card-body .card-role {
-  border: 1px solid #fff0c2 !important;
+  border: 1px solid color-mix(in srgb, var(--coach-accent) 40%, #ffffff) !important;
   background:
-    linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, .55) 48%, transparent 64%),
-    linear-gradient(180deg, #fff6d5 0%, #f0d384 22%, #d4a84a 54%, #a67c28 82%, #6e5016 100%) !important;
-  color: #2a1c04 !important;
+    linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, .5) 48%, transparent 64%),
+    linear-gradient(180deg,
+      color-mix(in srgb, var(--coach-accent) 38%, #ffffff) 0%,
+      color-mix(in srgb, var(--coach-accent) 78%, #ffffff) 26%,
+      var(--coach-accent) 58%,
+      color-mix(in srgb, var(--coach-accent) 72%, #000000) 84%,
+      color-mix(in srgb, var(--coach-accent) 48%, #000000) 100%) !important;
+  color: #ffffff !important;
   letter-spacing: .14em !important;
-  text-shadow: 0 1px 0 rgba(255, 248, 220, .6) !important;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .88), 0 0 6px rgba(255, 255, 255, .3) !important;
   box-shadow:
-    0 0 10px color-mix(in srgb, var(--coach-accent) 55%, rgba(226, 184, 90, .35)),
-    inset 0 1px 0 rgba(255, 250, 228, .85),
-    inset 0 -1px 0 rgba(64, 44, 8, .5) !important;
+    0 0 11px color-mix(in srgb, var(--coach-accent) 68%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, .8),
+    inset 0 -1px 0 rgba(0, 0, 0, .42) !important;
 }
 
-/* Gold name, glowing white team and +4 / +1 bonuses, gold labels. */
+/* Rarity-gradient name, glowing white team and +4 / +1, accent-tinted labels. */
 .fut-card.master-card.coach-fut-card .card-body .card-name {
-  background: linear-gradient(180deg, #fffbe8 0%, #fbe7a8 38%, #e2b85a 70%, #a67c28 100%) !important;
+  background: linear-gradient(180deg,
+    color-mix(in srgb, var(--coach-accent) 24%, #ffffff) 0%,
+    color-mix(in srgb, var(--coach-accent) 72%, #ffffff) 34%,
+    var(--coach-accent) 68%,
+    color-mix(in srgb, var(--coach-accent) 62%, #000000) 100%) !important;
   -webkit-background-clip: text !important;
   background-clip: text !important;
   -webkit-text-fill-color: transparent !important;
-  color: #fbe7a8 !important;
+  color: var(--coach-accent) !important;
   text-shadow: none !important;
-  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .92)) drop-shadow(0 0 8px rgba(226, 184, 90, .5)) !important;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .92)) drop-shadow(0 0 8px color-mix(in srgb, var(--coach-accent) 55%, transparent)) !important;
   letter-spacing: .06em !important;
 }
 .fut-card.master-card.coach-fut-card .card-body .card-team {
   color: #fffdf5 !important;
   opacity: 1 !important;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, .88), 0 0 8px rgba(255, 246, 214, .45) !important;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .88), 0 0 8px color-mix(in srgb, var(--coach-accent) 50%, transparent) !important;
 }
 .fut-card.master-card.coach-fut-card .card-team .country-flag-svg {
-  border-color: rgba(255, 240, 196, .85) !important;
-  box-shadow: 0 0 6px color-mix(in srgb, var(--coach-accent) 45%, transparent) !important;
+  border-color: color-mix(in srgb, var(--coach-accent) 55%, #ffffff) !important;
+  box-shadow: 0 0 6px color-mix(in srgb, var(--coach-accent) 55%, transparent) !important;
 }
 .fut-card.master-card.coach-fut-card .card-body .card-stats.coach-fut-stats {
-  border-top-color: rgba(226, 184, 90, .6) !important;
-  color: #e2b85a !important;
+  border-top-color: color-mix(in srgb, var(--coach-accent) 70%, transparent) !important;
+  color: color-mix(in srgb, var(--coach-accent) 76%, #ffffff) !important;
 }
 .fut-card.master-card.coach-fut-card .card-stats > span + span {
-  border-left-color: color-mix(in srgb, var(--coach-accent) 55%, rgba(226, 184, 90, .4)) !important;
+  border-left-color: color-mix(in srgb, var(--coach-accent) 62%, transparent) !important;
 }
 .fut-card.master-card.coach-fut-card .card-stats b {
   background: linear-gradient(180deg, #ffffff 0%, #fffdf5 40%, #efe6d0 78%, #c9b98f 100%) !important;
@@ -8481,5 +8500,5 @@ html[lang="mn"] .fut-card.master-card.coach-fut-card .card-body .card-stats.coac
   -webkit-text-fill-color: transparent !important;
   color: #fffdf5 !important;
   text-shadow: none !important;
-  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .95)) drop-shadow(0 0 6px rgba(255, 246, 214, .55)) !important;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .95)) drop-shadow(0 0 6px color-mix(in srgb, var(--coach-accent) 58%, transparent)) !important;
 }
