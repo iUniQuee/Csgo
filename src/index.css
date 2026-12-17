@@ -8554,3 +8554,323 @@ html[lang="mn"] .fut-card.master-card.coach-fut-card .card-body .card-stats.coac
   letter-spacing: .12em;
   color: #fde68a;
 }
+
+/* ==== Official card back: dark carbon fiber neon certificate ====
+   Applies to every non-1 OF 1 card. The classic gold 1 OF 1 back keeps
+   its own .is-one-of-one-back markup and CSS completely untouched. */
+.card-flip-face.is-back > .card-back.cb-back {
+  position: relative;
+  inset: auto;
+  z-index: 1;
+  display: flex;
+  width: 100%;
+  height: 100%;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 5px;
+  overflow: hidden;
+  border: 1.5px solid var(--cb-accent);
+  border-radius: 14px;
+  padding: 10px 10px 8px;
+  background:
+    radial-gradient(circle at 0% 0%, var(--cb-accent-soft), transparent 30%),
+    radial-gradient(circle at 100% 100%, var(--cb-accent-soft), transparent 32%),
+    repeating-linear-gradient(45deg, rgba(255, 255, 255, .03) 0 1px, transparent 1px 4px),
+    repeating-linear-gradient(-45deg, rgba(255, 255, 255, .025) 0 1px, transparent 1px 4px),
+    linear-gradient(160deg, #101116 0%, #07080b 52%, #0c0d12 100%);
+  box-shadow:
+    0 0 10px var(--cb-accent-glow),
+    inset 0 0 14px var(--cb-accent-soft),
+    inset 0 0 0 1px rgba(255, 255, 255, .04),
+    0 12px 24px rgba(0, 0, 0, .55);
+  color: #e2e8f0;
+  text-align: left;
+  line-height: 1.1;
+  transition: none;
+}
+.card-back.cb-back,
+.card-back.cb-back * { box-sizing: border-box; }
+.card-back.cb-back::before {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  z-index: 0;
+  border: 1px solid var(--cb-accent-border);
+  border-radius: 10px;
+  box-shadow: inset 0 0 10px var(--cb-accent-soft);
+  pointer-events: none;
+}
+.card-back.cb-back > * { position: relative; z-index: 1; min-width: 0; }
+.card-back.cb-back .cb-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  min-width: 0;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--cb-accent-border);
+  font-size: 6.5px;
+  font-weight: 900;
+  letter-spacing: .08em;
+  line-height: 1.1;
+  color: #cbd5e1;
+  white-space: nowrap;
+}
+.card-back.cb-back .cb-top span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.card-back.cb-back .cb-top i {
+  flex: none;
+  font-style: normal;
+  font-weight: 900;
+  letter-spacing: .06em;
+  color: var(--cb-accent);
+  text-shadow: 0 0 6px var(--cb-accent-glow);
+}
+.card-back.cb-back .cb-serial-frame {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  min-width: 0;
+  padding: 6px 5px;
+  border: 1px solid var(--cb-accent);
+  border-radius: 7px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, .04), var(--cb-accent-soft));
+  box-shadow: 0 0 10px var(--cb-accent-glow), inset 0 0 8px var(--cb-accent-soft);
+  text-align: center;
+}
+.card-back.cb-back .cb-serial-kicker {
+  font-size: 5.5px;
+  font-weight: 900;
+  letter-spacing: .22em;
+  line-height: 1;
+  color: var(--cb-accent);
+}
+.card-back.cb-back .cb-serial-title {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 900;
+  letter-spacing: .02em;
+  line-height: 1.05;
+  color: #ffffff;
+  text-shadow: 0 0 8px var(--cb-accent-glow);
+  white-space: nowrap;
+}
+.card-back.cb-back .cb-serial-number {
+  font-size: 7.5px;
+  font-weight: 800;
+  letter-spacing: .04em;
+  line-height: 1.1;
+  color: var(--cb-accent);
+  white-space: nowrap;
+}
+.card-back.cb-back .cb-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 3px;
+  min-width: 0;
+}
+.card-back.cb-back .cb-stats.is-two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.card-back.cb-back .cb-stat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  min-width: 0;
+  padding: 4px 2px;
+  border: 1px solid rgba(148, 163, 184, .25);
+  border-radius: 5px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, .05), rgba(255, 255, 255, .015));
+  box-shadow: inset 0 0 6px rgba(255, 255, 255, .02);
+}
+.card-back.cb-back .cb-stat small {
+  font-size: 5.5px;
+  font-weight: 900;
+  letter-spacing: .1em;
+  line-height: 1;
+  color: #94a3b8;
+  white-space: nowrap;
+}
+.card-back.cb-back .cb-stat b {
+  font-size: 14px;
+  font-weight: 900;
+  line-height: 1;
+  color: var(--cb-accent);
+  text-shadow: 0 0 7px var(--cb-accent-glow);
+  font-variant-numeric: tabular-nums;
+}
+.card-back.cb-back .cb-section {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.card-back.cb-back .cb-heading {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin: 0;
+  font-size: 7px;
+  font-weight: 900;
+  letter-spacing: .04em;
+  line-height: 1.1;
+  color: #f1f5f9;
+  text-transform: uppercase;
+}
+.card-back.cb-back .cb-heading::before {
+  content: '';
+  width: 4px;
+  height: 4px;
+  flex: none;
+  border-radius: 1px;
+  background: var(--cb-accent);
+  box-shadow: 0 0 5px var(--cb-accent-glow);
+  transform: rotate(45deg);
+}
+.card-back.cb-back .cb-rows { display: grid; gap: 2px; min-width: 0; }
+.card-back.cb-back .cb-row { display: flex; flex-direction: column; gap: 0; min-width: 0; }
+.card-back.cb-back .cb-row small {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 5px;
+  font-weight: 800;
+  letter-spacing: .05em;
+  line-height: 1.15;
+  color: #94a3b8;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.card-back.cb-back .cb-row small::before {
+  content: '';
+  width: 3px;
+  height: 3px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--cb-accent);
+  box-shadow: 0 0 4px var(--cb-accent-glow);
+}
+.card-back.cb-back .cb-row b {
+  font-size: 8.5px;
+  font-weight: 800;
+  line-height: 1.15;
+  color: #f8fafc;
+  overflow-wrap: anywhere;
+}
+.card-back.cb-back .cb-career {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px;
+  min-width: 0;
+}
+.card-back.cb-back .cb-career-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px;
+  min-width: 0;
+  padding: 3px 4px;
+  border: 1px solid rgba(148, 163, 184, .24);
+  border-radius: 5px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, .05), rgba(255, 255, 255, .015));
+}
+.card-back.cb-back .cb-career-item small {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 5px;
+  font-weight: 800;
+  letter-spacing: .04em;
+  line-height: 1.1;
+  color: #94a3b8;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.card-back.cb-back .cb-career-item b {
+  flex: none;
+  font-size: 9px;
+  font-weight: 900;
+  line-height: 1.1;
+  color: var(--cb-accent);
+  text-shadow: 0 0 6px var(--cb-accent-glow);
+  font-variant-numeric: tabular-nums;
+}
+.card-back.cb-back .cb-foot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  min-width: 0;
+  margin-top: auto;
+  padding-top: 3px;
+  border-top: 1px solid var(--cb-accent-border);
+  text-align: center;
+}
+.card-back.cb-back .cb-emblem {
+  display: block;
+  width: 24px;
+  height: 27px;
+  margin-bottom: 1px;
+  color: var(--cb-accent);
+  filter: drop-shadow(0 0 5px var(--cb-accent-glow));
+}
+.card-back.cb-back .cb-emblem svg { display: block; width: 100%; height: 100%; }
+.card-back.cb-back .cb-champion {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 4.8px;
+  font-weight: 800;
+  letter-spacing: .06em;
+  line-height: 1.1;
+  color: #cbd5e1;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.card-back.cb-back .cb-certified {
+  max-width: 100%;
+  font-size: 6.5px;
+  font-weight: 900;
+  letter-spacing: .06em;
+  line-height: 1.1;
+  color: var(--cb-accent);
+  text-shadow: 0 0 5px var(--cb-accent-glow);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+@media (max-width: 700px) {
+  .card-flip-face.is-back > .card-back.cb-back {
+    gap: 3px;
+    padding: 7px 7px 6px;
+    border-width: 1.5px;
+    border-radius: 11px;
+  }
+  .card-back.cb-back::before { inset: 2px; border-radius: 8px; }
+  .card-back.cb-back .cb-top { gap: 3px; padding-bottom: 3px; font-size: 5px; letter-spacing: .05em; }
+  .card-back.cb-back .cb-top i { font-size: 4.8px; letter-spacing: .04em; }
+  .card-back.cb-back .cb-serial-frame { gap: 1px; padding: 4px; border-radius: 5px; }
+  .card-back.cb-back .cb-serial-kicker { font-size: 4.5px; letter-spacing: .16em; }
+  .card-back.cb-back .cb-serial-title { font-size: 11px; }
+  .card-back.cb-back .cb-serial-number { font-size: 5.8px; }
+  .card-back.cb-back .cb-stats { gap: 2px; }
+  .card-back.cb-back .cb-stat { padding: 3px 1px; border-radius: 4px; }
+  .card-back.cb-back .cb-stat small { font-size: 4.5px; letter-spacing: .04em; }
+  .card-back.cb-back .cb-stat b { font-size: 10px; }
+  .card-back.cb-back .cb-section { gap: 1.5px; }
+  .card-back.cb-back .cb-heading { gap: 2px; font-size: 5.5px; letter-spacing: .02em; }
+  .card-back.cb-back .cb-heading::before { width: 3px; height: 3px; }
+  .card-back.cb-back .cb-rows { gap: 1.5px; }
+  .card-back.cb-back .cb-row small { gap: 2px; font-size: 4.2px; letter-spacing: .02em; }
+  .card-back.cb-back .cb-row small::before { width: 2.5px; height: 2.5px; }
+  .card-back.cb-back .cb-row b { font-size: 6.8px; }
+  .card-back.cb-back .cb-career { gap: 2px; }
+  .card-back.cb-back .cb-career-item { padding: 2px 3px; border-radius: 4px; }
+  .card-back.cb-back .cb-career-item small { font-size: 4.2px; }
+  .card-back.cb-back .cb-career-item b { font-size: 7px; }
+  .card-back.cb-back .cb-foot { gap: 1px; padding-top: 2px; }
+  .card-back.cb-back .cb-emblem { width: 17px; height: 19px; margin-bottom: 0; }
+  .card-back.cb-back .cb-champion { font-size: 3.8px; letter-spacing: .03em; }
+  .card-back.cb-back .cb-certified { font-size: 5px; letter-spacing: .04em; }
+}

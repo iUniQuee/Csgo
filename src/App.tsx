@@ -6398,6 +6398,8 @@ function CoachInspectModal({ coach, onClose, action, evolution, save, pull }: { 
           front={<CoachCollectibleCard coach={coach} />}
           back={<CardBackFace
             serial={coach.starter ? t('STARTER') : 'COACH'}
+            rarity={CARD_BACK_RARITY_LABELS[coachTierFor(coach.ovr)] ?? coachTierFor(coach.ovr).toUpperCase()}
+            accent={CARD_BACK_RARITY_COLORS[coachTierFor(coach.ovr)] ?? forOvr(coach.ovr).color}
             stats={[
               { label: t('CHEM'), value: `+${coach.chemBonus}` },
               { label: t('TACTICAL'), value: `+${coach.tacticalBonus}` },
@@ -6409,7 +6411,7 @@ function CoachInspectModal({ coach, onClose, action, evolution, save, pull }: { 
             ]}
             rows={[
               { label: 'FIRST PULLED BY', value: coach.starter ? t('STARTER') : (pullRecord?.by || t('Unknown manager')) },
-              { label: 'PULLED DATE', value: pullRecord?.at ? new Date(pullRecord.at).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—' },
+              { label: 'PULLED DATE', value: formatCardBackDate(pullRecord?.at) || '—' },
               { label: 'PACK SOURCE', value: coach.packSource ? t(coach.packSource) : t('Coach') },
             ]}
             note={`${t('Head Coach')} · ${coach.specialty}`}
@@ -6959,24 +6961,97 @@ const cardScoutingNote = (card: InspectCard): string => {
   return 'Common 40–54: bronze tag, solid utility. Always Standard unnumbered.';
 };
 
-/** The one classic card back used by every player, MY PRO, 1 OF 1 and coach card. */
-function CardBackFace({ serial, oneOfOne = false, rows, stats, career, note }: {
+/** Rarity colors used by the redesigned card back. Epic is neon pink here even
+ * though the front face keeps its ruby tag. */
+const CARD_BACK_RARITY_COLORS: Record<string, string> = {
+  Common: '#b5703a',
+  Uncommon: '#c3cbd9',
+  Rare: '#4ade80',
+  Legendary: '#f5c451',
+  Epic: '#ec4899',
+  Mythic: '#a855f7',
+  Wonderkid: '#3b82f6',
+  OTW: '#ef4444',
+  '1 of 1': '#f8fafc',
+};
+const CARD_BACK_RARITY_LABELS: Record<string, string> = {
+  Common: 'ЭНГИЙН',
+  Uncommon: 'ХОВОР БУС',
+  Rare: 'ХОВОР',
+  Legendary: 'ДОМОГТ',
+  Epic: 'ЭПИК',
+  Mythic: 'МИФИК',
+  Wonderkid: 'ГАЙХАМШИГ',
+  OTW: 'OTW',
+  '1 of 1': '1 OF 1',
+};
+const formatCardBackDate = (at?: number): string => {
+  if (!at || !Number.isFinite(at) || at <= 0) return '';
+  const date = new Date(at);
+  if (Number.isNaN(date.getTime())) return '';
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${month}/${day}/${date.getFullYear()}`;
+};
+
+/** The official card back. 1 OF 1 keeps the classic gold certificate markup,
+ * while every other rarity, MY PRO and coach card use the carbon-fiber design. */
+function CardBackFace({ serial, oneOfOne = false, rarity = 'COMMON', accent = CARD_BACK_RARITY_COLORS.Common, rows, stats, career, note }: {
   serial: string;
   oneOfOne?: boolean;
+  rarity?: string;
+  accent?: string;
   rows: Array<{ label: string; value: string | number }>;
   stats: Array<{ label: string; value: string | number }>;
   career: Array<{ label: string; value: string | number }>;
   note: string;
 }) {
   const { t } = useI18n();
-  return <div className={`card-back ${oneOfOne ? 'is-one-of-one-back' : ''}`}>
+  if (oneOfOne) return <div className="card-back is-one-of-one-back">
     <div className="card-back-head"><span>{t('OFFICIAL CARD BACK')}</span><i>CS2 UT</i></div>
-    <div className="card-back-serial"><small>{t('SERIAL')}</small><strong className={oneOfOne ? 'one-of-one' : ''}>{serial}</strong></div>
+    <div className="card-back-serial"><small>{t('SERIAL')}</small><strong className="one-of-one">{serial}</strong></div>
     <div className={`card-back-stats ${stats.length === 2 ? 'is-two' : ''}`}>{stats.map((stat) => <span key={stat.label}><small>{t(stat.label)}</small><b>{stat.value}</b></span>)}</div>
     <div className="card-back-rows">{rows.map((row) => <div key={row.label}><small>{t(row.label)}</small><b>{row.value}</b></div>)}</div>
     <div className="card-back-career">{career.map((stat) => <span key={`career-${stat.label}`}><small>{t(stat.label)}</small><b>{stat.value}</b></span>)}</div>
     <p className="card-back-note">{t(note)}</p>
     <div className="card-back-foot">{t('CERTIFIED · CS2 ULTIMATE TEAM')}</div>
+  </div>;
+  const trimmedSerial = serial.trim();
+  const numbered = /^(\d+)\s*\/\s*(\d+)$/.exec(trimmedSerial);
+  const serialText = numbered
+    ? `№ ${numbered[1]} / ${numbered[2]}`
+    : !trimmedSerial || trimmedSerial.toUpperCase() === 'STANDARD' || trimmedSerial === 'СТАНДАРТ'
+      ? t('STANDARD')
+      : trimmedSerial;
+  const backStyle = {
+    '--cb-accent': accent,
+    '--cb-accent-soft': `${accent}26`,
+    '--cb-accent-border': `${accent}80`,
+    '--cb-accent-glow': `${accent}66`,
+  } as React.CSSProperties;
+  return <div className="card-back cb-back" style={backStyle}>
+    <div className="cb-top"><span>{t('OFFICIAL CARD BACK')}</span><i>CS2 UT</i></div>
+    <div className="cb-serial-frame">
+      <span className="cb-serial-kicker">{t('SERIAL')}</span>
+      <strong className="cb-serial-title">{rarity} {t('SERIAL')}</strong>
+      <span className="cb-serial-number">{serialText}</span>
+    </div>
+    <div className={`cb-stats ${stats.length === 2 ? 'is-two' : ''}`}>{stats.map((stat) => <span className="cb-stat" key={stat.label}><small>{t(stat.label)}</small><b>{stat.value}</b></span>)}</div>
+    <div className="cb-section cb-owner">
+      <h4 className="cb-heading">{t('OWNER INFORMATION')}</h4>
+      <div className="cb-rows">{rows.map((row) => <div className="cb-row" key={row.label}><small>{t(row.label)}</small><b>{row.value}</b></div>)}</div>
+    </div>
+    <div className="cb-section cb-career-section">
+      <h4 className="cb-heading">{t('MATCH STATISTICS')}</h4>
+      <div className="cb-career">{career.map((stat) => <span className="cb-career-item" key={`career-${stat.label}`}><small>{t(stat.label)}</small><b>{stat.value}</b></span>)}</div>
+    </div>
+    <div className="cb-foot">
+      <span className="cb-emblem" aria-hidden="true">
+        <svg viewBox="0 0 48 54" fill="none"><path d="M24 3 42 9v14c0 12.3-7.5 21.4-18 27C13.5 44.4 6 35.3 6 23V9L24 3Z" fill="currentColor" fillOpacity=".12" stroke="currentColor" strokeWidth="2" /><path d="m24 13 9 4v8c0 6.4-3.6 11.4-9 14.4-5.4-3-9-8-9-14.4v-8l9-4Z" fill="currentColor" fillOpacity=".2" stroke="currentColor" strokeWidth="1.6" /><path d="m20 24 3 3 6-7" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>
+      </span>
+      <span className="cb-champion">{t('CHAMPION OFFICIAL CARD')}</span>
+      <span className="cb-certified">{t('CERTIFIED - CS2 UT')}</span>
+    </div>
   </div>;
 }
 
@@ -7016,9 +7091,11 @@ function CardInspectModal({ card, slot, onClose, action, album, inspectOnly = fa
   const wins = cardWins(card.wins);
   const region = chemistryRegion(card.country) || card.country || 'Unknown';
   // Official card back: certificate, origin and career log.
-  const serialStamp = card.serial || (card.oneOfOne || card.rarity === '1 of 1' ? ONE_OF_ONE_SERIAL : t('STANDARD'));
+  const oneOfOne = Boolean(card.oneOfOne) || card.rarity === '1 of 1' || card.serial === '1 OF 1';
+  const serialStamp = card.serial || (oneOfOne ? ONE_OF_ONE_SERIAL : t('STANDARD'));
+  const backTag = cardTagForCard({ ...card, ovr: power.ovr });
   const firstPulledBy = card.pulledBy || t('Unknown manager');
-  const pulledOn = card.pulledAt && card.pulledAt > 0 ? new Date(card.pulledAt).toLocaleDateString() : t('Unknown date');
+  const pulledOn = formatCardBackDate(card.pulledAt) || t('Unknown date');
   const packSource = card.packSource || t('Unknown source');
   const matchesPlayed = Math.max(cardWins(card.wins), Math.floor(Number(card.matches) || 0));
   const mvpCount = Math.max(0, Math.floor(Number(card.mvps) || 0));
@@ -7038,7 +7115,9 @@ function CardInspectModal({ card, slot, onClose, action, album, inspectOnly = fa
           front={<FutCard card={{ ...card, myProPhoto: photo }} />}
           back={<CardBackFace
             serial={serialStamp}
-            oneOfOne={Boolean(card.oneOfOne) || card.rarity === '1 of 1' || serialStamp === '1 OF 1'}
+            oneOfOne={oneOfOne}
+            rarity={CARD_BACK_RARITY_LABELS[backTag.name] ?? backTag.name.toUpperCase()}
+            accent={isMyPro ? backTag.color : (CARD_BACK_RARITY_COLORS[backTag.name] ?? backTag.color)}
             stats={stats.map((stat) => ({ label: stat.label, value: stat.value }))}
             career={[
               { label: 'MATCHES', value: matchesPlayed.toLocaleString() },

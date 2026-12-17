@@ -10,7 +10,7 @@ const STORAGE_KEY = 'cs2-ultimate-team-language-v2';
 const CS2_ENGLISH_TERMS = new Set([
   'ENTRY', 'AWPER', 'IGL', 'RIFLER', 'SUPPORT', 'COACH',
   'Coach',
-  'Common', 'Uncommon', 'Rare', 'Legendary', 'Epic', 'Mythic', 'Wonderkid', 'OTW', '1 of 1',
+  'Common', 'Uncommon', 'Rare', 'Legendary', 'Epic', 'Mythic', 'OTW', '1 of 1',
   'Platinum', 'Diamond', 'Global',
   'Gold Nova', 'Master Guardian', 'Guardian Elite', 'Vanguard', 'Legendary Eagle',
   'Supreme Legend', 'World Class', 'Pro Series', 'Eagle Elite', 'Prime Division',
@@ -746,6 +746,7 @@ const MN_EXTRA: Record<string, string> = {
   'Epic': 'Эпик',
   'Legendary': 'Домогт',
   'Mythic': 'Мифик',
+  'Wonderkid': 'ГАЙХАМШИГ',
   'OTW': 'OTW',
   '1 of 1': '1-ээс-1',
   'Europe/CIS': 'Европ/ТУХН',
@@ -1109,10 +1110,14 @@ const MN_EXTRA: Record<string, string> = {
   'SERIAL': 'СЕРИАЛ',
   'FIRST PULLED BY': 'ЭХЭЛЖ ГАРГАСАН',
   'PULLED DATE': 'ГАРГАСАН ОГНОО',
-  'PACK SOURCE': 'БАГЦЫН ЭХ СУРВАЛ',
+  'PACK SOURCE': 'БАГЦЫН ЭХ СУРВАЛЖ',
   'WINS': 'ЯЛАЛТ',
   'TOTAL KILLS': 'НИЙТ КИЛЛ',
   'MVPS': 'MVP',
+  'OWNER INFORMATION': 'ЭЗЭМШИГЧИЙН МЭДЭЭЛЭЛ',
+  'MATCH STATISTICS': 'ТОГЛОЛТЫН СТАТИСТИК',
+  'CHAMPION OFFICIAL CARD': 'ДОМОГТОГЧИЙН АЛБАН ЁСНЫ КАРТ',
+  'CERTIFIED - CS2 UT': 'БАТАЛГААЖСАН - CS2 UT',
   'CERTIFIED · CS2 ULTIMATE TEAM': 'БАТАЛГААЖСАН · CS2 ULTIMATE TEAM',
   'Unknown manager': 'Тодорхойгүй менежер',
   'Unknown date': 'Тодорхойгүй огноо',
@@ -1326,9 +1331,11 @@ const MN_EXTRA: Record<string, string> = {
 };
 
 /** UI copy uses middle dots rather than hyphen separators. */
-const normalizeUiLabel = (value: string): string => value
-  .replace(/\s+-\s+/g, ' · ')
-  .replace(/\b(\d+)W-(\d+)L\b/g, '$1W · $2L');
+const normalizeUiLabel = (value: string): string => value === 'БАТАЛГААЖСАН - CS2 UT'
+  ? value
+  : value
+    .replace(/\s+-\s+/g, ' · ')
+    .replace(/\b(\d+)W-(\d+)L\b/g, '$1W · $2L');
 
 type I18nValue = {
   language: Language;
