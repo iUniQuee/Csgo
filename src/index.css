@@ -8103,3 +8103,210 @@ html[lang="mn"] .fut-card.master-card.coach-fut-card .card-body .card-stats.coac
   text-shadow: none !important;
   filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .95)) drop-shadow(0 0 6px rgba(236, 72, 153, .58)) !important;
 }
+
+/* ==== Legendary 80-84 edition: black marble + gold veins + engraved gold frame ====
+   Only Legendary player cards (grade-legendary) match these rules. Epic, OTW,
+   Mythic, Wonderkid, Common, Uncommon, Rare, MY PRO, coach and 1 OF 1 stay
+   untouched. Sizes, layout, names and numbers keep the shared master-card template. */
+.fut-card.master-card.grade-legendary:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) {
+  --frame-metal:
+    repeating-linear-gradient(112deg, rgba(255, 246, 214, .22) 0 1px, rgba(70, 46, 8, .12) 1px 3px, transparent 3px 7px),
+    linear-gradient(135deg,
+      #fff6d5 0%, #e6c069 12%, #a8792a 24%, #f7de9a 38%, #c4943c 52%,
+      #8a6220 66%, #f0d384 80%, #7a5518 92%, #c9a04c 100%);
+  --frame-edge: #f5dc9b;
+  --frame-line: #e2b85a;
+  --frame-line-2: rgba(52, 34, 6, .88);
+  --frame-glow: rgba(226, 184, 90, .55);
+  --frame-glow-strong: rgba(250, 214, 130, .85);
+  background: var(--frame-metal) !important;
+  background-size: 200% 200% !important;
+  border-color: #e9c877 !important;
+  box-shadow:
+    0 0 0 1px #f7e3a8,
+    0 0 0 2px rgba(30, 20, 4, .92),
+    0 0 18px rgba(226, 184, 90, .42),
+    0 0 42px rgba(226, 184, 90, .18),
+    0 14px 26px rgba(2, 6, 23, .55) !important;
+}
+.fut-card.master-card.grade-legendary:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card):hover {
+  box-shadow:
+    0 0 0 1px #fff0c2,
+    0 0 0 2px rgba(30, 20, 4, .92),
+    0 0 24px rgba(226, 184, 90, .56),
+    0 0 52px rgba(226, 184, 90, .26),
+    0 18px 30px rgba(2, 6, 23, .58) !important;
+}
+/* Engraved gold bevel: bright gold edge, deep gold middle line, dark groove. */
+.fut-card.master-card.grade-legendary:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) > .card-border.outer { border-color: rgba(255, 240, 196, .96) !important; }
+.fut-card.master-card.grade-legendary:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) > .card-border.middle {
+  border-color: rgba(226, 184, 90, .78) !important;
+  box-shadow: inset 0 0 4px rgba(60, 40, 8, .35), 0 1px 0 rgba(255, 246, 214, .45) !important;
+  animation: none !important;
+}
+.fut-card.master-card.grade-legendary:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) > .card-border.inner { border-color: rgba(200, 160, 74, .55) !important; }
+.fut-card.master-card.grade-legendary:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card)::after { display: none !important; }
+
+/* Rich black marble face with gold veins and gold dust. */
+.fut-card.master-card.grade-legendary:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) > .card-shield {
+  background:
+    radial-gradient(1.2px 1.2px at 14% 22%, rgba(255, 228, 150, .9), transparent 100%),
+    radial-gradient(1px 1px at 82% 18%, rgba(255, 236, 176, .75), transparent 100%),
+    radial-gradient(1.4px 1.4px at 68% 74%, rgba(255, 224, 140, .7), transparent 100%),
+    radial-gradient(1px 1px at 26% 84%, rgba(255, 236, 176, .65), transparent 100%),
+    radial-gradient(1px 1px at 90% 58%, rgba(255, 224, 140, .6), transparent 100%),
+    linear-gradient(118deg, transparent 20%, rgba(226, 184, 90, .38) 20.3%, transparent 21.2%, transparent 62%, rgba(240, 204, 120, .26) 62.4%, transparent 63.4%),
+    linear-gradient(64deg, transparent 34%, rgba(240, 204, 120, .24) 34.4%, transparent 35.4%),
+    radial-gradient(120% 70% at 50% -6%, rgba(226, 184, 90, .24), transparent 62%),
+    radial-gradient(85% 50% at 50% 112%, rgba(200, 154, 66, .2), transparent 72%),
+    linear-gradient(170deg, #17130c 0%, #0a0806 48%, #14100a 100%) !important;
+  box-shadow: inset 0 0 0 1px rgba(226, 184, 90, .34), inset 0 0 26px rgba(0, 0, 0, .68) !important;
+}
+.fut-card.master-card.grade-legendary:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) > .card-shield::before {
+  content: "" !important;
+  display: block !important;
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: .7;
+  background:
+    linear-gradient(124deg, transparent 0 14%, rgba(240, 204, 120, .44) 14% 14.25%, transparent 14.25% 32%, rgba(255, 228, 150, .28) 32% 32.2%, transparent 32.2% 100%),
+    linear-gradient(56deg, transparent 0 70%, rgba(226, 184, 90, .4) 70% 70.25%, transparent 70.25% 84%, rgba(255, 236, 176, .24) 84% 84.2%, transparent 84.2% 100%),
+    radial-gradient(60% 34% at 50% 100%, rgba(226, 184, 90, .26), transparent 72%);
+}
+
+/* Portrait: golden backlight and dark smoke behind the player. */
+.fut-card.master-card.grade-legendary:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) .card-body > .card-portrait {
+  border-color: #e6c069 !important;
+  background:
+    radial-gradient(48% 40% at 50% 42%, rgba(244, 210, 126, .48), transparent 72%),
+    radial-gradient(70% 46% at 50% 104%, rgba(226, 184, 90, .4), transparent 72%),
+    radial-gradient(70% 62% at 50% 50%, rgba(110, 76, 20, .5), rgba(24, 18, 10, .64) 58%, transparent 86%),
+    linear-gradient(180deg, #12100b 0%, #2a2012 42%, #17130c 72%, #0a0806 100%) !important;
+  box-shadow:
+    inset 0 0 0 1px rgba(18, 12, 4, .82),
+    0 0 0 1px rgba(240, 204, 120, .55),
+    0 0 14px rgba(226, 184, 90, .58),
+    inset 0 0 22px rgba(226, 184, 90, .42) !important;
+}
+.fut-card.master-card.grade-legendary:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) .card-portrait::before {
+  content: "" !important;
+  display: block !important;
+  position: absolute;
+  inset: -8%;
+  z-index: 1 !important;
+  pointer-events: none;
+  opacity: .9 !important;
+  background:
+    radial-gradient(46% 34% at 50% 46%, rgba(244, 210, 126, .34), transparent 74%),
+    radial-gradient(34% 26% at 10% 84%, rgba(226, 184, 90, .26), transparent 72%),
+    radial-gradient(34% 26% at 90% 22%, rgba(250, 222, 150, .24), transparent 72%) !important;
+  mix-blend-mode: screen;
+}
+.fut-card.master-card.grade-legendary:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) .card-portrait::after {
+  content: "" !important;
+  display: block !important;
+  position: absolute;
+  inset: 0;
+  z-index: 4 !important;
+  pointer-events: none;
+  background:
+    radial-gradient(70% 28% at 50% 108%, rgba(226, 184, 90, .32), transparent 72%),
+    linear-gradient(180deg, rgba(10, 8, 4, .34) 0%, transparent 22%, transparent 72%, rgba(10, 8, 4, .5) 100%) !important;
+}
+.fut-card.master-card.grade-legendary:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) .card-portrait .card-pro-photo {
+  filter: saturate(1.04) contrast(1.04) drop-shadow(0 5px 8px rgba(10, 8, 4, .5)) !important;
+}
+
+/* Gold metal "LEGENDARY" banner with dark brown ink. */
+.fut-card.master-card.grade-legendary:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) > .card-plaque.is-tag {
+  border: 1px solid #fff0c2 !important;
+  background:
+    linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, .55) 48%, transparent 64%),
+    linear-gradient(180deg, #fff6d5 0%, #f0d384 22%, #d4a84a 54%, #a67c28 82%, #6e5016 100%) !important;
+  color: #2a1c04 !important;
+  letter-spacing: .16em !important;
+  text-shadow: 0 1px 0 rgba(255, 248, 220, .6) !important;
+  box-shadow:
+    0 0 10px rgba(226, 184, 90, .55),
+    inset 0 1px 0 rgba(255, 250, 228, .85),
+    inset 0 -1px 0 rgba(64, 44, 8, .5) !important;
+}
+
+/* Gold-white OVR, name, team and stats with glowing gold ink. */
+.fut-card.master-card.grade-legendary:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) .card-ovr-block .card-ovr {
+  background: linear-gradient(180deg, #fffbe8 0%, #fbe7a8 36%, #e2b85a 72%, #a67c28 100%) !important;
+  -webkit-background-clip: text !important;
+  background-clip: text !important;
+  -webkit-text-fill-color: transparent !important;
+  color: #fbe7a8 !important;
+  text-shadow: none !important;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .95)) drop-shadow(0 0 8px rgba(226, 184, 90, .55)) !important;
+}
+.fut-card.master-card.grade-legendary:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) .card-ovr-block i {
+  color: #e9c877 !important;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .9), 0 0 6px rgba(226, 184, 90, .5) !important;
+}
+.fut-card.master-card.grade-legendary:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) .card-body .card-role {
+  border-color: #e2b85a !important;
+  background:
+    linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, .14) 48%, transparent 64%),
+    linear-gradient(180deg, #2e2412 0%, #1d160b 50%, #110d06 100%) !important;
+  color: #fbe7a8 !important;
+  letter-spacing: .06em !important;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .85), 0 0 6px rgba(226, 184, 90, .45) !important;
+  box-shadow:
+    0 0 10px rgba(226, 184, 90, .48),
+    inset 0 1px 0 rgba(255, 240, 196, .35),
+    inset 0 -1px 0 rgba(12, 8, 2, .6) !important;
+}
+.fut-card.master-card.grade-legendary:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) > .card-serial {
+  border: none !important;
+  background:
+    linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, .5) 48%, transparent 64%),
+    linear-gradient(180deg, #fff6d5 0%, #f0d384 26%, #d4a84a 56%, #a67c28 82%, #6e5016 100%) !important;
+  color: #2a1c04 !important;
+  letter-spacing: .06em !important;
+  text-shadow: 0 1px 0 rgba(255, 248, 220, .55) !important;
+  box-shadow:
+    inset 0 0 0 1px #fff0c2,
+    inset 0 1px 0 rgba(255, 250, 228, .8),
+    0 2px 8px rgba(0, 0, 0, .55),
+    0 0 12px rgba(226, 184, 90, .55) !important;
+}
+.fut-card.master-card.grade-legendary:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) .card-body .card-name {
+  background: linear-gradient(180deg, #fffbe8 0%, #fbe7a8 38%, #e2b85a 70%, #a67c28 100%) !important;
+  -webkit-background-clip: text !important;
+  background-clip: text !important;
+  -webkit-text-fill-color: transparent !important;
+  color: #fbe7a8 !important;
+  text-shadow: none !important;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .92)) drop-shadow(0 0 8px rgba(226, 184, 90, .5)) !important;
+  letter-spacing: .06em !important;
+}
+.fut-card.master-card.grade-legendary:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) .card-body .card-team {
+  color: #f3e2b0 !important;
+  opacity: 1 !important;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .85), 0 0 8px rgba(226, 184, 90, .42) !important;
+}
+.fut-card.master-card.grade-legendary:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) .card-team .country-flag-svg {
+  border-color: rgba(255, 240, 196, .82) !important;
+  box-shadow: 0 0 6px rgba(226, 184, 90, .42) !important;
+}
+.fut-card.master-card.grade-legendary:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) .card-body .card-stats {
+  border-top-color: rgba(226, 184, 90, .6) !important;
+  color: #e2b85a !important;
+}
+.fut-card.master-card.grade-legendary:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) .card-stats > span + span {
+  border-left-color: rgba(226, 184, 90, .42) !important;
+}
+.fut-card.master-card.grade-legendary:not(.is-mypro):not(.is-one-of-one):not(.coach-fut-card) .card-stats b {
+  background: linear-gradient(180deg, #fffbe8 0%, #fbe7a8 40%, #e2b85a 78%, #a67c28 100%) !important;
+  -webkit-background-clip: text !important;
+  background-clip: text !important;
+  -webkit-text-fill-color: transparent !important;
+  color: #fbe7a8 !important;
+  text-shadow: none !important;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .95)) drop-shadow(0 0 6px rgba(226, 184, 90, .5)) !important;
+}
