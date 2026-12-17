@@ -6873,7 +6873,7 @@ function CardBackFace({ serial, oneOfOne = false, rows, stats, career, note }: {
   note: string;
 }) {
   const { t } = useI18n();
-  return <div className="card-back">
+  return <div className={`card-back ${oneOfOne ? 'is-one-of-one-back' : ''}`}>
     <div className="card-back-head"><span>{t('OFFICIAL CARD BACK')}</span><i>CS2 UT</i></div>
     <div className="card-back-serial"><small>{t('SERIAL')}</small><strong className={oneOfOne ? 'one-of-one' : ''}>{serial}</strong></div>
     <div className={`card-back-stats ${stats.length === 2 ? 'is-two' : ''}`}>{stats.map((stat) => <span key={stat.label}><small>{t(stat.label)}</small><b>{stat.value}</b></span>)}</div>
