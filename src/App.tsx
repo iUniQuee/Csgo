@@ -6285,8 +6285,9 @@ type MasterCardStat = { label: string; value: string | number };
 /** The one tag plate a card prints above its role pill. */
 type CardPlaque = { text: string; color?: string; tone?: 'mythic' | 'one-of-one' };
 
-function MasterCard({ extraClass = '', tierColor, tierSoft, compact = false, locked = false, maxed = false, isNew = false, onClick, ariaLabel, ovr, hideOvr = false, role, portrait, decor, name, team, stats, statsClass = '', serial, serialClass = '', plaque, edition }: {
+function MasterCard({ extraClass = '', portraitClass = '', tierColor, tierSoft, compact = false, locked = false, maxed = false, isNew = false, onClick, ariaLabel, ovr, hideOvr = false, role, portrait, decor, name, team, stats, statsClass = '', serial, serialClass = '', plaque, edition }: {
   extraClass?: string;
+  portraitClass?: string;
   tierColor: string;
   tierSoft: string;
   compact?: boolean;
@@ -6335,7 +6336,7 @@ function MasterCard({ extraClass = '', tierColor, tierSoft, compact = false, loc
         {!hideOvr && <span className="card-ovr-block"><b className="card-ovr">{ovr}</b><i>OVR</i></span>}
         <span className="card-role">{role}</span>
       </span>
-      <span className="card-portrait">
+      <span className={`card-portrait ${portraitClass}`}>
         {decor}
         {portrait}
       </span>
@@ -6354,6 +6355,7 @@ function CoachCollectibleCard({ coach, compact = false, locked = false, onClick 
   const stars = coachStarCount(coach.stars);
   return <MasterCard
     extraClass={`coach-fut-card grade-${config.slug} ${coachTierClass(coach)}`}
+    portraitClass="coach-fut-portrait"
     tierColor={config.color}
     tierSoft={config.soft}
     compact={compact}
