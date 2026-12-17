@@ -8511,3 +8511,52 @@ html[lang="mn"] .fut-card.master-card.coach-fut-card .card-body .card-stats.coac
   margin-left: auto !important;
   margin-right: auto !important;
 }
+
+/* ==== Pack reveal: coach drop joins the same tap-to-reveal grid as a 4th card ==== */
+.pack-cards .reveal-wrap.is-coach {
+  grid-column: 1 / -1;
+  justify-self: center;
+}
+.revealed-card.coach-revealed-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: .45rem;
+}
+.coach-revealed-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: .28rem;
+  width: 100%;
+  text-align: center;
+}
+.coach-revealed-line {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: #fbbf24;
+}
+.coach-revealed-rarity {
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: #e2e8f0;
+}
+.coach-face-badge {
+  position: absolute;
+  top: .65rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2;
+  border: 1px solid rgba(251, 191, 36, .5);
+  border-radius: 999px;
+  background: rgba(251, 191, 36, .14);
+  padding: .14rem .55rem;
+  font-size: 8px;
+  font-weight: 900;
+  letter-spacing: .12em;
+  color: #fde68a;
+}
