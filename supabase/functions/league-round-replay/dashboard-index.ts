@@ -1,7 +1,3 @@
-// Single-file bundle for Supabase Dashboard -> Edge Functions -> Via Editor.
-// Generated from index.ts + handler.ts + ../_shared/radarReplay.js.
-// Regenerate with:
-// npx esbuild supabase/functions/league-round-replay/index.ts --bundle --format=esm --platform=neutral --target=es2020 --external:npm:@supabase/supabase-js@2 --outfile=supabase/functions/league-round-replay/dashboard-index.ts
 // supabase/functions/league-round-replay/index.ts
 import { createClient } from "npm:@supabase/supabase-js@2";
 
@@ -515,6 +511,9 @@ var SETUP_SPRINT = 1.35;
 var RETAKE_SPRINT = 1.35;
 var SITE_CONTEST_RADIUS = 18;
 var CARRIER_STANDOFF = 11;
+var THINK_INTERVAL_MS = 250;
+var STUCK_LIMIT_MS = 200;
+var JIGGLE_AMPLITUDE = 0.32;
 var SITE_BREACH_RADIUS = 9;
 var PLANT_RADIUS = 5.5;
 var C4_PICKUP_RADIUS = 2.6;
@@ -712,7 +711,16 @@ var createAgent = (player, side, map, index, slotId) => {
     ctCheckUntil: 0,
     ctCheckTo: null,
     smokeWaitUntil: 0,
-    smokeWaitedId: ""
+    smokeWaitedId: "",
+    postPlantRole: null,
+    postPlantWatch: null,
+    postPlantFocus: null,
+    postPlantSpot: null,
+    postPlantReacting: false,
+    thinkAt: 0,
+    thinkEvery: THINK_INTERVAL_MS + index % 2 * THINK_INTERVAL_MS,
+    stuckMs: 0,
+    holdAnchor: null
   };
 };
 var RADAR_ROLES = ["Entry", "AWPer", "IGL", "Rifler", "Lurker"];
@@ -1003,6 +1011,113 @@ var canSee = (viewer, target, smokes, clock) => {
     (smoke) => distance(viewer, smoke) >= smoke.radius && pointSegmentDistance({ x: smoke.x, y: smoke.y }, viewer, target) < smoke.radius
   );
 };
+var openHoldAngle = (agent, map) => {
+  const here = { x: agent.x, y: agent.y };
+  if (agent.postPlantFocus && distance(here, agent.postPlantFocus) > 0.05) {
+    return angleTo(here, agent.postPlantFocus);
+  }
+  const siteKey = agent.lane === "mid" ? nearestSite(map, here) : agent.lane;
+  const sitePoint = map.sites[siteKey];
+  if (agent.side === "ct") {
+    const approach = map.tRoutes[agent.lane];
+    const choke = approach[approach.length - 2] ?? approach[approach.length - 1] ?? sitePoint;
+    if (distance(here, choke) > 0.05) return angleTo(here, choke);
+  } else {
+    const target = distance(here, sitePoint) > 0.6 ? sitePoint : backAlongRoute(map.ctRoutes[siteKey], 5);
+    if (distance(here, target) > 0.05) return angleTo(here, target);
+    const choke = map.ctRoutes[siteKey][map.ctRoutes[siteKey].length - 2] ?? sitePoint;
+    if (distance(here, choke) > 0.05) return angleTo(here, choke);
+  }
+  return agent.baseAngle;
+};
+var postPlantDefensePlan = (map, site, slot) => {
+  const planted = map.sites[site];
+  const ctRoute = map.ctRoutes[site];
+  const tRoute = map.tRoutes[site];
+  const distances = [4.5, 3, 6.5, 2];
+  const samples = distances.map((back) => backAlongRoute(slot % 2 === 0 ? tRoute : ctRoute, back));
+  let spot = samples[Math.floor(slot / 2) % samples.length] ?? planted;
+  if (distance(spot, planted) < 1) {
+    const fallbackRoute = slot % 2 === 0 ? tRoute : ctRoute;
+    spot = fallbackRoute[fallbackRoute.length - 2] ?? planted;
+  }
+  const ctEntry = backAlongRoute(ctRoute, 6);
+  const flankEntry = backAlongRoute(tRoute, 6);
+  const watchSlot = slot % 3;
+  if (watchSlot === 0) return { spot, watch: "ct-entry", focus: ctEntry };
+  if (watchSlot === 1) return { spot, watch: "bomb", focus: planted };
+  return { spot, watch: "flank-entry", focus: flankEntry };
+};
+var assignPostPlantDefender = (agent, map, site, slot) => {
+  const { spot, watch, focus } = postPlantDefensePlan(map, site, slot);
+  agent.postPlantRole = "POST_PLANT_DEFEND";
+  agent.postPlantWatch = watch;
+  agent.postPlantFocus = focus;
+  agent.postPlantSpot = spot;
+  agent.postPlantReacting = false;
+  agent.execRole = void 0;
+  agent.lane = site;
+  agent.site = site;
+  agent.carrier = false;
+  agent.staged = false;
+  agent.holding = false;
+  agent.moving = true;
+  agent.alert = null;
+  agent.alertUntil = 0;
+  agent.holdAnchor = null;
+  agent.stuckMs = 0;
+  agent.silent = false;
+  let path = navRoute(map, agent, spot) ?? [{ x: agent.x, y: agent.y }, { x: spot.x, y: spot.y }];
+  if (path.length < 2) path = [{ x: agent.x, y: agent.y }, { x: spot.x, y: spot.y }];
+  agent.path = path;
+  agent.waypoint = 1;
+  const here = { x: spot.x, y: spot.y };
+  agent.baseAngle = distance(here, focus) > 0.05 ? angleTo(here, focus) : angleTo(here, map.sites[site]);
+  agent.angle = agent.baseAngle;
+};
+var applyHoldPose = (agent, map, tick, roundElapsed, thinking, defusing = false) => {
+  const wasHolding = agent.holding;
+  agent.moving = false;
+  agent.holding = true;
+  if (defusing) return;
+  const naturalHold = agent.path.length > 1;
+  if (!agent.holdAnchor || distance(agent.holdAnchor, agent) > 3) {
+    agent.holdAnchor = { x: agent.x, y: agent.y };
+  }
+  if (naturalHold) {
+    if (thinking || !wasHolding) agent.baseAngle = openHoldAngle(agent, map);
+  } else if (!wasHolding) {
+    return;
+  }
+  const anchor = agent.holdAnchor ?? { x: agent.x, y: agent.y };
+  const radians = agent.baseAngle * Math.PI / 180;
+  const phase = (tick + Math.floor(agent.sweep)) % 2 === 0 ? 1 : -1;
+  const offset = phase * JIGGLE_AMPLITUDE;
+  agent.x = clamp2(anchor.x + Math.cos(radians) * offset, 4, 96);
+  agent.y = clamp2(anchor.y + Math.sin(radians) * offset, 4, 96);
+  agent.angle = agent.baseAngle + Math.sin((tick + agent.sweep) * 0.08) * 8;
+};
+var slideDetour = (agent, target) => {
+  const base = angleTo(agent, target);
+  const candidate = (angle) => ({
+    x: clamp2(agent.x + Math.cos(angle * Math.PI / 180) * 1.8, 4, 96),
+    y: clamp2(agent.y + Math.sin(angle * Math.PI / 180) * 1.8, 4, 96)
+  });
+  const first = candidate(base + 65);
+  const second = candidate(base - 65);
+  const slide = distance(agent, first) >= distance(agent, second) ? first : second;
+  const remaining = agent.path.slice(Math.max(1, agent.waypoint));
+  agent.x = slide.x;
+  agent.y = slide.y;
+  agent.path = [{ x: agent.x, y: agent.y }, ...remaining.length ? remaining : [target]];
+  agent.waypoint = 1;
+  agent.holding = false;
+  agent.moving = true;
+  agent.holdAnchor = null;
+  agent.stuckMs = 0;
+  agent.baseAngle = angleTo(agent, agent.path[1] ?? target);
+  agent.angle = agent.baseAngle;
+};
 var backAlongRoute = (route, back) => {
   let remaining = back;
   for (let index = route.length - 1; index > 0; index -= 1) {
@@ -1092,6 +1207,7 @@ var advanceRadar = (state, map, ours, theirs, economy, tactic, swapSides = false
   let bombDrop = state.bombDrop;
   let postPlant = state.postPlant;
   let defuse = state.defuse;
+  let defuseReactionActive = false;
   let event = state.event;
   let carrierAgent = agents.find((agent) => agent.side === "t" && agent.alive && agent.carrier);
   if (!c4 && bombDrop) {
@@ -1322,6 +1438,8 @@ var advanceRadar = (state, map, ours, theirs, economy, tactic, swapSides = false
   });
   agents.forEach((agent) => {
     if (!agent.alive) return;
+    const thinking = roundElapsed >= agent.thinkAt;
+    if (thinking) agent.thinkAt = roundElapsed + agent.thinkEvery;
     if (agent.forcedOutUntil > roundElapsed) {
       const fire = fires.find((zone) => distance(agent, zone) < zone.radius + 1.6);
       if (fire) {
@@ -1334,23 +1452,29 @@ var advanceRadar = (state, map, ours, theirs, economy, tactic, swapSides = false
             agent.path = retreatLane;
             agent.waypoint = 1;
             agent.holding = false;
+            agent.holdAnchor = null;
             agent.moving = true;
             agent.angle = angleTo(agent, retreatLane[1]);
             event = `MOLOTOV denies cover \u2014 ${agent.name} falls back along the lane.`;
+          } else {
+            const dx2 = agent.x - fire.x;
+            const dy2 = agent.y - fire.y;
+            const gap2 = Math.hypot(dx2, dy2) || 1;
+            agent.x = clamp2(agent.x + dx2 / gap2 * 1.4, 6, 94);
+            agent.y = clamp2(agent.y + dy2 / gap2 * 1.4, 6, 94);
+            const nextStep = {
+              x: clamp2(agent.x + dx2 / gap2 * 1.5, 6, 94),
+              y: clamp2(agent.y + dy2 / gap2 * 1.5, 6, 94)
+            };
+            agent.path = [{ x: agent.x, y: agent.y }, nextStep];
+            agent.waypoint = 1;
+            agent.holding = false;
+            agent.holdAnchor = null;
+            agent.moving = true;
+            agent.angle = Math.atan2(dy2, dx2) * 180 / Math.PI;
+            event = `MOLOTOV denies cover \u2014 ${agent.name} is burned out of the angle.`;
             return;
           }
-          const dx2 = agent.x - fire.x;
-          const dy2 = agent.y - fire.y;
-          const gap2 = Math.hypot(dx2, dy2) || 1;
-          agent.x = clamp2(agent.x + dx2 / gap2 * 1.4, 6, 94);
-          agent.y = clamp2(agent.y + dy2 / gap2 * 1.4, 6, 94);
-          agent.path = [{ x: agent.x, y: agent.y }];
-          agent.waypoint = 1;
-          agent.holding = false;
-          agent.moving = true;
-          agent.angle = Math.atan2(dy2, dx2) * 180 / Math.PI;
-          event = `MOLOTOV denies cover \u2014 ${agent.name} is burned out of the angle.`;
-          return;
         }
         const dx = agent.x - fire.x;
         const dy = agent.y - fire.y;
@@ -1375,10 +1499,12 @@ var advanceRadar = (state, map, ours, theirs, economy, tactic, swapSides = false
         const needsCover = !goal || distance(goal, agent) < 2 || Boolean(nearestEnemy && distance(goal, nearestEnemy) < 6 && distance(goal, agent) < 12);
         if (needsCover) {
           const mate = agents.filter((other) => other.side === agent.side && other.alive && other.id !== agent.id).sort((first, second) => distance(agent, first) - distance(agent, second) || first.id.localeCompare(second.id))[0];
+          let assigned = false;
           if (closeEnemy && mate && distance(agent, mate) > 1.5) {
             const lane = navRoute(map, agent, mate) ?? [{ x: agent.x, y: agent.y }, { x: mate.x, y: mate.y }];
             agent.path = lane;
             event = `${agent.name} backs off toward a teammate.`;
+            assigned = true;
           } else if (nearestEnemy) {
             const awayX = agent.x - nearestEnemy.x;
             const awayY = agent.y - nearestEnemy.y;
@@ -1386,10 +1512,14 @@ var advanceRadar = (state, map, ours, theirs, economy, tactic, swapSides = false
             const cover = { x: clamp2(agent.x + awayX / awayGap * 8, 6, 94), y: clamp2(agent.y + awayY / awayGap * 8, 6, 94) };
             agent.path = [{ x: agent.x, y: agent.y }, cover];
             event = `${agent.name} repositions to cover after the shot.`;
+            assigned = true;
           }
-          agent.waypoint = 1;
-          agent.holding = false;
-          agent.moving = true;
+          if (assigned) {
+            agent.waypoint = 1;
+            agent.holding = false;
+            agent.holdAnchor = null;
+            agent.moving = true;
+          }
         }
       }
     }
@@ -1418,14 +1548,22 @@ var advanceRadar = (state, map, ours, theirs, economy, tactic, swapSides = false
           event = `SMOKE ahead \u2014 ${agent.name} waits for it to clear.`;
         }
         if (roundElapsed < (agent.smokeWaitUntil ?? 0)) {
-          agent.moving = false;
+          applyHoldPose(agent, map, tick, roundElapsed, thinking);
           return;
         }
       }
+      agent.holding = false;
+      agent.holdAnchor = null;
+      agent.moving = true;
       const dx = target.x - agent.x;
       const dy = target.y - agent.y;
       const gap = Math.hypot(dx, dy);
       if (gap < 1.1) {
+        if (gap > 0.02) {
+          agent.x = target.x;
+          agent.y = target.y;
+          agent.stuckMs = 0;
+        }
         agent.waypoint += 1;
         return;
       }
@@ -1435,10 +1573,18 @@ var advanceRadar = (state, map, ours, theirs, economy, tactic, swapSides = false
       const retakeSprint = c4 && agent.side === "ct" ? RETAKE_SPRINT : 1;
       const diveBoost = agent.side === "t" && executeStartedAt !== null && (agent.execRole === "entry" || agent.execRole === "support" || agent.execRole === "igl") && roundElapsed >= executeStartedAt + EXECUTE_DIVE_DELAY_MS ? executeTactic === "Fast Execute" ? 1.45 : 1.25 : 1;
       const step = Math.min(gap, agent.speed * (executing ? tactic === "Aggressive" ? 1.48 : 1.28 : 1) * tacticSpeed * setupSprint * retakeSprint * diveBoost);
+      const beforeX = agent.x;
+      const beforeY = agent.y;
       agent.x += dx / gap * step;
       agent.y += dy / gap * step;
       agent.angle = angleTo(agent, target);
       agent.moving = true;
+      if (Math.hypot(agent.x - beforeX, agent.y - beforeY) < 0.04) {
+        agent.stuckMs += Math.max(0, elapsedMs);
+        if (agent.stuckMs >= STUCK_LIMIT_MS) slideDetour(agent, target);
+      } else {
+        agent.stuckMs = 0;
+      }
       if (agent.alertUntil > roundElapsed && agent.alert) {
         agent.angle = turnToward(agent.angle, angleTo(agent, agent.alert), 13);
       }
@@ -1456,9 +1602,8 @@ var advanceRadar = (state, map, ours, theirs, economy, tactic, swapSides = false
       }
       return;
     }
-    agent.moving = false;
     if (!agent.holding) {
-      agent.holding = true;
+      agent.holdAnchor = null;
       if (agent.side === "ct" && roundElapsed < CT_SETUP_MS) {
         event = `CT ANCHOR \xB7 ${agent.name} holds ${agent.lane === "mid" ? "MID" : `${agent.lane} SITE`} as the T push arrives.`;
       }
@@ -1471,8 +1616,12 @@ var advanceRadar = (state, map, ours, theirs, economy, tactic, swapSides = false
         }
       }
     }
+    const defusing = Boolean(c4 && agent.side === "ct" && defuse?.agentId === agent.id && distance(agent, c4) < 3.6);
+    applyHoldPose(agent, map, tick, roundElapsed, thinking, defusing);
     if (agent.alertUntil > roundElapsed && agent.alert) {
       agent.angle = turnToward(agent.angle, angleTo(agent, agent.alert), 15);
+    } else if (agent.holding && agent.path.length > 1) {
+      agent.angle = agent.baseAngle + Math.sin((tick + agent.sweep) * 0.08) * 8;
     } else {
       agent.angle = agent.baseAngle + Math.sin((tick + agent.sweep) * 0.12) * 24;
     }
@@ -1510,60 +1659,43 @@ var advanceRadar = (state, map, ours, theirs, economy, tactic, swapSides = false
     const planted = map.sites[site];
     postPlant = site;
     defuse = null;
+    const aliveTs = agents.filter((agent) => agent.side === "t" && agent.alive).sort((first, second) => first.id.localeCompare(second.id));
+    aliveTs.forEach((agent, slot) => assignPostPlantDefender(agent, map, site, slot));
     const ctDefuser = agents.filter((agent) => agent.side === "ct" && agent.alive).sort((first, second) => distance(first, planted) - distance(second, planted) || first.id.localeCompare(second.id))[0];
-    let tSlot = 0;
     let ctSlot = 0;
-    agents.forEach((agent) => {
-      if (!agent.alive) return;
-      const isT = agent.side === "t";
-      const slot = isT ? tSlot++ : ctSlot++;
+    agents.filter((agent) => agent.side === "ct" && agent.alive).forEach((agent) => {
+      const slot = ctSlot++;
       const lane = navRoute(map, agent, planted);
-      let goal;
-      if (lane && lane.length > 2) {
-        const end = lane[lane.length - 1];
-        const before = lane[lane.length - 2];
-        if (isT) {
-          const spread = Math.min(0.72, 0.5 + slot * 0.055);
-          goal = { x: before.x + (end.x - before.x) * spread, y: before.y + (end.y - before.y) * spread };
-          agent.path = [...lane.slice(0, -1), goal];
-        } else if (agent.id === ctDefuser?.id) {
-          goal = planted;
-          agent.path = lane;
-        } else {
-          const guard = backAlongRoute(lane, 4);
-          goal = guard;
-          agent.path = [...lane.slice(0, -1), guard];
-        }
-      } else if (lane) {
-        goal = agent.side === "ct" && agent.id !== ctDefuser?.id ? backAlongRoute(lane, 4) : planted;
-        agent.path = lane;
+      if (agent.id === ctDefuser?.id) {
+        agent.path = lane && lane.length >= 2 ? lane : [{ x: agent.x, y: agent.y }, { x: planted.x, y: planted.y }];
+        agent.baseAngle = distance(agent, planted) > 0.1 ? angleTo(agent, planted) : map.holdAngles[site];
       } else {
-        const radius = isT ? 7 : 3.2;
-        const step = isT ? 68 : 52;
-        const deg = (slot - 2) * step;
-        goal = {
-          x: clamp2(planted.x + Math.cos(deg * Math.PI / 180) * radius, 6, 94),
-          y: clamp2(planted.y + Math.sin(deg * Math.PI / 180) * radius, 6, 94)
-        };
-        const route = (isT ? map.tRoutes : map.ctRoutes)[site];
-        let nearest = 0;
-        let nearestGap = Number.POSITIVE_INFINITY;
-        route.forEach((point, index) => {
-          const gap = distance(agent, point);
-          if (gap < nearestGap) {
-            nearestGap = gap;
-            nearest = index;
-          }
-        });
-        agent.path = [{ x: agent.x, y: agent.y }, ...route.slice(Math.min(nearest + 1, route.length - 1)), goal];
+        const route = lane && lane.length > 1 ? lane : map.ctRoutes[site];
+        const guard = backAlongRoute(route, 4 + slot * 2);
+        const guardLane = navRoute(map, agent, guard);
+        agent.path = guardLane && guardLane.length >= 2 ? guardLane : [{ x: agent.x, y: agent.y }, { x: guard.x, y: guard.y }];
+        agent.baseAngle = angleTo(agent, guard);
       }
+      agent.lane = site;
+      agent.site = site;
       agent.waypoint = 1;
       agent.holding = false;
       agent.moving = true;
       agent.alert = null;
-      agent.baseAngle = isT ? angleTo(planted, goal) : angleTo(goal, planted);
+      agent.alertUntil = 0;
+      agent.holdAnchor = null;
+      agent.stuckMs = 0;
+      agent.angle = angleTo(agent, agent.path[1] ?? planted);
     });
-    event = `C4 DOWN at ${site} \xB7 all ${tSlot} Ts collapse onto the site, ${ctSlot} CTs sprint the retake.`;
+    event = `C4 DOWN at ${site} \xB7 all ${aliveTs.length} Ts enter POST_PLANT_DEFEND crossfire, ${ctSlot} CTs sprint the retake.`;
+  }
+  if (c4 && postPlant === c4.site) {
+    const site = c4.site;
+    const missing = agents.filter((agent) => agent.side === "t" && agent.alive && agent.postPlantRole !== "POST_PLANT_DEFEND").sort((first, second) => first.id.localeCompare(second.id));
+    if (missing.length) {
+      const defenders = agents.filter((agent) => agent.side === "t" && agent.alive && agent.postPlantRole === "POST_PLANT_DEFEND").length;
+      missing.forEach((agent, index) => assignPostPlantDefender(agent, map, site, defenders + index));
+    }
   }
   if (c4 && postPlant === c4.site && !c4.retakeFlashed) {
     const bomb = c4;
@@ -1635,20 +1767,23 @@ var advanceRadar = (state, map, ours, theirs, economy, tactic, swapSides = false
   });
   if (c4) {
     const bomb = c4;
-    const defuser = agents.filter((agent) => agent.alive && agent.side === "ct").sort((first, second) => distance(first, bomb) - distance(second, bomb) || first.id.localeCompare(second.id))[0];
+    const aliveCts = agents.filter((agent) => agent.alive && agent.side === "ct").sort((first, second) => distance(first, bomb) - distance(second, bomb) || first.id.localeCompare(second.id));
+    const defuser = aliveCts[0];
+    if (defuse && !aliveCts.some((agent) => agent.id === defuse?.agentId)) defuse = null;
     agents.forEach((agent) => {
       if (!agent.alive || agent.side !== "ct" || agent.id !== defuser?.id) return;
-      if (agent.forcedOutUntil > roundElapsed) return;
       if (distance(agent, bomb) < 3.6) return;
+      if (agent.forcedOutUntil > roundElapsed) return;
       const goal = agent.path[agent.path.length - 1];
-      if (goal && distance(goal, bomb) < 5) return;
+      if (goal && distance(goal, bomb) <= 0.6 && agent.waypoint < agent.path.length) return;
       const lane = navRoute(map, agent, bomb);
-      if (!lane || lane.length < 2) return;
-      agent.path = lane;
+      agent.path = lane && lane.length >= 2 ? lane : [{ x: agent.x, y: agent.y }, { x: bomb.x, y: bomb.y }];
       agent.waypoint = 1;
       agent.holding = false;
+      agent.holdAnchor = null;
       agent.moving = true;
-      agent.angle = angleTo(agent, lane[1]);
+      agent.angle = angleTo(agent, agent.path[1] ?? bomb);
+      agent.baseAngle = agent.angle;
     });
   }
   if (!c4 && roundElapsed >= ROUND_MS) {
@@ -1665,12 +1800,15 @@ var advanceRadar = (state, map, ours, theirs, economy, tactic, swapSides = false
       return finalize(buildState({ winner: roundWinner, defuse: null, respawnAt: now + 1600 }));
     }
     if (postPlant === planted.site) {
-      const defuser = agents.find((agent) => agent.alive && agent.side === "ct" && distance(agent, planted) < 3.6);
+      const nearestCt = agents.filter((agent) => agent.alive && agent.side === "ct").sort((first, second) => distance(first, planted) - distance(second, planted) || first.id.localeCompare(second.id))[0];
+      const defuser = nearestCt && distance(nearestCt, planted) < 3.6 ? nearestCt : void 0;
       if (defuser) {
         defuser.holding = true;
         defuser.moving = false;
+        defuser.holdAnchor = null;
         defuser.path = [{ x: defuser.x, y: defuser.y }];
         defuser.waypoint = 1;
+        if (distance(defuser, planted) > 0.05) defuser.baseAngle = angleTo(defuser, planted);
         if (!defuse || defuse.agentId !== defuser.id) defuse = { agentId: defuser.id, startedAt: roundElapsed };
         const left = Math.max(0, DEFUSE_MS - (roundElapsed - defuse.startedAt));
         if (left <= 0) {
@@ -1684,7 +1822,45 @@ var advanceRadar = (state, map, ours, theirs, economy, tactic, swapSides = false
       }
     }
   }
-  if (tick % 2 === 0) {
+  if (c4 && postPlant === c4.site && defuse) {
+    const activeDefuse = defuse;
+    const defuser = agents.find((agent) => agent.id === activeDefuse.agentId && agent.alive);
+    if (defuser) {
+      defuseReactionActive = true;
+      const target = { x: defuser.x, y: defuser.y };
+      agents.filter((agent) => agent.side === "t" && agent.alive).forEach((agent) => {
+        agent.postPlantRole = "POST_PLANT_DEFEND";
+        agent.postPlantReacting = true;
+        agent.holding = false;
+        agent.moving = true;
+        agent.staged = false;
+        agent.silent = false;
+        agent.holdAnchor = null;
+        agent.alert = { x: target.x, y: target.y };
+        agent.alertUntil = roundElapsed + 1200;
+        if (distance(agent, target) > 0.1) {
+          agent.baseAngle = angleTo(agent, target);
+          agent.angle = agent.baseAngle;
+        }
+        if (distance(agent, target) > 1.4) {
+          const goal = agent.path[agent.path.length - 1];
+          if (!goal || distance(goal, target) > 2) {
+            const lane = navRoute(map, agent, target) ?? [{ x: agent.x, y: agent.y }, target];
+            if (lane.length >= 2) {
+              agent.path = lane;
+              agent.waypoint = 1;
+              agent.stuckMs = 0;
+            }
+          }
+        }
+      });
+    }
+  } else if (c4 && postPlant === c4.site) {
+    agents.forEach((agent) => {
+      if (agent.side === "t" && agent.alive && agent.postPlantReacting) agent.postPlantReacting = false;
+    });
+  }
+  if (tick % 2 === 0 || defuseReactionActive) {
     const pairs = [];
     agents.forEach((ct) => {
       if (ct.side !== "ct" || !ct.alive) return;
@@ -2167,6 +2343,338 @@ async function handleLeagueRoundReplay(rawBody, userId, deps) {
   }
 }
 
+// supabase/functions/_shared/leagueAutoFixtures.js
+var AUTO_SLOTS_PER_DAY = 24;
+var AUTO_TWO_STAGE_START_DAY_KEY = "2026-12-17";
+var AUTO_TWO_STAGE_START_SLOT = 15;
+var LEAGUE_UTC_OFFSET_MS = 8 * 60 * 60 * 1e3;
+var DAY_MS = 864e5;
+var clampInt = (value, min, max) => Math.max(min, Math.min(max, Math.floor(Number(value) || 0)));
+var isHumanAutoClub = (row) => Boolean(row.userId) || row.kind === "human" || row.kind === "player" || row.clubId.startsWith("online-");
+var autoLeagueDayKey = (now = Date.now()) => {
+  const date = new Date(now + LEAGUE_UTC_OFFSET_MS);
+  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}-${String(date.getUTCDate()).padStart(2, "0")}`;
+};
+var autoLeagueRoundsElapsed = (now = Date.now()) => {
+  const shifted = now + LEAGUE_UTC_OFFSET_MS;
+  const dayStart = shifted - shifted % DAY_MS - LEAGUE_UTC_OFFSET_MS;
+  const minutes = (now - dayStart) / 6e4;
+  const completed = clampInt((minutes - 30) / 60 + 1, 0, AUTO_SLOTS_PER_DAY);
+  const hour = Math.floor(minutes / 60);
+  const offset = minutes - hour * 60;
+  const live = hour >= 0 && hour < AUTO_SLOTS_PER_DAY && offset >= 30 && offset < 40;
+  return live ? Math.max(0, completed - 1) : completed;
+};
+var isTwoStageAutoSlot = (dayKey, slot) => {
+  const value = Math.floor(Number(slot));
+  return Boolean(dayKey) && dayKey >= AUTO_TWO_STAGE_START_DAY_KEY && value >= AUTO_TWO_STAGE_START_SLOT && value < AUTO_SLOTS_PER_DAY;
+};
+function buildAutoSchedule(teamIds) {
+  const pool = [...teamIds].sort();
+  const odd = pool.length % 2 === 1;
+  if (odd) pool.push("bye");
+  const rounds = [];
+  for (let round = 0; round < pool.length - 1; round += 1) {
+    const pairs = [];
+    for (let index = 0; index < pool.length / 2; index += 1) pairs.push([pool[index], pool[pool.length - 1 - index]]);
+    if (odd) {
+      const byeIndex = pairs.findIndex((pair) => pair.includes("bye"));
+      const userBye = byeIndex >= 0 && pairs[byeIndex].includes("user");
+      if (userBye && pairs.length > 1) {
+        const otherIndex = pairs.findIndex((_, index) => index !== byeIndex);
+        const opponent = pairs[otherIndex][0];
+        pairs[byeIndex] = ["user", opponent];
+        pairs.splice(otherIndex, 1);
+      } else if (byeIndex >= 0) pairs.splice(byeIndex, 1);
+    }
+    rounds.push(pairs);
+    pool.splice(1, 0, pool.pop());
+  }
+  return rounds;
+}
+var TWO_STAGE_RANK_PAIRS = [
+  [[1, 10], [8, 12], [6, 14], [4, 16], [2, 15], [3, 13], [5, 11], [7, 9]],
+  [[1, 9], [11, 7], [13, 5], [15, 3], [16, 2], [14, 4], [12, 6], [10, 8]],
+  [[1, 8], [6, 10], [4, 12], [2, 14], [3, 16], [5, 15], [7, 13], [9, 11]],
+  [[1, 7], [9, 5], [11, 3], [13, 2], [15, 4], [16, 6], [14, 8], [12, 10]],
+  [[1, 6], [4, 8], [2, 10], [3, 12], [5, 14], [7, 16], [9, 15], [11, 13]],
+  [[1, 5], [7, 3], [9, 2], [11, 4], [13, 6], [15, 8], [16, 10], [14, 12]],
+  [[1, 4], [2, 6], [3, 8], [5, 10], [7, 12], [9, 14], [11, 16], [13, 15]],
+  [[1, 3], [5, 2], [7, 4], [9, 6], [11, 8], [13, 10], [15, 12], [16, 14]],
+  [[1, 2], [3, 4], [5, 6], [7, 8], [9, 10], [11, 12], [13, 14], [15, 16]]
+];
+var firstStageRanked = (teams, fixtures) => {
+  const table = new Map(teams.map((team) => [team.clubId, {
+    id: team.clubId,
+    ovr: Math.max(1, Math.min(99, Math.round(Number(team.ovr) || 50))),
+    points: 0,
+    roundDiff: 0,
+    wins: 0
+  }]));
+  fixtures.filter((fixture) => fixture.round >= 0 && fixture.round < AUTO_TWO_STAGE_START_SLOT).slice().sort((a, b) => a.round - b.round).forEach((fixture) => {
+    if (fixture.homeId === "bye" || fixture.awayId === "bye") return;
+    const home = table.get(fixture.homeId);
+    const away = table.get(fixture.awayId);
+    if (!home || !away || home === away) return;
+    const homeScore = Math.max(0, Math.floor(Number(fixture.homeScore) || 0));
+    const awayScore = Math.max(0, Math.floor(Number(fixture.awayScore) || 0));
+    home.roundDiff += homeScore - awayScore;
+    away.roundDiff += awayScore - homeScore;
+    if (homeScore > awayScore) {
+      home.wins += 1;
+      home.points += 3;
+    } else if (awayScore > homeScore) {
+      away.wins += 1;
+      away.points += 3;
+    } else {
+      home.points += 1;
+      away.points += 1;
+    }
+  });
+  return [...table.values()].sort((a, b) => b.points - a.points || b.roundDiff - a.roundDiff || b.wins - a.wins || b.ovr - a.ovr || a.id.localeCompare(b.id)).map((team) => team.id);
+};
+function planAutoRoundFixtures(opts) {
+  const division = Math.max(0, Math.min(14, Math.floor(Number(opts.division) || 0)));
+  const slot = clampInt(opts.round, 0, AUTO_SLOTS_PER_DAY - 1);
+  const byId = new Map(opts.teams.map((team) => [team.clubId, team]));
+  let pairs;
+  if (isTwoStageAutoSlot(opts.dayKey, slot)) {
+    const ranked = firstStageRanked(opts.teams, opts.fixtures);
+    const pattern = TWO_STAGE_RANK_PAIRS[slot - AUTO_TWO_STAGE_START_SLOT] ?? [];
+    pairs = pattern.flatMap(([homeRank, awayRank]) => {
+      const homeId = ranked[homeRank - 1];
+      const awayId = ranked[awayRank - 1];
+      return homeId && awayId ? [[homeId, awayId]] : [];
+    });
+  } else {
+    const schedule = buildAutoSchedule(opts.teams.map((team) => team.clubId));
+    pairs = schedule[slot % Math.max(1, schedule.length)] ?? [];
+  }
+  return pairs.flatMap(([homeId, awayId]) => {
+    if (homeId === "bye" || awayId === "bye" || homeId === awayId) return [];
+    if (!byId.has(homeId) || !byId.has(awayId)) return [];
+    return [{ division, round: slot, homeId, awayId }];
+  });
+}
+
+// supabase/functions/league-round-replay/auto.ts
+var isRecord = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+var toInt2 = (value) => {
+  const number = typeof value === "string" && value.trim() !== "" ? Number(value) : value;
+  return typeof number === "number" && Number.isFinite(number) ? Math.trunc(number) : NaN;
+};
+var validDayKey = (value) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [year, month, day] = value.split("-").map(Number);
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  return parsed.getUTCFullYear() === year && parsed.getUTCMonth() === month - 1 && parsed.getUTCDate() === day;
+};
+var parseAutoOptions = (raw) => {
+  if (raw === null || raw === void 0) return { dayKey: null, season: null, rounds: null, untilRound: null };
+  if (!isRecord(raw)) return null;
+  let dayKey = null;
+  const rawDay = raw.dayKey ?? raw.day_key;
+  if (rawDay !== void 0 && rawDay !== null && rawDay !== "") {
+    if (typeof rawDay !== "string" || !validDayKey(rawDay.trim())) return null;
+    dayKey = rawDay.trim();
+  }
+  let season = null;
+  const rawSeason = raw.season;
+  if (rawSeason !== void 0 && rawSeason !== null && rawSeason !== "") {
+    const parsed = toInt2(rawSeason);
+    if (!Number.isFinite(parsed) || parsed < 1 || parsed > 99) return null;
+    season = parsed;
+  }
+  let rounds = null;
+  if (raw.rounds !== void 0 && raw.rounds !== null) {
+    if (!Array.isArray(raw.rounds) || raw.rounds.length > AUTO_SLOTS_PER_DAY) return null;
+    const parsed = raw.rounds.map(toInt2);
+    if (parsed.some((round) => !Number.isFinite(round) || round < 0 || round >= AUTO_SLOTS_PER_DAY)) return null;
+    rounds = [...new Set(parsed)].sort((a, b) => a - b);
+  }
+  let untilRound = null;
+  if (raw.untilRound !== void 0 && raw.untilRound !== null && raw.untilRound !== "") {
+    const parsed = toInt2(raw.untilRound);
+    if (!Number.isFinite(parsed) || parsed < 1 || parsed > AUTO_SLOTS_PER_DAY) return null;
+    untilRound = parsed;
+  }
+  return { dayKey, season, rounds, untilRound };
+};
+var errorResult2 = (status, code, message) => ({
+  status,
+  body: { ok: false, error: { code, message } }
+});
+var fixtureKey = (fixture) => [fixture.homeId, fixture.awayId].sort().join("|");
+var replayInputFor = (season, dayKey, division, round, homeId, awayId) => ({
+  season,
+  dayKey,
+  division,
+  round,
+  homeId,
+  awayId
+});
+async function handleLeagueRoundAuto(rawBody, deps) {
+  try {
+    const options = parseAutoOptions(rawBody);
+    if (!options) return errorResult2(400, "INVALID_REQUEST", "Invalid auto replay options.");
+    const now = deps.now ? deps.now() : Date.now();
+    const today = autoLeagueDayKey(now);
+    const dayKey = options.dayKey ?? today;
+    if (dayKey > today) {
+      return {
+        status: 200,
+        body: { ok: true, season: options.season ?? await deps.getSeason(dayKey), dayKey, rounds: [], created: 0, skipped: 0, synced: false, fixtures: [] }
+      };
+    }
+    const season = options.season ?? await deps.getSeason(dayKey);
+    let targetRounds;
+    if (options.rounds) {
+      targetRounds = options.rounds;
+    } else if (options.untilRound !== null) {
+      targetRounds = Array.from({ length: options.untilRound }, (_, round) => round);
+    } else if (dayKey === today) {
+      targetRounds = Array.from({ length: autoLeagueRoundsElapsed(now) }, (_, round) => round);
+    } else {
+      targetRounds = Array.from({ length: AUTO_SLOTS_PER_DAY }, (_, round) => round);
+    }
+    const [standings, resets] = await Promise.all([
+      deps.getStandings(season, dayKey),
+      deps.getResets(season, dayKey)
+    ]);
+    let fixtures = await deps.getFixtures(season, dayKey);
+    const teamsByDivision = /* @__PURE__ */ new Map();
+    standings.forEach((row) => {
+      if (!row.clubId) return;
+      const division = Math.max(0, Math.min(14, Math.floor(Number(row.division) || 0)));
+      const group = teamsByDivision.get(division);
+      if (group) group.push(row);
+      else teamsByDivision.set(division, [row]);
+    });
+    const resetByDivision = /* @__PURE__ */ new Map();
+    resets.forEach((row) => {
+      const division = Math.max(0, Math.min(14, Math.floor(Number(row.division) || 0)));
+      const fromRound = Math.max(0, Math.min(AUTO_SLOTS_PER_DAY, Math.floor(Number(row.fromRound) || 0)));
+      if (fromRound > 0) resetByDivision.set(division, fromRound);
+    });
+    const results = [];
+    const warnings = [];
+    let created = 0;
+    let skipped = 0;
+    let failed = 0;
+    const existingByRound = (rows) => {
+      const map = /* @__PURE__ */ new Map();
+      rows.forEach((row) => {
+        const key = `${row.division}|${row.round}`;
+        const group = map.get(key);
+        if (group) group.push(row);
+        else map.set(key, [row]);
+      });
+      return map;
+    };
+    const processRounds = async (rounds) => {
+      if (!rounds.length) return 0;
+      const existing = existingByRound(fixtures);
+      let createdInBatch = 0;
+      const divisions = [...teamsByDivision.keys()].sort((a, b) => a - b);
+      for (const division of divisions) {
+        const teams = teamsByDivision.get(division) ?? [];
+        if (teams.length < 2) continue;
+        const humanIds = new Set(teams.filter(isHumanAutoClub).map((team) => team.clubId));
+        if (!humanIds.size) continue;
+        const fromRound = resetByDivision.get(division) ?? 0;
+        for (const round of rounds) {
+          if (round < fromRound) continue;
+          const rows = existing.get(`${division}|${round}`) ?? [];
+          const used = /* @__PURE__ */ new Set();
+          rows.forEach((row) => {
+            used.add(row.homeId);
+            used.add(row.awayId);
+          });
+          const playedPairs = new Set(rows.map(fixtureKey));
+          const pairs = planAutoRoundFixtures({ teams, fixtures, dayKey, division, round });
+          for (const pair of pairs) {
+            if (!humanIds.has(pair.homeId) && !humanIds.has(pair.awayId)) continue;
+            if (used.has(pair.homeId) || used.has(pair.awayId)) {
+              skipped += 1;
+              continue;
+            }
+            if (playedPairs.has(fixtureKey(pair))) {
+              skipped += 1;
+              continue;
+            }
+            const input = replayInputFor(season, dayKey, division, round, pair.homeId, pair.awayId);
+            const stored = await deps.getStoredReplay(input);
+            if (stored) {
+              skipped += 1;
+              continue;
+            }
+            const replay = runLeagueReplay(input);
+            const saved = await deps.saveReplayAtomic(input, replay, null);
+            if (!saved.ok) {
+              failed += 1;
+              warnings.push(`save-refused ${division}/${round}/${pair.homeId}|${pair.awayId}: ${saved.reason ?? "unknown"}`);
+              continue;
+            }
+            used.add(pair.homeId);
+            used.add(pair.awayId);
+            playedPairs.add(fixtureKey(pair));
+            const row = saved.row;
+            results.push({
+              division,
+              round,
+              homeId: pair.homeId,
+              awayId: pair.awayId,
+              created: saved.created,
+              homeScore: Number(row?.home_score ?? replay.homeScore),
+              awayScore: Number(row?.away_score ?? replay.awayScore)
+            });
+            if (saved.created) {
+              created += 1;
+              createdInBatch += 1;
+            } else {
+              skipped += 1;
+            }
+          }
+        }
+      }
+      return createdInBatch;
+    };
+    const earlyRounds = targetRounds.filter((round) => round < 15);
+    const lateRounds = targetRounds.filter((round) => round >= 15);
+    const earlyCreated = await processRounds(earlyRounds);
+    if (earlyCreated > 0 && lateRounds.length) {
+      fixtures = await deps.getFixtures(season, dayKey);
+    }
+    await processRounds(lateRounds);
+    let synced = false;
+    if (deps.syncStandings) {
+      try {
+        synced = await deps.syncStandings(season, dayKey);
+      } catch (error) {
+        warnings.push(`standings-sync: ${error instanceof Error ? error.message : String(error ?? "unknown")}`);
+      }
+    }
+    return {
+      status: 200,
+      body: {
+        ok: failed === 0,
+        season,
+        dayKey,
+        rounds: targetRounds,
+        created,
+        skipped,
+        failed,
+        synced,
+        fixtures: results,
+        warnings
+      }
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error ?? "Unknown error");
+    return errorResult2(500, "SERVER_ERROR", message);
+  }
+}
+
 // supabase/functions/league-round-replay/index.ts
 var corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -2177,6 +2685,22 @@ var json = (body, status = 200) => new Response(JSON.stringify(body), {
   status,
   headers: { ...corsHeaders, "Content-Type": "application/json; charset=utf-8" }
 });
+var fetchAllPages = async (fetchPage, pageSize = 1e3) => {
+  const size = Math.max(1, Math.floor(pageSize));
+  const rows = [];
+  for (let pageIndex = 0; pageIndex < 100; pageIndex += 1) {
+    const from = pageIndex * size;
+    const page = await fetchPage(from, from + size - 1);
+    rows.push(...page);
+    if (page.length < size) break;
+  }
+  return rows;
+};
+var toNumber = (value, fallback = 0) => {
+  const number = typeof value === "string" && value.trim() !== "" ? Number(value) : value;
+  return typeof number === "number" && Number.isFinite(number) ? number : fallback;
+};
+var toText2 = (value) => typeof value === "string" ? value.trim() : "";
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return json({ ok: false, error: { code: "METHOD_NOT_ALLOWED", message: "Use POST." } }, 405);
@@ -2188,13 +2712,6 @@ Deno.serve(async (req) => {
   }
   const authHeader = req.headers.get("Authorization") ?? "";
   if (!authHeader) return json({ ok: false, error: { code: "UNAUTHORIZED", message: "Sign in required." } }, 401);
-  const userClient = createClient(supabaseUrl, anonKey, {
-    auth: { persistSession: false, autoRefreshToken: false },
-    global: { headers: { Authorization: authHeader } }
-  });
-  const { data: userData, error: userError } = await userClient.auth.getUser();
-  const userId = userData?.user?.id ?? null;
-  if (userError || !userId) return json({ ok: false, error: { code: "UNAUTHORIZED", message: "Sign in required." } }, 401);
   let body;
   try {
     body = await req.json();
@@ -2204,51 +2721,140 @@ Deno.serve(async (req) => {
   const admin = createClient(supabaseUrl, serviceKey, {
     auth: { persistSession: false, autoRefreshToken: false }
   });
+  const getStoredReplay = async (input) => {
+    const { data, error } = await admin.from("league_round_replay").select("*").eq("season", input.season).eq("day_key", input.dayKey).eq("division", input.division).eq("round", input.round).eq("home_id", input.homeId).eq("away_id", input.awayId).maybeSingle();
+    if (error) throw error;
+    if (data) return data;
+    const reversed = await admin.from("league_round_replay").select("*").eq("season", input.season).eq("day_key", input.dayKey).eq("division", input.division).eq("round", input.round).eq("home_id", input.awayId).eq("away_id", input.homeId).maybeSingle();
+    if (reversed.error) throw reversed.error;
+    return reversed.data ?? null;
+  };
+  const saveReplayAtomic = async (input, replay, lockedBy) => {
+    const { data, error } = await admin.rpc("save_league_round_replay_atomic", {
+      p_season: input.season,
+      p_day_key: input.dayKey,
+      p_division: input.division,
+      p_round: input.round,
+      p_home_id: input.homeId,
+      p_away_id: input.awayId,
+      p_match_id: replay.matchId,
+      p_seed: replay.seed,
+      p_home_score: replay.homeScore,
+      p_away_score: replay.awayScore,
+      p_winner_id: replay.winnerId,
+      p_replay_data: replay,
+      p_kda: replay.kda,
+      p_engine: replay.engine,
+      p_locked_by: lockedBy
+    });
+    if (error) {
+      const message = error.message ?? "Replay transaction failed.";
+      if (/save_league_round_replay_atomic|league_round_replay|relation .* does not exist|schema cache/i.test(message)) {
+        throw new Error("Run supabase/league-round-replay.sql in the Supabase SQL editor first.");
+      }
+      throw error;
+    }
+    const payload = Array.isArray(data) ? data[0] : data;
+    if (!payload || payload.ok !== true) {
+      return { ok: false, reason: payload?.reason ?? "save-failed" };
+    }
+    return { ok: true, created: payload.created === true, row: payload.replay ?? null };
+  };
+  const bearer = authHeader.replace(/^Bearer\s+/i, "").trim();
+  if (bearer === serviceKey) {
+    const autoDeps = {
+      async getSeason(dayKey) {
+        const { data, error } = await admin.from("league_standings").select("season").eq("day_key", dayKey).order("season", { ascending: false }).limit(1).maybeSingle();
+        if (error) throw error;
+        return Math.max(1, Math.trunc(toNumber(data?.season, 1)));
+      },
+      async getStandings(season, dayKey) {
+        const rows = await fetchAllPages(async (from, to) => {
+          const { data, error } = await admin.from("league_standings").select("division, club_id, user_id, kind, ovr").eq("season", season).eq("day_key", dayKey).order("division", { ascending: true }).order("club_id", { ascending: true }).range(from, to);
+          if (error) throw error;
+          return data ?? [];
+        });
+        return rows.flatMap((row) => {
+          const clubId = toText2(row.club_id);
+          if (!clubId) return [];
+          return [{
+            division: Math.max(0, Math.min(14, Math.trunc(toNumber(row.division)))),
+            clubId,
+            userId: toText2(row.user_id) || null,
+            kind: toText2(row.kind) || null,
+            ovr: Math.max(1, Math.min(99, Math.round(toNumber(row.ovr, 50)) || 50))
+          }];
+        });
+      },
+      async getFixtures(season, dayKey) {
+        const rows = await fetchAllPages(async (from, to) => {
+          const { data, error } = await admin.from("league_rounds").select("division, round, home_id, away_id, home_score, away_score").eq("season", season).eq("day_key", dayKey).order("division", { ascending: true }).order("round", { ascending: true }).order("home_id", { ascending: true }).order("away_id", { ascending: true }).range(from, to);
+          if (error) throw error;
+          return data ?? [];
+        });
+        return rows.flatMap((row) => {
+          const homeId = toText2(row.home_id);
+          const awayId = toText2(row.away_id);
+          if (!homeId || !awayId) return [];
+          return [{
+            division: Math.max(0, Math.min(14, Math.trunc(toNumber(row.division)))),
+            round: Math.trunc(toNumber(row.round)),
+            homeId,
+            awayId,
+            homeScore: Math.trunc(toNumber(row.home_score)),
+            awayScore: Math.trunc(toNumber(row.away_score))
+          }];
+        });
+      },
+      async getResets(season, dayKey) {
+        try {
+          const { data, error } = await admin.from("league_day_resets").select("division, from_round").eq("season", season).eq("day_key", dayKey);
+          if (error) throw error;
+          return (data ?? []).map((row) => ({
+            division: Math.trunc(toNumber(row.division)),
+            fromRound: Math.trunc(toNumber(row.from_round))
+          }));
+        } catch (error) {
+          console.warn("league-round-auto: league_day_resets not readable", error);
+          return [];
+        }
+      },
+      getStoredReplay,
+      saveReplayAtomic,
+      async syncStandings(season, dayKey) {
+        const { error } = await admin.rpc("sync_league_day_from_rounds", {
+          p_season: season,
+          p_day_key: dayKey
+        });
+        if (error) {
+          const message = error.message ?? "";
+          if (/sync_league_day_from_rounds|does not exist|schema cache/i.test(message)) {
+            console.warn("league-round-auto: run supabase/league-round-auto.sql to install sync_league_day_from_rounds.");
+            return false;
+          }
+          throw error;
+        }
+        return true;
+      }
+    };
+    const result2 = await handleLeagueRoundAuto(body, autoDeps);
+    return json(result2.body, result2.status);
+  }
+  const userClient = createClient(supabaseUrl, anonKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: { headers: { Authorization: authHeader } }
+  });
+  const { data: userData, error: userError } = await userClient.auth.getUser();
+  const userId = userData?.user?.id ?? null;
+  if (userError || !userId) return json({ ok: false, error: { code: "UNAUTHORIZED", message: "Sign in required." } }, 401);
   const result = await handleLeagueRoundReplay(body, userId, {
     async getStanding(input, clubId) {
       const { data, error } = await admin.from("league_standings").select("season, day_key, division, club_id, user_id, kind").eq("season", input.season).eq("day_key", input.dayKey).eq("division", input.division).eq("club_id", clubId).maybeSingle();
       if (error) throw error;
       return data ?? null;
     },
-    async getStoredReplay(input) {
-      const { data, error } = await admin.from("league_round_replay").select("*").eq("season", input.season).eq("day_key", input.dayKey).eq("division", input.division).eq("round", input.round).eq("home_id", input.homeId).eq("away_id", input.awayId).maybeSingle();
-      if (error) throw error;
-      if (data) return data;
-      const reversed = await admin.from("league_round_replay").select("*").eq("season", input.season).eq("day_key", input.dayKey).eq("division", input.division).eq("round", input.round).eq("home_id", input.awayId).eq("away_id", input.homeId).maybeSingle();
-      if (reversed.error) throw reversed.error;
-      return reversed.data ?? null;
-    },
-    async saveReplayAtomic(input, replay, lockedBy) {
-      const { data, error } = await admin.rpc("save_league_round_replay_atomic", {
-        p_season: input.season,
-        p_day_key: input.dayKey,
-        p_division: input.division,
-        p_round: input.round,
-        p_home_id: input.homeId,
-        p_away_id: input.awayId,
-        p_match_id: replay.matchId,
-        p_seed: replay.seed,
-        p_home_score: replay.homeScore,
-        p_away_score: replay.awayScore,
-        p_winner_id: replay.winnerId,
-        p_replay_data: replay,
-        p_kda: replay.kda,
-        p_engine: replay.engine,
-        p_locked_by: lockedBy
-      });
-      if (error) {
-        const message = error.message ?? "Replay transaction failed.";
-        if (/save_league_round_replay_atomic|league_round_replay|relation .* does not exist|schema cache/i.test(message)) {
-          throw new Error("Run supabase/league-round-replay.sql in the Supabase SQL editor first.");
-        }
-        throw error;
-      }
-      const payload = Array.isArray(data) ? data[0] : data;
-      if (!payload || payload.ok !== true) {
-        return { ok: false, reason: payload?.reason ?? "save-failed" };
-      }
-      return { ok: true, created: payload.created === true, row: payload.replay ?? null };
-    }
+    getStoredReplay,
+    saveReplayAtomic
   });
   let status = result.status;
   let responseBody = result.body;

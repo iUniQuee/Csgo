@@ -7,8 +7,22 @@ import {
   planLeagueRoundFixtures,
   simulateLeagueTable,
   buildSchedule,
+  leagueRoundsElapsed,
   type LeagueFixture,
 } from '../src/utils/leagueTable';
+import {
+  autoLeagueDayKey,
+  autoLeagueRoundsElapsed,
+  buildAutoSchedule,
+  isHumanAutoClub,
+  planAutoRoundFixtures,
+  type AutoFixtureRow,
+  type AutoStandingRow,
+} from '../src/utils/leagueAutoFixtures';
+import {
+  handleLeagueRoundAuto,
+  type AutoDeps,
+} from '../supabase/functions/league-round-replay/auto';
 import { dayClubDivisions, divisionSeats, fetchAllPages, humanStandingMatchesFixtures, recordedPlayedByClub, type SharedStanding } from '../src/services/standingsService';
 import { repairSeasonNumber } from '../src/utils/seasonNumber';
 import { reconcileSerialCards, serialClaimKey } from '../src/services/cardSerialService';
@@ -1616,6 +1630,7 @@ for (const mapId of ['Mirage', 'Ancient', 'Dust2', 'Anubis'] as const) {
   const bundles: Array<[string, string]> = [
     ['src/services/packEngine.ts', 'supabase/functions/_shared/packEngine.js'],
     ['src/utils/radarReplay.ts', 'supabase/functions/_shared/radarReplay.js'],
+    ['src/utils/leagueAutoFixtures.ts', 'supabase/functions/_shared/leagueAutoFixtures.js'],
   ];
   for (const [entry, tracked] of bundles) {
     const outfile = join(tempDir, tracked.split('/').pop()!);
@@ -1728,6 +1743,195 @@ for (const mapId of ['Mirage', 'Ancient', 'Dust2', 'Anubis'] as const) {
   assert.equal(fetched.length, 1895, 'all 1,895 league_rounds rows are fetched');
   assert.deepEqual(calls, [[0, 999], [1000, 1999]], 'two 1,000-row pages are requested');
   assert.deepEqual(fetched, allRows, 'page order and contents are preserved');
+}
+
+// Automatic :40 human replay: planner parity, idempotent auto handler, SQL/cron.
+{
+  const autoTeams = makeTeams().map((team, index) => index === 0
+    ? { ...team, id: 'online-human', userId: 'human-1', name: 'Human', kind: 'human' as const }
+    : team);
+  const autoRows: AutoStandingRow[] = autoTeams.map((team) => ({
+    division: 0,
+    clubId: team.id,
+    userId: team.userId ?? null,
+    kind: team.kind ?? 'bot',
+    ovr: team.ovr,
+  }));
+  assert.equal(isHumanAutoClub(autoRows[0]), true, 'online/player row is human');
+  assert.equal(isHumanAutoClub(autoRows[1]), false, 'bot row is not human');
+
+  // League clock parity with the client across normal, live and boundary times.
+  for (const iso of [
+    '2026-12-17T00:00:00+08:00',
+    '2026-12-17T00:29:59+08:00',
+    '2026-12-17T00:30:00+08:00',
+    '2026-12-17T00:39:59+08:00',
+    '2026-12-17T00:40:00+08:00',
+    '2026-12-17T19:39:59+08:00',
+    '2026-12-17T23:59:59+08:00',
+  ]) {
+    const now = Date.parse(iso);
+    assert.equal(autoLeagueDayKey(now), '2026-12-17', `auto day key ${iso}`);
+    assert.equal(autoLeagueRoundsElapsed(now), leagueRoundsElapsed(now), `auto elapsed rounds ${iso}`);
+  }
+
+  // Rounds 0-14 pairs match the canonical round-robin schedule.
+  const autoSchedule = buildSchedule(autoTeams.map((team) => team.id));
+  for (let round = 0; round < 15; round += 1) {
+    const expected = autoSchedule[round % autoSchedule.length]
+      .map(([homeId, awayId]) => `${homeId}|${awayId}`).sort();
+    const actual = planAutoRoundFixtures({
+      teams: autoRows, fixtures: [], dayKey: '2026-12-16', division: 0, round,
+    }).map((pair) => `${pair.homeId}|${pair.awayId}`).sort();
+    assert.deepEqual(actual, expected, `auto round ${round} pairs match buildSchedule`);
+  }
+
+  // Rounds 15-23 two-stage pairs match the canonical client plan.
+  const twoStageDay = '2026-12-17';
+  const firstStagePlan = planLeagueRoundFixtures({
+    teams: autoTeams, round: 15, dayKey: twoStageDay, division: 0, season,
+  });
+  const recordedFirstStage: LeagueFixture[] = firstStagePlan.fixtures;
+  const recordedAuto: AutoFixtureRow[] = recordedFirstStage.map((fixture) => ({
+    division: 0,
+    round: fixture.round,
+    homeId: fixture.homeId,
+    awayId: fixture.awayId,
+    homeScore: fixture.homeScore,
+    awayScore: fixture.awayScore,
+  }));
+  const fullPlan = planLeagueRoundFixtures({
+    teams: autoTeams, round: 24, dayKey: twoStageDay, division: 0, season,
+    existing: recordedFirstStage,
+    frozenRounds: Array.from({ length: 15 }, (_, slot) => slot),
+  });
+  for (let round = 15; round < 24; round += 1) {
+    const expected = fullPlan.fixtures
+      .filter((fixture) => fixture.round === round)
+      .map((fixture) => `${fixture.homeId}|${fixture.awayId}`).sort();
+    const actual = planAutoRoundFixtures({
+      teams: autoRows, fixtures: recordedAuto, dayKey: twoStageDay, division: 0, round,
+    }).map((pair) => `${pair.homeId}|${pair.awayId}`).sort();
+    assert.deepEqual(actual, expected, `auto two-stage round ${round} pairs match client plan`);
+  }
+  assert.equal(buildAutoSchedule(['a', 'b', 'c']).length, 3, 'odd schedule has bye handled');
+
+  // Auto handler: fills missed human fixtures once, skips recorded/AI rows.
+  const now = Date.parse('2026-12-16T10:40:00+08:00');
+  const autoDay = '2026-12-16';
+  const elapsed = leagueRoundsElapsed(now);
+  assert.equal(elapsed, 11, '10:40 closes rounds 0-10');
+  const scheduleForDay = buildSchedule(autoTeams.map((team) => team.id));
+  const humanRoundPair = (round: number): [string, string] => {
+    const pair = scheduleForDay[round % scheduleForDay.length]
+      .find(([homeId, awayId]) => homeId === 'online-human' || awayId === 'online-human');
+    assert.ok(pair, `human plays round ${round}`);
+    return pair!;
+  };
+  const mockFixtures: AutoFixtureRow[] = [];
+  for (let round = 0; round < elapsed; round += 1) {
+    const humanPair = humanRoundPair(round);
+    const humanKey = [humanPair[0], humanPair[1]].sort().join('|');
+    scheduleForDay[round % scheduleForDay.length].forEach(([homeId, awayId]) => {
+      const key = [homeId, awayId].sort().join('|');
+      // Human played live in round 2; rounds 3, 5 and 10 are the missed ones.
+      if (key === humanKey && [3, 5, 10].includes(round)) return;
+      if (key === humanKey && round === 2) {
+        mockFixtures.push({ division: 0, round, homeId, awayId, homeScore: 13, awayScore: 5 });
+        return;
+      }
+      if (key === humanKey) {
+        mockFixtures.push({ division: 0, round, homeId, awayId, homeScore: 13, awayScore: 8 });
+        return;
+      }
+      mockFixtures.push({ division: 0, round, homeId, awayId, homeScore: 13, awayScore: 8 });
+    });
+  }
+  const storedReplays = new Map<string, StoredReplayRow>();
+  let autoSaves = 0;
+  let syncCalls = 0;
+  const autoDeps: AutoDeps = {
+    async getSeason() { return 1; },
+    async getStandings() { return autoRows; },
+    async getFixtures() { return mockFixtures.slice(); },
+    async getResets() { return []; },
+    async getStoredReplay(input) {
+      return storedReplays.get(`${input.division}|${input.round}|${[input.homeId, input.awayId].sort().join('|')}`) ?? null;
+    },
+    async saveReplayAtomic(input, replay, lockedBy) {
+      autoSaves += 1;
+      const key = `${input.division}|${input.round}|${[input.homeId, input.awayId].sort().join('|')}`;
+      const existing = storedReplays.get(key);
+      if (existing) return { ok: true as const, created: false, row: existing };
+      const row: StoredReplayRow = {
+        season: replay.season, day_key: replay.dayKey, division: replay.division, round: replay.round,
+        home_id: replay.homeId, away_id: replay.awayId, match_id: replay.matchId, seed: replay.seed,
+        home_score: replay.homeScore, away_score: replay.awayScore, winner_id: replay.winnerId,
+        replay_data: replay, kda: replay.kda, engine: replay.engine, locked_by: lockedBy,
+      };
+      storedReplays.set(key, row);
+      mockFixtures.push({
+        division: input.division, round: input.round, homeId: input.homeId, awayId: input.awayId,
+        homeScore: replay.homeScore, awayScore: replay.awayScore,
+      });
+      return { ok: true as const, created: true, row };
+    },
+    async syncStandings() { syncCalls += 1; return true; },
+    now: () => now,
+  };
+  const firstAuto = await handleLeagueRoundAuto({ auto: true, dayKey: autoDay, season: 1 }, autoDeps);
+  assert.equal(firstAuto.status, 200, 'auto handler succeeds');
+  assert.equal(firstAuto.body.created, 3, 'three missed human fixtures are created');
+  assert.equal(firstAuto.body.failed, 0, 'no fixture fails');
+  assert.equal(autoSaves, 3, 'only missed human fixtures are replayed');
+  assert.equal(storedReplays.size, 3, 'one stored replay per missed human fixture');
+  assert.equal(syncCalls, 1, 'standings sync runs once after filling');
+  const createdRounds = (firstAuto.body.fixtures as Array<{ round: number }>).map((row) => row.round).sort((a, b) => a - b);
+  assert.deepEqual(createdRounds, [3, 5, 10], 'only rounds 3, 5 and 10 are backfilled');
+  assert.equal(mockFixtures.some((row) => row.round === 2 && row.homeScore === 13 && row.awayScore === 5), true, 'live result round 2 stays untouched');
+  const storedSample = storedReplays.get(`0|3|${[humanRoundPair(3)[0], humanRoundPair(3)[1]].sort().join('|')}`);
+  const expectedReplay = runLeagueReplay({ season: 1, dayKey: autoDay, division: 0, round: 3, homeId: humanRoundPair(3)[0], awayId: humanRoundPair(3)[1] });
+  assert.equal(storedSample?.home_score, expectedReplay.homeScore, 'auto replay uses canonical deterministic engine (home)');
+  assert.equal(storedSample?.away_score, expectedReplay.awayScore, 'auto replay uses canonical deterministic engine (away)');
+  assert.deepEqual(storedSample?.kda, expectedReplay.kda, 'auto replay stores canonical KDA');
+
+  const secondAuto = await handleLeagueRoundAuto({ auto: true, dayKey: autoDay, season: 1 }, autoDeps);
+  assert.equal(secondAuto.status, 200, 'second auto run succeeds');
+  assert.equal(secondAuto.body.created, 0, 'second auto run is idempotent');
+  assert.equal(autoSaves, 3, 'second auto run writes nothing');
+  assert.equal(storedReplays.size, 3, 'no replay rows are duplicated');
+  assert.equal(syncCalls, 2, 'standings sync still refreshes the day');
+
+  // AI-only divisions are skipped and future days do nothing.
+  const aiOnly = await handleLeagueRoundAuto({ auto: true, dayKey: autoDay, season: 1 }, {
+    ...autoDeps,
+    async getStandings() { return autoRows.map((row) => ({ ...row, userId: null, kind: 'bot', clubId: row.clubId.replace('online-', 'eco-') })); },
+  });
+  assert.equal(aiOnly.body.created, 0, 'AI vs AI fixtures are never auto-replayed');
+  assert.equal(autoSaves, 3, 'AI-only run writes no replay');
+  const future = await handleLeagueRoundAuto({ auto: true, dayKey: '2026-12-18', season: 1 }, autoDeps);
+  assert.equal(future.body.created, 0, 'future day is a no-op');
+  const badAuto = await handleLeagueRoundAuto({ auto: true, dayKey: '2026-02-30' }, autoDeps);
+  assert.equal(badAuto.status, 400, 'invalid auto day key is rejected');
+
+  // SQL/Edge static consistency for the scheduled auto replay.
+  const autoSql = readFileSync('supabase/league-round-auto.sql', 'utf8');
+  assert.match(autoSql, /create or replace function public\.sync_league_day_from_rounds/i);
+  assert.match(autoSql, /from public\.league_rounds lr/i);
+  assert.match(autoSql, /update public\.league_standings/i);
+  assert.match(autoSql, /create or replace function public\.invoke_league_round_auto/i);
+  assert.match(autoSql, /net\.http_post/i);
+  assert.match(autoSql, /'40 \* \* \* \*'/i);
+  assert.match(autoSql, /2026-12-17/);
+  assert.doesNotMatch(autoSql, /delete\s+from\s+public\.league_rounds/i);
+  assert.doesNotMatch(autoSql, /delete\s+from\s+public\.league_round_replay/i);
+  const autoIndex = readFileSync('supabase/functions/league-round-replay/index.ts', 'utf8');
+  assert.match(autoIndex, /bearer === serviceKey/i);
+  assert.match(autoIndex, /handleLeagueRoundAuto/);
+  assert.match(autoIndex, /sync_league_day_from_rounds/);
+  const autoHandler = readFileSync('supabase/functions/league-round-replay/auto.ts', 'utf8');
+  assert.match(autoHandler, /runLeagueReplay/);
+  assert.match(autoHandler, /saveReplayAtomic/);
 }
 
 console.log('league reset tests passed');

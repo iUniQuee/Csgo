@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.app.json",
     "test": "node scripts/run-league-tests.mjs",
-    "build:edge": "esbuild src/services/packEngine.ts --bundle --format=esm --platform=neutral --target=es2020 --outfile=supabase/functions/_shared/packEngine.js && esbuild src/utils/radarReplay.ts --bundle --format=esm --platform=neutral --target=es2020 --outfile=supabase/functions/_shared/radarReplay.js"
+    "build:edge": "esbuild src/services/packEngine.ts --bundle --format=esm --platform=neutral --target=es2020 --outfile=supabase/functions/_shared/packEngine.js && esbuild src/utils/radarReplay.ts --bundle --format=esm --platform=neutral --target=es2020 --outfile=supabase/functions/_shared/radarReplay.js && esbuild src/utils/leagueAutoFixtures.ts --bundle --format=esm --platform=neutral --target=es2020 --outfile=supabase/functions/_shared/leagueAutoFixtures.js"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.57.4",

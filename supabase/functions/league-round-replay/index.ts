@@ -1,11 +1,18 @@
 /**
  * Supabase Edge Function: league-round-replay
  *
- * Verifies the caller's JWT, proves the caller's club plays the requested
- * day/division/round fixture, then returns its stored replay or runs the shared
- * headless engine once and persists replay + `league_rounds` atomically.
+ * Two modes:
+ *   • Signed-in manager (`Authorization: Bearer <user JWT>`): verifies the
+ *     caller, proves the caller's club plays the requested day/division/round
+ *     fixture, then returns its stored replay or runs the shared headless
+ *     engine once and persists replay + `league_rounds` atomically.
+ *   • Automatic cron (`Authorization: Bearer <service role key>`, body
+ *     `{ "auto": true }`): fills every missed human fixture of completed
+ *     rounds on the current league day (or an explicit day for repair) with the
+ *     exact same deterministic replay and refreshes the cached standings.
  *
- * Deploy only after running supabase/league-round-replay.sql in the SQL editor.
+ * Deploy only after running supabase/league-round-replay.sql and
+ * supabase/league-round-auto.sql in the SQL editor.
  */
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import {
@@ -14,6 +21,10 @@ import {
   type ReplayStanding,
   type StoredReplayRow,
 } from './handler.ts';
+import {
+  handleLeagueRoundAuto,
+  type AutoDeps,
+} from './auto.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -26,6 +37,25 @@ const json = (body: unknown, status = 200): Response =>
     status,
     headers: { ...corsHeaders, 'Content-Type': 'application/json; charset=utf-8' },
   });
+
+const fetchAllPages = async <T>(fetchPage: (from: number, to: number) => Promise<T[]>, pageSize = 1000): Promise<T[]> => {
+  const size = Math.max(1, Math.floor(pageSize));
+  const rows: T[] = [];
+  for (let pageIndex = 0; pageIndex < 100; pageIndex += 1) {
+    const from = pageIndex * size;
+    const page = await fetchPage(from, from + size - 1);
+    rows.push(...page);
+    if (page.length < size) break;
+  }
+  return rows;
+};
+
+const toNumber = (value: unknown, fallback = 0): number => {
+  const number = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
+  return typeof number === 'number' && Number.isFinite(number) ? number : fallback;
+};
+
+const toText = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
 
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
@@ -40,14 +70,6 @@ Deno.serve(async (req: Request) => {
   const authHeader = req.headers.get('Authorization') ?? '';
   if (!authHeader) return json({ ok: false, error: { code: 'UNAUTHORIZED', message: 'Sign in required.' } }, 401);
 
-  const userClient = createClient(supabaseUrl, anonKey, {
-    auth: { persistSession: false, autoRefreshToken: false },
-    global: { headers: { Authorization: authHeader } },
-  });
-  const { data: userData, error: userError } = await userClient.auth.getUser();
-  const userId = userData?.user?.id ?? null;
-  if (userError || !userId) return json({ ok: false, error: { code: 'UNAUTHORIZED', message: 'Sign in required.' } }, 401);
-
   let body: unknown;
   try {
     body = await req.json();
@@ -58,6 +80,183 @@ Deno.serve(async (req: Request) => {
   const admin = createClient(supabaseUrl, serviceKey, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
+
+  const getStoredReplay = async (input: ReplayInput): Promise<StoredReplayRow | null> => {
+    const { data, error } = await admin
+      .from('league_round_replay')
+      .select('*')
+      .eq('season', input.season)
+      .eq('day_key', input.dayKey)
+      .eq('division', input.division)
+      .eq('round', input.round)
+      .eq('home_id', input.homeId)
+      .eq('away_id', input.awayId)
+      .maybeSingle();
+    if (error) throw error;
+    if (data) return data as StoredReplayRow;
+    // Accept a stored row written with the opposite orientation of the pair.
+    const reversed = await admin
+      .from('league_round_replay')
+      .select('*')
+      .eq('season', input.season)
+      .eq('day_key', input.dayKey)
+      .eq('division', input.division)
+      .eq('round', input.round)
+      .eq('home_id', input.awayId)
+      .eq('away_id', input.homeId)
+      .maybeSingle();
+    if (reversed.error) throw reversed.error;
+    return (reversed.data as StoredReplayRow | null) ?? null;
+  };
+
+  const saveReplayAtomic = async (input: ReplayInput, replay, lockedBy: string | null) => {
+    const { data, error } = await admin.rpc('save_league_round_replay_atomic', {
+      p_season: input.season,
+      p_day_key: input.dayKey,
+      p_division: input.division,
+      p_round: input.round,
+      p_home_id: input.homeId,
+      p_away_id: input.awayId,
+      p_match_id: replay.matchId,
+      p_seed: replay.seed,
+      p_home_score: replay.homeScore,
+      p_away_score: replay.awayScore,
+      p_winner_id: replay.winnerId,
+      p_replay_data: replay,
+      p_kda: replay.kda,
+      p_engine: replay.engine,
+      p_locked_by: lockedBy,
+    });
+    if (error) {
+      const message = error.message ?? 'Replay transaction failed.';
+      if (/save_league_round_replay_atomic|league_round_replay|relation .* does not exist|schema cache/i.test(message)) {
+        throw new Error('Run supabase/league-round-replay.sql in the Supabase SQL editor first.');
+      }
+      throw error;
+    }
+    const payload = (Array.isArray(data) ? data[0] : data) as { ok?: boolean; created?: boolean; reason?: string; replay?: StoredReplayRow } | null;
+    if (!payload || payload.ok !== true) {
+      return { ok: false as const, reason: payload?.reason ?? 'save-failed' };
+    }
+    return { ok: true as const, created: payload.created === true, row: payload.replay ?? null };
+  };
+
+  // Automatic mode: the service-role key is never available to browser users.
+  const bearer = authHeader.replace(/^Bearer\s+/i, '').trim();
+  if (bearer === serviceKey) {
+    const autoDeps: AutoDeps = {
+      async getSeason(dayKey: string): Promise<number> {
+        const { data, error } = await admin
+          .from('league_standings')
+          .select('season')
+          .eq('day_key', dayKey)
+          .order('season', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (error) throw error;
+        return Math.max(1, Math.trunc(toNumber((data as { season?: unknown } | null)?.season, 1)));
+      },
+      async getStandings(season: number, dayKey: string) {
+        const rows = await fetchAllPages(async (from, to) => {
+          const { data, error } = await admin
+            .from('league_standings')
+            .select('division, club_id, user_id, kind, ovr')
+            .eq('season', season)
+            .eq('day_key', dayKey)
+            .order('division', { ascending: true })
+            .order('club_id', { ascending: true })
+            .range(from, to);
+          if (error) throw error;
+          return (data ?? []) as Array<Record<string, unknown>>;
+        });
+        return rows.flatMap((row) => {
+          const clubId = toText(row.club_id);
+          if (!clubId) return [];
+          return [{
+            division: Math.max(0, Math.min(14, Math.trunc(toNumber(row.division)))),
+            clubId,
+            userId: toText(row.user_id) || null,
+            kind: toText(row.kind) || null,
+            ovr: Math.max(1, Math.min(99, Math.round(toNumber(row.ovr, 50)) || 50)),
+          }];
+        });
+      },
+      async getFixtures(season: number, dayKey: string) {
+        const rows = await fetchAllPages(async (from, to) => {
+          const { data, error } = await admin
+            .from('league_rounds')
+            .select('division, round, home_id, away_id, home_score, away_score')
+            .eq('season', season)
+            .eq('day_key', dayKey)
+            .order('division', { ascending: true })
+            .order('round', { ascending: true })
+            .order('home_id', { ascending: true })
+            .order('away_id', { ascending: true })
+            .range(from, to);
+          if (error) throw error;
+          return (data ?? []) as Array<Record<string, unknown>>;
+        });
+        return rows.flatMap((row) => {
+          const homeId = toText(row.home_id);
+          const awayId = toText(row.away_id);
+          if (!homeId || !awayId) return [];
+          return [{
+            division: Math.max(0, Math.min(14, Math.trunc(toNumber(row.division)))),
+            round: Math.trunc(toNumber(row.round)),
+            homeId,
+            awayId,
+            homeScore: Math.trunc(toNumber(row.home_score)),
+            awayScore: Math.trunc(toNumber(row.away_score)),
+          }];
+        });
+      },
+      async getResets(season: number, dayKey: string) {
+        try {
+          const { data, error } = await admin
+            .from('league_day_resets')
+            .select('division, from_round')
+            .eq('season', season)
+            .eq('day_key', dayKey);
+          if (error) throw error;
+          return ((data ?? []) as Array<Record<string, unknown>>).map((row) => ({
+            division: Math.trunc(toNumber(row.division)),
+            fromRound: Math.trunc(toNumber(row.from_round)),
+          }));
+        } catch (error) {
+          // Optional table: without it every division starts at round 0.
+          console.warn('league-round-auto: league_day_resets not readable', error);
+          return [];
+        }
+      },
+      getStoredReplay,
+      saveReplayAtomic,
+      async syncStandings(season: number, dayKey: string): Promise<boolean> {
+        const { error } = await admin.rpc('sync_league_day_from_rounds', {
+          p_season: season,
+          p_day_key: dayKey,
+        });
+        if (error) {
+          const message = error.message ?? '';
+          if (/sync_league_day_from_rounds|does not exist|schema cache/i.test(message)) {
+            console.warn('league-round-auto: run supabase/league-round-auto.sql to install sync_league_day_from_rounds.');
+            return false;
+          }
+          throw error;
+        }
+        return true;
+      },
+    };
+    const result = await handleLeagueRoundAuto(body, autoDeps);
+    return json(result.body, result.status);
+  }
+
+  const userClient = createClient(supabaseUrl, anonKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: { headers: { Authorization: authHeader } },
+  });
+  const { data: userData, error: userError } = await userClient.auth.getUser();
+  const userId = userData?.user?.id ?? null;
+  if (userError || !userId) return json({ ok: false, error: { code: 'UNAUTHORIZED', message: 'Sign in required.' } }, 401);
 
   const result = await handleLeagueRoundReplay(body, userId, {
     async getStanding(input: ReplayInput, clubId: string): Promise<ReplayStanding | null> {
@@ -72,64 +271,8 @@ Deno.serve(async (req: Request) => {
       if (error) throw error;
       return (data as ReplayStanding | null) ?? null;
     },
-    async getStoredReplay(input: ReplayInput): Promise<StoredReplayRow | null> {
-      const { data, error } = await admin
-        .from('league_round_replay')
-        .select('*')
-        .eq('season', input.season)
-        .eq('day_key', input.dayKey)
-        .eq('division', input.division)
-        .eq('round', input.round)
-        .eq('home_id', input.homeId)
-        .eq('away_id', input.awayId)
-        .maybeSingle();
-      if (error) throw error;
-      if (data) return data as StoredReplayRow;
-      // Accept a stored row written with the opposite orientation of the pair.
-      const reversed = await admin
-        .from('league_round_replay')
-        .select('*')
-        .eq('season', input.season)
-        .eq('day_key', input.dayKey)
-        .eq('division', input.division)
-        .eq('round', input.round)
-        .eq('home_id', input.awayId)
-        .eq('away_id', input.homeId)
-        .maybeSingle();
-      if (reversed.error) throw reversed.error;
-      return (reversed.data as StoredReplayRow | null) ?? null;
-    },
-    async saveReplayAtomic(input: ReplayInput, replay, lockedBy: string) {
-      const { data, error } = await admin.rpc('save_league_round_replay_atomic', {
-        p_season: input.season,
-        p_day_key: input.dayKey,
-        p_division: input.division,
-        p_round: input.round,
-        p_home_id: input.homeId,
-        p_away_id: input.awayId,
-        p_match_id: replay.matchId,
-        p_seed: replay.seed,
-        p_home_score: replay.homeScore,
-        p_away_score: replay.awayScore,
-        p_winner_id: replay.winnerId,
-        p_replay_data: replay,
-        p_kda: replay.kda,
-        p_engine: replay.engine,
-        p_locked_by: lockedBy,
-      });
-      if (error) {
-        const message = error.message ?? 'Replay transaction failed.';
-        if (/save_league_round_replay_atomic|league_round_replay|relation .* does not exist|schema cache/i.test(message)) {
-          throw new Error('Run supabase/league-round-replay.sql in the Supabase SQL editor first.');
-        }
-        throw error;
-      }
-      const payload = (Array.isArray(data) ? data[0] : data) as { ok?: boolean; created?: boolean; reason?: string; replay?: StoredReplayRow } | null;
-      if (!payload || payload.ok !== true) {
-        return { ok: false as const, reason: payload?.reason ?? 'save-failed' };
-      }
-      return { ok: true as const, created: payload.created === true, row: payload.replay ?? null };
-    },
+    getStoredReplay,
+    saveReplayAtomic,
   });
 
   let status = result.status;
