@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   planLeagueRoundFixtures,
   simulateLeagueTable,
@@ -43,6 +44,19 @@ import { matchSeed } from '../src/matchEngine';
 import { radarRoundPlan } from '../src/utils/radarSeries';
 import { teamPower } from '../src/utils/tacticalPower';
 import { skipScoreFromPlan } from '../src/utils/liveMatchPlan';
+import {
+  leagueReplaySeed,
+  localPlanFromReplay,
+  localReplayScore,
+  localRoundLogFromReplay,
+  localizeReplayRounds,
+  runLeagueReplay,
+} from '../src/utils/radarReplay';
+import {
+  handleLeagueRoundReplay,
+  type ReplayStanding,
+  type StoredReplayRow,
+} from '../supabase/functions/league-round-replay/handler';
 import type { LeagueTeam } from '../src/utils/matchmakingEngine';
 import {
   advanceRadar,
@@ -1155,6 +1169,192 @@ for (const mapId of ['Mirage', 'Ancient', 'Dust2', 'Anubis'] as const) {
     assert.deepEqual(headless.ctAdaptation, live.ctAdaptation, 'held-out round has the same CT adaptation');
     assert.deepEqual(headless, live, 'live and headless held-out states match');
   }
+}
+
+
+// Radar step 3: server-authoritative stored replay (human fixtures).
+{
+  const input = { season: 1, dayKey: '2026-12-17', division: 3, round: 5, homeId: 'online-user-a', awayId: 'online-user-b' };
+
+  // Stable seed from fixture + season + round + matchId; refresh restores the same replay.
+  const replayA = runLeagueReplay(input);
+  const replayB = runLeagueReplay(input);
+  assert.equal(leagueReplaySeed(input), replayA.seed, 'seed derives from canonical fixture + season + round + matchId');
+  assert.equal(replayA.seed, replayB.seed, 'seed is stable');
+  assert.deepEqual(replayB, replayA, 'refresh recomputes the exact same replay');
+  assert.notEqual(leagueReplaySeed({ ...input, round: 6 }), replayA.seed, 'round changes the seed');
+  assert.notEqual(leagueReplaySeed({ ...input, awayId: 'online-user-c' }), replayA.seed, 'fixture changes the seed');
+  assert.ok(replayA.rounds.length >= 13, 'MR12 replay has a full match');
+  assert.equal(replayA.homeScore + replayA.awayScore, replayA.rounds.length);
+  assert.equal(replayA.winnerId, replayA.homeScore > replayA.awayScore ? input.homeId : input.awayId);
+  assert.equal(replayA.kda.home.reduce((sum, line) => sum + line.deaths, 0), replayA.kda.away.reduce((sum, line) => sum + line.kills, 0), 'K/D totals match across sides');
+  assert.equal(replayA.kda.home.reduce((sum, line) => sum + line.kills, 0), replayA.kda.away.reduce((sum, line) => sum + line.deaths, 0));
+
+  // Two different clients (home and away) get the same stored score and K/D/A.
+  const homeClient = localizeReplayRounds(replayA, { weAreHome: true, oursNames: ['HA', 'HB', 'HC', 'HD', 'HE'], theirsNames: ['AA', 'AB', 'AC', 'AD', 'AE'] });
+  const awayClient = localizeReplayRounds(replayA, { weAreHome: false, oursNames: ['AA', 'AB', 'AC', 'AD', 'AE'], theirsNames: ['HA', 'HB', 'HC', 'HD', 'HE'] });
+  assert.equal(homeClient.length, awayClient.length, 'both clients replay the same rounds');
+  const homeScore = localReplayScore(replayA, true);
+  const awayScore = localReplayScore(replayA, false);
+  assert.deepEqual(homeScore, { us: replayA.homeScore, them: replayA.awayScore });
+  assert.deepEqual(awayScore, { us: replayA.awayScore, them: replayA.homeScore });
+  assert.equal(homeScore.us, awayScore.them, 'home client us == away client them');
+  assert.equal(homeScore.them, awayScore.us, 'home client them == away client us');
+  const kdaFromEvents = (rounds: typeof homeClient, usNames: string[]) => {
+    const lines = new Map(usNames.map((name) => [name, { kills: 0, deaths: 0, assists: 0 }]));
+    rounds.forEach((round) => round.kills.forEach((kill) => {
+      const localUs = kill.killerSide === round.ourSide ? 'us' : 'them';
+      const localVictimUs = kill.victimSide === round.ourSide ? 'us' : 'them';
+      if (localUs === 'us' && lines.has(kill.killer)) lines.get(kill.killer)!.kills += 1;
+      if (localVictimUs === 'us' && lines.has(kill.victim)) lines.get(kill.victim)!.deaths += 1;
+      if (kill.assist && kill.assist.side === round.ourSide && lines.has(kill.assist.name)) lines.get(kill.assist.name)!.assists += 1;
+    }));
+    return [...lines.values()];
+  };
+  const homeKda = kdaFromEvents(homeClient, ['HA', 'HB', 'HC', 'HD', 'HE']);
+  homeKda.forEach((line, index) => {
+    assert.equal(line.kills, replayA.kda.home[index].kills, `home client slot ${index} kills from stored events`);
+    assert.equal(line.deaths, replayA.kda.home[index].deaths, `home client slot ${index} deaths from stored events`);
+    assert.equal(line.assists, replayA.kda.home[index].assists, `home client slot ${index} assists from stored events`);
+  });
+  const awayKda = kdaFromEvents(awayClient, ['AA', 'AB', 'AC', 'AD', 'AE']);
+  awayKda.forEach((line, index) => {
+    assert.equal(line.kills, replayA.kda.away[index].kills, `away client slot ${index} kills from stored events`);
+    assert.equal(line.deaths, replayA.kda.away[index].deaths, `away client slot ${index} deaths from stored events`);
+  });
+
+  // Skip == live stored result: cumulative stored log matches the stored final score.
+  const storedLog = localRoundLogFromReplay(replayA, true);
+  assert.deepEqual(localPlanFromReplay(replayA, true), storedLog.map((entry) => entry.usWon));
+  assert.deepEqual({ us: storedLog.at(-1)!.us, them: storedLog.at(-1)!.them }, homeScore, 'skip final equals live stored final');
+  assert.deepEqual(localRoundLogFromReplay(replayA, false).at(-1), { round: replayA.rounds.length, usWon: !storedLog.at(-1)!.usWon, us: awayScore.us, them: awayScore.them });
+
+  // Edge handler: two clients of the same fixture get one stored row; concurrent calls have one writer.
+  const standings: Record<string, ReplayStanding> = {
+    'online-user-a': { season: 1, day_key: input.dayKey, division: input.division, club_id: 'online-user-a', user_id: 'user-a', kind: 'player' },
+    'online-user-b': { season: 1, day_key: input.dayKey, division: input.division, club_id: 'online-user-b', user_id: 'user-b', kind: 'human' },
+    'online-user-c': { season: 1, day_key: input.dayKey, division: input.division, club_id: 'online-user-c', user_id: 'user-c', kind: 'player' },
+    'eco-bot-a': { season: 1, day_key: input.dayKey, division: input.division, club_id: 'eco-bot-a', user_id: null, kind: 'bot' },
+    'eco-bot-b': { season: 1, day_key: input.dayKey, division: input.division, club_id: 'eco-bot-b', user_id: null, kind: 'bot' },
+  };
+  const fixtureKey = `${input.season}|${input.dayKey}|${input.division}|${input.round}|${input.homeId}|${input.awayId}`;
+  const stored = new Map<string, StoredReplayRow>();
+  let saveCalls = 0;
+  let insertCount = 0;
+  let queue = Promise.resolve();
+  const rowFromReplay = (replay: typeof replayA, lockedBy: string): StoredReplayRow => ({
+    season: replay.season,
+    day_key: replay.dayKey,
+    division: replay.division,
+    round: replay.round,
+    home_id: replay.homeId,
+    away_id: replay.awayId,
+    match_id: replay.matchId,
+    seed: replay.seed,
+    home_score: replay.homeScore,
+    away_score: replay.awayScore,
+    winner_id: replay.winnerId,
+    replay_data: replay,
+    kda: replay.kda,
+    engine: replay.engine,
+    locked_by: lockedBy,
+  });
+  const deps = {
+    async getStanding(_input: typeof input, clubId: string) { return standings[clubId] ?? null; },
+    async getStoredReplay(_input: typeof input) { await Promise.resolve(); return stored.get(fixtureKey) ?? null; },
+    async saveReplayAtomic(_input: typeof input, replay: typeof replayA, userId: string) {
+      saveCalls += 1;
+      let result: { ok: true; created: boolean; row: StoredReplayRow | null } = { ok: true, created: false, row: null };
+      const task = queue.then(() => {
+        const existing = stored.get(fixtureKey);
+        if (existing) {
+          result = { ok: true, created: false, row: existing };
+          return;
+        }
+        const row = rowFromReplay(replay, userId);
+        stored.set(fixtureKey, row);
+        insertCount += 1;
+        result = { ok: true, created: true, row };
+      });
+      queue = task.catch(() => undefined);
+      await task;
+      return result;
+    },
+  };
+  const [homeResponse, awayResponse] = await Promise.all([
+    handleLeagueRoundReplay(input, 'user-a', deps),
+    handleLeagueRoundReplay(input, 'user-b', deps),
+  ]);
+  assert.equal(homeResponse.status, 200, 'home client replay ok');
+  assert.equal(awayResponse.status, 200, 'away client replay ok');
+  assert.equal(stored.size, 1, 'concurrent calls store exactly one row');
+  assert.equal(insertCount, 1, 'concurrent calls have one writer');
+  assert.equal(saveCalls, 2, 'both calls reached the single-writer RPC');
+  assert.deepEqual(
+    [homeResponse.body.created, awayResponse.body.created].sort(),
+    [false, true],
+    'first insert wins, second reads the stored row',
+  );
+  assert.equal(homeResponse.body.homeScore, awayResponse.body.homeScore);
+  assert.equal(homeResponse.body.awayScore, awayResponse.body.awayScore);
+  assert.equal(homeResponse.body.seed, awayResponse.body.seed);
+  assert.deepEqual(homeResponse.body.kda, awayResponse.body.kda);
+  assert.deepEqual(homeResponse.body.rounds, awayResponse.body.rounds);
+
+  // Refresh reads the stored row without writing again or re-running the engine.
+  let savesAfterRefresh = 0;
+  const refresh = await handleLeagueRoundReplay(input, 'user-a', {
+    ...deps,
+    async getStoredReplay() { return stored.get(fixtureKey) ?? null; },
+    async saveReplayAtomic() { savesAfterRefresh += 1; return { ok: false, reason: 'should-not-write' }; },
+  });
+  assert.equal(refresh.status, 200);
+  assert.equal(refresh.body.created, false);
+  assert.equal(savesAfterRefresh, 0, 'stored replay refresh does not write');
+  assert.equal(refresh.body.homeScore, homeResponse.body.homeScore);
+  assert.deepEqual(refresh.body.kda, homeResponse.body.kda);
+
+  // A stored row is authoritative even if its score differs from a fresh run.
+  const cachedKey = fixtureKey;
+  const cached = { ...(stored.get(cachedKey) as StoredReplayRow), match_id: 'CACHED-REPLAY', home_score: 13, away_score: 2, winner_id: input.homeId };
+  stored.set(cachedKey, cached);
+  const cachedResponse = await handleLeagueRoundReplay(input, 'user-b', {
+    ...deps,
+    async getStoredReplay() { return stored.get(cachedKey) ?? null; },
+    async saveReplayAtomic() { throw new Error('stored replay must not run the engine'); },
+  });
+  assert.equal(cachedResponse.status, 200);
+  assert.equal(cachedResponse.body.matchId, 'CACHED-REPLAY');
+  assert.equal(cachedResponse.body.homeScore, 13, 'stored final score is returned as stored');
+  assert.equal(cachedResponse.body.awayScore, 2);
+
+  // Another manager cannot read or create a replay for a fixture they do not play.
+  stored.delete(fixtureKey);
+  const forbidden = await handleLeagueRoundReplay(input, 'user-c', deps);
+  assert.equal(forbidden.status, 403, 'non-participant is rejected server-side');
+  assert.equal(stored.size, 0, 'unauthorised call writes nothing');
+
+  // AI vs AI keeps the light auto-sim and never creates a stored replay.
+  const aiInput = { ...input, homeId: 'eco-bot-a', awayId: 'eco-bot-b' };
+  const aiResponse = await handleLeagueRoundReplay(aiInput, 'user-a', {
+    ...deps,
+    async getStoredReplay() { throw new Error('AI fixture must not read replay storage'); },
+    async saveReplayAtomic() { throw new Error('AI fixture must not write replay storage'); },
+  });
+  assert.equal(aiResponse.status, 422, 'AI vs AI is refused by the replay function');
+  assert.equal((aiResponse.body.error as { code?: string }).code, 'AI_FIXTURE');
+
+  // SQL: idempotent table, RLS, single writer, human skip in the old auto-lock.
+  const sql = readFileSync('supabase/league-round-replay.sql', 'utf8');
+  assert.match(sql, /create table if not exists public\.league_round_replay/i);
+  assert.match(sql, /enable row level security/i);
+  assert.match(sql, /create policy "league round replay own fixture"[\s\S]*?league_standings/i);
+  assert.match(sql, /revoke all on public\.league_round_replay from authenticated/i);
+  assert.match(sql, /create or replace function public\.save_league_round_replay_atomic/i);
+  assert.match(sql, /pg_advisory_xact_lock/i);
+  assert.match(sql, /on conflict \(season, day_key, division, round, home_id, away_id\) do nothing/i);
+  assert.match(sql, /league_standings ls[\s\S]*?ls\.user_id is not null/i);
+  assert.match(sql, /server-replay-required/i);
 }
 
 console.log('league reset tests passed');

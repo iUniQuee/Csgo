@@ -1,0 +1,2131 @@
+// src/utils/tacticalPower.ts
+var STAT_WEIGHTS = { aim: 0.38, rfl: 0.22, sns: 0.18, clt: 0.12, ovr: 0.1 };
+var AWP_EDGE = 4;
+var LAST_MAN_CLT_WEIGHT = 0.12;
+var CHEM_POWER_PER_25 = 1;
+var COACH_POWER_PER_POINT = 0.8;
+var DUEL_POWER_SCALE = 22;
+var clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+var ROLE_EDGE = { Entry: 3, AWPer: AWP_EDGE, IGL: 2, Rifler: 2, Lurker: 2 };
+var slotForRole = (role) => {
+  if (role === "AWPer" || role === "Entry" || role === "IGL" || role === "Rifler" || role === "Lurker") return role;
+  if (role === "Support") return "Lurker";
+  return "Rifler";
+};
+var ROLE_FIT = {
+  Entry: { Entry: 1, AWPer: 0.88, IGL: 0.86, Rifler: 0.92, Lurker: 0.88 },
+  AWPer: { Entry: 0.86, AWPer: 1, IGL: 0.82, Rifler: 0.9, Lurker: 0.84 },
+  IGL: { Entry: 0.88, AWPer: 0.84, IGL: 1, Rifler: 0.9, Lurker: 0.9 },
+  Rifler: { Entry: 0.94, AWPer: 0.88, IGL: 0.88, Rifler: 1, Lurker: 0.92 },
+  Lurker: { Entry: 0.86, AWPer: 0.84, IGL: 0.86, Rifler: 0.92, Lurker: 1 }
+};
+var roleFit = (role, slot) => ROLE_FIT[slotForRole(role)][slotForRole(slot)] ?? 1;
+var slotPower = (player, slot, lastMan = false) => {
+  const position = slotForRole(slot);
+  const fit = roleFit(player.role, position);
+  const base = player.aim * STAT_WEIGHTS.aim + player.rfl * STAT_WEIGHTS.rfl + player.sns * STAT_WEIGHTS.sns + player.clt * STAT_WEIGHTS.clt + player.ovr * STAT_WEIGHTS.ovr;
+  const roleEdge = fit === 1 ? ROLE_EDGE[slotForRole(player.role)] : 0;
+  return base * fit + roleEdge + (lastMan ? clamp(player.clt, 0, 99) * LAST_MAN_CLT_WEIGHT : 0);
+};
+var chemistryPower = (chemistry) => clamp(Number.isFinite(chemistry) ? chemistry : 0, 0, 100) / 25 * CHEM_POWER_PER_25;
+var coachPower = (coachTactical) => clamp(Number.isFinite(coachTactical) ? coachTactical : 0, 0, 20) * COACH_POWER_PER_POINT;
+var chanceFromPower = (attacker, defender, scale = DUEL_POWER_SCALE) => 1 / (1 + Math.pow(10, -((attacker || 50) - (defender || 50)) / Math.max(1, scale)));
+var SUPPORT_ROLES = ["IGL", "Lurker"];
+var stanceWinEdge = (stance, role, clutch = false, counter = false) => {
+  let edge = counter ? 0.03 : 0;
+  if (stance === "Aggressive") edge += clutch ? -0.02 : 0.04;
+  else if (stance === "Defensive") {
+    edge += (clutch ? 0.04 : 0) + (SUPPORT_ROLES.includes(slotForRole(role)) ? 0.04 : 0);
+  }
+  return edge;
+};
+
+// src/matchEngine.ts
+var hashString = (value) => {
+  let hash = 2166136261;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+};
+var mulberry32 = (seed) => {
+  let state = seed >>> 0;
+  return () => {
+    state = state + 1831565813 >>> 0;
+    let t = state;
+    t = Math.imul(t ^ t >>> 15, t | 1);
+    t ^= t + Math.imul(t ^ t >>> 7, t | 61);
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+};
+var matchSeed = (matchId, season, round, lineups = "") => hashString(`${matchId}|s${season}|r${round}|${lineups}`);
+
+// src/data/dust2Nav.ts
+var DUST2_T_LONG = [
+  [38, 90],
+  [62.8, 82.5],
+  [64.5, 81.5],
+  [65.5, 81.5],
+  [67.4, 80.4],
+  [71.4, 56],
+  [72.5, 53.7],
+  [88.5, 40.5],
+  [79.5, 19.5],
+  [78, 18]
+];
+var DUST2_T_MID = [
+  [38, 90],
+  [45.5, 85.5],
+  [46.5, 46.5],
+  [56.5, 39.5],
+  [62.5, 37.5],
+  [65.5, 28.4],
+  [65.5, 26.2],
+  [78, 18]
+];
+var DUST2_T_TUNNELS = [
+  [38, 90],
+  [24.5, 80.5],
+  [19.5, 67.5],
+  [17.5, 48.5],
+  [11.5, 40.5],
+  [11.9, 32.5],
+  [13.5, 31.4],
+  [20, 12]
+];
+var DUST2_CT_A = [
+  [57.5, 18.5],
+  [78, 18]
+];
+var DUST2_CT_B = [
+  [57.5, 18.5],
+  [45.5, 27.5],
+  [26.7, 13.5],
+  [25.5, 12.9],
+  [20, 12]
+];
+var DUST2_CT_MID = [
+  [57.5, 18.5],
+  [48.5, 27.3],
+  [47.3, 28.5],
+  [47, 45]
+];
+
+// src/data/radarNav.ts
+var MIRAGE_CT_A = [
+  [28.8, 70.5],
+  [35.5, 77.1],
+  [45.1, 77.7],
+  [48.8, 77.3],
+  [54.3, 76.3]
+];
+var MIRAGE_CT_B = [
+  [28.8, 70.5],
+  [29.5, 65.6],
+  [31.1, 47.1],
+  [30.5, 46.7],
+  [18, 42.4],
+  [17.6, 41.2],
+  [17.6, 38.1],
+  [21.3, 32.2],
+  [22.9, 28.2]
+];
+var MIRAGE_CT_MID = [
+  [28.8, 70.5],
+  [33.6, 56.1],
+  [36.5, 52.7],
+  [37.3, 52.9],
+  [38.7, 54.7]
+];
+var MIRAGE_T_A = [
+  [87.7, 36.4],
+  [84.8, 52.7],
+  [74.6, 62.1],
+  [73.6, 64.1],
+  [73, 65],
+  [67.6, 64.3],
+  [66.6, 64.3],
+  [54.3, 76.3]
+];
+var MIRAGE_T_B = [
+  [87.7, 36.4],
+  [84, 24],
+  [74.8, 19.5],
+  [74, 18],
+  [64.5, 17.4],
+  [56.4, 18.2],
+  [53.3, 21.1],
+  [41.2, 21.1],
+  [39.8, 19.9],
+  [33.2, 19.1],
+  [23.6, 18.6],
+  [22.9, 28.2]
+];
+var MIRAGE_T_MID = [
+  [87.7, 36.4],
+  [84.6, 27.1],
+  [82.2, 24.6],
+  [81.8, 24.4],
+  [72.7, 24.4],
+  [71.1, 26],
+  [70.7, 26.6],
+  [70.9, 48],
+  [72.3, 51],
+  [59.8, 50.8],
+  [55.3, 48.6],
+  [51, 48.6],
+  [50.8, 49.6],
+  [49.8, 57.2],
+  [54.3, 76.3]
+];
+var ANCIENT_CT_A = [
+  [50.1, 14.1],
+  [43.8, 20.7],
+  [36.8, 21.7],
+  [34.2, 24.1],
+  [30.2, 26]
+];
+var ANCIENT_CT_B = [
+  [50.1, 14.1],
+  [54.6, 26],
+  [56.6, 27.2],
+  [63.8, 25.8],
+  [69.5, 26.4],
+  [70.3, 28.4],
+  [71.6, 42.1],
+  [74.8, 41]
+];
+var ANCIENT_CT_MID = [
+  [50.1, 14.1],
+  [52.8, 24.1],
+  [48.3, 28.8],
+  [47.6, 31.9],
+  [49.1, 41.7],
+  [49.5, 42.1]
+];
+var ANCIENT_T_A = [
+  [47.9, 88.1],
+  [51.3, 83.2],
+  [50.3, 81.2],
+  [34.8, 70.8],
+  [35.2, 58.7],
+  [36.2, 58.3],
+  [45, 57.7],
+  [44.8, 48.5],
+  [41.7, 46],
+  [34.8, 44.4],
+  [31.3, 40.7],
+  [30.2, 26]
+];
+var ANCIENT_T_B = [
+  [47.9, 88.1],
+  [51.3, 83.2],
+  [53.4, 77.9],
+  [67.3, 77.7],
+  [76.7, 65.8],
+  [81.4, 52.8],
+  [81, 47.6],
+  [74.8, 41]
+];
+var ANCIENT_T_MID = [
+  [47.9, 88.1],
+  [51.3, 83.2],
+  [50.3, 81.2],
+  [34.8, 70.8],
+  [35.2, 58.7],
+  [36.2, 58.3],
+  [46.8, 57.5],
+  [47.7, 30.3],
+  [49.3, 27.4],
+  [66.3, 26],
+  [69.7, 26.6],
+  [70.3, 29.9],
+  [71.6, 42.1],
+  [74.8, 41]
+];
+var ANUBIS_CT_A = [
+  [41.1, 21.9],
+  [51.1, 14.3],
+  [56.2, 14.7],
+  [57.1, 16.6],
+  [59.7, 22.5],
+  [65.9, 25.6],
+  [74, 25]
+];
+var ANUBIS_CT_B = [
+  [41.1, 21.9],
+  [37.8, 28],
+  [35, 33.9],
+  [32.1, 34.6],
+  [30.9, 36.6],
+  [29.7, 49.1],
+  [30.9, 52.1]
+];
+var ANUBIS_CT_MID = [
+  [41.1, 21.9],
+  [48.5, 26.8],
+  [50.5, 33.7],
+  [55, 33.5],
+  [55.8, 35.2],
+  [54.6, 45.2],
+  [52.6, 46],
+  [50.1, 46.2]
+];
+var ANUBIS_T_A = [
+  [47.9, 91],
+  [61.6, 85.3],
+  [61.6, 76.1],
+  [52.1, 65.8],
+  [50.7, 61.6],
+  [52.1, 59.9],
+  [66.5, 57.1],
+  [76.5, 46],
+  [80.4, 45.6],
+  [82.6, 39.9],
+  [83.2, 35.2],
+  [74, 25]
+];
+var ANUBIS_T_B = [
+  [47.9, 91],
+  [35.6, 84.9],
+  [32.9, 81.8],
+  [46, 66.7],
+  [49.9, 62.8],
+  [49.3, 60.5],
+  [45.8, 59.9],
+  [41.7, 59.9],
+  [37.4, 56],
+  [31.9, 54],
+  [30.9, 52.1]
+];
+var ANUBIS_T_MID = [
+  [47.9, 91],
+  [61.6, 85.3],
+  [61.6, 76.1],
+  [50.9, 64.4],
+  [51.3, 46],
+  [54.4, 45.4],
+  [60.7, 37.8],
+  [66.1, 37.4],
+  [74, 25]
+];
+
+// src/radarEngine.ts
+var p = (x, y) => ({ x, y });
+var toRoute = (points) => points.map(([x, y]) => p(x, y));
+var buildNavGraph = (...routes) => {
+  const nodes = [];
+  const edges = [];
+  const index = /* @__PURE__ */ new Map();
+  const nodeFor = (point) => {
+    const key = `${point.x.toFixed(2)},${point.y.toFixed(2)}`;
+    const found = index.get(key);
+    if (found !== void 0) return found;
+    const next = nodes.length;
+    nodes.push(point);
+    index.set(key, next);
+    return next;
+  };
+  routes.forEach((route) => route.forEach((point, position) => {
+    const current = nodeFor(point);
+    if (position === 0) return;
+    const previous = nodeFor(route[position - 1]);
+    if (previous !== current) edges.push([previous, current]);
+  }));
+  return { nodes, edges };
+};
+var DUST2_T_LONG_ROUTE = toRoute(DUST2_T_LONG);
+var DUST2_T_MID_ROUTE = toRoute(DUST2_T_MID);
+var DUST2_T_TUNNELS_ROUTE = toRoute(DUST2_T_TUNNELS);
+var DUST2_CT_A_ROUTE = toRoute(DUST2_CT_A);
+var DUST2_CT_B_ROUTE = toRoute(DUST2_CT_B);
+var DUST2_CT_MID_ROUTE = toRoute(DUST2_CT_MID);
+var DUST2_NAV = buildNavGraph(
+  DUST2_T_LONG_ROUTE,
+  DUST2_T_MID_ROUTE,
+  DUST2_T_TUNNELS_ROUTE,
+  DUST2_CT_A_ROUTE,
+  DUST2_CT_B_ROUTE,
+  DUST2_CT_MID_ROUTE
+);
+var MIRAGE_CT_A_ROUTE = toRoute(MIRAGE_CT_A);
+var MIRAGE_CT_B_ROUTE = toRoute(MIRAGE_CT_B);
+var MIRAGE_CT_MID_ROUTE = toRoute(MIRAGE_CT_MID);
+var MIRAGE_T_A_ROUTE = toRoute(MIRAGE_T_A);
+var MIRAGE_T_B_ROUTE = toRoute(MIRAGE_T_B);
+var MIRAGE_T_MID_ROUTE = toRoute(MIRAGE_T_MID);
+var MIRAGE_NAV = buildNavGraph(
+  MIRAGE_CT_A_ROUTE,
+  MIRAGE_CT_B_ROUTE,
+  MIRAGE_CT_MID_ROUTE,
+  MIRAGE_T_A_ROUTE,
+  MIRAGE_T_B_ROUTE,
+  MIRAGE_T_MID_ROUTE
+);
+var ANCIENT_CT_A_ROUTE = toRoute(ANCIENT_CT_A);
+var ANCIENT_CT_B_ROUTE = toRoute(ANCIENT_CT_B);
+var ANCIENT_CT_MID_ROUTE = toRoute(ANCIENT_CT_MID);
+var ANCIENT_T_A_ROUTE = toRoute(ANCIENT_T_A);
+var ANCIENT_T_B_ROUTE = toRoute(ANCIENT_T_B);
+var ANCIENT_T_MID_ROUTE = toRoute(ANCIENT_T_MID);
+var ANCIENT_NAV = buildNavGraph(
+  ANCIENT_CT_A_ROUTE,
+  ANCIENT_CT_B_ROUTE,
+  ANCIENT_CT_MID_ROUTE,
+  ANCIENT_T_A_ROUTE,
+  ANCIENT_T_B_ROUTE,
+  ANCIENT_T_MID_ROUTE
+);
+var ANUBIS_CT_A_ROUTE = toRoute(ANUBIS_CT_A);
+var ANUBIS_CT_B_ROUTE = toRoute(ANUBIS_CT_B);
+var ANUBIS_CT_MID_ROUTE = toRoute(ANUBIS_CT_MID);
+var ANUBIS_T_A_ROUTE = toRoute(ANUBIS_T_A);
+var ANUBIS_T_B_ROUTE = toRoute(ANUBIS_T_B);
+var ANUBIS_T_MID_ROUTE = toRoute(ANUBIS_T_MID);
+var ANUBIS_NAV = buildNavGraph(
+  ANUBIS_CT_A_ROUTE,
+  ANUBIS_CT_B_ROUTE,
+  ANUBIS_CT_MID_ROUTE,
+  ANUBIS_T_A_ROUTE,
+  ANUBIS_T_B_ROUTE,
+  ANUBIS_T_MID_ROUTE
+);
+var MAPS = {
+  Mirage: {
+    name: "Mirage",
+    image: "/maps/mirage.png",
+    areas: [],
+    walls: [],
+    // Every point below is the CS2 overview coordinate, matched to the
+    // yellow bomb zones and green spawn zones on the radar artwork.
+    labels: [
+      { x: 87.7, y: 29, text: "T SPAWN", tone: "spawn" },
+      { x: 28.8, y: 61.6, text: "CT SPAWN", tone: "spawn" },
+      { x: 54.3, y: 71.9, text: "A SITE", tone: "site" },
+      { x: 22.9, y: 22.7, text: "B SITE", tone: "site" },
+      { x: 59.9, y: 50.8, text: "MID", tone: "muted" },
+      { x: 38.7, y: 54.7, text: "WINDOW", tone: "muted" },
+      { x: 49.9, y: 57.4, text: "CONNECTOR", tone: "muted" },
+      { x: 73.1, y: 65.2, text: "A RAMP", tone: "muted" },
+      { x: 86.5, y: 60.1, text: "PALACE", tone: "muted", rotate: -90 },
+      { x: 23.8, y: 18.6, text: "B APARTMENTS", tone: "muted" }
+    ],
+    spawns: { ct: p(28.8, 70.5), t: p(87.7, 36.4) },
+    sites: { A: p(54.3, 76.3), B: p(22.9, 28.2) },
+    siteBoxes: {
+      A: { x0: 50.8, y0: 73.6, x1: 57.8, y1: 79.1 },
+      B: { x0: 19.4, y0: 24.4, x1: 26.6, y1: 32 }
+    },
+    ctRoutes: { A: MIRAGE_CT_A_ROUTE, B: MIRAGE_CT_B_ROUTE, mid: MIRAGE_CT_MID_ROUTE },
+    tRoutes: { A: MIRAGE_T_A_ROUTE, B: MIRAGE_T_B_ROUTE, mid: MIRAGE_T_MID_ROUTE },
+    // Hold angles follow the swapped sites: A looks toward Palace, B toward apps.
+    holdAngles: { A: 20, B: 160, mid: 90 },
+    nav: MIRAGE_NAV
+  },
+  Ancient: {
+    name: "Ancient",
+    image: "/maps/ancient.png",
+    areas: [],
+    walls: [],
+    labels: [
+      { x: 48.4, y: 85, text: "T SPAWN", tone: "spawn" },
+      { x: 50.6, y: 11, text: "CT SPAWN", tone: "spawn" },
+      { x: 30.2, y: 27.2, text: "A SITE", tone: "site" },
+      { x: 74.8, y: 41, text: "B SITE", tone: "site" },
+      { x: 50, y: 50, text: "MID", tone: "muted" },
+      { x: 62, y: 46, text: "DONUT", tone: "muted" },
+      { x: 37, y: 28, text: "A MAIN", tone: "muted" },
+      { x: 67, y: 50, text: "B RAMP", tone: "muted" },
+      { x: 34, y: 44, text: "CAVE", tone: "muted" }
+    ],
+    spawns: { ct: p(50.6, 15.1), t: p(48.4, 86.5) },
+    sites: { A: p(30.2, 26), B: p(74.8, 41) },
+    siteBoxes: {
+      A: { x0: 26.4, y0: 23.5, x1: 34, y1: 28.5 },
+      B: { x0: 70.3, y0: 38.2, x1: 79.3, y1: 43.8 }
+    },
+    ctRoutes: { A: ANCIENT_CT_A_ROUTE, B: ANCIENT_CT_B_ROUTE, mid: ANCIENT_CT_MID_ROUTE },
+    tRoutes: { A: ANCIENT_T_A_ROUTE, B: ANCIENT_T_B_ROUTE, mid: ANCIENT_T_MID_ROUTE },
+    holdAngles: { A: 160, B: 20, mid: 90 },
+    nav: ANCIENT_NAV
+  },
+  Dust2: {
+    name: "Dust 2",
+    // Official CS2 radar texture. The vector floor is deliberately omitted so
+    // the image itself is the exact 1:1 backdrop and the two never disagree.
+    image: "/maps/dust2.png",
+    areas: [],
+    walls: [],
+    labels: [
+      { x: 79.4, y: 11.4, text: "A SITE", tone: "site" },
+      { x: 20.7, y: 6.2, text: "B SITE", tone: "site" },
+      { x: 45, y: 54, text: "MID", tone: "muted", rotate: -90 },
+      { x: 83, y: 58, text: "LONG A", tone: "muted", rotate: -90 },
+      { x: 62, y: 32, text: "CATWALK", tone: "muted" },
+      { x: 18, y: 60, text: "TUNNELS", tone: "muted", rotate: -90 },
+      { x: 60.9, y: 12.4, text: "CT SPAWN", tone: "spawn" },
+      { x: 38.1, y: 95.5, text: "T SPAWN", tone: "spawn" }
+    ],
+    spawns: { ct: p(60.9, 20.2), t: p(38.1, 89.5) },
+    sites: { A: p(79.4, 16.8), B: p(20.7, 12.5) },
+    siteBoxes: {
+      A: { x0: 75.9, y0: 13.2, x1: 83, y1: 20.4 },
+      B: { x0: 16.3, y0: 7.9, x1: 25.1, y1: 17.1 }
+    },
+    // Blue CTs hold A, B and Mid first. Orange Ts take Long A, Catwalk or B
+    // Tunnels. Every point below was sampled from the radar's walkable floor.
+    ctRoutes: { A: DUST2_CT_A_ROUTE, B: DUST2_CT_B_ROUTE, mid: DUST2_CT_MID_ROUTE },
+    tRoutes: { A: DUST2_T_LONG_ROUTE, B: DUST2_T_TUNNELS_ROUTE, mid: DUST2_T_MID_ROUTE },
+    holdAngles: { A: 160, B: 20, mid: 90 },
+    nav: DUST2_NAV
+  },
+  Anubis: {
+    name: "Anubis",
+    image: "/maps/anubis.png",
+    areas: [],
+    walls: [],
+    labels: [
+      { x: 47.1, y: 87, text: "T SPAWN", tone: "spawn" },
+      { x: 41.9, y: 20, text: "CT SPAWN", tone: "spawn" },
+      { x: 75.3, y: 28.5, text: "A SITE", tone: "site" },
+      { x: 32.8, y: 45.2, text: "B SITE", tone: "site" },
+      { x: 51, y: 44, text: "MID", tone: "muted" },
+      { x: 52, y: 57, text: "CANAL", tone: "muted" },
+      { x: 61, y: 38, text: "CONNECTOR", tone: "muted" },
+      { x: 69, y: 31, text: "A MAIN", tone: "muted" },
+      { x: 37, y: 56, text: "B MAIN", tone: "muted" }
+    ],
+    spawns: { ct: p(41.9, 22), t: p(47.1, 90.3) },
+    sites: { A: p(75.3, 25), B: p(32.8, 49.2) },
+    siteBoxes: {
+      A: { x0: 70.1, y0: 19.6, x1: 80.6, y1: 30.5 },
+      B: { x0: 29.2, y0: 45.9, x1: 36.4, y1: 52.5 }
+    },
+    ctRoutes: { A: ANUBIS_CT_A_ROUTE, B: ANUBIS_CT_B_ROUTE, mid: ANUBIS_CT_MID_ROUTE },
+    tRoutes: { A: ANUBIS_T_A_ROUTE, B: ANUBIS_T_B_ROUTE, mid: ANUBIS_T_MID_ROUTE },
+    holdAngles: { A: 160, B: 20, mid: 90 },
+    nav: ANUBIS_NAV
+  }
+};
+var ROUND_MS = 115e3;
+var C4_FUSE_MS = 4e4;
+var DEFUSE_MS = 4500;
+var CT_SETUP_MS = 9e3;
+var SETUP_SPRINT = 1.35;
+var RETAKE_SPRINT = 1.35;
+var SITE_CONTEST_RADIUS = 18;
+var CARRIER_STANDOFF = 11;
+var SITE_BREACH_RADIUS = 9;
+var PLANT_RADIUS = 5.5;
+var C4_PICKUP_RADIUS = 2.6;
+var clamp2 = (value, min, max) => Math.min(max, Math.max(min, value));
+var angleTo = (from, to) => Math.atan2(to.y - from.y, to.x - from.x) * 180 / Math.PI;
+var angleGap = (first, second) => Math.abs(((first - second) % 360 + 540) % 360 - 180);
+var distance = (first, second) => Math.hypot(first.x - second.x, first.y - second.y);
+var turnToward = (current, target, maxStep) => {
+  const gap = (target - current + 540) % 360 - 180;
+  return current + clamp2(gap, -maxStep, maxStep);
+};
+var nearestNavNode = (nav, point) => {
+  let nearest = 0;
+  let gap = Number.POSITIVE_INFINITY;
+  nav.nodes.forEach((node, index) => {
+    const next = distance(node, point);
+    if (next < gap) {
+      gap = next;
+      nearest = index;
+    }
+  });
+  return nearest;
+};
+var navAdjacencyCache = /* @__PURE__ */ new WeakMap();
+var navAdjacency = (nav) => {
+  const cached = navAdjacencyCache.get(nav);
+  if (cached) return cached;
+  const list = nav.nodes.map(() => []);
+  nav.edges.forEach(([first, second]) => {
+    if (!list[first] || !list[second]) return;
+    list[first].push(second);
+    list[second].push(first);
+  });
+  navAdjacencyCache.set(nav, list);
+  return list;
+};
+var navRoute = (map, from, to) => {
+  const nav = map.nav;
+  if (!nav || nav.nodes.length === 0) return null;
+  const start = nearestNavNode(nav, from);
+  const goal = nearestNavNode(nav, to);
+  const adjacency = navAdjacency(nav);
+  const costs = nav.nodes.map(() => Number.POSITIVE_INFINITY);
+  const previous = nav.nodes.map(() => -1);
+  const open = /* @__PURE__ */ new Set([start]);
+  costs[start] = 0;
+  while (open.size) {
+    let current = -1;
+    let best = Number.POSITIVE_INFINITY;
+    open.forEach((candidate) => {
+      if (costs[candidate] < best) {
+        best = costs[candidate];
+        current = candidate;
+      }
+    });
+    if (current < 0) break;
+    if (current === goal) break;
+    open.delete(current);
+    adjacency[current].forEach((next) => {
+      const step = costs[current] + distance(nav.nodes[current], nav.nodes[next]);
+      if (step < costs[next]) {
+        costs[next] = step;
+        previous[next] = current;
+        open.add(next);
+      }
+    });
+  }
+  if (!Number.isFinite(costs[goal])) return null;
+  const path = [];
+  for (let node = goal; node >= 0; node = previous[node]) {
+    path.push(nav.nodes[node]);
+    if (node === start) break;
+  }
+  const points = [from, ...path.reverse(), to];
+  return points.filter((point, index) => index === 0 || distance(point, points[index - 1]) > 0.25);
+};
+var nearestSite = (map, point) => distance(point, map.sites.A) <= distance(point, map.sites.B) ? "A" : "B";
+var insideSite = (map, site, point) => {
+  const box = map.siteBoxes[site];
+  return point.x >= box.x0 && point.x <= box.x1 && point.y >= box.y0 && point.y <= box.y1;
+};
+var utilityFactor = (sns) => 0.82 + clamp2(Number.isFinite(sns) ? sns : 60, 40, 99) / 99 * 0.34;
+var utilityPriority = (role) => role === "Lurker" ? 0 : role === "IGL" ? 1 : role === "Rifler" ? 2 : role === "AWPer" ? 3 : 4;
+var carrierPriority = (role) => role === "Support" || role === "Rifler" ? 0 : role === "IGL" ? 1 : role === "Entry" ? 2 : role === "AWPer" ? 3 : 4;
+var executeSiteFor = (agents, map) => {
+  const midEnd = map.tRoutes.mid[map.tRoutes.mid.length - 1] ?? map.sites.A;
+  const midSite = nearestSite(map, midEnd);
+  let a = 0;
+  let b = 0;
+  agents.filter((agent) => agent.side === "t").forEach((agent) => {
+    const site = agent.lane === "mid" ? midSite : agent.lane;
+    if (site === "A") a += 1;
+    else if (site === "B") b += 1;
+  });
+  return a >= b ? "A" : "B";
+};
+var weaponFor = (agent, type, rng = Math.random) => {
+  if (agent.role === "AWPer" && rng() < 0.86) return "AWP";
+  if (type === "flank" && rng() < 0.12) return "Knife";
+  if (agent.side === "t") return rng() < 0.84 ? "AK-47" : "Glock-18";
+  return rng() < 0.82 ? "M4A1-S" : "USP-S";
+};
+var laneForRole = (role, mapName, side) => {
+  const midLong = mapName === "Mirage";
+  if (side === "ct") {
+    if (role === "AWPer") return midLong ? "mid" : "A";
+    if (role === "Entry") return "A";
+    if (role === "Rifler") return "B";
+    if (role === "IGL") return midLong ? "A" : "mid";
+    return "B";
+  }
+  if (role === "Entry") return "A";
+  if (role === "AWPer") return midLong ? "mid" : "A";
+  if (role === "IGL") return midLong ? "A" : "mid";
+  return "B";
+};
+var CT_HOLD_BACK = 6.5;
+var ctHoldPath = (route, back = CT_HOLD_BACK) => {
+  const path = [...route];
+  let remaining = back;
+  while (path.length > 1 && remaining > 0) {
+    const end = path[path.length - 1];
+    const start = path[path.length - 2];
+    const length = distance(start, end);
+    if (length <= remaining) {
+      path.pop();
+      remaining -= length;
+      continue;
+    }
+    const part = remaining / length;
+    path[path.length - 1] = { x: end.x + (start.x - end.x) * part, y: end.y + (start.y - end.y) * part };
+    remaining = 0;
+  }
+  return path;
+};
+var createAgent = (player, side, map, index, slotId) => {
+  const lane = laneForRole(player.role, map.name, side);
+  const rawPath = (side === "ct" ? map.ctRoutes : map.tRoutes)[lane];
+  const path = side === "ct" ? ctHoldPath(rawPath) : rawPath;
+  const start = path[0] ?? (side === "ct" ? map.spawns.ct : map.spawns.t);
+  const hold = path[path.length - 1] ?? (lane === "B" ? map.sites.B : map.sites.A);
+  const site = nearestSite(map, hold);
+  const approach = map.tRoutes[lane];
+  const choke = approach[approach.length - 2] ?? approach[approach.length - 1] ?? hold;
+  const facing = side === "ct" ? angleTo(hold, choke) : angleTo(start, hold);
+  const target = hold;
+  const offset = map.nav ? 0 : (index - 2) * 0.85;
+  const awp = player.role === "AWPer";
+  const entry = player.role === "Entry";
+  return {
+    id: `${side}-${index}`,
+    slotId,
+    side,
+    name: player.name,
+    role: player.role,
+    slot: player.slot ?? player.role,
+    ovr: player.ovr,
+    aim: player.aim,
+    rfl: player.rfl,
+    sns: player.sns,
+    clt: player.clt,
+    x: start.x + offset,
+    y: start.y,
+    angle: facing,
+    baseAngle: facing,
+    lane,
+    site,
+    staged: false,
+    stageHold: backAlongRoute(path, CARRIER_STANDOFF),
+    path,
+    waypoint: 1,
+    speed: (2.05 + clamp2((player.ovr - 55) / 36, 0, 1.1)) * (entry ? 1.12 : 1),
+    moving: true,
+    holding: false,
+    alive: true,
+    sweep: index * 1.9,
+    alert: null,
+    alertUntil: 0,
+    range: awp ? 31 : 23,
+    halfAngle: awp ? 15 : 33,
+    rechamberMs: awp ? 1500 : 0,
+    nextShotAt: 0,
+    silent: player.role === "Lurker" || player.role === "Rifler",
+    forcedOutUntil: 0,
+    blindUntil: 0,
+    blindedBy: "",
+    utilityThrown: false,
+    carrier: false,
+    execRole: void 0,
+    crossfire: false,
+    ctInfoPush: false,
+    awpRetreatUntil: 0,
+    tradeFor: "",
+    tradeUntil: 0,
+    ctCheckUntil: 0,
+    ctCheckTo: null,
+    smokeWaitUntil: 0,
+    smokeWaitedId: ""
+  };
+};
+var RADAR_ROLES = ["Entry", "AWPer", "IGL", "Rifler", "Lurker"];
+var slotKey = (team, index) => `${team}#${index}`;
+var padRoster = (roster) => {
+  const players = roster.filter(Boolean).slice(0, 5);
+  while (players.length < 5) {
+    const index = players.length;
+    players.push({ name: `Stand-in ${index + 1}`, role: RADAR_ROLES[index], ovr: 60, aim: 60, rfl: 60, sns: 60, clt: 60 });
+  }
+  return players;
+};
+var EXECUTE_STAGING = 12;
+var EXECUTE_GATHER_RADIUS = 7;
+var EXECUTE_MAX_WAIT_MS = 5e3;
+var EXECUTE_FAST_WAIT_MS = 2e3;
+var EXECUTE_DIVE_DELAY_MS = 500;
+var EXECUTE_FOLLOW_DELAY_MS = 1500;
+var EXECUTE_GROUP_DELAY_MS = 2200;
+var TRADE_BONUS = 1.35;
+var TRADE_WINDOW_MS = 3e3;
+var AWP_RETREAT_MS = 1500;
+var AWP_CLOSE_RANGE = 10;
+var CT_CHECK_MS = 3e3;
+var emptyMemory = () => ({
+  recent: [],
+  failStreak: { A: 0, B: 0 },
+  attempts: { A: 0, B: 0 }
+});
+var emptyCtAdaptation = () => ({
+  pressure: { A: 0, B: 0 },
+  stackedSite: null,
+  infoPush: false
+});
+var cloneMemory = (memory) => memory ? {
+  recent: Array.isArray(memory.recent) ? memory.recent.map((entry) => ({ ...entry })) : [],
+  failStreak: { A: memory.failStreak?.A ?? 0, B: memory.failStreak?.B ?? 0 },
+  attempts: { A: memory.attempts?.A ?? 0, B: memory.attempts?.B ?? 0 }
+} : emptyMemory();
+var cloneCtAdaptation = (adaptation) => adaptation ? {
+  pressure: { A: adaptation.pressure?.A ?? 0, B: adaptation.pressure?.B ?? 0 },
+  stackedSite: adaptation.stackedSite ?? null,
+  infoPush: Boolean(adaptation.infoPush)
+} : emptyCtAdaptation();
+var chooseExecuteSite = (memory, defaultSite) => {
+  const other = (site) => site === "A" ? "B" : "A";
+  if (memory.failStreak[defaultSite] >= 2) return other(defaultSite);
+  if (memory.failStreak[other(defaultSite)] >= 2) return defaultSite;
+  const recent = memory.recent;
+  if (recent.length >= 2) {
+    const last = recent[recent.length - 1];
+    const previous = recent[recent.length - 2];
+    if (previous.site === last.site && last.site === defaultSite && !previous.won && !last.won) return other(defaultSite);
+  }
+  return defaultSite;
+};
+var chooseExecuteTactic = (memory, coachTactical, iglSns, round, site) => {
+  const rating = clamp2(((Number.isFinite(coachTactical) ? coachTactical : 0) * 2 + (Number.isFinite(iglSns) ? iglSns : 60)) / 3, 0, 100);
+  const pool = rating >= 75 ? ["Default & Probe", "Fake Execute", "Split Attack", "Fast Execute"] : rating >= 55 ? ["Default & Probe", "Fast Execute", "Split Attack"] : ["Default & Probe", "Fast Execute"];
+  const last = memory.recent[memory.recent.length - 1];
+  const shift = Math.abs(round + (site === "A" ? 0 : 2) + memory.failStreak[site] + Math.round(rating / 25));
+  let tactic = pool[shift % pool.length];
+  if (last && !last.won && memory.failStreak[last.site] >= 2) {
+    const index = pool.indexOf(last.tactic);
+    const next = pool[(Math.max(index, 0) + 1) % pool.length];
+    tactic = next === last.tactic ? pool[(pool.indexOf(next) + 1) % pool.length] : next;
+  }
+  return tactic;
+};
+var recordRoundOutcome = (state, roundWinner) => {
+  const memory = cloneMemory(state.memory);
+  const ctAdaptation = cloneCtAdaptation(state.ctAdaptation);
+  const site = state.executeSite;
+  const other = site === "A" ? "B" : "A";
+  const tWon = roundWinner === "t";
+  memory.recent = [
+    ...memory.recent,
+    { round: state.round, site, tactic: state.executeTactic, won: tWon }
+  ].slice(-2);
+  memory.attempts[site] += 1;
+  if (tWon) memory.failStreak[site] = 0;
+  else memory.failStreak[site] += 1;
+  ctAdaptation.pressure[site] += 1;
+  if (ctAdaptation.pressure[site] >= 2) ctAdaptation.stackedSite = site;
+  const recent = memory.recent;
+  const repeated = recent.length >= 2 && recent[0].site === recent[1].site;
+  if (repeated && ctAdaptation.pressure[site] >= 2) ctAdaptation.stackedSite = site;
+  const advancedCalls = recent.some((entry) => entry.tactic === "Fake Execute" || entry.tactic === "Split Attack");
+  const totalAttempts = memory.attempts.A + memory.attempts.B;
+  ctAdaptation.infoPush = ctAdaptation.infoPush || advancedCalls || totalAttempts >= 3 || ctAdaptation.pressure[other] >= 1;
+  return { ...state, memory, ctAdaptation };
+};
+var stagePathFor = (map, site) => {
+  const route = map.tRoutes[site];
+  const sitePoint = map.sites[site];
+  const entry = backAlongRoute(route, EXECUTE_STAGING);
+  const lead = route.filter((point) => distance(point, sitePoint) > EXECUTE_STAGING);
+  const points = [...lead.length ? lead : [route[0] ?? map.spawns.t], entry].filter((point, index, all) => index === 0 || distance(point, all[index - 1]) > 0.25);
+  return points.length >= 2 ? points : [route[0] ?? map.spawns.t, entry];
+};
+var assignAgentPath = (agent, map, side, lane, path) => {
+  agent.lane = lane;
+  const route = (side === "ct" ? map.ctRoutes : map.tRoutes)[lane];
+  const rawPath = path ?? (side === "ct" ? ctHoldPath(route) : route);
+  agent.path = rawPath.map((point) => ({ x: point.x, y: point.y }));
+  const start = agent.path[0] ?? (side === "ct" ? map.spawns.ct : map.spawns.t);
+  const hold = agent.path[agent.path.length - 1] ?? (lane === "B" ? map.sites.B : map.sites.A);
+  agent.x = start.x;
+  agent.y = start.y;
+  agent.waypoint = 1;
+  agent.site = nearestSite(map, hold);
+  agent.holding = false;
+  agent.moving = true;
+  const approach = map.tRoutes[lane];
+  const choke = approach[approach.length - 2] ?? approach[approach.length - 1] ?? hold;
+  agent.baseAngle = side === "ct" ? angleTo(hold, choke) : angleTo(start, hold);
+  agent.angle = agent.baseAngle;
+  agent.stageHold = backAlongRoute(agent.path, CARRIER_STANDOFF);
+};
+var rotateCt = (agent, site, map) => {
+  const sitePoint = map.sites[site];
+  const lane = navRoute(map, agent, sitePoint) ?? [{ x: agent.x, y: agent.y }, sitePoint];
+  agent.path = lane;
+  agent.waypoint = 1;
+  agent.holding = false;
+  agent.moving = true;
+  agent.lane = site;
+  agent.site = site;
+  agent.angle = angleTo(agent, lane[1] ?? sitePoint);
+  agent.baseAngle = map.holdAngles[site];
+  agent.ctCheckTo = null;
+  agent.ctCheckUntil = 0;
+};
+var executeGroupSite = (agents, map) => {
+  const entry = agents.find((agent) => agent.side === "t" && agent.alive && agent.execRole === "entry") ?? agents.find((agent) => agent.side === "t" && agent.alive && (agent.execRole === "support" || agent.execRole === "igl"));
+  if (entry) {
+    const goal = entry.path[entry.path.length - 1] ?? entry;
+    return nearestSite(map, goal);
+  }
+  return executeSiteFor(agents, map);
+};
+var createRadarRound = (map, ours, theirs, swapSides, round, options = {}) => {
+  const ourSide = swapSides ? "t" : "ct";
+  const theirSide = swapSides ? "ct" : "t";
+  const memory = cloneMemory(options.memory);
+  const ctAdaptation = cloneCtAdaptation(options.ctAdaptation);
+  const agents = [
+    ...padRoster(ours).map((player, index) => createAgent(player, ourSide, map, index, slotKey("us", index))),
+    ...padRoster(theirs).map((player, index) => createAgent(player, theirSide, map, index, slotKey("them", index)))
+  ].sort((first, second) => first.side === second.side ? first.id.localeCompare(second.id) : first.side === "ct" ? -1 : 1);
+  const tAgents = agents.filter((agent) => agent.side === "t");
+  const defaultSite = executeSiteFor(agents, map);
+  const executeSite = chooseExecuteSite(memory, defaultSite);
+  const iglAgent = tAgents.find((agent) => agent.role === "IGL");
+  const executeTactic = chooseExecuteTactic(memory, options.coachTactical ?? 0, iglAgent?.sns ?? 60, round, executeSite);
+  const otherSite = executeSite === "A" ? "B" : "A";
+  const roleOf = (agent) => {
+    if (agent.role === "Entry") return "entry";
+    if (agent.role === "AWPer") return "awp";
+    if (agent.role === "Lurker") return "lurker";
+    if (agent.role === "IGL") return "igl";
+    return "support";
+  };
+  let entryUsed = false;
+  tAgents.forEach((agent) => {
+    let role = roleOf(agent);
+    if (role !== "entry" && role !== "awp" && role !== "lurker" && !entryUsed) {
+      role = "entry";
+      entryUsed = true;
+    }
+    if (role === "entry") entryUsed = true;
+    agent.execRole = role;
+    if (role === "lurker") {
+      assignAgentPath(agent, map, "t", otherSite);
+      agent.silent = true;
+      agent.site = otherSite;
+    } else if (role === "awp") {
+      assignAgentPath(agent, map, "t", "mid");
+      agent.silent = false;
+    } else {
+      const stage = stagePathFor(map, executeSite);
+      assignAgentPath(agent, map, "t", executeSite, stage);
+      if (role === "support" && executeTactic === "Split Attack") {
+        const midRoute = map.tRoutes.mid;
+        const midEnd = midRoute[midRoute.length - 1] ?? map.spawns.t;
+        const entryPoint = stage[stage.length - 1];
+        const cut = navRoute(map, midEnd, entryPoint);
+        if (cut && cut.length > 1) {
+          const splitPath = [...midRoute.slice(0, Math.max(1, midRoute.length - 1)), ...cut].filter((point, position, all) => position === 0 || distance(point, all[position - 1]) > 0.25);
+          if (splitPath.length > 1) assignAgentPath(agent, map, "t", executeSite, splitPath);
+        }
+      }
+    }
+    if (agent.role === "Entry" || agent.role === "Rifler") agent.silent = false;
+  });
+  const ctAgents = agents.filter((agent) => agent.side === "ct");
+  if (ctAdaptation.stackedSite) {
+    const stacked = ctAdaptation.stackedSite;
+    const weak = stacked === "A" ? "B" : "A";
+    ctAgents.forEach((agent) => {
+      const lane = agent.role === "Entry" || agent.role === "IGL" || agent.role === "Lurker" ? stacked : weak;
+      assignAgentPath(agent, map, "ct", lane);
+      agent.crossfire = false;
+    });
+  }
+  if (ctAdaptation.infoPush) {
+    const scout = ctAgents.find((agent) => agent.role === "Lurker") ?? ctAgents[ctAgents.length - 1];
+    if (scout) {
+      assignAgentPath(scout, map, "ct", "mid");
+      scout.ctInfoPush = true;
+    }
+  }
+  ["A", "B"].forEach((site) => {
+    const defenders = ctAgents.filter((agent) => agent.lane === site);
+    defenders.forEach((agent, order) => {
+      if (order === 0) return;
+      const route = map.ctRoutes[site];
+      assignAgentPath(agent, map, "ct", site, ctHoldPath(route, CT_HOLD_BACK + 4 + order * 4));
+      const approach = map.tRoutes[site];
+      const choke = approach[approach.length - 2] ?? approach[approach.length - 1] ?? map.sites[site];
+      agent.baseAngle = angleTo(agent.path[agent.path.length - 1], choke) + (order % 2 === 0 ? 32 : -32);
+      agent.angle = agent.baseAngle;
+      agent.crossfire = true;
+    });
+  });
+  const carrier = tAgents.slice().sort((first, second) => carrierPriority(first.role) - carrierPriority(second.role) || first.id.localeCompare(second.id))[0];
+  if (carrier) {
+    const executeLane = map.tRoutes[executeSite];
+    const sitePoint = map.sites[executeSite];
+    const stageHold = backAlongRoute(executeLane, CARRIER_STANDOFF);
+    carrier.carrier = true;
+    carrier.staged = true;
+    carrier.site = executeSite;
+    carrier.lane = executeSite;
+    carrier.stageHold = stageHold;
+    const leadIn = executeLane.filter((point) => distance(point, sitePoint) > CARRIER_STANDOFF);
+    carrier.path = [...leadIn.length ? leadIn : [executeLane[0] ?? map.spawns.t], stageHold].filter((point, position, points) => position === 0 || distance(point, points[position - 1]) > 0.25).map((point) => ({ x: point.x, y: point.y }));
+    if (carrier.path.length < 2) carrier.path = [{ x: executeLane[0]?.x ?? map.spawns.t.x, y: executeLane[0]?.y ?? map.spawns.t.y }, { ...stageHold }];
+    carrier.x = carrier.path[0].x;
+    carrier.y = carrier.path[0].y;
+    carrier.waypoint = 1;
+    carrier.angle = angleTo(carrier, carrier.path[1]);
+    carrier.baseAngle = carrier.angle;
+    if (carrier.execRole === "lurker" || carrier.execRole === "awp") carrier.execRole = "support";
+    carrier.silent = false;
+  }
+  return {
+    round,
+    winner: null,
+    tick: 0,
+    roundElapsed: 0,
+    agents,
+    markers: [],
+    rings: [],
+    tracers: [],
+    smokes: [],
+    fires: [],
+    flashes: [],
+    c4: null,
+    bombDrop: null,
+    postPlant: null,
+    defuse: null,
+    kills: [],
+    fakeUsed: false,
+    clutch: null,
+    event: "Radar online. Vision cones active \u2014 utility and role perks enabled.",
+    respawnAt: null,
+    executeTactic,
+    executeSite,
+    executeStartedAt: null,
+    memory,
+    ctAdaptation
+  };
+};
+var pointSegmentDistance = (point, start, end) => {
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  const lengthSq = dx * dx + dy * dy;
+  if (!lengthSq) return distance(point, start);
+  const t = clamp2(((point.x - start.x) * dx + (point.y - start.y) * dy) / lengthSq, 0, 1);
+  return Math.hypot(point.x - (start.x + t * dx), point.y - (start.y + t * dy));
+};
+var canSee = (viewer, target, smokes, clock) => {
+  if (!viewer.alive || !target.alive || clock < viewer.blindUntil) return false;
+  if (distance(viewer, target) > viewer.range) return false;
+  if (angleGap(viewer.angle, angleTo(viewer, target)) > viewer.halfAngle) return false;
+  return !smokes.some(
+    (smoke) => distance(viewer, smoke) >= smoke.radius && pointSegmentDistance({ x: smoke.x, y: smoke.y }, viewer, target) < smoke.radius
+  );
+};
+var backAlongRoute = (route, back) => {
+  let remaining = back;
+  for (let index = route.length - 1; index > 0; index -= 1) {
+    const end = route[index];
+    const start = route[index - 1];
+    const length = distance(start, end);
+    if (length <= 0) continue;
+    if (length >= remaining) {
+      const part = remaining / length;
+      return { x: end.x + (start.x - end.x) * part, y: end.y + (start.y - end.y) * part };
+    }
+    remaining -= length;
+  }
+  return route[0] ?? { x: 0, y: 0 };
+};
+var utilityAssist = (agents, winner, loser, fires, clock) => {
+  const mateOf = (ownerId) => {
+    if (!ownerId) return void 0;
+    const owner = agents.find((agent) => agent.id === ownerId);
+    return owner && owner.id !== winner.id && owner.side === winner.side ? owner : void 0;
+  };
+  const burn = fires.find((fire) => distance(fire, loser) <= fire.radius);
+  const burned = mateOf(burn?.owner);
+  if (burned) return { name: burned.name, side: burned.side, slot: burned.slotId };
+  if (clock < loser.blindUntil) {
+    const flashed = mateOf(loser.blindedBy);
+    if (flashed) return { name: flashed.name, side: flashed.side, slot: flashed.slotId };
+  }
+  return void 0;
+};
+var replanAfterDeath = (agents, map, fallen, c4) => {
+  if (c4) return null;
+  const site = nearestSite(map, fallen);
+  const sitePoint = map.sites[site];
+  const liveOf = (side) => agents.filter((agent) => agent.side === side && agent.alive);
+  const nearSite = (side) => liveOf(side).filter((agent) => distance(agent, sitePoint) <= SITE_CONTEST_RADIUS).length;
+  const sendNearest = (side) => {
+    const candidate = liveOf(side).filter((agent) => !(agent.carrier && agent.staged)).filter((agent) => distance(agent, sitePoint) > SITE_CONTEST_RADIUS).sort((first, second) => distance(first, sitePoint) - distance(second, sitePoint) || first.id.localeCompare(second.id))[0];
+    if (!candidate) return null;
+    const goal = candidate.path[candidate.path.length - 1];
+    if (goal && distance(goal, sitePoint) < 10) return null;
+    const lane = navRoute(map, candidate, sitePoint);
+    if (!lane || lane.length < 2) return null;
+    candidate.path = lane;
+    candidate.waypoint = 1;
+    candidate.holding = false;
+    candidate.moving = true;
+    candidate.alert = null;
+    candidate.site = site;
+    candidate.baseAngle = angleTo(sitePoint, candidate);
+    candidate.angle = angleTo(candidate, lane[1]);
+    return candidate;
+  };
+  const enemySide = fallen.side === "ct" ? "t" : "ct";
+  const fill = nearSite(fallen.side) === 0 ? sendNearest(fallen.side) : null;
+  const press = nearSite(enemySide) < 2 ? sendNearest(enemySide) : null;
+  const actor = fill ?? press;
+  if (!actor) return null;
+  return fill ? `ROTATE ${site} \xB7 ${actor.name} fills the gap left by ${fallen.name}.` : `PRESS ${site} \xB7 ${actor.name} pushes the fight after ${fallen.name} falls.`;
+};
+var advanceRadar = (state, map, ours, theirs, economy, tactic, swapSides = false, elapsedMs = 250, rng = Math.random, powerContext, now = Date.now()) => {
+  const ourSideNow = powerContext?.ourSide ?? (swapSides ? "t" : "ct");
+  const powerOf = (agent, lastMan) => slotPower(agent, agent.slot, lastMan) + chemistryPower(powerContext?.chemistry ?? 0) + coachPower(powerContext?.coachTactical ?? 0);
+  const edgeOf = (agent, clutch2) => {
+    const ours2 = agent.side === ourSideNow;
+    const stance = ours2 ? tactic : powerContext?.opponentTactic ?? "Balanced";
+    const counter = ours2 ? Boolean(powerContext?.ourCounter) : Boolean(powerContext?.theirCounter);
+    return stanceWinEdge(stance, agent.role, clutch2, counter);
+  };
+  if (state.respawnAt !== null) return state;
+  const agents = state.agents.map((agent) => ({ ...agent, alert: agent.alert ? { ...agent.alert } : null }));
+  const tick = state.tick + 1;
+  const roundElapsed = state.roundElapsed + Math.max(0, elapsedMs);
+  const memory = cloneMemory(state.memory);
+  const ctAdaptation = cloneCtAdaptation(state.ctAdaptation);
+  const executeTactic = state.executeTactic ?? "Default & Probe";
+  const executeSite = state.executeSite ?? executeGroupSite(agents, map);
+  let executeStartedAt = state.executeStartedAt ?? null;
+  let kills = [...state.kills];
+  const rings = state.rings.filter((ring) => now - ring.at < 1500);
+  const tracers = state.tracers.filter((tracer) => now - tracer.at < 850);
+  const markers = [...state.markers];
+  const smokes = state.smokes.filter((smoke) => roundElapsed < smoke.until);
+  const fires = state.fires.filter((fire) => roundElapsed < fire.until);
+  const flashes = state.flashes.filter((flash) => roundElapsed < flash.until);
+  let c4 = state.c4;
+  let bombDrop = state.bombDrop;
+  let postPlant = state.postPlant;
+  let defuse = state.defuse;
+  let event = state.event;
+  let carrierAgent = agents.find((agent) => agent.side === "t" && agent.alive && agent.carrier);
+  if (!c4 && bombDrop) {
+    const drop = bombDrop;
+    const aliveT = agents.filter((agent) => agent.side === "t" && agent.alive);
+    const rescue = aliveT.sort((first, second) => distance(first, drop) - distance(second, drop) || first.id.localeCompare(second.id))[0];
+    if (rescue) {
+      if (distance(rescue, drop) <= C4_PICKUP_RADIUS) {
+        const planSite = drop.site;
+        rescue.carrier = true;
+        rescue.staged = true;
+        rescue.holding = false;
+        rescue.site = planSite;
+        rescue.lane = planSite;
+        rescue.stageHold = backAlongRoute(map.tRoutes[planSite], CARRIER_STANDOFF);
+        carrierAgent = rescue;
+        bombDrop = null;
+        event = `${rescue.name} RECOVERS the dropped C4 \xB7 waits for the entry before pushing in.`;
+      } else {
+        const goal = rescue.path[rescue.path.length - 1];
+        if (!goal || distance(goal, drop) > 1.5) {
+          rescue.path = navRoute(map, rescue, drop) ?? [{ x: rescue.x, y: rescue.y }, { x: drop.x, y: drop.y }];
+          rescue.waypoint = 1;
+          rescue.holding = false;
+          rescue.moving = true;
+          rescue.angle = angleTo(rescue, rescue.path[1]);
+        }
+      }
+    }
+  }
+  if (!c4 && carrierAgent && carrierAgent.staged) {
+    const stagedCarrier = carrierAgent;
+    const sitePoint = map.sites[stagedCarrier.site];
+    const livingTs = agents.filter((agent) => agent.side === "t" && agent.alive).length;
+    const opened = livingTs <= 1 || agents.some((agent) => agent.side === "t" && agent.id !== stagedCarrier.id && distance(agent, sitePoint) <= SITE_BREACH_RADIUS);
+    if (opened) {
+      stagedCarrier.staged = false;
+      stagedCarrier.holding = false;
+      stagedCarrier.path = navRoute(map, stagedCarrier, sitePoint) ?? [{ x: stagedCarrier.x, y: stagedCarrier.y }, sitePoint];
+      stagedCarrier.waypoint = 1;
+      event = `SITE OPEN \xB7 ${stagedCarrier.name} carries the C4 into ${stagedCarrier.site} behind the entry.`;
+    } else {
+      const standoff = stagedCarrier.stageHold;
+      const goal = stagedCarrier.path[stagedCarrier.path.length - 1];
+      if (!goal || distance(goal, standoff) > 1.5) {
+        stagedCarrier.path = navRoute(map, stagedCarrier, standoff) ?? [{ x: stagedCarrier.x, y: stagedCarrier.y }, standoff];
+        stagedCarrier.waypoint = 1;
+        stagedCarrier.holding = false;
+        stagedCarrier.moving = true;
+        stagedCarrier.angle = angleTo(stagedCarrier, stagedCarrier.path[1]);
+      }
+    }
+  }
+  let fakeUsed = state.fakeUsed;
+  let clutch = state.clutch;
+  let roundWinner = state.winner;
+  let respawnAt = null;
+  const buildState = (extra) => ({
+    round: state.round,
+    winner: roundWinner,
+    tick,
+    roundElapsed,
+    agents,
+    markers,
+    rings,
+    tracers,
+    smokes,
+    fires,
+    flashes,
+    c4,
+    bombDrop,
+    postPlant,
+    defuse,
+    kills,
+    fakeUsed,
+    clutch,
+    event,
+    respawnAt,
+    executeTactic,
+    executeSite,
+    executeStartedAt,
+    memory,
+    ctAdaptation,
+    ...extra
+  });
+  const finalize = (result) => result.respawnAt === null ? result : recordRoundOutcome(result, result.winner ?? "ct");
+  const stagePoint = backAlongRoute(map.tRoutes[executeSite], EXECUTE_STAGING);
+  if (!c4 && executeStartedAt === null) {
+    const group = agents.filter((agent) => agent.side === "t" && agent.alive && (agent.execRole === "entry" || agent.execRole === "support" || agent.execRole === "igl"));
+    const gathered = group.length > 0 && group.every((agent) => distance(agent, stagePoint) <= EXECUTE_GATHER_RADIUS);
+    const maxWait = executeTactic === "Fast Execute" ? EXECUTE_FAST_WAIT_MS : EXECUTE_MAX_WAIT_MS;
+    if (gathered || roundElapsed >= maxWait || group.length <= 1) {
+      executeStartedAt = roundElapsed;
+      const sitePoint = map.sites[executeSite];
+      const support = agents.find((agent) => agent.side === "t" && agent.alive && agent.execRole === "support") ?? agents.find((agent) => agent.side === "t" && agent.alive && agent.execRole === "igl");
+      if (support && !support.utilityThrown) {
+        const quality = utilityFactor(support.sns);
+        const approachRoute = map.tRoutes[executeSite];
+        const flashPoint = approachRoute[approachRoute.length - 2] ?? sitePoint;
+        const holdRoute = map.ctRoutes[executeSite];
+        const holdPoint = holdRoute[holdRoute.length - 1] ?? sitePoint;
+        const seam = backAlongRoute(holdRoute, 9);
+        if (!smokes.some((smoke) => smoke.id === `t-${executeSite}-smoke`)) {
+          smokes.push({ id: `t-${executeSite}-smoke`, x: seam.x, y: seam.y, radius: 4.8 * quality, at: now, until: roundElapsed + 8e3 + support.sns * 25 });
+        }
+        if (!flashes.some((flash) => flash.id === `t-${executeSite}-flash`)) {
+          flashes.push({ id: `t-${executeSite}-flash`, x: flashPoint.x, y: flashPoint.y, at: now, until: roundElapsed + 460 });
+        }
+        if (!fires.some((fire) => fire.id === `t-${executeSite}-fire`)) {
+          fires.push({ id: `t-${executeSite}-fire`, x: holdPoint.x, y: holdPoint.y, radius: 5.6 * quality, at: now, until: roundElapsed + 6500 + support.sns * 25, owner: support.id });
+        }
+        agents.filter((agent) => agent.side === "ct" && agent.alive).forEach((agent) => {
+          if (distance(agent, flashPoint) < 24 && angleGap(agent.angle, angleTo(agent, flashPoint)) < 85) {
+            agent.blindUntil = roundElapsed + Math.round(1200 + support.sns * 8);
+            agent.blindedBy = support.id;
+          }
+        });
+        support.utilityThrown = true;
+        event = `T ${executeSite} EXECUTE (${executeTactic}) \xB7 ${support.name} smokes + flashes the site.`;
+      }
+      const pinches = [];
+      const awp = agents.find((agent) => agent.side === "t" && agent.alive && agent.execRole === "awp");
+      if (awp) {
+        const lane = navRoute(map, awp, sitePoint) ?? [{ x: awp.x, y: awp.y }, sitePoint];
+        if (lane.length > 1) {
+          awp.path = lane;
+          awp.waypoint = 1;
+          awp.holding = false;
+          awp.moving = true;
+          awp.angle = angleTo(awp, lane[1]);
+          awp.baseAngle = awp.angle;
+          pinches.push(`${awp.name} from mid`);
+        }
+      }
+      const lurker = agents.find((agent) => agent.side === "t" && agent.alive && agent.execRole === "lurker");
+      if (lurker) {
+        const lane = navRoute(map, lurker, sitePoint) ?? [{ x: lurker.x, y: lurker.y }, sitePoint];
+        if (lane.length > 1) {
+          lurker.path = lane;
+          lurker.waypoint = 1;
+          lurker.holding = false;
+          lurker.moving = true;
+          lurker.silent = true;
+          lurker.angle = angleTo(lurker, lane[1]);
+          lurker.baseAngle = lurker.angle;
+          pinches.push(`${lurker.name} from behind`);
+        }
+      }
+      if (pinches.length) event = `${event} \xB7 PINCH \xB7 ${pinches.join(" + ")}.`;
+    }
+  }
+  if (executeStartedAt !== null && !c4) {
+    const sitePoint = map.sites[executeSite];
+    const entry = agents.find((agent) => agent.side === "t" && agent.alive && agent.execRole === "entry");
+    const follower = agents.find((agent) => agent.side === "t" && agent.alive && agent.execRole === "support" && agent.id !== entry?.id) ?? agents.find((agent) => agent.side === "t" && agent.alive && agent.execRole === "igl" && agent.id !== entry?.id);
+    const dive = (agent, delay) => {
+      if (roundElapsed < executeStartedAt + delay) return;
+      if (agent.carrier && agent.staged) return;
+      const goal = agent.path[agent.path.length - 1];
+      if (goal && distance(goal, sitePoint) <= PLANT_RADIUS + 2) return;
+      const lane = navRoute(map, agent, sitePoint) ?? [{ x: agent.x, y: agent.y }, sitePoint];
+      agent.path = lane;
+      agent.waypoint = 1;
+      agent.holding = false;
+      agent.moving = true;
+      agent.angle = angleTo(agent, lane[1] ?? sitePoint);
+    };
+    if (entry) dive(entry, EXECUTE_DIVE_DELAY_MS);
+    if (follower && follower !== entry) dive(follower, EXECUTE_FOLLOW_DELAY_MS);
+    agents.filter((agent) => agent.side === "t" && agent.alive && (agent.execRole === "support" || agent.execRole === "igl") && agent.id !== follower?.id && agent.id !== entry?.id).forEach((agent) => dive(agent, EXECUTE_GROUP_DELAY_MS));
+  }
+  if (!c4) {
+    ["A", "B"].forEach((site) => {
+      const sitePoint = map.sites[site];
+      const threats = agents.filter((agent) => agent.side === "t" && agent.alive && distance(agent, sitePoint) <= SITE_CONTEST_RADIUS + 4);
+      if (threats.length < 2) return;
+      const defenders = agents.filter((agent) => agent.side === "ct" && agent.alive && agent.lane === site);
+      if (defenders.length >= 3) return;
+      const offSite = agents.filter((agent) => agent.side === "ct" && agent.alive && agent.lane !== site && agent.lane !== "mid").sort((first, second) => distance(first, sitePoint) - distance(second, sitePoint) || first.id.localeCompare(second.id));
+      const candidate = offSite[0] ?? agents.filter((agent) => agent.side === "ct" && agent.alive && agent.lane !== site && agent.role !== "AWPer").sort((first, second) => distance(first, sitePoint) - distance(second, sitePoint) || first.id.localeCompare(second.id))[0];
+      if (!candidate || candidate.ctCheckTo === site) return;
+      if (candidate.sns >= 75 && !candidate.ctCheckTo) {
+        candidate.ctCheckTo = site;
+        candidate.ctCheckUntil = roundElapsed + CT_CHECK_MS;
+        candidate.path = [{ x: candidate.x, y: candidate.y }];
+        candidate.waypoint = 1;
+        candidate.holding = true;
+        candidate.moving = false;
+        candidate.baseAngle = angleTo(candidate, sitePoint) + 180;
+        candidate.angle = candidate.baseAngle;
+        event = `CT ${candidate.name} checks behind for 3s before rotating to ${site}.`;
+        return;
+      }
+      const fromLane = candidate.lane;
+      rotateCt(candidate, site, map);
+      event = `CT ROTATE \xB7 ${candidate.name} leaves ${fromLane === "mid" ? "MID" : `${fromLane} SITE`} for ${site} \xB7 2+ attackers spotted.`;
+    });
+  }
+  agents.forEach((agent) => {
+    if (agent.side !== "ct" || !agent.alive || !agent.ctCheckTo) return;
+    if (roundElapsed < (agent.ctCheckUntil ?? 0)) return;
+    const to = agent.ctCheckTo;
+    rotateCt(agent, to, map);
+    event = `CT ${agent.name} completes the 3s check and rotates to ${to}.`;
+  });
+  ["ct", "t"].forEach((side) => {
+    const live = agents.filter((agent) => agent.side === side && agent.alive);
+    if (live.length !== 1 || c4) return;
+    const hero = live[0];
+    if (hero.clt < 70) return;
+    hero.silent = true;
+    if ((hero.awpRetreatUntil ?? 0) > roundElapsed) return;
+    const enemies = agents.filter((agent) => agent.side !== side && agent.alive);
+    if (!enemies.length || tick % 4 !== 0) return;
+    const target = enemies.slice().sort((first, second) => distance(hero, first) - distance(hero, second) || first.id.localeCompare(second.id))[0];
+    const goal = hero.path[hero.path.length - 1];
+    if (goal && distance(goal, target) <= 6) return;
+    const lane = navRoute(map, hero, target) ?? [{ x: hero.x, y: hero.y }, { x: target.x, y: target.y }];
+    if (lane.length > 1) {
+      hero.path = lane;
+      hero.waypoint = 1;
+      hero.holding = false;
+      hero.moving = true;
+      hero.angle = angleTo(hero, lane[1]);
+      hero.baseAngle = hero.angle;
+    }
+    event = `1v${enemies.length} CLUTCH \xB7 ${hero.name} goes quiet and hunts the duel.`;
+  });
+  agents.forEach((agent) => {
+    if (!agent.alive) return;
+    if (agent.forcedOutUntil > roundElapsed) {
+      const fire = fires.find((zone) => distance(agent, zone) < zone.radius + 1.6);
+      if (fire) {
+        if (map.nav) {
+          const clear = fire.radius + 2.6;
+          const walked = agent.path.slice(0, Math.max(1, agent.waypoint)).reverse().find((point) => distance(point, fire) >= clear);
+          const safeNode = walked ?? map.nav.nodes.filter((node) => distance(node, agent) < 28 && distance(node, fire) >= clear).sort((first, second) => distance(second, fire) - distance(first, fire))[0];
+          const retreatLane = safeNode ? navRoute(map, agent, safeNode) : null;
+          if (retreatLane && retreatLane.length > 1) {
+            agent.path = retreatLane;
+            agent.waypoint = 1;
+            agent.holding = false;
+            agent.moving = true;
+            agent.angle = angleTo(agent, retreatLane[1]);
+            event = `MOLOTOV denies cover \u2014 ${agent.name} falls back along the lane.`;
+            return;
+          }
+          const dx2 = agent.x - fire.x;
+          const dy2 = agent.y - fire.y;
+          const gap2 = Math.hypot(dx2, dy2) || 1;
+          agent.x = clamp2(agent.x + dx2 / gap2 * 1.4, 6, 94);
+          agent.y = clamp2(agent.y + dy2 / gap2 * 1.4, 6, 94);
+          agent.path = [{ x: agent.x, y: agent.y }];
+          agent.waypoint = 1;
+          agent.holding = false;
+          agent.moving = true;
+          agent.angle = Math.atan2(dy2, dx2) * 180 / Math.PI;
+          event = `MOLOTOV denies cover \u2014 ${agent.name} is burned out of the angle.`;
+          return;
+        }
+        const dx = agent.x - fire.x;
+        const dy = agent.y - fire.y;
+        const gap = Math.hypot(dx, dy) || 1;
+        agent.x = clamp2(agent.x + dx / gap * 1.15, 6, 94);
+        agent.y = clamp2(agent.y + dy / gap * 1.15, 6, 94);
+        agent.angle = Math.atan2(dy, dx) * 180 / Math.PI;
+        agent.holding = false;
+        agent.moving = true;
+        event = `MOLOTOV denies cover \u2014 ${agent.name} is forced out.`;
+        return;
+      }
+      agent.forcedOutUntil = 0;
+    }
+    if (agent.role === "AWPer") {
+      const nearestEnemy = agents.filter((other) => other.side !== agent.side && other.alive).sort((first, second) => distance(agent, first) - distance(agent, second) || first.id.localeCompare(second.id))[0];
+      const closeEnemy = Boolean(nearestEnemy && distance(agent, nearestEnemy) <= AWP_CLOSE_RANGE);
+      const retreating = (agent.awpRetreatUntil ?? 0) > roundElapsed;
+      if (closeEnemy || retreating) {
+        if (closeEnemy) agent.awpRetreatUntil = Math.max(agent.awpRetreatUntil ?? 0, roundElapsed + AWP_RETREAT_MS);
+        const goal = agent.path[agent.path.length - 1];
+        const needsCover = !goal || distance(goal, agent) < 2 || Boolean(nearestEnemy && distance(goal, nearestEnemy) < 6 && distance(goal, agent) < 12);
+        if (needsCover) {
+          const mate = agents.filter((other) => other.side === agent.side && other.alive && other.id !== agent.id).sort((first, second) => distance(agent, first) - distance(agent, second) || first.id.localeCompare(second.id))[0];
+          if (closeEnemy && mate && distance(agent, mate) > 1.5) {
+            const lane = navRoute(map, agent, mate) ?? [{ x: agent.x, y: agent.y }, { x: mate.x, y: mate.y }];
+            agent.path = lane;
+            event = `${agent.name} backs off toward a teammate.`;
+          } else if (nearestEnemy) {
+            const awayX = agent.x - nearestEnemy.x;
+            const awayY = agent.y - nearestEnemy.y;
+            const awayGap = Math.hypot(awayX, awayY) || 1;
+            const cover = { x: clamp2(agent.x + awayX / awayGap * 8, 6, 94), y: clamp2(agent.y + awayY / awayGap * 8, 6, 94) };
+            agent.path = [{ x: agent.x, y: agent.y }, cover];
+            event = `${agent.name} repositions to cover after the shot.`;
+          }
+          agent.waypoint = 1;
+          agent.holding = false;
+          agent.moving = true;
+        }
+      }
+    }
+    if (agent.waypoint < agent.path.length) {
+      let target = agent.path[agent.waypoint];
+      const fireAhead = fires.find((fire) => distance(agent, fire) > fire.radius && (distance(target, fire) < fire.radius + 1 || pointSegmentDistance(fire, agent, target) < fire.radius * 0.9));
+      if (fireAhead) {
+        const awayX = agent.x - fireAhead.x;
+        const awayY = agent.y - fireAhead.y;
+        const awayGap = Math.hypot(awayX, awayY) || 1;
+        const back = { x: clamp2(agent.x + awayX / awayGap * 3, 6, 94), y: clamp2(agent.y + awayY / awayGap * 3, 6, 94) };
+        agent.path = [{ x: agent.x, y: agent.y }, back];
+        agent.waypoint = 1;
+        target = back;
+        agent.holding = false;
+        agent.moving = true;
+        agent.angle = angleTo(agent, back);
+        agent.baseAngle = agent.angle;
+        event = `MOLOTOV ahead \u2014 ${agent.name} backs off.`;
+      }
+      const smokeAhead = smokes.find((smoke) => distance(agent, smoke) >= smoke.radius && pointSegmentDistance(smoke, agent, target) < smoke.radius * 0.9);
+      if (smokeAhead && agent.smokeWaitedId !== smokeAhead.id) {
+        if ((agent.smokeWaitUntil ?? 0) <= roundElapsed) {
+          agent.smokeWaitUntil = roundElapsed + 900;
+          agent.smokeWaitedId = smokeAhead.id;
+          event = `SMOKE ahead \u2014 ${agent.name} waits for it to clear.`;
+        }
+        if (roundElapsed < (agent.smokeWaitUntil ?? 0)) {
+          agent.moving = false;
+          return;
+        }
+      }
+      const dx = target.x - agent.x;
+      const dy = target.y - agent.y;
+      const gap = Math.hypot(dx, dy);
+      if (gap < 1.1) {
+        agent.waypoint += 1;
+        return;
+      }
+      const executing = agent.role === "Entry" && agent.waypoint >= agent.path.length - 2;
+      const tacticSpeed = agent.side === "t" && tactic === "Aggressive" ? 1.12 : agent.side === "ct" && tactic === "Defensive" ? 0.94 : 1;
+      const setupSprint = agent.side === "ct" && roundElapsed < CT_SETUP_MS ? SETUP_SPRINT : 1;
+      const retakeSprint = c4 && agent.side === "ct" ? RETAKE_SPRINT : 1;
+      const diveBoost = agent.side === "t" && executeStartedAt !== null && (agent.execRole === "entry" || agent.execRole === "support" || agent.execRole === "igl") && roundElapsed >= executeStartedAt + EXECUTE_DIVE_DELAY_MS ? executeTactic === "Fast Execute" ? 1.45 : 1.25 : 1;
+      const step = Math.min(gap, agent.speed * (executing ? tactic === "Aggressive" ? 1.48 : 1.28 : 1) * tacticSpeed * setupSprint * retakeSprint * diveBoost);
+      agent.x += dx / gap * step;
+      agent.y += dy / gap * step;
+      agent.angle = angleTo(agent, target);
+      agent.moving = true;
+      if (agent.alertUntil > roundElapsed && agent.alert) {
+        agent.angle = turnToward(agent.angle, angleTo(agent, agent.alert), 13);
+      }
+      if (!agent.silent && tick % 3 === 0) {
+        rings.push({ id: `${now}-${agent.id}`, x: agent.x, y: agent.y, at: now, side: agent.side });
+      }
+      if (!agent.silent) {
+        agents.forEach((other) => {
+          if (other.side === agent.side || !other.alive) return;
+          if (distance(other, agent) <= 24) {
+            other.alert = { x: agent.x, y: agent.y };
+            other.alertUntil = roundElapsed + 1800;
+          }
+        });
+      }
+      return;
+    }
+    agent.moving = false;
+    if (!agent.holding) {
+      agent.holding = true;
+      if (agent.side === "ct" && roundElapsed < CT_SETUP_MS) {
+        event = `CT ANCHOR \xB7 ${agent.name} holds ${agent.lane === "mid" ? "MID" : `${agent.lane} SITE`} as the T push arrives.`;
+      }
+      if (agent.side === "t" && agent.carrier && !c4 && !agent.staged) {
+        const site = nearestSite(map, agent);
+        const sitePoint = map.sites[site];
+        if (insideSite(map, site, agent) && distance(agent, sitePoint) <= PLANT_RADIUS) {
+          c4 = { x: sitePoint.x, y: sitePoint.y, site, at: now, plantedElapsed: roundElapsed, retakeFlashed: false };
+          event = `C4 PLANTED at ${site} by ${agent.name} \xB7 0:40 fuse \xB7 defenders rotating to retake.`;
+        }
+      }
+    }
+    if (agent.alertUntil > roundElapsed && agent.alert) {
+      agent.angle = turnToward(agent.angle, angleTo(agent, agent.alert), 15);
+    } else {
+      agent.angle = agent.baseAngle + Math.sin((tick + agent.sweep) * 0.12) * 24;
+    }
+  });
+  if (!c4) {
+    const used = (id) => smokes.some((smoke) => smoke.id === id) || fires.some((fire) => fire.id === id);
+    agents.filter((agent) => agent.side === "ct" && agent.alive && agent.holding && !agent.utilityThrown).forEach((agent) => {
+      const quality = utilityFactor(agent.sns);
+      if (agent.lane === "mid") {
+        if (used("ct-mid-smoke")) return;
+        const mid = map.ctRoutes.mid[map.ctRoutes.mid.length - 1] ?? map.spawns.ct;
+        smokes.push({ id: "ct-mid-smoke", x: mid.x, y: mid.y, radius: 4.6 * quality, at: now, until: roundElapsed + 7e3 + agent.sns * 25 });
+        agent.utilityThrown = true;
+        event = `CT ${agent.name} smokes ${map.name} mid \xB7 SNS ${agent.sns} sets the smoke size.`;
+        return;
+      }
+      const approach = map.tRoutes[agent.lane];
+      const choke = approach[approach.length - 2] ?? map.sites[agent.lane];
+      const deep = approach[approach.length - 3] ?? choke;
+      if (!used(`ct-${agent.lane}-smoke`)) {
+        smokes.push({ id: `ct-${agent.lane}-smoke`, x: choke.x, y: choke.y, radius: 4.6 * quality, at: now, until: roundElapsed + 7e3 + agent.sns * 25 });
+        agent.utilityThrown = true;
+        event = `CT ${agent.name} smokes the ${agent.lane} choke \xB7 SNS ${agent.sns}.`;
+        return;
+      }
+      if (!used(`ct-${agent.lane}-fire`)) {
+        fires.push({ id: `ct-${agent.lane}-fire`, x: deep.x, y: deep.y, radius: 5.2 * quality, at: now, until: roundElapsed + 5500 + agent.sns * 30, owner: agent.id });
+        agent.utilityThrown = true;
+        event = `CT ${agent.name} molotovs the ${agent.lane} approach \xB7 SNS ${agent.sns}.`;
+      }
+    });
+  }
+  if (c4 && postPlant !== c4.site) {
+    const site = c4.site;
+    const planted = map.sites[site];
+    postPlant = site;
+    defuse = null;
+    const ctDefuser = agents.filter((agent) => agent.side === "ct" && agent.alive).sort((first, second) => distance(first, planted) - distance(second, planted) || first.id.localeCompare(second.id))[0];
+    let tSlot = 0;
+    let ctSlot = 0;
+    agents.forEach((agent) => {
+      if (!agent.alive) return;
+      const isT = agent.side === "t";
+      const slot = isT ? tSlot++ : ctSlot++;
+      const lane = navRoute(map, agent, planted);
+      let goal;
+      if (lane && lane.length > 2) {
+        const end = lane[lane.length - 1];
+        const before = lane[lane.length - 2];
+        if (isT) {
+          const spread = Math.min(0.72, 0.5 + slot * 0.055);
+          goal = { x: before.x + (end.x - before.x) * spread, y: before.y + (end.y - before.y) * spread };
+          agent.path = [...lane.slice(0, -1), goal];
+        } else if (agent.id === ctDefuser?.id) {
+          goal = planted;
+          agent.path = lane;
+        } else {
+          const guard = backAlongRoute(lane, 4);
+          goal = guard;
+          agent.path = [...lane.slice(0, -1), guard];
+        }
+      } else if (lane) {
+        goal = agent.side === "ct" && agent.id !== ctDefuser?.id ? backAlongRoute(lane, 4) : planted;
+        agent.path = lane;
+      } else {
+        const radius = isT ? 7 : 3.2;
+        const step = isT ? 68 : 52;
+        const deg = (slot - 2) * step;
+        goal = {
+          x: clamp2(planted.x + Math.cos(deg * Math.PI / 180) * radius, 6, 94),
+          y: clamp2(planted.y + Math.sin(deg * Math.PI / 180) * radius, 6, 94)
+        };
+        const route = (isT ? map.tRoutes : map.ctRoutes)[site];
+        let nearest = 0;
+        let nearestGap = Number.POSITIVE_INFINITY;
+        route.forEach((point, index) => {
+          const gap = distance(agent, point);
+          if (gap < nearestGap) {
+            nearestGap = gap;
+            nearest = index;
+          }
+        });
+        agent.path = [{ x: agent.x, y: agent.y }, ...route.slice(Math.min(nearest + 1, route.length - 1)), goal];
+      }
+      agent.waypoint = 1;
+      agent.holding = false;
+      agent.moving = true;
+      agent.alert = null;
+      agent.baseAngle = isT ? angleTo(planted, goal) : angleTo(goal, planted);
+    });
+    event = `C4 DOWN at ${site} \xB7 all ${tSlot} Ts collapse onto the site, ${ctSlot} CTs sprint the retake.`;
+  }
+  if (c4 && postPlant === c4.site && !c4.retakeFlashed) {
+    const bomb = c4;
+    const tosser = agents.filter((agent) => agent.side === "ct" && agent.alive).sort((first, second) => second.sns - first.sns || first.id.localeCompare(second.id))[0];
+    if (tosser) {
+      const quality = utilityFactor(tosser.sns);
+      flashes.push({ id: "retake-flash", x: bomb.x, y: bomb.y, at: now, until: roundElapsed + 520 });
+      agents.filter((agent) => agent.side === "t" && agent.alive).forEach((agent) => {
+        if (distance(agent, bomb) < 26 && angleGap(agent.angle, angleTo(agent, bomb)) < 100) {
+          agent.blindUntil = roundElapsed + Math.round(1400 * quality);
+          agent.blindedBy = tosser.id;
+        }
+      });
+      c4 = { ...bomb, retakeFlashed: true };
+      event = `RETAKE FLASH by ${tosser.name} on ${bomb.site} \xB7 SNS ${tosser.sns} extends the blind.`;
+    }
+  }
+  if (!c4 && executeStartedAt !== null) {
+    ["A", "B"].forEach((site) => {
+      if (smokes.some((smoke) => smoke.id === `t-${site}-smoke`)) return;
+      const thrower = agents.filter((agent) => agent.side === "t" && agent.alive && !agent.utilityThrown && nearestSite(map, agent) === site && agent.waypoint >= agent.path.length - 2).sort((first, second) => utilityPriority(first.role) - utilityPriority(second.role) || first.id.localeCompare(second.id))[0];
+      if (!thrower) return;
+      const quality = utilityFactor(thrower.sns);
+      const sitePoint = map.sites[site];
+      const approachRoute = map.tRoutes[site];
+      const flashPoint = approachRoute[approachRoute.length - 2] ?? sitePoint;
+      const holdRoute = map.ctRoutes[site];
+      const holdPoint = holdRoute[holdRoute.length - 1] ?? sitePoint;
+      const seam = backAlongRoute(holdRoute, 9);
+      thrower.utilityThrown = true;
+      smokes.push({ id: `t-${site}-smoke`, x: seam.x, y: seam.y, radius: 4.8 * quality, at: now, until: roundElapsed + 8e3 + thrower.sns * 25 });
+      flashes.push({ id: `t-${site}-flash`, x: flashPoint.x, y: flashPoint.y, at: now, until: roundElapsed + 460 });
+      fires.push({ id: `t-${site}-fire`, x: holdPoint.x, y: holdPoint.y, radius: 5.6 * quality, at: now, until: roundElapsed + 6500 + thrower.sns * 25, owner: thrower.id });
+      agents.filter((agent) => agent.side === "ct" && agent.alive).forEach((agent) => {
+        if (distance(agent, flashPoint) < 24 && angleGap(agent.angle, angleTo(agent, flashPoint)) < 85) {
+          agent.blindUntil = roundElapsed + Math.round(1200 + thrower.sns * 8);
+          agent.blindedBy = thrower.id;
+        }
+      });
+      event = `T ${site} execute by ${thrower.name} \xB7 smoke + flash + molotov \xB7 SNS ${thrower.sns}.`;
+    });
+  }
+  const fakeReady = executeTactic === "Fake Execute" ? tick >= 8 && roundElapsed >= 1e3 : tick >= 16 && roundElapsed >= CT_SETUP_MS;
+  if (!c4 && !fakeUsed && fakeReady) {
+    const igl = agents.find((agent) => agent.side === "t" && agent.role === "IGL" && agent.alive);
+    if (igl) {
+      const aCount = agents.filter((agent) => agent.side === "t" && agent.alive && agent.lane === "A").length;
+      const bCount = agents.filter((agent) => agent.side === "t" && agent.alive && agent.lane === "B").length;
+      const from = executeTactic === "Fake Execute" ? executeSite : aCount >= bCount ? "A" : "B";
+      const to = executeTactic === "Fake Execute" ? executeSite === "A" ? "B" : "A" : from === "A" ? "B" : "A";
+      agents.filter((agent) => agent.side === "ct" && agent.alive).slice(0, 3).forEach((agent) => {
+        agent.path = navRoute(map, agent, map.sites[to]) ?? [{ x: agent.x, y: agent.y }, ...map.ctRoutes[to].slice(1)];
+        agent.waypoint = 1;
+        agent.holding = false;
+        agent.baseAngle = map.holdAngles[to];
+      });
+      fakeUsed = true;
+      event = `IGL calls FAKE ${from} \u2192 ROTATE ${to} \xB7 defenders pulled out of position.`;
+    }
+  }
+  fires.forEach((fire) => {
+    agents.forEach((agent) => {
+      if (agent.side !== "ct" || !agent.alive) return;
+      if (distance(agent, fire) < fire.radius) {
+        agent.forcedOutUntil = roundElapsed + 2400;
+        agent.holding = false;
+      }
+    });
+  });
+  if (c4) {
+    const bomb = c4;
+    const defuser = agents.filter((agent) => agent.alive && agent.side === "ct").sort((first, second) => distance(first, bomb) - distance(second, bomb) || first.id.localeCompare(second.id))[0];
+    agents.forEach((agent) => {
+      if (!agent.alive || agent.side !== "ct" || agent.id !== defuser?.id) return;
+      if (agent.forcedOutUntil > roundElapsed) return;
+      if (distance(agent, bomb) < 3.6) return;
+      const goal = agent.path[agent.path.length - 1];
+      if (goal && distance(goal, bomb) < 5) return;
+      const lane = navRoute(map, agent, bomb);
+      if (!lane || lane.length < 2) return;
+      agent.path = lane;
+      agent.waypoint = 1;
+      agent.holding = false;
+      agent.moving = true;
+      agent.angle = angleTo(agent, lane[1]);
+    });
+  }
+  if (!c4 && roundElapsed >= ROUND_MS) {
+    event = "TIME EXPIRED \xB7 no plant \xB7 Counter-Terrorists take the round.";
+    roundWinner = "ct";
+    return finalize(buildState({ winner: roundWinner, respawnAt: now + 1600 }));
+  }
+  if (c4) {
+    const planted = c4;
+    const fuseLeft = Math.max(0, C4_FUSE_MS - (roundElapsed - planted.plantedElapsed));
+    if (fuseLeft <= 0) {
+      event = `C4 DETONATED at ${planted.site} \xB7 the Terrorists take the round.`;
+      roundWinner = "t";
+      return finalize(buildState({ winner: roundWinner, defuse: null, respawnAt: now + 1600 }));
+    }
+    if (postPlant === planted.site) {
+      const defuser = agents.find((agent) => agent.alive && agent.side === "ct" && distance(agent, planted) < 3.6);
+      if (defuser) {
+        defuser.holding = true;
+        defuser.moving = false;
+        defuser.path = [{ x: defuser.x, y: defuser.y }];
+        defuser.waypoint = 1;
+        if (!defuse || defuse.agentId !== defuser.id) defuse = { agentId: defuser.id, startedAt: roundElapsed };
+        const left = Math.max(0, DEFUSE_MS - (roundElapsed - defuse.startedAt));
+        if (left <= 0) {
+          event = `C4 DEFUSED! ${defuser.name} completes the retake for the CT side.`;
+          roundWinner = "ct";
+          return finalize(buildState({ winner: roundWinner, defuse: null, respawnAt: now + 1600 }));
+        }
+        event = `DEFUSE on ${planted.site} \xB7 ${defuser.name} on the bomb \xB7 ${(left / 1e3).toFixed(1)}s left.`;
+      } else {
+        defuse = null;
+      }
+    }
+  }
+  if (tick % 2 === 0) {
+    const pairs = [];
+    agents.forEach((ct) => {
+      if (ct.side !== "ct" || !ct.alive) return;
+      agents.forEach((t) => {
+        if (t.side !== "t" || !t.alive) return;
+        const gap = distance(ct, t);
+        if (gap <= 15) pairs.push({ ct, t, gap });
+      });
+    });
+    pairs.sort((a, b) => a.gap - b.gap);
+    const shotClock = tick * 250;
+    const ready = (agent) => agent.rechamberMs === 0 || agent.nextShotAt > 1e9 || shotClock >= agent.nextShotAt;
+    const lastMan = (agent) => agents.filter((other) => other.side === agent.side && other.alive).length === 1;
+    const tradeActive = (agent, opponent) => agent.tradeFor === opponent.id && (agent.tradeUntil ?? 0) >= roundElapsed;
+    const duelRating = (agent, opponent, gap, surprise) => {
+      if (!ready(agent)) return 0;
+      const finalMan = lastMan(agent);
+      let rating = powerOf(agent, finalMan);
+      if (gap >= 9) rating += (agent.aim - 60) * 0.08 + (agent.role === "AWPer" ? 4 : 0);
+      else if (gap <= 6) rating += (agent.rfl - 60) * 0.08 + (agent.role === "Entry" || agent.role === "Rifler" || agent.role === "Support" ? 3 : 0);
+      if (finalMan) rating += (agent.clt - 60) * 0.12;
+      if (tradeActive(agent, opponent)) rating *= TRADE_BONUS;
+      if (roundElapsed < agent.blindUntil) rating *= 0.4;
+      if (surprise) rating *= 1 + 0.25 * clamp2(agent.sns / 99, 0, 1);
+      return rating;
+    };
+    for (const pair of pairs) {
+      const ctSees = canSee(pair.ct, pair.t, smokes, roundElapsed);
+      const tSees = canSee(pair.t, pair.ct, smokes, roundElapsed);
+      if (!ctSees && !tSees) continue;
+      if (!ready(pair.ct) && !ready(pair.t)) continue;
+      let winner;
+      let loser;
+      let type;
+      let weapon;
+      if (ctSees && tSees) {
+        const antiEco = tactic === "Defensive" && economy.theirs === "Eco" ? 7 : 0;
+        const liveCt = agents.filter((agent) => agent.side === "ct" && agent.alive).length;
+        const liveT = agents.filter((agent) => agent.side === "t" && agent.alive).length;
+        const ctRating = duelRating(pair.ct, pair.t, pair.gap, false) + (pair.ct.holding ? 4 : 2) + antiEco;
+        const tRating = duelRating(pair.t, pair.ct, pair.gap, false);
+        const ctChance = clamp2(
+          chanceFromPower(ctRating, tRating, DUEL_POWER_SCALE) + edgeOf(pair.ct, liveCt === 1) - edgeOf(pair.t, liveT === 1),
+          0.12,
+          0.88
+        );
+        const ctWins = rng() < ctChance;
+        winner = ctWins ? pair.ct : pair.t;
+        loser = ctWins ? pair.t : pair.ct;
+        type = "front";
+        weapon = weaponFor(winner, type, rng);
+        pair.ct.nextShotAt = shotClock + pair.ct.rechamberMs;
+        pair.t.nextShotAt = shotClock + pair.t.rechamberMs;
+        if (pair.ct.role === "AWPer") {
+          pair.ct.awpRetreatUntil = roundElapsed + AWP_RETREAT_MS;
+          pair.ct.path = [{ x: pair.ct.x, y: pair.ct.y }];
+          pair.ct.waypoint = 1;
+        }
+        if (pair.t.role === "AWPer") {
+          pair.t.awpRetreatUntil = roundElapsed + AWP_RETREAT_MS;
+          pair.t.path = [{ x: pair.t.x, y: pair.t.y }];
+          pair.t.waypoint = 1;
+        }
+        tracers.push({ id: `${now}-win-${winner.id}`, from: { x: winner.x, y: winner.y }, to: { x: loser.x, y: loser.y }, side: winner.side, type, weapon, at: now });
+        tracers.push({ id: `${now}-miss-${loser.id}`, from: { x: loser.x, y: loser.y }, to: { x: winner.x, y: winner.y }, side: loser.side, type, miss: true, at: now });
+      } else {
+        const attacker = ctSees ? pair.ct : pair.t;
+        if (!ready(attacker)) continue;
+        const victim = ctSees ? pair.t : pair.ct;
+        const behind = angleGap(victim.angle, angleTo(victim, attacker)) > 100;
+        const attackerEdge = clamp2(chanceFromPower(
+          duelRating(attacker, victim, pair.gap, true),
+          duelRating(victim, attacker, pair.gap, false),
+          DUEL_POWER_SCALE
+        ), 0.5, 0.94);
+        const attackerWins = rng() < attackerEdge;
+        winner = attackerWins ? attacker : victim;
+        loser = attackerWins ? victim : attacker;
+        type = behind ? "flank" : "angle";
+        weapon = weaponFor(winner, type, rng);
+        attacker.nextShotAt = shotClock + attacker.rechamberMs;
+        if (attacker.role === "AWPer") {
+          attacker.awpRetreatUntil = roundElapsed + AWP_RETREAT_MS;
+          attacker.path = [{ x: attacker.x, y: attacker.y }];
+          attacker.waypoint = 1;
+        }
+        tracers.push({ id: `${now}-${winner.id}`, from: { x: winner.x, y: winner.y }, to: { x: loser.x, y: loser.y }, side: winner.side, type, weapon, at: now });
+        event = behind ? `${winner.name} catches ${loser.name} from behind \xB7 FLANK.` : `${winner.name} punishes ${loser.name} outside their cone.`;
+      }
+      loser.alive = false;
+      markers.push({ id: `${now}-${loser.id}`, x: loser.x, y: loser.y, side: loser.side, name: loser.name });
+      const assist = utilityAssist(agents, winner, loser, fires, roundElapsed);
+      const tradeKill = tradeActive(winner, loser);
+      kills = [{
+        id: `${now}-${loser.id}-feed`,
+        killer: winner.name,
+        victim: loser.name,
+        killerSide: winner.side,
+        victimSide: loser.side,
+        killerSlot: winner.slotId,
+        victimSlot: loser.slotId,
+        weapon,
+        at: now,
+        assist,
+        trade: tradeKill || void 0
+      }, ...kills];
+      if (loser.side === "t" && loser.execRole === "entry") {
+        const follower = agents.find((agent) => agent.side === "t" && agent.alive && (agent.execRole === "support" || agent.execRole === "igl"));
+        if (follower) {
+          follower.tradeFor = winner.id;
+          follower.tradeUntil = roundElapsed + TRADE_WINDOW_MS;
+          event = `${event} \xB7 ${follower.name} has the TRADE window on ${winner.name}.`;
+        }
+      }
+      if (type === "front") {
+        event = pair.ct.holding || pair.t.holding ? `${winner.name} wins the angle hold against ${loser.name}${winner.role === "AWPer" ? " with the AWP" : ""}.` : `${winner.name} wins the head-on duel against ${loser.name}.`;
+      }
+      if (!c4 && loser.side === "t" && loser.carrier) {
+        loser.carrier = false;
+        bombDrop = { x: loser.x, y: loser.y, site: loser.site, at: now };
+        event = `C4 DROPPED \xB7 ${loser.name} fell with the bomb \xB7 the nearest T must recover it.`;
+      }
+      const rotation = replanAfterDeath(agents, map, loser, c4);
+      if (rotation) event = `${event} \xB7 ${rotation}`;
+      const ctAlive = agents.filter((agent) => agent.side === "ct" && agent.alive);
+      const tAlive = agents.filter((agent) => agent.side === "t" && agent.alive);
+      if (!clutch) {
+        if (ctAlive.length === 1 && tAlive.length > 1) clutch = { side: "ct", name: ctAlive[0].name, enemies: tAlive.length };
+        else if (tAlive.length === 1 && ctAlive.length > 1) clutch = { side: "t", name: tAlive[0].name, enemies: ctAlive.length };
+      }
+      if (!ctAlive.length || !tAlive.length && !c4) {
+        const hero = ctAlive[0] ?? tAlive[0];
+        if (clutch && hero && clutch.side === hero.side) {
+          event = `1v${clutch.enemies} CLUTCH! ${hero.name} closes it out.`;
+        } else if (!ctAlive.length) {
+          event = c4 ? `ALL CTs DOWN \xB7 ${c4.site} site lost \xB7 the C4 is still live.` : "Round lost \xB7 defenders eliminated.";
+        } else {
+          event = "Round secured \xB7 all attackers eliminated.";
+        }
+        roundWinner = ctAlive.length ? "ct" : "t";
+        respawnAt = now + 1500;
+        return finalize(buildState({ winner: roundWinner }));
+      }
+      break;
+    }
+  }
+  return buildState({});
+};
+var radarMapById = (id) => MAPS[id];
+var radarRngFor = (seed, round) => seed === void 0 ? Math.random : mulberry32(seed + round * 7919);
+
+// src/services/matchStats.ts
+var clamp3 = (value, min, max) => Math.min(max, Math.max(min, value));
+var adrFromKills = (kills, rounds, role, skill = 70) => Math.max(25, Math.min(165, Math.round(42 + kills / Math.max(1, rounds) * 72 + (role === "AWPer" ? 5 : 0) + (skill - 70) * 0.18)));
+var ratingFor = (stats) => {
+  const rounds = Math.max(1, stats.rounds);
+  const kpr = stats.kills / rounds;
+  const dpr = stats.deaths / rounds;
+  const impact = (stats.assists * 0.12 + stats.multiKills * 0.35 + stats.openingKills * 0.22 + stats.clutches * 0.45) / rounds;
+  const kast = clamp3(0.35 + (stats.kills + stats.assists) / (rounds * 2.6), 0, 0.95);
+  const rating = 73e-4 * kast * 100 + 0.3591 * kpr - 0.5329 * dpr + 0.2372 * impact + 32e-4 * stats.adr + 0.1587;
+  return Number(clamp3(rating, 0.3, 2).toFixed(2));
+};
+function roundMvp(kills, winnerSide, roster) {
+  const scored = roster.map((player) => {
+    const playerKills = kills.filter((kill) => kill.killerSide === winnerSide && kill.killer === player.name).length;
+    const deaths = kills.filter((kill) => kill.victimSide === winnerSide && kill.victim === player.name).length;
+    const openingKills = kills[0] && kills[0].killerSide === winnerSide && kills[0].killer === player.name ? 1 : 0;
+    const multiKills = playerKills >= 2 ? 1 : 0;
+    const adr = adrFromKills(playerKills, 1, player.role, player.skill);
+    const rating = ratingFor({ kills: playerKills, deaths, assists: 0, openingKills, clutches: 0, multiKills, adr, rounds: 1 });
+    return { name: player.name, rating, kills: playerKills };
+  });
+  scored.sort((a, b) => b.rating - a.rating || b.kills - a.kills || a.name.localeCompare(b.name));
+  return scored[0] ? { name: scored[0].name, rating: scored[0].rating } : { name: roster[0]?.name ?? "910", rating: 0 };
+}
+
+// src/utils/liveMatchPlan.ts
+var isLiveMatchDecided = (score) => score.us + score.them <= 24 ? score.us >= 13 || score.them >= 13 : Math.max(score.us, score.them) >= 16 && Math.abs(score.us - score.them) >= 2;
+
+// src/utils/radarReplay.ts
+var REPLAY_ENGINE = "radar-replay-v1";
+var REPLAY_ROLES = ["Entry", "AWPer", "IGL", "Rifler", "Lurker"];
+var REPLAY_TACTICS = ["Aggressive", "Balanced", "Defensive"];
+var RADAR_MAPS = ["Mirage", "Dust2", "Ancient", "Anubis"];
+var leagueReplayMatchId = (input) => `league:${Math.max(1, Math.floor(Number(input.season) || 1))}:${Math.max(0, Math.floor(Number(input.division) || 0))}:${input.dayKey}:${Math.floor(Number(input.round) || 0)}:${input.homeId}:${input.awayId}`;
+var leagueReplaySeed = (input) => {
+  const matchId = leagueReplayMatchId(input);
+  return matchSeed(
+    matchId,
+    Math.max(1, Math.floor(Number(input.season) || 1)),
+    Math.floor(Number(input.round) || 0),
+    `${input.dayKey}|d${input.division}|${input.homeId}|${input.awayId}`
+  );
+};
+var replayMapFor = (seed) => RADAR_MAPS[Math.abs(Math.floor(seed)) % RADAR_MAPS.length];
+var replayTacticFor = (seed) => REPLAY_TACTICS[(seed >>> 0) % REPLAY_TACTICS.length];
+var canonicalReplayLineup = (prefix) => REPLAY_ROLES.map((role, index) => ({
+  name: `${prefix}${index + 1}`,
+  role,
+  slot: role,
+  ovr: 70,
+  aim: 70,
+  rfl: 70,
+  sns: 70,
+  clt: 70
+}));
+var replayEconomyForRound = (round) => {
+  const cycle = (Math.max(1, round) - 1) % 8 + 1;
+  if (cycle === 1) return { ours: "Pistol", theirs: "Pistol" };
+  if (cycle === 2) return { ours: "Eco", theirs: "Full Buy" };
+  if (cycle === 3) return { ours: "Force Buy", theirs: "Full Buy" };
+  if (cycle === 6) return { ours: "Full Buy", theirs: "Eco" };
+  if (cycle === 7) return { ours: "Full Buy", theirs: "Force Buy" };
+  return { ours: "Full Buy", theirs: "Full Buy" };
+};
+var decided = (home, away) => isLiveMatchDecided({ us: home, them: away });
+var teamFromSlot = (slot, name, home, away) => {
+  const raw = slot ?? "";
+  const parsed = /^(us|them)#(\d+)$/.exec(raw);
+  if (parsed) {
+    const team = parsed[1] === "us" ? "home" : "away";
+    const index = Math.max(0, Math.min(4, Number(parsed[2]) || 0));
+    return { team, index, slot: slotKey(team === "home" ? "us" : "them", index) };
+  }
+  const homeIndex = home.findIndex((player) => player.name === name);
+  if (homeIndex >= 0) return { team: "home", index: homeIndex, slot: slotKey("us", homeIndex) };
+  const awayIndex = away.findIndex((player) => player.name === name);
+  return { team: "away", index: Math.max(0, awayIndex), slot: slotKey("them", Math.max(0, awayIndex)) };
+};
+function runLeagueReplay(input) {
+  const seed = leagueReplaySeed(input);
+  const matchId = leagueReplayMatchId(input);
+  const mapId = replayMapFor(seed);
+  const map = radarMapById(mapId);
+  const tactic = replayTacticFor(seed);
+  const home = canonicalReplayLineup("H");
+  const away = canonicalReplayLineup("A");
+  const rounds = [];
+  const kda = {
+    home: REPLAY_ROLES.map((role, index) => ({ index, slot: index, name: `H${index + 1}`, role, kills: 0, deaths: 0, assists: 0 })),
+    away: REPLAY_ROLES.map((role, index) => ({ index, slot: index, name: `A${index + 1}`, role, kills: 0, deaths: 0, assists: 0 }))
+  };
+  let homeScore = 0;
+  let awayScore = 0;
+  let elapsedMs = 0;
+  let memory;
+  let ctAdaptation;
+  let round = 1;
+  while (!decided(homeScore, awayScore) && round <= 80) {
+    const homeSide = round <= 12 ? "ct" : "t";
+    const swapSides = homeSide === "t";
+    const economy = replayEconomyForRound(round);
+    const powerContext = {
+      opponentTactic: tactic,
+      ourSide: homeSide,
+      ourCounter: false,
+      theirCounter: false,
+      chemistry: 0,
+      coachTactical: 0
+    };
+    const rng = radarRngFor(seed, round);
+    let state = createRadarRound(map, home, away, swapSides, round, { memory, ctAdaptation, coachTactical: 0 });
+    let now = 0;
+    for (let step = 0; step < 6e3 && state.respawnAt === null; step += 1) {
+      state = advanceRadar(state, map, home, away, economy, tactic, swapSides, 250, rng, powerContext, now);
+      now += 250;
+    }
+    if (state.respawnAt === null) throw new Error(`Replay round ${round} did not settle.`);
+    memory = state.memory;
+    ctAdaptation = state.ctAdaptation;
+    const winnerSide = state.winner ?? (state.agents.some((agent) => agent.side === "ct" && agent.alive) ? "ct" : "t");
+    const homeWon = winnerSide === homeSide;
+    const homeAlive = state.agents.filter((agent) => agent.side === homeSide && agent.alive).length;
+    const awayAlive = state.agents.filter((agent) => agent.side !== homeSide && agent.alive).length;
+    const winningAgents = state.agents.filter((agent) => agent.side === winnerSide);
+    const mvp = roundMvp(
+      state.kills.map((kill) => ({
+        killer: kill.killer,
+        victim: kill.victim,
+        killerSide: kill.killerSide === winnerSide ? "us" : "them",
+        victimSide: kill.victimSide === winnerSide ? "us" : "them"
+      })),
+      "us",
+      winningAgents.map((agent) => ({ name: agent.name, role: agent.role, skill: slotPower(agent, agent.slot) }))
+    ).name;
+    const mvpAgent = state.agents.find((agent) => agent.name === mvp);
+    const mvpSlot = teamFromSlot(mvpAgent?.id, mvp, home, away);
+    if (homeWon) homeScore += 1;
+    else awayScore += 1;
+    const replayKills = state.kills.map((kill) => {
+      const killer = teamFromSlot(kill.killerSlot, kill.killer, home, away);
+      const victim = teamFromSlot(kill.victimSlot, kill.victim, home, away);
+      const assist = kill.assist ? (() => {
+        const slot = teamFromSlot(kill.assist.slot, kill.assist.name, home, away);
+        return { name: kill.assist.name, team: slot.team, index: slot.index, slot: slot.slot, side: kill.assist.side };
+      })() : void 0;
+      return {
+        id: kill.id,
+        killer: kill.killer,
+        victim: kill.victim,
+        killerTeam: killer.team,
+        victimTeam: victim.team,
+        killerIndex: killer.index,
+        victimIndex: victim.index,
+        killerSlot: killer.slot,
+        victimSlot: victim.slot,
+        killerSide: kill.killerSide,
+        victimSide: kill.victimSide,
+        weapon: kill.weapon,
+        at: kill.at,
+        ...typeof kill.trade === "boolean" ? { trade: kill.trade } : {},
+        ...assist ? { assist } : {}
+      };
+    });
+    replayKills.forEach((kill) => {
+      kda[kill.killerTeam][kill.killerIndex].kills += 1;
+      kda[kill.victimTeam][kill.victimIndex].deaths += 1;
+      if (kill.assist) kda[kill.assist.team][kill.assist.index].assists += 1;
+    });
+    const roundElapsed = Math.max(0, Math.round(state.roundElapsed));
+    elapsedMs += roundElapsed;
+    rounds.push({
+      round,
+      homeSide,
+      homeWon,
+      homeAlive,
+      awayAlive,
+      mvp,
+      mvpTeam: mvpSlot.team,
+      mvpIndex: mvpSlot.index,
+      event: state.event,
+      kills: replayKills,
+      score: { home: homeScore, away: awayScore },
+      elapsedMs: roundElapsed
+    });
+    round += 1;
+  }
+  if (!decided(homeScore, awayScore)) throw new Error("Replay did not reach a final score.");
+  const winnerId = homeScore > awayScore ? input.homeId : input.awayId;
+  return {
+    engine: REPLAY_ENGINE,
+    matchId,
+    seed,
+    map: mapId,
+    tactic,
+    season: input.season,
+    dayKey: input.dayKey,
+    division: input.division,
+    round: input.round,
+    homeId: input.homeId,
+    awayId: input.awayId,
+    homeScore,
+    awayScore,
+    winnerId,
+    elapsedMs,
+    rounds,
+    kda
+  };
+}
+var localReplayScore = (replay, weAreHome) => weAreHome ? { us: replay.homeScore, them: replay.awayScore } : { us: replay.awayScore, them: replay.homeScore };
+var localPlanFromReplay = (replay, weAreHome) => replay.rounds.map((round) => weAreHome ? round.homeWon : !round.homeWon);
+var opposite = (side) => side === "ct" ? "t" : "ct";
+var localizeReplayRound = (replay, roundNumber, opts) => {
+  const stored = replay.rounds.find((entry) => entry.round === roundNumber);
+  if (!stored) return null;
+  const { weAreHome, oursNames, theirsNames } = opts;
+  const localUsTeam = weAreHome ? "home" : "away";
+  const localUsSide = weAreHome ? stored.homeSide : opposite(stored.homeSide);
+  const nameFor = (team, index) => {
+    const roster = team === localUsTeam ? oursNames : theirsNames;
+    const fallback = team === "home" ? `H${index + 1}` : `A${index + 1}`;
+    return roster[index] || fallback;
+  };
+  const slotFor = (team, index) => {
+    const localTeam = team === localUsTeam ? "us" : "them";
+    return slotKey(localTeam, index);
+  };
+  const renameEvent = (text) => {
+    let next = text;
+    for (let index = 0; index < 5; index += 1) {
+      next = next.split(`H${index + 1}`).join(nameFor("home", index)).split(`A${index + 1}`).join(nameFor("away", index));
+    }
+    return next;
+  };
+  const kills = stored.kills.map((kill) => ({
+    id: kill.id,
+    killer: nameFor(kill.killerTeam, kill.killerIndex),
+    victim: nameFor(kill.victimTeam, kill.victimIndex),
+    killerSide: kill.killerSide,
+    victimSide: kill.victimSide,
+    killerSlot: slotFor(kill.killerTeam, kill.killerIndex),
+    victimSlot: slotFor(kill.victimTeam, kill.victimIndex),
+    weapon: kill.weapon,
+    at: kill.at,
+    ...kill.trade ? { trade: true } : {},
+    ...kill.assist ? {
+      assist: {
+        name: nameFor(kill.assist.team, kill.assist.index),
+        side: kill.assist.side,
+        slot: slotFor(kill.assist.team, kill.assist.index)
+      }
+    } : {}
+  }));
+  const usWon = weAreHome ? stored.homeWon : !stored.homeWon;
+  return {
+    round: stored.round,
+    ourSide: localUsSide,
+    usWon,
+    usAlive: weAreHome ? stored.homeAlive : stored.awayAlive,
+    themAlive: weAreHome ? stored.awayAlive : stored.homeAlive,
+    mvp: nameFor(stored.mvpTeam, stored.mvpIndex),
+    event: renameEvent(stored.event),
+    kills
+  };
+};
+var localizeReplayRounds = (replay, opts) => replay.rounds.map((entry) => localizeReplayRound(replay, entry.round, opts)).filter((entry) => Boolean(entry));
+var localRoundLogFromReplay = (replay, weAreHome) => replay.rounds.map((entry) => {
+  const usWon = weAreHome ? entry.homeWon : !entry.homeWon;
+  return {
+    round: entry.round,
+    usWon,
+    us: weAreHome ? entry.score.home : entry.score.away,
+    them: weAreHome ? entry.score.away : entry.score.home
+  };
+});
+export {
+  REPLAY_ENGINE,
+  REPLAY_ROLES,
+  REPLAY_TACTICS,
+  canonicalReplayLineup,
+  leagueReplayMatchId,
+  leagueReplaySeed,
+  localPlanFromReplay,
+  localReplayScore,
+  localRoundLogFromReplay,
+  localizeReplayRound,
+  localizeReplayRounds,
+  replayEconomyForRound,
+  replayMapFor,
+  replayTacticFor,
+  runLeagueReplay
+};

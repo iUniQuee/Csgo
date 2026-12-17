@@ -45,6 +45,7 @@ import { ROLE_EDGE, chemistryPower, lineupPower, slotForRole, teamPower, type Po
 import { roleSubStats } from './utils/cardStats';
 import { PACK_NAMES } from './services/packEngine';
 import { radarRoundPlan } from './utils/radarSeries';
+import { localPlanFromReplay, localizeReplayRound, localizeReplayRounds, localReplayScore, localRoundLogFromReplay, type LeagueReplayResult } from './utils/radarReplay';
 import { skipScoreFromPlan } from './utils/liveMatchPlan';
 import { isSoundMuted, playSound, setSoundMuted, subscribeSoundMuted } from './utils/sound';
 import { playRadarDefeatChime, playRadarFanfare, playRadarRoundWin, stopRadarAudio } from './utils/radarSound';
@@ -133,7 +134,7 @@ const liveMatchKey = (userId: string | null): string => `${LIVE_MATCH_KEY}:${use
 const liveRadarKey = (userId: string | null): string => `${LIVE_MATCH_KEY}:radar:${userId ?? 'local'}`;
 const LIVE_RESULT_KEY = 'cs2-ultimate-team:live-result';
 const liveResultKey = (userId: string | null): string => `${LIVE_RESULT_KEY}:${userId ?? 'local'}`;
-type MatchPlan = { matchId: string; seed: number; localPlan: boolean[]; weAreHome: boolean; homeId: string; season: number; canonical?: boolean };
+type MatchPlan = { matchId: string; seed: number; localPlan: boolean[]; weAreHome: boolean; homeId: string; season: number; canonical?: boolean; replay?: LeagueReplayResult | null };
 type LiveMatchSnapshot = {
   userId: string | null;
   at: number;
@@ -8210,6 +8211,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
   // Shared seeded MR12 plan for league/challenge: both managers derive the same
   // rounds from matchId + season + locked lineups, so the final score cannot split.
   const [matchPlan, setMatchPlan] = useState<MatchPlan | null>(restoredLive?.matchPlan ?? restoredResult?.matchPlan ?? null);
+  const [replayError, setReplayError] = useState('');
   const [live, setLive] = useState(Boolean(restoredLive));
   const [paused, setPaused] = useState(restoredLive?.paused ?? false);
   const [speed, setSpeed] = useState(1);
@@ -8710,9 +8712,10 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
   const scrimLimitReached = scrimsToday >= SCRIM_DAILY_LIMIT;
   const scrimLimitLabel = `${t('Daily Scrim Limit Reached')} (${SCRIM_DAILY_LIMIT}/${SCRIM_DAILY_LIMIT}) — ${t('Resets Tomorrow')}`;
 
-  const beginMatch = (kind: 'quick' | 'league' | 'scrim' | 'challenge', challenged?: ChallengeManager): void => {
+  const beginMatch = (kind: 'quick' | 'league' | 'scrim' | 'challenge', challenged?: ChallengeManager, replay?: LeagueReplayResult): void => {
     if (kind === 'scrim' && scrimLimitReached) return;
     if (kind === 'league' && userId && !canonicalFixture) return;
+    if (kind === 'league' && userId && !replay) return;
     if (matchLockRef.current) return;
     matchLockRef.current = true;
     setLeagueLive(kind === 'league');
@@ -8724,14 +8727,17 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
     if (highlightTimerRef.current) { window.clearTimeout(highlightTimerRef.current); highlightTimerRef.current = null; }
     setHighlight(null);
     const synced = kind === 'league' || kind === 'challenge';
+    const serverReplay = kind === 'league' && replay ? replay : null;
     const rivalId = kind === 'challenge' ? challenged?.userId ?? '' : leagueOpponentTeam?.userId ?? leagueOpponentTeam?.id ?? '';
     const ourId = userId ?? 'local';
     const pair = leagueSlotPairs(league, ownLineup, teamRating).find((entry) => entry.includes('user')) ?? [];
-    const weAreHome = kind === 'challenge'
-      ? ourId < rivalId
-      : kind === 'league' && canonicalFixture
-        ? canonicalFixture.weAreHome
-        : pair[0] === 'user';
+    const weAreHome = serverReplay && canonicalFixture
+      ? serverReplay.homeId === canonicalFixture.ownClubId
+      : kind === 'challenge'
+        ? ourId < rivalId
+        : kind === 'league' && canonicalFixture
+          ? canonicalFixture.weAreHome
+          : pair[0] === 'user';
     // Sorted club/lineup names: both managers know the same locked lineups, so
     // the signature and therefore the seed are identical on both clients.
     const signature = kind === 'challenge'
@@ -8739,32 +8745,43 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
       : kind === 'league' && canonicalFixture
         ? [canonicalFixture.ownClubId, canonicalFixture.rivalClubId].sort().join('|')
         : [teamName, leagueOpponentTeam?.name ?? opponent.name].sort().join('|');
-    const matchId = synced
-      ? `${kind}:${league.season}:${league.division}:${kind === 'league' ? `${league.dayKey ?? ''}:${liveSlot}` : challenged?.userId ?? ''}:${[ourId, rivalId].sort().join(':')}`
-      : '';
-    const seed = matchSeed(matchId, league.season, 0, signature);
+    const matchId = serverReplay
+      ? serverReplay.matchId
+      : synced
+        ? `${kind}:${league.season}:${league.division}:${kind === 'league' ? `${league.dayKey ?? ''}:${liveSlot}` : challenged?.userId ?? ''}:${[ourId, rivalId].sort().join(':')}`
+        : '';
+    const seed = serverReplay ? serverReplay.seed : matchSeed(matchId, league.season, 0, signature);
     // AI opponents keep their real strength edge. Against a real manager the
     // plan is strength-neutral so both clients derive byte-identical rounds.
     const rivalUserId = kind === 'challenge' ? challenged?.userId : leagueOpponentTeam?.userId;
-    const neutral = Boolean(rivalUserId);
+    const neutral = Boolean(rivalUserId) || Boolean(serverReplay);
     const homeStrength = neutral ? 70 : (weAreHome ? teamRating : leagueOpponentTeam?.ovr ?? opponent.ovr) || 60;
     const awayStrength = neutral ? 70 : (weAreHome ? leagueOpponentTeam?.ovr ?? opponent.ovr : teamRating) || 60;
     // AI fixtures use the live stance when the round plan is built. A stance is
     // worth roughly its duel edge per round: Aggressive presses every aim duel,
     // while Defensive's +4% only lands on clutch/support duels (~2 of 5 roles).
     const planEdge = neutral ? 0 : (tactic === 'Aggressive' ? 0.04 : tactic === 'Defensive' ? 0.016 : 0);
-    // One series engine for every round of this fixture: the same `radarSeries`
-    // call the league auto-sim locks into `league_rounds`, so a played match, a
-    // skipped one and the shared table cannot disagree. The stance is the only
-    // difference: it is the manager's own per-duel edge.
-    const plan = radarRoundPlan({
-      homePower: teamPower(homeStrength),
-      awayPower: teamPower(awayStrength),
-      seed,
-      homeEdge: (weAreHome ? 1 : -1) * planEdge,
-    }).map((round) => round.homeWon);
+    // A signed-in league fixture is played only from the stored server replay;
+    // challenges keep the shared seeded plan, friendlies keep their own plan.
+    const plan = serverReplay
+      ? localPlanFromReplay(serverReplay, weAreHome)
+      : radarRoundPlan({
+        homePower: teamPower(homeStrength),
+        awayPower: teamPower(awayStrength),
+        seed,
+        homeEdge: (weAreHome ? 1 : -1) * planEdge,
+      }).map((round) => round.homeWon);
     setMatchPlan(synced
-      ? { matchId, seed, localPlan: weAreHome ? plan : plan.map((won) => !won), weAreHome, homeId: weAreHome ? ourId : rivalId, season: league.season, canonical: neutral }
+      ? {
+        matchId,
+        seed,
+        localPlan: serverReplay ? plan : weAreHome ? plan : plan.map((won) => !won),
+        weAreHome,
+        homeId: weAreHome ? ourId : rivalId,
+        season: league.season,
+        canonical: neutral,
+        replay: serverReplay,
+      }
       : null);
     liveFixtureRef.current = kind === 'league' && canonicalFixture
       ? {
@@ -8781,7 +8798,8 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
     clearLiveMatch(userId);
     clearLiveResult(userId);
     setFinished(null);
-    setRadarMap(pickRadarMap(seed));
+    setReplayError('');
+    setRadarMap(serverReplay ? serverReplay.map : pickRadarMap(seed));
     setOpponentStance(TACTICS[synced ? (seed >>> 0) % TACTICS.length : Math.floor(Math.random() * TACTICS.length)]);
     if (synced && userId) {
       void broadcastMatchEvent({ type: 'start', matchId, season: league.season, round: 0, seed, score: { us: 0, them: 0 }, homeId: weAreHome ? ourId : rivalId, senderId: userId });
@@ -8817,20 +8835,55 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
     beginMatch('challenge', manager);
   };
 
+  const beginMatchRef = useRef(beginMatch);
+  beginMatchRef.current = beginMatch;
   useEffect(() => {
     if (live || result) return;
     if (!liveReady || liveWindowStart === null) return;
     if (slotStartRef.current === liveWindowStart) return;
-    // A signed-in club waits for the canonical fixture so both clients start
-    // the same opponent, match id and seed. The local room never starts the
-    // live league match for a signed-in manager.
-    if (userId && !canonicalFixture) return;
-    slotStartRef.current = liveWindowStart;
-    // Claim the slot for the player: the App clock will not simulate it while
-    // this live match is on screen.
-    liveSlotRef.current = liveWindowStart;
-    beginMatch('league');
-  }, [live, result, liveReady, liveWindowStart, now, userId, canonicalFixture]);
+    // A signed-in human fixture never resolves locally: fetch the stored server
+    // replay, retry on failure and show the error instead of falling back.
+    if (!userId) {
+      slotStartRef.current = liveWindowStart;
+      liveSlotRef.current = liveWindowStart;
+      beginMatchRef.current('league');
+      return;
+    }
+    if (!canonicalFixture) return;
+    let cancelled = false;
+    let retryTimer: number | undefined;
+    const homeId = canonicalFixture.weAreHome ? canonicalFixture.ownClubId : canonicalFixture.rivalClubId;
+    const awayId = canonicalFixture.weAreHome ? canonicalFixture.rivalClubId : canonicalFixture.ownClubId;
+    const loadReplay = async (): Promise<void> => {
+      try {
+        setReplayError('');
+        const replay = await standingsService.requestLeagueRoundReplay({
+          season: league.season,
+          dayKey: league.dayKey ?? leagueDayKey(),
+          division: league.division,
+          round: liveSlot,
+          homeId,
+          awayId,
+        });
+        if (cancelled || slotStartRef.current === liveWindowStart) return;
+        // Claim the slot for the player: the App clock will not simulate it
+        // while this live match is on screen.
+        slotStartRef.current = liveWindowStart;
+        liveSlotRef.current = liveWindowStart;
+        beginMatchRef.current('league', undefined, replay);
+      } catch (error) {
+        if (cancelled) return;
+        const message = error instanceof Error ? error.message : String(error ?? 'Unknown error');
+        setReplayError(message || 'The league replay could not be loaded.');
+        retryTimer = window.setTimeout(() => { if (!cancelled) void loadReplay(); }, 2000);
+      }
+    };
+    void loadReplay();
+    return () => {
+      cancelled = true;
+      if (retryTimer !== undefined) window.clearTimeout(retryTimer);
+    };
+  }, [live, result, liveReady, liveWindowStart, liveSlot, userId, canonicalFixture, league.season, league.division, league.dayKey]);
 
   // Releasing the arena (navigation, sign-out, reload) must not strand the slot.
   useEffect(() => () => { liveSlotRef.current = null; }, [liveSlotRef]);
@@ -8868,7 +8921,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
         ? [{ name: kill.assist.name, side: kill.assist.side === result.ourSide ? 'us' as const : 'them' as const }]
         : [])),
     }));
-    const board = !skippedRef.current && radarRoundsRef.current.length > 0
+    const board = (!skippedRef.current || Boolean(matchPlan?.replay)) && radarRoundsRef.current.length > 0
       ? buildScoreboardFromRounds(squad, scoreboardOpponent, finalScore, radarEvents)
       : buildScoreboard(squad, scoreboardOpponent, finalScore);
     onSaveMatchReport({
@@ -8900,36 +8953,8 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
       // pass can claim the same fixture. `league_rounds` is insert-only and
       // first-writer-wins, so without this lock the engine's score was recorded
       // instead of the match — and the manager's own row disagreed with it.
-      const played = liveFixtureRef.current;
-      // A mid-match division switch moves the club to a new table: the old
-      // division's fixture must not be written under the new division (that
-      // would put the club in two divisions for the same day).
-      const playedSameDivision = !played || played.division === undefined || (
-        played.division === league.division
-        && (played.season === undefined || played.season === league.season)
-      );
-      if (start !== null && userId && played && playedSameDivision) {
-        const round = Math.max(0, Math.min(SLOTS_PER_DAY - 1, completedSlotsToday(start) - 1));
-        // A map never ends level: an overtime final (16:14, 19:16, …) is locked in
-        // its regulation shape with the same round difference (13:11, 13:10, …),
-        // so `league_rounds` keeps its 13:x shape and the table math is unchanged.
-        const homeRaw = played.weAreHome ? finalScore.us : finalScore.them;
-        const awayRaw = played.weAreHome ? finalScore.them : finalScore.us;
-        const margin = Math.abs(homeRaw - awayRaw);
-        const overtime = Math.max(homeRaw, awayRaw) > 13;
-        const homeScore = overtime ? (homeRaw > awayRaw ? 13 : Math.max(0, 13 - margin)) : homeRaw;
-        const awayScore = overtime ? (awayRaw > homeRaw ? 13 : Math.max(0, 13 - margin)) : awayRaw;
-        void standingsService.lockPlayedFixture({
-          season: league.season,
-          dayKey: league.dayKey ?? leagueDayKey(),
-          division: league.division,
-          round,
-          homeId: played.weAreHome ? played.ownClubId : played.rivalClubId,
-          awayId: played.weAreHome ? played.rivalClubId : played.ownClubId,
-          homeScore,
-          awayScore,
-        });
-      }
+      // The server replay Edge Function already wrote the canonical score and
+      // K/D/A to `league_rounds`; the client never writes human results here.
       if (settled && settled.league !== league) {
         setLeague(settled.league);
         const leagueXp = won ? MANAGER_XP.leagueWin : drew ? MANAGER_XP.leagueDraw : MANAGER_XP.leagueLoss;
@@ -9057,13 +9082,25 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
     return { sim, roundEconomy, nextScore: { us: current.us + (sim.usWon ? 1 : 0), them: current.them + (sim.usWon ? 0 : 1) } };
   }, [squad, teamRating, chemistry, perks, opponent.name, opponent.ovr, tactic, coachTactical, matchPlan, leagueLive, challengeLive]);
 
-  const playRound = useCallback((radarResult?: RadarRoundResult): void => {
+  const playRound = useCallback((radarResultArg?: RadarRoundResult): void => {
     if (!live || paused || result) return;
     const roundNumber = matchRef.current.round;
     const currentScore = matchRef.current.score;
     const simulated = simForRound(roundNumber, currentScore);
     const { sim, roundEconomy } = simulated;
     let nextScore = simulated.nextScore;
+    // A human league match is scored only from the stored server replay: the
+    // radar animation is a view, the Edge Function result is authoritative.
+    const replay = leagueLive && matchPlan?.replay ? matchPlan.replay : null;
+    const storedEntry = replay ? replay.rounds.find((entry) => entry.round === roundNumber) ?? null : null;
+    const storedLocal = replay && storedEntry && matchPlan
+      ? localizeReplayRound(replay, roundNumber, {
+        weAreHome: matchPlan.weAreHome,
+        oursNames: squad.map((player) => player.name),
+        theirsNames: opponentRoster.map((player) => player.name),
+      })
+      : null;
+    const radarResult = storedLocal ?? radarResultArg;
     // The radar owns the live round: its kill events decide the winner, the
     // survivor counts, the MVP and every K/D on the final report.
     if (radarResult) {
@@ -9072,7 +9109,11 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
       sim.usAlive = radarResult.usAlive;
       sim.themAlive = radarResult.themAlive;
       sim.mvp = radarResult.mvp;
-      nextScore = { us: currentScore.us + (radarResult.usWon ? 1 : 0), them: currentScore.them + (radarResult.usWon ? 0 : 1) };
+      nextScore = storedEntry && matchPlan
+        ? (matchPlan.weAreHome
+          ? { us: storedEntry.score.home, them: storedEntry.score.away }
+          : { us: storedEntry.score.away, them: storedEntry.score.home })
+        : { us: currentScore.us + (radarResult.usWon ? 1 : 0), them: currentScore.them + (radarResult.usWon ? 0 : 1) };
     }
     // The match-clinching 13th round gets the fanfare in finish(), not both cues.
     if (sim.usWon && nextScore.us < 13) playRadarRoundWin();
@@ -9108,13 +9149,53 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
     const decided = nextScore.us + nextScore.them <= 24
       ? nextScore.us >= 13 || nextScore.them >= 13
       : Math.max(nextScore.us, nextScore.them) >= 16 && Math.abs(nextScore.us - nextScore.them) >= 2;
-    if (decided) finishRef.current(nextScore.us > nextScore.them ? 'win' : 'loss', nextScore);
-  }, [live, paused, result, simForRound, opponent.name, showHighlight]);
+    if (decided) {
+      const outcome = nextScore.us > nextScore.them ? 'win' : nextScore.us < nextScore.them ? 'loss' : 'draw';
+      finishRef.current(outcome, nextScore);
+    }
+  }, [live, paused, result, simForRound, opponent.name, showHighlight, opponentRoster, squad, matchPlan, leagueLive]);
 
   /** Fast-forward the rest of the MR12 map without skipping the result calculation. */
   const skipToResult = useCallback((): void => {
     if (!live || result) return;
     const synced = leagueLive || challengeLive;
+    // A human league Skip does no calculation at all: it reads the stored
+    // server replay's final score and K/D/A and opens the same result modal.
+    if (leagueLive && matchPlan?.replay && userId) {
+      skippedRef.current = true;
+      const replay = matchPlan.replay;
+      const weAreHome = matchPlan.weAreHome;
+      const names = {
+        weAreHome,
+        oursNames: squad.map((player) => player.name),
+        theirsNames: opponentRoster.map((player) => player.name),
+      };
+      const replayRounds = localizeReplayRounds(replay, names);
+      const storedLog = localRoundLogFromReplay(replay, weAreHome);
+      const startRound = matchRef.current.round;
+      const finalScore = localReplayScore(replay, weAreHome);
+      const summaries: FeedLine[] = [];
+      storedLog.filter((entry) => entry.round >= startRound).forEach((entry) => {
+        const roundEconomy = economyForRound(entry.round);
+        const localized = replayRounds[entry.round - 1];
+        const mvp = localized?.mvp ?? '';
+        summaries.push({ tag: 'ROUND', text: `${t('R')}${entry.round} [${t(roundEconomy.ours)}] ${entry.usWon ? t('ROUND WON') : t('ROUND LOST')} · ${entry.us}:${entry.them} · MVP ${mvp}` });
+        if (entry.round === 12 && entry.us < 13 && entry.them < 13) summaries.push({ tag: 'ROUND', text: `${t('R12 HALF-TIME')} · ${entry.us}:${entry.them} · ${t('sides swap — CT and T switch.')}` });
+      });
+      const last = replayRounds[replayRounds.length - 1];
+      radarRoundsRef.current = replayRounds;
+      matchRef.current = { score: finalScore, round: replay.rounds.length + 1 };
+      setScore(finalScore);
+      setRound(replay.rounds.length + 1);
+      setAlive(last ? { us: last.usAlive, them: last.themAlive } : { us: 5, them: 5 });
+      roundLogRef.current = storedLog;
+      setRoundLog(storedLog);
+      setFeed((current) => [...summaries.slice(-8).reverse(), ...current].slice(0, 14));
+      playSound('click');
+      const outcome = finalScore.us > finalScore.them ? 'win' : finalScore.us < finalScore.them ? 'loss' : 'draw';
+      finishRef.current(outcome, finalScore);
+      return;
+    }
     // A signed-in league/challenge match must run on its canonical matchPlan.
     // Without it the skip would fall back to random or local-room data.
     if (userId && synced && !matchPlan) return;
@@ -9160,7 +9241,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
     setFeed((current) => [...summaries.slice(-8).reverse(), ...current].slice(0, 14));
     playSound('click');
     finishRef.current(state.score.us > state.score.them ? 'win' : 'loss', state.score);
-  }, [live, result, userId, leagueLive, challengeLive, matchPlan, simForRound, t]);
+  }, [live, result, userId, leagueLive, challengeLive, matchPlan, simForRound, t, squad, opponentRoster]);
 
   // Rival-side sync: adopt the other manager's settled rounds for the same
   // fixture. The seeded plan already matches; this covers a paused/slow client.
@@ -9270,7 +9351,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
     {scrimLimitReached && <div className="auth-message error" role="status">{scrimLimitLabel}</div>}
     <div className="confirm-actions"><button className="league-ghost" onClick={() => setScrimOpen(false)}>{t('Cancel')}</button><button className="primary-button" disabled={scrimLimitReached} onClick={startScrim}><Play size={15} fill="currentColor" /> {scrimLimitReached ? `${t('LIMIT REACHED')} (${SCRIM_DAILY_LIMIT}/${SCRIM_DAILY_LIMIT})` : `${t('START MATCH ·')} ${scrimsToday}/${SCRIM_DAILY_LIMIT} ${t('SCRIMS USED')}`}</button></div>
   </div></div> : null;
-  if (live || result) return <><ArenaLive teamName={teamName} emblem={emblem} accent={accent} lineup={radarLineup} opponentRoster={radarOpponentRoster} economy={economy} tactic={radarTactic} coachTactical={radarCoachTactical} chemistry={radarChemistry} opponentStance={radarOpponentTactic} seed={matchPlan?.seed} radarStorageKey={liveRadarKey(userId)} radarMap={radarMap} highlight={highlight} broadcast={leagueLive} resultNote={resultNote} opponent={displayOpponent} score={score} round={round} roundLog={roundLog} ourSide={ourSide} alive={alive} paused={paused} speed={speed} setSpeed={setSpeed} onPause={() => setPaused((current) => !current)} onRound={playRound} onSkip={skipToResult} result={result} onExit={() => { matchLockRef.current = false; setLive(false); setResult(null); setFinished(null); setScoreboard(null); setLeagueLive(false); setScrimLive(false); setChallengeLive(false); setChallengeOpponent(null); liveSlotRef.current = null; slotStartRef.current = null; liveFixtureRef.current = null; clearLiveMatch(userId); clearLiveResult(userId); }} />{scoreboardModal}{recapModal}</>;
+  if (live || result) return <><ArenaLive teamName={teamName} emblem={emblem} accent={accent} lineup={radarLineup} opponentRoster={radarOpponentRoster} economy={matchPlan?.replay && leagueLive && !matchPlan.weAreHome ? { ours: economy.theirs, theirs: economy.ours } : economy} tactic={radarTactic} coachTactical={radarCoachTactical} chemistry={radarChemistry} opponentStance={radarOpponentTactic} seed={matchPlan?.seed} radarStorageKey={liveRadarKey(userId)} radarMap={radarMap} highlight={highlight} broadcast={leagueLive} resultNote={resultNote} opponent={displayOpponent} score={score} round={round} roundLog={roundLog} ourSide={ourSide} alive={alive} paused={paused} speed={speed} setSpeed={setSpeed} onPause={() => setPaused((current) => !current)} onRound={playRound} onSkip={skipToResult} result={result} onExit={() => { matchLockRef.current = false; setLive(false); setResult(null); setFinished(null); setScoreboard(null); setLeagueLive(false); setScrimLive(false); setChallengeLive(false); setChallengeOpponent(null); liveSlotRef.current = null; slotStartRef.current = null; liveFixtureRef.current = null; clearLiveMatch(userId); clearLiveResult(userId); }} />{scoreboardModal}{recapModal}</>;
   const seasonCode = String(Math.max(0, Number(league.season) || 0)).padStart(2, '0');
   const scheduleDayKey = league.dayKey ?? leagueDayKey(now);
   const scheduleRows = canonicalRowsRef.current;
@@ -9289,6 +9370,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
     : [];
   const scheduleCurrentRound = Math.min(SLOTS_PER_DAY, Math.max(1, liveHour !== null ? liveHour + 1 : slot));
   return <><PageTitle eyebrow="COMPETITIVE PLAY" title="Play Arena"  action={<span className={`arena-countdown-pill ${liveReady ? 'is-live' : ''}`}><Timer size={13} /> {liveReady ? t('League match LIVE now') : <>{t('Next League Match:')} <b>{countdown}</b></>}</span>} />
+    {replayError && !live && !result && <div className="auth-message error" role="alert">{t('League match replay failed. Retrying...')} {replayError}</div>}
     <div className="league-shell">
       <div className="league-summary-card">
         <div className="league-hero"><div className="league-rank-badge"><Crown size={20} /><strong>{league.division + 1}</strong><span>{t('DIVISION')}</span></div><div className="league-hero-copy"><div className="eyebrow orange">{t('DIVISION')} {league.division + 1} / 15 · {t(zoneLabel(zoneIndex)).toUpperCase()} · {t('Season')} {seasonCode}{league.season === 0 ? ` · ${t('Pre-Season')}` : ''} · {t('ENDS IN')} {seasonCountdown(Date.now()).toUpperCase()}</div><h2>{t(division.name)}</h2><p>{humanCount} {t('REAL MANAGERS')} · {ZONE_SIZE - humanCount} {t('BOTS')} · OVR {division.ovrMin}–{division.ovrMax} · +{LEAGUE_WIN_COINS} / +{LEAGUE_LOSS_COINS} {t('Coins')}{league.division === divisions.length - 1 ? ` · ${t('Top 16 World Elite')}` : ''}</p></div><div className="league-progress"><span>{t('TODAY')}</span><strong>{Math.min(slot, SLOTS_PER_DAY)} / {SLOTS_PER_DAY}</strong><div className="league-progress-bar"><i style={{ width: `${Math.round((Math.min(slot, SLOTS_PER_DAY) / SLOTS_PER_DAY) * 100)}%` }} /></div><small>{leagueOpponentTeam ? `${t('Next:')} ${leagueOpponentTeam.name} · ${leagueOpponentTeam.ovr} OVR` : t('Next opponent loading')}</small></div></div>
