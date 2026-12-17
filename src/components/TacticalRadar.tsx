@@ -238,8 +238,15 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
       // the board, so a late roster fetch can never rewind a live round.
       if (stateRef.current.tick !== 0) return;
     }
+    const previousKey = roundKeyRef.current;
+    const previous = stateRef.current;
     roundKeyRef.current = key;
-    const fresh = createRadarRound(radarMapById(mapId), rosterRef.current.ours, rosterRef.current.theirs, swapSides, round);
+    // Match Memory and CT adaptation carry from the last settled round on this
+    // map, so the next round remembers the previous two executes and adapts.
+    const carry = previous && previousKey.startsWith(`${mapId}|`) && previous.round < round
+      ? { memory: previous.memory, ctAdaptation: previous.ctAdaptation, coachTactical: powerRef.current.coachTactical }
+      : { coachTactical: powerRef.current.coachTactical };
+    const fresh = createRadarRound(radarMapById(mapId), rosterRef.current.ours, rosterRef.current.theirs, swapSides, round, carry);
     stateRef.current = fresh;
     setState(fresh);
   }, [mapId, round, seed, swapSides, rosterKey]);

@@ -50,7 +50,10 @@ import {
   radarMapById,
   radarRngFor,
   runRadarHeadless,
+  type RadarCtAdaptation,
   type RadarDuelist,
+  type RadarMatchMemory,
+  type RadarState,
 } from '../src/radarEngine';
 
 const dayKey = '2026-12-15';
@@ -796,6 +799,361 @@ for (const mapId of ['Mirage', 'Ancient', 'Dust2', 'Anubis'] as const) {
     assert.equal(headless.roundElapsed, live.roundElapsed, `${mapId}/${seed}: same elapsed game clock`);
     assert.equal(headless.tick, live.tick, `${mapId}/${seed}: same tick count`);
     assert.deepEqual(headless, live, `${mapId}/${seed}: live and headless states match`);
+  }
+}
+
+
+// ---- Radar step 2: execute group, memory, CT adaptation, AWPer, duels ----
+{
+  const eco = { ours: 'Full Buy', theirs: 'Full Buy' };
+  const roster = (prefix: string): RadarDuelist[] => [
+    { name: `${prefix} Entry`, role: 'Entry', ovr: 80, aim: 84, rfl: 78, sns: 72, clt: 72 },
+    { name: `${prefix} AWPer`, role: 'AWPer', ovr: 82, aim: 88, rfl: 74, sns: 70, clt: 76 },
+    { name: `${prefix} IGL`, role: 'IGL', ovr: 76, aim: 74, rfl: 76, sns: 90, clt: 82 },
+    { name: `${prefix} Support`, role: 'Rifler', ovr: 78, aim: 78, rfl: 80, sns: 80, clt: 74 },
+    { name: `${prefix} Lurker`, role: 'Lurker', ovr: 77, aim: 76, rfl: 76, sns: 82, clt: 76 },
+  ];
+  const step = (
+    state: RadarState,
+    map: ReturnType<typeof radarMapById>,
+    ours: RadarDuelist[],
+    theirs: RadarDuelist[],
+    rng: () => number,
+    now: number,
+  ): RadarState => advanceRadar(state, map, ours, theirs, eco, 'Balanced', false, 250, rng, undefined, now);
+
+  // Execute Group: ENTRY/SUPPORT/IGL gather on one site, LURKER flanks, AWPer mid.
+  {
+    const map = radarMapById('Dust2');
+    const ours = roster('Us');
+    const theirs = roster('Them');
+    const initial = createRadarRound(map, ours, theirs, false, 1, { coachTactical: 80 });
+    const tAgents = initial.agents.filter((agent) => agent.side === 't');
+    const entry = tAgents.find((agent) => agent.execRole === 'entry');
+    const support = tAgents.find((agent) => agent.execRole === 'support');
+    const igl = tAgents.find((agent) => agent.execRole === 'igl');
+    const lurker = tAgents.find((agent) => agent.execRole === 'lurker');
+    const awp = tAgents.find((agent) => agent.execRole === 'awp');
+    assert.ok(entry && support && igl && lurker && awp, 'execute group roles are assigned');
+    assert.equal(entry.lane, initial.executeSite, 'ENTRY goes to the execute site');
+    assert.equal(support.lane, initial.executeSite, 'SUPPORT goes to the execute site');
+    assert.equal(igl.lane, initial.executeSite, 'IGL goes to the execute site');
+    assert.notEqual(lurker.lane, initial.executeSite, 'LURKER takes the opposite flank');
+    assert.equal(lurker.silent, true, 'LURKER moves silently');
+    assert.equal(awp.lane, 'mid', 'AWPER watches mid');
+
+    // Group already at the site entrance: the dive starts at once with smoke + flash.
+    const gathered = createRadarRound(map, ours, theirs, false, 1, { coachTactical: 80 });
+    const stageGoal = gathered.agents.find((agent) => agent.side === 't' && agent.execRole === 'entry')!.path;
+    const stagePoint = stageGoal[stageGoal.length - 1];
+    gathered.agents
+      .filter((agent) => agent.side === 't' && (agent.execRole === 'entry' || agent.execRole === 'support' || agent.execRole === 'igl'))
+      .forEach((agent) => {
+        agent.x = stagePoint.x;
+        agent.y = stagePoint.y;
+        agent.path = [{ x: stagePoint.x, y: stagePoint.y }];
+        agent.waypoint = 1;
+      });
+    const gatheredNext = step(gathered, map, ours, theirs, radarRngFor(7, 1), 1000);
+    assert.notEqual(gatheredNext.executeStartedAt, null, 'execute group dives when gathered');
+    assert.ok((gatheredNext.executeStartedAt ?? Infinity) <= 250, 'gathered group dives on the first tick');
+    assert.equal(gatheredNext.executeStartedAt, gatheredNext.roundElapsed, 'execute starts on the gather tick');
+    assert.ok(gatheredNext.smokes.some((smoke) => smoke.id === `t-${gatheredNext.executeSite}-smoke`), 'SUPPORT smokes first');
+    assert.ok(gatheredNext.flashes.some((flash) => flash.id === `t-${gatheredNext.executeSite}-flash`), 'SUPPORT flashes first');
+
+    // Fresh round: even if the group never gathers, the dive starts within 5 seconds.
+    let waiting = createRadarRound(map, ours, theirs, false, 1, { coachTactical: 80 });
+    const rng = radarRngFor(11, 1);
+    let clock = 2000;
+    for (let tick = 0; tick < 24 && waiting.executeStartedAt === null; tick += 1) {
+      waiting = step(waiting, map, ours, theirs, rng, clock);
+      clock += 250;
+    }
+    assert.notEqual(waiting.executeStartedAt, null, 'execute group dives without gathering');
+    assert.ok((waiting.executeStartedAt ?? Infinity) <= 5000, 'execute group dives within 5 seconds');
+  }
+
+  // Match Memory: two failed executes on one site switch the site and the tactic.
+  {
+    const map = radarMapById('Mirage');
+    const ours = roster('Us');
+    const theirs = roster('Them');
+    const fresh = createRadarRound(map, ours, theirs, false, 1, { coachTactical: 90 });
+    const failedSite = fresh.executeSite;
+    const failedTactic = fresh.executeTactic;
+    const failedMemory: RadarMatchMemory = {
+      recent: [
+        { round: 1, site: failedSite, tactic: failedTactic, won: false },
+        { round: 2, site: failedSite, tactic: failedTactic, won: false },
+      ],
+      failStreak: { A: failedSite === 'A' ? 2 : 0, B: failedSite === 'B' ? 2 : 0 },
+      attempts: { A: failedSite === 'A' ? 2 : 0, B: failedSite === 'B' ? 2 : 0 },
+    };
+    const switched = createRadarRound(map, ours, theirs, false, 3, { memory: failedMemory, coachTactical: 90 });
+    assert.notEqual(switched.executeSite, failedSite, 'two failed executes switch the site');
+    assert.notEqual(switched.executeTactic, failedTactic, 'two failed executes switch the tactic');
+    assert.deepEqual(switched.memory.recent, failedMemory.recent, 'memory is carried into the next round');
+
+    // Tactical variety: high coach TACT + IGL SNS unlock all four calls.
+    const calls = new Set<string>();
+    for (let round = 1; round <= 4; round += 1) {
+      calls.add(createRadarRound(map, ours, theirs, false, round, { coachTactical: 100 }).executeTactic);
+    }
+    assert.equal(calls.size, 4, 'coach TACT + IGL SNS unlock all four tactics');
+
+    // A settled round records its result into Match Memory.
+    let played = createRadarRound(map, ours, theirs, false, 1, { coachTactical: 80 });
+    const rng = radarRngFor(31, 1);
+    let clock = 5000;
+    for (let tick = 0; tick < 500 && played.respawnAt === null; tick += 1) {
+      played = step(played, map, ours, theirs, rng, clock);
+      clock += 250;
+    }
+    assert.notEqual(played.respawnAt, null, 'memory test round settles');
+    assert.equal(played.memory.recent.length, 1, 'settled round is saved in memory');
+    assert.equal(played.memory.recent[0].site, played.executeSite, 'memory keeps the execute site');
+    assert.equal(played.memory.recent[0].tactic, played.executeTactic, 'memory keeps the tactic');
+  }
+
+  // CT adaptation: stack the site the Ts keep hitting, or push early for info.
+  {
+    const map = radarMapById('Mirage');
+    const ours = roster('Us');
+    const theirs = roster('Them');
+    const adapted: RadarCtAdaptation = { pressure: { A: 2, B: 0 }, stackedSite: 'A', infoPush: false };
+    const stacked = createRadarRound(map, ours, theirs, false, 3, { ctAdaptation: adapted });
+    const ctA = stacked.agents.filter((agent) => agent.side === 'ct' && agent.lane === 'A');
+    const ctB = stacked.agents.filter((agent) => agent.side === 'ct' && agent.lane === 'B');
+    assert.equal(ctA.length, 3, 'CT adaptation stacks three defenders on the hot site');
+    assert.equal(ctB.length, 2, 'CT adaptation leaves two defenders on the other site');
+    const holdPoints = ctA.map((agent) => agent.path[agent.path.length - 1]);
+    const distinct = new Set(holdPoints.map((point) => `${point.x.toFixed(1)},${point.y.toFixed(1)}`));
+    assert.ok(distinct.size >= 2, 'CT crossfire defenders hold different spots');
+    const angles = new Set(ctA.map((agent) => agent.baseAngle.toFixed(1)));
+    assert.ok(angles.size >= 2, 'CT crossfire defenders hold different angles');
+
+    const push = createRadarRound(map, ours, theirs, false, 3, {
+      ctAdaptation: { pressure: { A: 1, B: 0 }, stackedSite: null, infoPush: true },
+    });
+    const scout = push.agents.find((agent) => agent.side === 'ct' && agent.ctInfoPush);
+    assert.ok(scout, 'CT adaptation sends one scout for early info');
+    assert.equal(scout?.lane, 'mid', 'the early info push watches mid');
+
+    let played = createRadarRound(map, ours, theirs, false, 1, { coachTactical: 80 });
+    const rng = radarRngFor(41, 1);
+    let clock = 9000;
+    for (let tick = 0; tick < 500 && played.respawnAt === null; tick += 1) {
+      played = step(played, map, ours, theirs, rng, clock);
+      clock += 250;
+    }
+    assert.ok(played.ctAdaptation.pressure[played.executeSite] >= 1, 'CT adaptation counts enemy executes');
+  }
+
+  // Duel helper: put one pair in front of each other and park the rest far away.
+  const arena = (
+    map: ReturnType<typeof radarMapById>,
+    ours: RadarDuelist[],
+    theirs: RadarDuelist[],
+    firstSide: 'ct' | 't',
+    positions: { first: { x: number; y: number; facing: number }; second: { x: number; y: number; facing: number } },
+  ): { state: RadarState; first: RadarState['agents'][number]; second: RadarState['agents'][number] } => {
+    const state = createRadarRound(map, ours, theirs, false, 1, { coachTactical: 80 });
+    const first = state.agents.find((agent) => agent.side === firstSide && agent.role === 'Entry')
+      ?? state.agents.find((agent) => agent.side === firstSide)!;
+    const second = state.agents.find((agent) => agent.side !== firstSide && agent.role === 'Entry')
+      ?? state.agents.find((agent) => agent.side !== firstSide)!;
+    state.agents.forEach((agent, index) => {
+      agent.alive = true;
+      agent.blindUntil = 0;
+      agent.holding = false;
+      agent.alert = null;
+      agent.alertUntil = 0;
+      agent.forcedOutUntil = 0;
+      agent.x = 6 + (index % 5) * 1.5;
+      agent.y = 6 + Math.floor(index / 5) * 1.5;
+      agent.path = [{ x: agent.x, y: agent.y }];
+      agent.waypoint = 1;
+      agent.silent = true;
+    });
+    // Park the pair on separate corners so the parked agents never see them.
+    state.agents.forEach((agent, index) => {
+      if (agent.side === 'ct' && agent.id !== first.id && agent.id !== second.id) {
+        agent.x = 5; agent.y = 5 + index; agent.path = [{ x: agent.x, y: agent.y }];
+      }
+      if (agent.side === 't' && agent.id !== first.id && agent.id !== second.id) {
+        agent.x = 95; agent.y = 90 + index; agent.path = [{ x: agent.x, y: agent.y }];
+      }
+    });
+    first.x = positions.first.x;
+    first.y = positions.first.y;
+    first.angle = positions.first.facing;
+    first.baseAngle = positions.first.facing;
+    first.halfAngle = 60;
+    first.path = [{ x: first.x, y: first.y }];
+    first.waypoint = 1;
+    second.x = positions.second.x;
+    second.y = positions.second.y;
+    second.angle = positions.second.facing;
+    second.baseAngle = positions.second.facing;
+    second.halfAngle = 60;
+    second.path = [{ x: second.x, y: second.y }];
+    second.waypoint = 1;
+    return { state, first, second };
+  };
+
+  // AWPer: after a shot it reloads 1.5s and retreats to cover; close enemy pulls it to a mate.
+  {
+    const map = radarMapById('Mirage');
+    const ours = roster('Us');
+    const theirs = roster('Them');
+    const state = createRadarRound(map, ours, theirs, false, 1, { coachTactical: 80 });
+    const awp = state.agents.find((agent) => agent.side === 'ct' && agent.role === 'AWPer')!;
+    const enemy = state.agents.find((agent) => agent.side === 't' && agent.role === 'Entry')!;
+    state.agents.forEach((agent, index) => {
+      agent.holding = false;
+      agent.alert = null;
+      agent.alertUntil = 0;
+      agent.forcedOutUntil = 0;
+      agent.x = 5; agent.y = 5 + index;
+      agent.path = [{ x: agent.x, y: agent.y }];
+      agent.waypoint = 1;
+      agent.silent = true;
+    });
+    state.agents.filter((agent) => agent.side === 't' && agent.id !== enemy.id).forEach((agent) => { agent.x = 95; agent.y = 92; agent.path = [{ x: 95, y: 92 }]; });
+    awp.x = 40; awp.y = 50; awp.angle = 0; awp.baseAngle = 0; awp.halfAngle = 60; awp.path = [{ x: 40, y: 50 }]; awp.waypoint = 1;
+    enemy.x = 52; enemy.y = 50; enemy.angle = 180; enemy.baseAngle = 180; enemy.halfAngle = 60; enemy.path = [{ x: 52, y: 50 }]; enemy.waypoint = 1;
+    let next = state;
+    const rng = () => 0;
+    next = step(next, map, ours, theirs, rng, 3000); // tick 1: no duel yet
+    next = step(next, map, ours, theirs, rng, 3250); // tick 2: duel fires
+    const firedAwp = next.agents.find((agent) => agent.id === awp.id)!;
+    assert.ok(firedAwp.nextShotAt > 0, 'AWPer fired a shot');
+    assert.ok((firedAwp.awpRetreatUntil ?? 0) > next.roundElapsed, 'AWPer retreats during the 1.5s reload');
+    assert.equal(firedAwp.rechamberMs, 1500, 'AWP reload is 1.5 seconds');
+    const beforeRetreat = { x: firedAwp.x, y: firedAwp.y };
+    next = step(next, map, ours, theirs, rng, 3500);
+    next = step(next, map, ours, theirs, rng, 3750);
+    const movedAwp = next.agents.find((agent) => agent.id === awp.id)!;
+    assert.ok(Math.hypot(movedAwp.x - beforeRetreat.x, movedAwp.y - beforeRetreat.y) > 0.2, 'AWPer repositions instead of standing still');
+
+    // Close enemy: the AWPer falls back toward a teammate.
+    const close = arena(map, ours, theirs, 'ct', {
+      first: { x: 58, y: 50, facing: 0 },
+      second: { x: 65, y: 50, facing: 180 },
+    });
+    // The arena picks Entry first; move the CT AWPer into the fight instead.
+    const ctAwp = close.state.agents.find((agent) => agent.side === 'ct' && agent.role === 'AWPer')!;
+    const ctMate = close.state.agents.find((agent) => agent.side === 'ct' && agent.id !== ctAwp.id && agent.role === 'Entry')!;
+    close.first.x = 95; close.first.y = 5; close.first.path = [{ x: 95, y: 5 }]; close.first.waypoint = 1;
+    ctAwp.x = 58; ctAwp.y = 50; ctAwp.path = [{ x: 58, y: 50 }]; ctAwp.waypoint = 1; ctAwp.holding = false;
+    ctMate.x = 50; ctMate.y = 50; ctMate.path = [{ x: 50, y: 50 }]; ctMate.waypoint = 1; ctMate.holding = false;
+    const enemyAt = close.second;
+    enemyAt.x = 65; enemyAt.y = 50; enemyAt.baseAngle = 180; enemyAt.angle = 180; enemyAt.path = [{ x: 65, y: 50 }]; enemyAt.waypoint = 1;
+    const closeNext = step(close.state, map, ours, theirs, () => 0.99, 5000);
+    const movedCtAwp = closeNext.agents.find((agent) => agent.id === ctAwp.id)!;
+    const coverGoal = movedCtAwp.path[movedCtAwp.path.length - 1];
+    assert.ok(
+      Math.hypot(coverGoal.x - ctMate.x, coverGoal.y - ctMate.y) < 0.01,
+      'AWPer falls back toward a teammate when an enemy is within 10m',
+    );
+    assert.ok((movedCtAwp.awpRetreatUntil ?? 0) > closeNext.roundElapsed, 'the close-enemy retreat is timed');
+  }
+
+  // Trade kill: ENTRY falls -> the second player gets the +35% window; a trade kill is tagged.
+  {
+    const map = radarMapById('Mirage');
+    const ours = roster('Us');
+    const theirs = roster('Them');
+    // Front duel: rng 0 makes the CT side win, so the T ENTRY falls.
+    const front = arena(map, ours, theirs, 't', {
+      first: { x: 46, y: 50, facing: 0 },
+      second: { x: 52, y: 50, facing: 180 },
+    });
+    // first is T Entry (t side), second is CT Entry.
+    let next = step(front.state, map, ours, theirs, () => 0, 6000);
+    next = step(next, map, ours, theirs, () => 0, 6250);
+    const fallenEntry = next.agents.find((agent) => agent.id === front.first.id)!;
+    const killer = next.agents.find((agent) => agent.id === front.second.id)!;
+    const follower = next.agents.find((agent) => agent.side === 't' && agent.alive && (agent.execRole === 'support' || agent.execRole === 'igl'))!;
+    assert.equal(fallenEntry.alive, false, 'ENTRY died in the front duel');
+    assert.equal(follower.tradeFor, killer.id, 'the second player targets the entry killer');
+    assert.ok((follower.tradeUntil ?? 0) > next.roundElapsed, 'the trade bonus window is open');
+    const tradeKill = next.kills.find((kill) => kill.victim === fallenEntry.name);
+    assert.ok(tradeKill, 'the entry kill is in the feed with its slots');
+    assert.ok(tradeKill?.killerSlot && tradeKill?.victimSlot, 'kill feed keeps slot info');
+
+    // The trade kill itself: T follower sees a CT who cannot see it back.
+    const oneWay = arena(map, ours, theirs, 't', {
+      first: { x: 50, y: 50, facing: 0 },
+      second: { x: 57, y: 50, facing: -90 },
+    });
+    const supportAgent = oneWay.state.agents.find((agent) => agent.side === 't' && agent.execRole === 'support')!;
+    const ctVictim = oneWay.second;
+    // Swap the T Entry out of the duel and put the support attacker in front.
+    const tEntry = oneWay.first;
+    tEntry.x = 95; tEntry.y = 95; tEntry.path = [{ x: 95, y: 95 }];
+    supportAgent.carrier = false; supportAgent.staged = false;
+    supportAgent.x = 50; supportAgent.y = 50; supportAgent.baseAngle = 0; supportAgent.angle = 0;
+    supportAgent.path = [{ x: 50, y: 50 }]; supportAgent.waypoint = 1;
+    supportAgent.tradeFor = ctVictim.id;
+    supportAgent.tradeUntil = 10000;
+    let tradeState = step(oneWay.state, map, ours, theirs, () => 0, 6500);
+    tradeState = step(tradeState, map, ours, theirs, () => 0, 6750);
+    const tradeKillEntry = tradeState.kills[0];
+    assert.ok(tradeKillEntry && tradeKillEntry.killer === supportAgent.name, 'the follower lands the trade kill');
+    assert.equal(tradeKillEntry.trade, true, 'the trade kill is marked with the bonus');
+  }
+
+  // Flash utility assist: a blinded victim's kill credits the flash thrower.
+  {
+    const map = radarMapById('Mirage');
+    const ours = roster('Us');
+    const theirs = roster('Them');
+    const oneWay = arena(map, ours, theirs, 't', {
+      first: { x: 50, y: 50, facing: 0 },
+      second: { x: 57, y: 50, facing: 180 },
+    });
+    const tAttacker = oneWay.first;
+    const ctVictim = oneWay.second;
+    const thrower = oneWay.state.agents.find((agent) => agent.side === 't' && agent.id !== tAttacker.id && agent.alive)!;
+    ctVictim.blindUntil = 8000;
+    ctVictim.blindedBy = thrower.id;
+    let next = step(oneWay.state, map, ours, theirs, () => 0, 7000);
+    next = step(next, map, ours, theirs, () => 0, 7250);
+    const flashKill = next.kills.find((kill) => kill.victim === ctVictim.name);
+    assert.ok(flashKill, 'the blinded victim is eliminated');
+    assert.ok(flashKill?.assist, 'flash utility assist is recorded');
+    assert.equal(flashKill?.assist?.name, thrower.name, 'assist credits the flash thrower');
+    assert.equal(flashKill?.assist?.slot, thrower.slotId, 'assist keeps the thrower slot');
+  }
+
+  // Held-out deterministic state: live ticks and headless steps agree.
+  {
+    const map = radarMapById('Anubis');
+    const ours = roster('Us');
+    const theirs = roster('Them');
+    const seed = 4242;
+    const startNow = 2_500_000;
+    const liveRng = radarRngFor(seed, 1);
+    let live = createRadarRound(map, ours, theirs, true, 1, { coachTactical: 85 });
+    let now = startNow;
+    for (let tick = 0; tick < 600 && live.respawnAt === null; tick += 1) {
+      live = advanceRadar(live, map, ours, theirs, eco, 'Balanced', true, 250, liveRng, undefined, now);
+      now += 250;
+    }
+    const headless = runRadarHeadless({
+      map, ours, theirs, economy: eco, tactic: 'Balanced', seed, round: 1,
+      swapSides: true, startNow, coachTactical: 85,
+    });
+    assert.notEqual(headless.respawnAt, null, 'held-out round settles');
+    assert.equal(headless.winner, live.winner, 'held-out round has the same winner');
+    assert.equal(headless.event, live.event, 'held-out round has the same event');
+    assert.equal(headless.executeSite, live.executeSite, 'held-out round has the same execute site');
+    assert.equal(headless.executeTactic, live.executeTactic, 'held-out round has the same tactic');
+    assert.deepEqual(headless.kills, live.kills, 'held-out round has the same kills');
+    assert.deepEqual(headless.memory, live.memory, 'held-out round has the same match memory');
+    assert.deepEqual(headless.ctAdaptation, live.ctAdaptation, 'held-out round has the same CT adaptation');
+    assert.deepEqual(headless, live, 'live and headless held-out states match');
   }
 }
 
