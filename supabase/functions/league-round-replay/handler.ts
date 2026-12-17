@@ -94,10 +94,14 @@ export const parseReplayInput = (raw: unknown): ReplayInput | null => {
   const dayKey = toText(body.dayKey ?? body.day_key ?? body.p_day_key);
   const homeId = toText(body.homeId ?? body.home_id ?? body.p_home_id);
   const awayId = toText(body.awayId ?? body.away_id ?? body.p_away_id);
+  if (!Number.isFinite(season) || !Number.isFinite(division) || !Number.isFinite(round)) return null;
   if (season < 1 || season > 99) return null;
   if (division < 0 || division > 14) return null;
   if (round < 0 || round > 23) return null;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dayKey)) return null;
+  const [year, month, day] = dayKey.split('-').map(Number);
+  const parsedDay = new Date(Date.UTC(year, month - 1, day));
+  if (parsedDay.getUTCFullYear() !== year || parsedDay.getUTCMonth() !== month - 1 || parsedDay.getUTCDate() !== day) return null;
   if (!homeId || !awayId || homeId === awayId) return null;
   if (homeId.length > 120 || awayId.length > 120) return null;
   return { season, dayKey, division, round, homeId, awayId };

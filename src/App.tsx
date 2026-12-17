@@ -185,7 +185,7 @@ const readLiveMatch = (userId: string | null): LiveMatchSnapshot | null => {
     const snapshot = JSON.parse(raw) as LiveMatchSnapshot | null;
     if (!snapshot || snapshot.userId !== userId) return null;
     if (!Number.isFinite(snapshot.at) || Date.now() - snapshot.at > LIVE_MATCH_TTL_MS) return null;
-    if (!Number.isFinite(snapshot.round) || snapshot.round < 1 || snapshot.round > 25) return null;
+    if (!Number.isFinite(snapshot.round) || snapshot.round < 1 || snapshot.round > 80) return null;
     if (!Array.isArray(snapshot.roundLog)) return null;
     return snapshot;
   } catch {
@@ -8907,7 +8907,17 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
       ovr: opponent.ovr,
       roster: opponentRoster.map((player) => ({ name: player.name, role: (['Entry', 'AWPer', 'IGL', 'Rifler', 'Lurker'] as const).find((role) => role === player.role), ovr: player.ovr })),
     };
-    const radarEvents: MatchRoundEvent[] = radarRoundsRef.current.map((result) => ({
+    // A human league match always reports the full stored replay, even if the
+    // other client's sync finished the map before every local round was drawn.
+    const storedRounds = leagueLive && matchPlan?.replay
+      ? localizeReplayRounds(matchPlan.replay, {
+        weAreHome: matchPlan.weAreHome,
+        oursNames: squad.map((player) => player.name),
+        theirsNames: opponentRoster.map((player) => player.name),
+      })
+      : null;
+    const boardRounds = storedRounds && storedRounds.length > 0 ? storedRounds : radarRoundsRef.current;
+    const radarEvents: MatchRoundEvent[] = boardRounds.map((result) => ({
       usWon: result.usWon,
       kills: result.kills.map((kill) => ({
         killer: kill.killer,
@@ -8921,7 +8931,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
         ? [{ name: kill.assist.name, side: kill.assist.side === result.ourSide ? 'us' as const : 'them' as const }]
         : [])),
     }));
-    const board = (!skippedRef.current || Boolean(matchPlan?.replay)) && radarRoundsRef.current.length > 0
+    const board = (!skippedRef.current || Boolean(matchPlan?.replay)) && boardRounds.length > 0
       ? buildScoreboardFromRounds(squad, scoreboardOpponent, finalScore, radarEvents)
       : buildScoreboard(squad, scoreboardOpponent, finalScore);
     onSaveMatchReport({
@@ -9100,6 +9110,12 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
         theirsNames: opponentRoster.map((player) => player.name),
       })
       : null;
+    if (replay && !storedLocal) {
+      // Never fall back to the local radar/sim when the stored replay is incomplete.
+      setReplayError('The stored league replay is incomplete.');
+      setPaused(true);
+      return;
+    }
     const radarResult = storedLocal ?? radarResultArg;
     // The radar owns the live round: its kill events decide the winner, the
     // survivor counts, the MVP and every K/D on the final report.
@@ -9263,7 +9279,16 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
       const settled = next.us + next.them <= 24
         ? next.us >= 13 || next.them >= 13
         : Math.max(next.us, next.them) >= 16 && Math.abs(next.us - next.them) >= 2;
-      if (settled) finishRef.current(next.us > next.them ? 'win' : 'loss', next);
+      if (settled) {
+        const storedFinal = leagueLive && matchPlan.replay
+          ? localReplayScore(matchPlan.replay, matchPlan.weAreHome)
+          : next;
+        if (storedFinal.us !== next.us || storedFinal.them !== next.them) {
+          matchRef.current = { score: storedFinal, round: event.round + 1 };
+          setScore(storedFinal);
+        }
+        finishRef.current(storedFinal.us > storedFinal.them ? 'win' : 'loss', storedFinal);
+      }
     });
   }, [userId, matchPlan, leagueLive, challengeLive]);
 

@@ -233,7 +233,8 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
   const roundKeyRef = useRef(`${mapId}|${seed ?? 'free'}|${round}`);
   useEffect(() => {
     const key = `${mapId}|${seed ?? 'free'}|${round}`;
-    if (roundKeyRef.current === key) {
+    const sameRound = roundKeyRef.current === key;
+    if (sameRound) {
       // Same round: only a lineup that arrives before the first tick may replace
       // the board, so a late roster fetch can never rewind a live round.
       if (stateRef.current.tick !== 0) return;
@@ -243,7 +244,8 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
     roundKeyRef.current = key;
     // Match Memory and CT adaptation carry from the last settled round on this
     // map, so the next round remembers the previous two executes and adapts.
-    const carry = previous && previousKey.startsWith(`${mapId}|`) && previous.round < round
+    // A saved state restored at tick 0 is the same round, so it keeps them too.
+    const carry = previous && previousKey.startsWith(`${mapId}|`) && (previous.round < round || sameRound)
       ? { memory: previous.memory, ctAdaptation: previous.ctAdaptation, coachTactical: powerRef.current.coachTactical }
       : { coachTactical: powerRef.current.coachTactical };
     const fresh = createRadarRound(radarMapById(mapId), rosterRef.current.ours, rosterRef.current.theirs, swapSides, round, carry);
@@ -274,7 +276,9 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
       return;
     }
     const interval = speed >= 4 ? 60 : speed === 2 ? 125 : 250;
-    const gameStep = Math.round(interval * speed);
+    // The headless server replay advances exactly 250 ms per step. Keep the
+    // simulation step fixed at every speed so live and stored replays agree.
+    const gameStep = 250;
     radarActiveRef.current = true;
     const timer = window.setInterval(() => {
       if (!radarActiveRef.current) return;

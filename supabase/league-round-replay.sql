@@ -390,6 +390,8 @@ begin
   where coalesce(trim(f.home_id), '') <> ''
     and coalesce(trim(f.away_id), '') <> ''
     and trim(f.home_id) <> trim(f.away_id)
+    and trim(f.home_id) not like 'online-%'
+    and trim(f.away_id) not like 'online-%'
     and not exists (
       select 1
         from public.league_rounds lr

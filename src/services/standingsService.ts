@@ -1163,13 +1163,54 @@ export const standingsService = {
           || 'The league replay server rejected the request.';
         throw new Error(message);
       }
-      if (!Array.isArray(payload.rounds) || payload.rounds.length === 0) {
+      const rounds = payload.rounds as LeagueReplayResponse['rounds'] | undefined;
+      if (!Array.isArray(rounds) || rounds.length === 0) {
         throw new Error('The league replay server returned an empty replay.');
+      }
+      const homeScore = Number(payload.homeScore);
+      const awayScore = Number(payload.awayScore);
+      if (!Number.isFinite(homeScore) || !Number.isFinite(awayScore)) {
+        throw new Error('The league replay server returned an invalid final score.');
+      }
+      for (let index = 0; index < rounds.length; index += 1) {
+        const entry = rounds[index];
+        if (!entry || entry.round !== index + 1) {
+          throw new Error('The league replay server returned an incomplete round list.');
+        }
+      }
+      const last = rounds[rounds.length - 1];
+      if (!last || !last.score || Number(last.score.home) !== homeScore || Number(last.score.away) !== awayScore) {
+        throw new Error('The league replay final score does not match its rounds.');
+      }
+      if (!Number.isFinite(Number(payload.seed)) || !payload.kda || !Array.isArray(payload.kda.home) || !Array.isArray(payload.kda.away)) {
+        throw new Error('The league replay server returned incomplete replay data.');
       }
       return payload as LeagueReplayResponse;
     } finally {
       if (timer !== undefined) clearTimeout(timer);
     }
+  },
+
+  /** Loads every missing human fixture replay, then lets the caller re-lock. */
+  async ensureHumanReplays(
+    replayNeeded: LockedFixture[],
+    opts: { season: number; dayKey: string },
+  ): Promise<void> {
+    if (!replayNeeded.length) return;
+    await Promise.all(replayNeeded.map(async (fixture) => {
+      try {
+        await this.requestLeagueRoundReplay({
+          season: opts.season,
+          dayKey: opts.dayKey,
+          division: fixture.division,
+          round: fixture.round,
+          homeId: fixture.homeId,
+          awayId: fixture.awayId,
+        });
+      } catch (error) {
+        report('[league_rounds] Could not load the server replay for a human fixture.', error);
+      }
+    }));
   },
 
   /**
@@ -1413,9 +1454,12 @@ export const standingsService = {
   async lockFixtures(rows: LockedFixture[], dayKey = leagueDayKey(), season = INITIAL_SEASON): Promise<boolean> {
     const client = getSupabase();
     if (!client || !rows.length) return false;
+    // Human fixtures are written only by the server replay Edge Function.
+    const safeRows = rows.filter((row) => !row.homeId.startsWith('online-') && !row.awayId.startsWith('online-'));
+    if (!safeRows.length) return true;
     const seasonNumber = clampSeason(season);
     const groups = new Map<string, LockedFixture[]>();
-    rows.forEach((row) => {
+    safeRows.forEach((row) => {
       const key = `${clampDivision(row.division)}|${row.round}`;
       const group = groups.get(key);
       if (group) group.push(row); else groups.set(key, [row]);
@@ -1977,7 +2021,7 @@ export const standingsService = {
         // not opened the Arena today.
         const self = options.self;
         const selfDivision = self ? clampDivision(self.division) : -1;
-        const lock = await this.lockCompletedRounds({
+        let lock = await this.lockCompletedRounds({
           botsByDivision,
           managers,
           season,
@@ -1992,6 +2036,24 @@ export const standingsService = {
             wins: 0, losses: 0, roundDiff: 0, points: 0,
           } : null,
         });
+        if (lock.replayNeeded.length) {
+          await this.ensureHumanReplays(lock.replayNeeded, { season, dayKey });
+          lock = await this.lockCompletedRounds({
+            botsByDivision,
+            managers,
+            season,
+            own: self ? {
+              userId: self.userId,
+              clubName: self.clubName,
+              managerName: self.managerName,
+              ovr: self.ovr,
+              strength: self.strength,
+              joinRound: self.joinRound,
+              division: selfDivision,
+              wins: 0, losses: 0, roundDiff: 0, points: 0,
+            } : null,
+          });
+        }
         const lockedByDivision = groupLockedFixtures(lock.fixtures);
         const managersByDivision = new Map<number, ManagerSeat[]>();
         managers.forEach((manager) => {
@@ -2105,20 +2167,7 @@ export const standingsService = {
     // strictly from those locked fixtures.
     let lock = await this.lockCompletedRounds({ botsByDivision: opts.botsByDivision, own: opts.own, managers, now, season });
     if (lock.replayNeeded.length) {
-      await Promise.all(lock.replayNeeded.map(async (fixture) => {
-        try {
-          await this.requestLeagueRoundReplay({
-            season,
-            dayKey,
-            division: fixture.division,
-            round: fixture.round,
-            homeId: fixture.homeId,
-            awayId: fixture.awayId,
-          });
-        } catch (error) {
-          report('[league_rounds] Could not load the server replay for a human fixture.', error);
-        }
-      }));
+      await this.ensureHumanReplays(lock.replayNeeded, { season, dayKey });
       lock = await this.lockCompletedRounds({ botsByDivision: opts.botsByDivision, own: opts.own, managers, now, season });
     }
     const lockedByDivision = groupLockedFixtures(lock.fixtures);

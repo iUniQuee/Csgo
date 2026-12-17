@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   planLeagueRoundFixtures,
   simulateLeagueTable,
@@ -1355,6 +1358,68 @@ for (const mapId of ['Mirage', 'Ancient', 'Dust2', 'Anubis'] as const) {
   assert.match(sql, /on conflict \(season, day_key, division, round, home_id, away_id\) do nothing/i);
   assert.match(sql, /league_standings ls[\s\S]*?ls\.user_id is not null/i);
   assert.match(sql, /server-replay-required/i);
+}
+
+// Radar step 4: auth/input validation, SQL/RPC static consistency, build:edge output.
+{
+  const baseInput = { season: 1, dayKey: '2026-12-17', division: 3, round: 5, homeId: 'online-user-a', awayId: 'online-user-b' };
+  const noAuth = await handleLeagueRoundReplay(baseInput, '', {
+    async getStanding() { throw new Error('missing auth must not read standings'); },
+    async getStoredReplay() { throw new Error('missing auth must not read replay'); },
+    async saveReplayAtomic() { throw new Error('missing auth must not write replay'); },
+  });
+  assert.equal(noAuth.status, 401, 'missing auth is rejected');
+  assert.equal((noAuth.body.error as { code?: string }).code, 'UNAUTHORIZED');
+
+  for (const bad of [
+    { ...baseInput, season: 'abc' },
+    { ...baseInput, division: Number.NaN },
+    { ...baseInput, round: Number.NaN },
+    { ...baseInput, dayKey: '2026-02-30' },
+    { ...baseInput, dayKey: 'not-a-date' },
+    { ...baseInput, homeId: baseInput.awayId },
+    null,
+  ]) {
+    const response = await handleLeagueRoundReplay(bad, 'user-a', {
+      async getStanding() { throw new Error('invalid input must not read standings'); },
+      async getStoredReplay() { throw new Error('invalid input must not read replay'); },
+      async saveReplayAtomic() { throw new Error('invalid input must not write replay'); },
+    });
+    assert.equal(response.status, 400, `invalid input rejected: ${JSON.stringify(bad)}`);
+    assert.equal((response.body.error as { code?: string }).code, 'INVALID_REQUEST');
+  }
+
+  // SQL/RPC static consistency: every RPC parameter the Edge Function sends exists in SQL.
+  const sql = readFileSync('supabase/league-round-replay.sql', 'utf8');
+  const indexSource = readFileSync('supabase/functions/league-round-replay/index.ts', 'utf8');
+  const rpcParams = ['p_season', 'p_day_key', 'p_division', 'p_round', 'p_home_id', 'p_away_id', 'p_match_id', 'p_seed', 'p_home_score', 'p_away_score', 'p_winner_id', 'p_replay_data', 'p_kda', 'p_engine', 'p_locked_by'];
+  const saveSql = sql.match(/create or replace function public\.save_league_round_replay_atomic\(([\s\S]*?)\)\s*returns/i)?.[1] ?? '';
+  for (const param of rpcParams) {
+    assert.match(saveSql, new RegExp(`\\b${param}\\b`), `SQL save RPC has ${param}`);
+    assert.match(indexSource, new RegExp(`\\b${param}\\s*:`), `Edge Function sends ${param}`);
+  }
+  assert.match(sql, /grant execute on function public\.save_league_round_replay_atomic\([\s\S]*?\) to service_role/i);
+  assert.match(sql, /revoke all on function public\.save_league_round_replay_atomic\([\s\S]*?\) from authenticated/i);
+  assert.match(sql, /grant select on public\.league_round_replay to authenticated/i);
+  assert.match(sql, /grant all on public\.league_round_replay to service_role/i);
+  assert.match(sql, /trim\(f\.home_id\) not like 'online-%'/i);
+  assert.match(sql, /trim\(f\.away_id\) not like 'online-%'/i);
+  assert.match(sql, /ls\.club_id like 'online-%'/i);
+  assert.match(sql, /grant execute on function public\.lock_league_round_fixtures\(integer, text, integer, integer, jsonb\) to authenticated/i);
+  assert.match(sql, /server-replay-required/i);
+
+  // build:edge output matches the tracked Edge bundles.
+  const tempDir = mkdtempSync(join(tmpdir(), 'edge-bundle-'));
+  const esbuild = join(process.cwd(), 'node_modules', '.bin', 'esbuild');
+  const bundles: Array<[string, string]> = [
+    ['src/services/packEngine.ts', 'supabase/functions/_shared/packEngine.js'],
+    ['src/utils/radarReplay.ts', 'supabase/functions/_shared/radarReplay.js'],
+  ];
+  for (const [entry, tracked] of bundles) {
+    const outfile = join(tempDir, tracked.split('/').pop()!);
+    execFileSync(esbuild, [entry, '--bundle', '--format=esm', '--platform=neutral', '--target=es2020', `--outfile=${outfile}`], { stdio: 'pipe' });
+    assert.equal(readFileSync(outfile, 'utf8'), readFileSync(tracked, 'utf8'), `${tracked} matches build:edge output`);
+  }
 }
 
 console.log('league reset tests passed');
