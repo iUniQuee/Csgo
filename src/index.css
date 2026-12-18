@@ -128,6 +128,10 @@
   .season-progress-main { display: flex; min-width: 0; flex-direction: column; gap: .16rem; }
   .season-progress-main strong { font-size: 1rem; font-weight: 800; color: #fff; font-variant-numeric: tabular-nums; }
   .season-progress-main small { font-size: .62rem; line-height: 1.4; color: #94a3b8; }
+  .season-progress-main .season-progress-countdown { color: #fdba74; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .season-progress-main .season-progress-zone { color: #cbd5e1; font-weight: 700; }
+  .season-progress-main .season-progress-prize-note { color: #94a3b8; font-size: .56rem; }
+  .season-prize-empty { color: #64748b !important; }
   .season-progress-metrics { display: flex; flex-wrap: wrap; gap: .9rem 1.35rem; }
   .season-progress-metrics > div { display: flex; flex-direction: column; gap: .12rem; }
   .season-progress-metrics small { font-size: .5rem; font-weight: 800; letter-spacing: .11em; color: #64748b; }
@@ -5921,7 +5925,10 @@ html[lang="mn"] .coach-fut-card .card-stats.coach-fut-stats { font-size: 6px; le
     gap: .28rem;
     padding-top: .4rem;
   }
-  .league-summary-card .season-progress-main { display: none; }
+  .league-summary-card .season-progress-main { display: flex; gap: .2rem; }
+  .league-summary-card .season-progress-main small { font-size: .56rem; line-height: 1.35; }
+  .league-summary-card .season-progress-main .season-progress-countdown { font-size: .62rem; }
+  .league-summary-card .season-progress-main .season-progress-prize-note { font-size: .52rem; }
   .league-summary-card .season-progress-metrics {
     width: 100%;
     justify-content: space-between;
