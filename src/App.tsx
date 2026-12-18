@@ -57,7 +57,7 @@ import { coinReasonForQuest, type CoinReason } from './utils/coinReason';
 import { broadcastMarketEvent, buyListing, cancelListing, claimSale, createListing, fetchMyListings, fetchOpenListings, fetchSavedListings, makeLocalListing, marketPayout, normalizeSavedListings, subscribeMarket, MARKET_TAX, type MarketEvent, type MarketListing } from './services/marketService';
 import { broadcastMatchEvent, subscribeMatchSync, type MatchSyncEvent } from './services/matchSyncService';
 import { challengeService, fetchClubPreview, type ChallengeManager, type ClubPreview, type ClubPreviewPlayer } from './services/challengeService';
-import { buildScoreboard, buildScoreboardFromRounds, type MatchScoreboard, type MatchRoundEvent } from './services/matchStats';
+import { buildScoreboard, buildScoreboardFromRounds, type MatchScoreboard, type MatchRoundEvent, type ScoreboardRow } from './services/matchStats';
 import { TacticalRadar, type RadarDuelist, type RadarMapId, type RadarRoundResult } from './components/TacticalRadar';
 import { AchievementsPanel } from './components/AchievementsPanel';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -124,6 +124,25 @@ const canonicalRadarRoster = (names: string[]): RadarDuelist[] => CANONICAL_RADA
   sns: 70,
   clt: 70,
 }));
+/** The replay engine's neutral slot placeholders: H1..H5 for home, A1..A5 for away. */
+const isPlaceholderReplayName = (name: string): boolean => /^[HA]\d$/.test(name.trim());
+/** A real stored name wins; a placeholder (or empty) name falls back to the slot's real roster name. */
+const realReplayName = (stored: string, rosterName?: string): string => {
+  const value = stored.trim();
+  if (value && !isPlaceholderReplayName(value)) return value;
+  return rosterName?.trim() || value;
+};
+/** Old saved reports kept H1..H5 / A1..A5 slot names; show the real roster names instead. */
+const remapReportBoard = (board: MatchScoreboard, names: { ours: string[]; theirs: string[] }): MatchScoreboard => {
+  const rename = (row: ScoreboardRow): ScoreboardRow => {
+    if (!isPlaceholderReplayName(row.name)) return row;
+    const index = Number(row.name.trim().slice(1)) - 1;
+    const real = (row.team === 'us' ? names.ours : names.theirs)[index]?.trim();
+    return real && !isPlaceholderReplayName(real) ? { ...row, name: real } : row;
+  };
+  if (!board.rows.some((row) => isPlaceholderReplayName(row.name))) return board;
+  return { ...board, rows: board.rows.map(rename), mvp: rename(board.mvp) };
+};
 /** Local display names for a stored replay: v2 uses the stored lineup snapshot. */
 const replayLocalNames = (
   replay: LeagueReplayResult,
@@ -139,7 +158,7 @@ const replayLocalNames = (
   const other = weAreHome ? matchups.away : matchups.home;
   return {
     oursNames: local.players.map((player, index) => ours[index]?.name || player.name),
-    theirsNames: other.players.map((player) => player.name),
+    theirsNames: other.players.map((player, index) => realReplayName(player.name, theirs[index]?.name)),
   };
 };
 /**
@@ -8905,8 +8924,19 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
       clt: player.clt,
     }))
     : [];
+  // The stored replay keeps neutral H1..H5 / A1..A5 slot names for AI and
+  // neutral sides; show the real lineup names from the matchups, the
+  // opponent's roster or the club's ecosystem five instead.
+  const opponentRosterNames: string[] = Array.from({ length: 5 }, (_, index) => {
+    const matchupName = replayOtherSide?.players[index]?.name ?? '';
+    if (matchupName.trim() && !isPlaceholderReplayName(matchupName)) return matchupName.trim();
+    const rosterName = opponentRoster[index]?.name?.trim() ?? '';
+    if (rosterName && !isPlaceholderReplayName(rosterName)) return rosterName;
+    const ecoName = opponentEco ? teamRoster(opponentEco)[index]?.name?.trim() ?? '' : '';
+    return ecoName || rosterName || matchupName;
+  });
   const replayOurs: Duelist[] = replayLocalSide ? replayDuelists(replayLocalSide, squad.map((player) => player.name)) : [];
-  const replayTheirs: RadarDuelist[] = replayOtherSide ? replayDuelists(replayOtherSide, []) : [];
+  const replayTheirs: RadarDuelist[] = replayOtherSide ? replayDuelists(replayOtherSide, opponentRosterNames) : [];
   const syncedCanonical = Boolean(matchPlan?.canonical && (leagueLive || challengeLive)) && !replayMatchup;
   const radarLineup: Duelist[] = replayOurs.length
     ? replayOurs
@@ -9137,7 +9167,12 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
     const scoreboardOpponent = {
       name: opponent.name,
       ovr: opponent.ovr,
-      roster: opponentRoster.map((player) => ({ name: player.name, role: (['Entry', 'AWPer', 'IGL', 'Rifler', 'Lurker'] as const).find((role) => role === player.role), ovr: player.ovr })),
+      roster: opponentRosterNames.map((name, index) => {
+        const player = opponentRoster[index];
+        const replayPlayer = replayOtherSide?.players[index];
+        const role = (['Entry', 'AWPer', 'IGL', 'Rifler', 'Lurker'] as const).find((entry) => entry === player?.role || entry === replayPlayer?.role);
+        return { name, role, ovr: player?.ovr ?? replayPlayer?.ovr ?? opponent.ovr };
+      }),
     };
     // A human league match always reports the full stored replay, even if the
     // other client's sync finished the map before every local round was drawn.
@@ -9145,7 +9180,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
       ? localizeReplayRounds(matchPlan.replay, {
         weAreHome: matchPlan.weAreHome,
         oursNames: squad.map((player) => player.name),
-        theirsNames: opponentRoster.map((player) => player.name),
+        theirsNames: opponentRosterNames,
       })
       : null;
     const boardRounds = storedRounds && storedRounds.length > 0 ? storedRounds : radarRoundsRef.current;
@@ -9163,9 +9198,12 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
         ? [{ name: kill.assist.name, side: kill.assist.side === result.ourSide ? 'us' as const : 'them' as const }]
         : [])),
     }));
-    const board = (!skippedRef.current || Boolean(matchPlan?.replay)) && boardRounds.length > 0
-      ? buildScoreboardFromRounds(squad, scoreboardOpponent, finalScore, radarEvents)
-      : buildScoreboard(squad, scoreboardOpponent, finalScore);
+    const board = remapReportBoard(
+      (!skippedRef.current || Boolean(matchPlan?.replay)) && boardRounds.length > 0
+        ? buildScoreboardFromRounds(squad, scoreboardOpponent, finalScore, radarEvents)
+        : buildScoreboard(squad, scoreboardOpponent, finalScore),
+      { ours: squad.map((player) => player.name), theirs: opponentRosterNames },
+    );
     onSaveMatchReport({
       id: `${matchPlan?.matchId ?? `quick-${Date.now()}`}:${finalScore.us}-${finalScore.them}`,
       at: Date.now(),
@@ -9372,7 +9410,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
     const storedLocal = replay && storedEntry && matchPlan
       ? localizeReplayRound(replay, roundNumber, {
         weAreHome: matchPlan.weAreHome,
-        ...replayLocalNames(replay, matchPlan.weAreHome, squad, opponentRoster),
+        ...replayLocalNames(replay, matchPlan.weAreHome, squad, opponentRosterNames.map((name) => ({ name }))),
       })
       : null;
     if (replay && !storedLocal) {
@@ -9434,7 +9472,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
       const outcome = nextScore.us > nextScore.them ? 'win' : nextScore.us < nextScore.them ? 'loss' : 'draw';
       finishRef.current(outcome, nextScore);
     }
-  }, [live, paused, result, simForRound, opponent.name, showHighlight, opponentRoster, squad, matchPlan, leagueLive]);
+  }, [live, paused, result, simForRound, opponent.name, showHighlight, opponentRosterNames, squad, matchPlan, leagueLive]);
 
   /** Fast-forward the rest of the MR12 map without skipping the result calculation. */
   const skipToResult = useCallback((): void => {
@@ -9448,7 +9486,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
       const weAreHome = matchPlan.weAreHome;
       const names = {
         weAreHome,
-        ...replayLocalNames(replay, weAreHome, squad, opponentRoster),
+        ...replayLocalNames(replay, weAreHome, squad, opponentRosterNames.map((name) => ({ name }))),
       };
       const replayRounds = localizeReplayRounds(replay, names);
       const storedLog = localRoundLogFromReplay(replay, weAreHome);
@@ -9521,7 +9559,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
     setFeed((current) => [...summaries.slice(-8).reverse(), ...current].slice(0, 14));
     playSound('click');
     finishRef.current(state.score.us > state.score.them ? 'win' : 'loss', state.score);
-  }, [live, result, userId, leagueLive, challengeLive, matchPlan, simForRound, t, squad, opponentRoster]);
+  }, [live, result, userId, leagueLive, challengeLive, matchPlan, simForRound, t, squad, opponentRosterNames]);
 
   // Rival-side sync: adopt the other manager's settled rounds for the same
   // fixture. The seeded plan already matches; this covers a paused/slow client.
@@ -9618,6 +9656,18 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
     </>}
   </div></div> : null;
   const scoreboardModal = scoreboard ? <PostMatchScoreboard board={scoreboard} teamName={teamName} emblem={emblem} accent={accent} opponentName={scoreboard.opponentName} onClose={() => setScoreboard(null)} /> : null;
+  // A report saved before the roster fix can still hold H1..H5 / A1..A5 rows:
+  // map those slots to the real names of that opponent's roster on display.
+  const lastReportBoard = lastMatchReport
+    ? remapReportBoard(lastMatchReport.board, {
+      ours: squad.map((player) => player.name),
+      theirs: (() => {
+        const eco = ecosystem.find((team) => team.name === lastMatchReport.opponent);
+        if (eco) return teamRoster(eco).map((player) => player.name);
+        return lastMatchReport.opponent === opponent.name ? opponentRosterNames : [];
+      })(),
+    })
+    : null;
 
   const recapModal = dayResult ? <MatchRecapModal info={{ matches: [], coins: dayResult.coins, day: dayResult }} onClose={() => setDayResult(null)} /> : null;
   const startScrim = (): void => {
@@ -9680,8 +9730,8 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
         <div className={`league-season-progress ${ourRank <= promoteCount ? 'in-zone' : ''}`}><div className="season-progress-metrics"><div><small>{t('PROMOTION ZONE')}</small><strong>{t('TOP')} {promoteCount}</strong></div><div><small>{t('YOUR POSITION')}</small><strong>#{ourRank}</strong></div><div><small>{t('SEASON PRIZE')}</small>{seasonPrize > 0 ? <strong><Coins size={12} /> {seasonPrize.toLocaleString()}</strong> : <strong className="season-prize-empty">{t('NO PRIZE')}</strong>}</div></div><div className="league-progress-bar season"><i style={{ width: `${seasonMonthProgress}%` }} /></div></div>
       </div>
       <RecentForm entries={recentForm} />
-      {lastMatchReport && <button type="button" className="last-report-card" onClick={() => setScoreboard(lastMatchReport.board)} aria-label={`${t('Last match report')} · ${lastMatchReport.opponent}`}>
-        <span className="last-report-copy"><small>СҮҮЛИЙН ТОГЛОЛТЫН ТОЙМ · VERIFIED</small><strong>{lastMatchReport.opponent}</strong><em>{lastMatchReport.board.mvp.name} · {t('MVP')} · {lastMatchReport.map.toUpperCase()}</em></span>
+      {lastMatchReport && lastReportBoard && <button type="button" className="last-report-card" onClick={() => setScoreboard(lastReportBoard)} aria-label={`${t('Last match report')} · ${lastMatchReport.opponent}`}>
+        <span className="last-report-copy"><small>СҮҮЛИЙН ТОГЛОЛТЫН ТОЙМ · VERIFIED</small><strong>{lastMatchReport.opponent}</strong><em>{lastReportBoard.mvp.name} · {t('MVP')} · {lastMatchReport.map.toUpperCase()}</em></span>
         <b>{lastMatchReport.score.us}–{lastMatchReport.score.them}</b>
         <span className={`last-report-state ${lastMatchReport.won ? 'win' : lastMatchReport.draw ? 'draw' : 'loss'}`}>{lastMatchReport.won ? t('VICTORY') : lastMatchReport.draw ? t('DRAW') : t('DEFEAT')}</span>
         <span className="last-report-open">{t('View report')} <ChevronRight size={13} /></span>
