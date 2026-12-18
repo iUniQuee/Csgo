@@ -5882,7 +5882,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     <main className="ultimate-main">
       <SeasonLaunchBanner />
       <Header profile={profile} coins={coins} cloud={cloudSync} quests={quests} tradeCount={incomingTradeCount} onOpenTrades={() => { if (!cloudUserId) setToast(t('Sign in with Supabase to trade with real managers.')); else setTradeInboxOpen(true); }} onOpenQuests={() => setQuestsOpen(true)} quizDone={quizDone} onOpenQuiz={() => setQuizOpen(true)} onLogout={handleLogout} />
-      <LiveDropsTicker ownDrops={liveDropFeed} onInspect={(snapshot, drop) => {
+      {page !== 'squad' && <LiveDropsTicker ownDrops={liveDropFeed} onInspect={(snapshot, drop) => {
         if (snapshot.kind === 'coach' || snapshot.category === 'coach') {
           const resolved = coachFromSnapshot({ kind: 'coach', ...snapshot })
             ?? COACHES.find((coach) => coach.name === String(snapshot.name ?? drop.playerName ?? ''))
@@ -5913,7 +5913,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
         setLiveInspectOnly(!mine);
         setLiveInspectOwner(mine ? '' : `${drop.clubName} · ${drop.puller}`);
         setLiveInspect(toInspectCard(snapshot));
-      }} onServerAlert={setServerAlert} />
+      }} onServerAlert={setServerAlert} />}
       {liveCoachInspect && <CoachInspectModal coach={liveCoachInspect} onClose={() => setLiveCoachInspect(null)} />}
       <div className="ultimate-content">
         {page === 'squad' && <SquadPage owned={inventory} squad={squad} setSquad={updateSquad} coachCard={coachCard} setCoachCard={setCoachCard} ownedCoaches={ownedCoachCards} coins={coins} coachStars={coachStars} coachWins={coachWins} onEvolveCoach={evolveCoachCard} tactic={tactic} setTactic={setTactic} teamRating={displayTeamOvr} chemistry={chemistry} perks={perks} tactChemBonus={perkValues.chemistry} profile={profile} onGoClub={() => setPage('club')} rosterSync={rosterSync} myPro={myProCard} onMyProPhotoChange={updateMyProPhoto} />}
@@ -6223,6 +6223,9 @@ const chemistryLink = (a: OwnedCard, b: OwnedCard): { key: 'team' | 'country' | 
   // doubles the link. One card, however good, cannot carry the bar to 100.
   return { key: universal ? 'icon' : team || myPro ? 'team' : country ? 'country' : 'region', points: base };
 };
+/** A player's personal chemistry out of 20, from the links to the other four cards. */
+const personalChemistry = (card: OwnedCard, cards: OwnedCard[]): number =>
+  Math.min(20, cards.reduce((sum, other) => (other.instanceId === card.instanceId ? sum : sum + chemistryLink(card, other).points), 0));
 
 function chemistrySources(cards: OwnedCard[], perks: Perk[], tactChemBonus = 0, coachChemBonus = 0, myProChemBonus = 0): { key: string; label: string; points: number }[] {
   const counts = { team: 0, country: 0, region: 0, icon: 0 };
@@ -6262,7 +6265,7 @@ function TeamChemistryBar({ cards, perks, chemistry, tactChemBonus = 0, coach, m
   // chemistry is +1 Team OVR and +1 match power on every duel.
   const ovrBonus = Math.round(chemistry / 25);
   const powerBonus = chemistryPower(chemistry);
-  return <div className="chem-breakdown">
+  return <div className="chem-breakdown" tabIndex={0} aria-label={`Team chemistry ${chemistry} of 100`}>
     <div className="chem-breakdown-head">
       <div><div className="eyebrow orange">{t('TEAM CHEMISTRY')}</div><h3>{chemistry}<small>/100</small>{chemistry >= 100 && <b className="chem-max-badge">{t('MAX')}</b>}</h3></div>
       <div className="chem-breakdown-side">
@@ -6367,7 +6370,7 @@ type MasterCardStat = { label: string; value: string | number };
 /** The one tag plate a card prints above its role pill. */
 type CardPlaque = { text: string; color?: string; tone?: 'mythic' | 'one-of-one' };
 
-function MasterCard({ extraClass = '', portraitClass = '', tierColor, tierSoft, compact = false, locked = false, maxed = false, isNew = false, onClick, ariaLabel, ovr, hideOvr = false, role, portrait, decor, name, team, stats, statsClass = '', serial, serialClass = '', plaque, edition }: {
+function MasterCard({ extraClass = '', portraitClass = '', tierColor, tierSoft, compact = false, locked = false, maxed = false, isNew = false, onClick, ariaLabel, ovr, hideOvr = false, role, portrait, portraitBadge, decor, name, team, stats, statsClass = '', serial, serialClass = '', plaque, edition }: {
   extraClass?: string;
   portraitClass?: string;
   tierColor: string;
@@ -6383,6 +6386,7 @@ function MasterCard({ extraClass = '', portraitClass = '', tierColor, tierSoft, 
   hideOvr?: boolean;
   role: string;
   portrait: ReactNode;
+  portraitBadge?: ReactNode;
   decor?: ReactNode;
   name: string;
   team: ReactNode;
@@ -6421,6 +6425,7 @@ function MasterCard({ extraClass = '', portraitClass = '', tierColor, tierSoft, 
       <span className={`card-portrait ${portraitClass}`}>
         {decor}
         {portrait}
+        {portraitBadge}
       </span>
       <span className="card-name">{name}</span>
       <span className="card-team">{team}</span>
@@ -6629,6 +6634,12 @@ function SquadPage({ owned, squad, setSquad, coachCard, setCoachCard, ownedCoach
   const chemPowerBonus = chemistryPower(chemistry);
   const myProChemBonus = myPro && Object.values(squad).includes(myPro.instanceId) && myProTraitsFor(myPro).includes('Tactical Genius') ? MY_PRO_TRAIT_BONUS['Tactical Genius'].chem : 0;
   const equippedCoach = ownedCoaches.find((coach) => coach.instanceId === coachCard) ?? coachWithStars(coachFor(coachCard) ?? STARTER_COACH, coachStars[coachCard]);
+  const squadCards = roles.map((role) => owned.find((card) => card.instanceId === squad[role])).filter((card): card is OwnedCard => Boolean(card));
+  const squadPowerPlayers: PowerPlayer[] = roles.flatMap((role) => {
+    const card = squadCards.find((item) => item.instanceId === squad[role]);
+    return card ? [{ ...cardPower(card), role: card.role, slot: role }] : [];
+  });
+  const squadTotalPower = lineupPower({ lineup: squadPowerPlayers, chemistry, coachTactical: equippedCoach.tacticalBonus }).total;
   const [inspect, setInspect] = useState<OwnedCard | null>(null);
   /** Slot the inspected card came from, so the modal can flag a misfit. */
   const [inspectSlot, setInspectSlot] = useState<Role | null>(null);
@@ -6657,16 +6668,14 @@ function SquadPage({ owned, squad, setSquad, coachCard, setCoachCard, ownedCoach
     setSquad(next);
   };
   return <>
-    <PageTitle eyebrow="MY SQUAD / ACTIVE LINEUP" title="My Squad" subtitle={clubLabel(profile.teamName)} action={<div className="page-title-actions"><HltvSyncBadge sync={rosterSync} /><button className="outline-button auto-optimize-button" onClick={autoOptimize} disabled={upgradeCount === 0} title={upgradeCount ? `${upgradeCount} ${t('stronger card available')}` : t('Your strongest lineup is already equipped')}><TrendingUp size={15} /> {t('Auto-Optimize Squad')}{upgradeCount > 0 && <b>{upgradeCount}</b>}</button><button className="outline-button" onClick={onGoClub}><Grid2X2 size={15} /> {t('Browse Collection')}</button></div>} />
+    <PageTitle title={clubLabel(profile.teamName)} action={<div className="page-title-actions"><HltvSyncBadge sync={rosterSync} /><button className="outline-button auto-optimize-button" onClick={autoOptimize} disabled={upgradeCount === 0} title={upgradeCount ? `${upgradeCount} ${t('stronger card available')}` : t('Your strongest lineup is already equipped')}><TrendingUp size={15} /> {t('Auto-Optimize Squad')}{upgradeCount > 0 && <b>{upgradeCount}</b>}</button><button className="outline-button" onClick={onGoClub}><Grid2X2 size={15} /> {t('Browse Collection')}</button></div>} />
     <div className="squad-top-grid">
     <div className="squad-hero">
       <div className="squad-hero-copy">
-        <div className="eyebrow orange">{t('ACTIVE SQUAD')}</div>
-        <h2>{clubLabel(profile.teamName)}</h2>
         <div className="squad-stat-row">
           <div><span>{t('TEAM OVR')}</span><strong>{teamRating || '--'}</strong></div>
           <div><span>{t('CHEMISTRY')}</span><strong className="green-text">{chemistry}<small>/100</small></strong><em>+{chemPowerBonus.toFixed(1)} POWER</em></div>
-          <div><span>{t('HEAD COACH')}</span><strong className="green-text">+{equippedCoach.chemBonus} CHEM</strong><em>+{equippedCoach.tacticalBonus} TACTICAL</em></div>
+          <div><span>{t('TOTAL POWER')}</span><strong className="green-text">{squadTotalPower.toFixed(1)}</strong></div>
           <div><span>{t('CARDS')}</span><strong>{owned.length}</strong></div>
         </div>
       </div>
@@ -6676,18 +6685,8 @@ function SquadPage({ owned, squad, setSquad, coachCard, setCoachCard, ownedCoach
     <div className="section-row">
       <div><div className="eyebrow">{t('STARTING FIVE + COACH')}</div><h3>{t('Active Lineup • 5 Roles + Coach')}</h3></div>
     </div>
-    <TeamChemistryBar cards={roles.map((role) => owned.find((card) => card.instanceId === squad[role])).filter((card): card is OwnedCard => Boolean(card))} perks={perks} chemistry={chemistry} tactChemBonus={tactChemBonus} coach={equippedCoach} myProChemBonus={myProChemBonus} />
-    <div className="chem-legend">
-      <span className="chem-key team"><i />{t('SAME PRO TEAM')}</span>
-      <span className="chem-key country"><i />{t('SAME COUNTRY')}</span>
-      <span className="chem-key region"><i />{t('SAME REGION')}</span>
-      <span className="chem-key red"><i />{t('No link')}</span>
-      <span className="chem-key icon"><i />{t('90+ Cards')}</span>
-      <span className="chem-key mypro"><i />{t('MY PRO')}</span>
-      <span className="chem-key coach"><i />{t('Head Coach')}</span>
-    </div>
-    <ChemistryLinks owned={owned} squad={squad} coach={equippedCoach} />
-    <div className="squad-grid coach-grid">{roles.map((role) => <SquadSlot key={role} role={role} card={owned.find((item) => item.instanceId === squad[role])} onOpenPicker={() => { setPickerMode('add'); setPickerRole(role); }} onInspect={() => { const equipped = owned.find((item) => item.instanceId === squad[role]); if (equipped) { setInspectSlot(role); setInspect(equipped); } }} />)}<CoachSquadSlot coach={equippedCoach} onOpen={() => setCoachOpen(true)} onInspect={setCoachInspect} /></div>
+    <TeamChemistryBar cards={squadCards} perks={perks} chemistry={chemistry} tactChemBonus={tactChemBonus} coach={equippedCoach} myProChemBonus={myProChemBonus} />
+    <div className="squad-grid coach-grid">{roles.map((role) => { const slotted = owned.find((item) => item.instanceId === squad[role]); return <SquadSlot key={role} role={role} card={slotted} personalChem={slotted ? personalChemistry(slotted, squadCards) : undefined} onOpenPicker={() => { setPickerMode('add'); setPickerRole(role); }} onSwap={() => { setPickerMode('swap'); setPickerRole(role); }} onRemove={() => setSquad({ ...squad, [role]: '' })} onInspect={() => { const equipped = owned.find((item) => item.instanceId === squad[role]); if (equipped) { setInspectSlot(role); setInspect(equipped); } }} />; })}<CoachSquadSlot coach={equippedCoach} onOpen={() => setCoachOpen(true)} onInspect={setCoachInspect} /></div>
     <PreMatchTactics tactic={tactic} onChange={setTactic} />
     {inspect && <CardInspectModal card={inspect} slot={inspectSlot ?? undefined} onClose={() => { setInspect(null); setInspectSlot(null); }} onPhotoChange={inspect.myPro ? onMyProPhotoChange : undefined} action={squadIds.has(inspect.instanceId) ? { label: t('Swap Player'), onClick: () => { setInspect(null); setPickerMode('swap'); setPickerRole(inspect.role); } } : { label: t('Add to Squad'), onClick: () => { setSquad({ ...squad, [inspect.role]: inspect.instanceId }); setInspect(null); } }} />}
     {liveCoachInspect && <CoachInspectModal coach={liveCoachInspect} onClose={() => setCoachInspect(null)} action={{ label: t('Change coach'), onClick: () => { setCoachInspect(null); setCoachOpen(true); } }} evolution={{ stars: liveCoachInspect.stars ?? 1, wins: coachWins[liveCoachInspect.id] ?? 0, coins, coaches: ownedCoaches, onEvolve: onEvolveCoach }} />}
@@ -6716,11 +6715,18 @@ function DailyQuestsPanel({ quests, onClaim, compact = false }: { quests: QuestS
   </div>;
 }
 
-function SquadSlot({ role, card, onOpenPicker, onInspect }: { role: Role; card?: OwnedCard; onOpenPicker: () => void; onInspect: () => void }) {
+function SquadSlot({ role, card, personalChem, onOpenPicker, onSwap, onInspect, onRemove }: { role: Role; card?: OwnedCard; personalChem?: number; onOpenPicker: () => void; onSwap: () => void; onInspect: () => void; onRemove: () => void }) {
   const { t } = useI18n();
   const inSlot = !card || slotForRole(card.role) === slotForRole(role);
   return <div className={`squad-slot ${card ? 'filled' : ''}`}>{card ? <>
-    <FutCard card={card} compact onClick={onInspect} />
+    <div className="squad-slot-card-wrap">
+      <FutCard card={card} compact onClick={onInspect} personalChem={personalChem !== undefined ? { value: personalChem, max: 20 } : undefined} />
+      <div className="squad-card-menu" role="menu">
+        <button type="button" role="menuitem" onClick={(event) => { event.stopPropagation(); onSwap(); }}>{t('Change')}</button>
+        <button type="button" role="menuitem" onClick={(event) => { event.stopPropagation(); onInspect(); }}>{t('Details')}</button>
+        <button type="button" role="menuitem" className="danger" onClick={(event) => { event.stopPropagation(); onRemove(); }}>{t('Unequip')}</button>
+      </div>
+    </div>
     <div className={`slot-role-bonus ${inSlot ? 'in-slot' : 'out-slot'}`}>{inSlot ? t(roleEdgeLabel(card.role)) : `⚠ ${t('OUT OF POSITION')}`}</div>
   </> : <button type="button" className="coach-card-slot empty-player-slot" onClick={onOpenPicker} aria-label={`${t('Add player')} · ${t(roleLabel(role))}`}>
     <span className="coach-card-glow" />
@@ -6729,7 +6735,7 @@ function SquadSlot({ role, card, onOpenPicker, onInspect }: { role: Role; card?:
     <strong>{t(roleLabel(role))}</strong>
     <small>{t('EMPTY · TAP TO ADD')}</small>
     <span className="coach-card-effect">{t('ROLE BONUS ·')} {t(roleBonusLabel[role])}</span>
-  </button>}<div className="slot-label">{t(roleLabel(role))}</div></div>;
+  </button>}</div>;
 }
 
 function MyProPhotoButton({ photo, onChange, className = '' }: { photo?: string; onChange: MyProPhotoChange; className?: string }) {
@@ -6904,7 +6910,7 @@ function CardArtFallback({ name, compact }: { name: string; compact: boolean }) 
   </span>;
 }
 
-function FutCard({ card, compact = false, onClick, locked = false, isNew = false, baseOvr = false }: { card: PlayerCard & { level?: number; xp?: number; myPro?: boolean; myProXp?: number; myProStyle?: Avatar; myProClub?: string; myProCrest?: EmblemId; myProPhoto?: string }; compact?: boolean; onClick?: () => void; locked?: boolean; isNew?: boolean; baseOvr?: boolean }) {
+function FutCard({ card, compact = false, onClick, locked = false, isNew = false, baseOvr = false, personalChem }: { card: PlayerCard & { level?: number; xp?: number; myPro?: boolean; myProXp?: number; myProStyle?: Avatar; myProClub?: string; myProCrest?: EmblemId; myProPhoto?: string }; compact?: boolean; onClick?: () => void; locked?: boolean; isNew?: boolean; baseOvr?: boolean; personalChem?: { value: number; max: number } }) {
   const { t } = useI18n();
   const power = cardPower(card);
   // Market surfaces show the unboosted Base OVR so the card face matches its
@@ -6949,6 +6955,7 @@ function FutCard({ card, compact = false, onClick, locked = false, isNew = false
     ovr={locked ? '?' : shown.ovr}
     role={t(roleLabel(card.role))}
     decor={hltvChampion ? <span className="card-gold-one" aria-hidden="true">1</span> : undefined}
+    portraitBadge={personalChem ? <span className="card-personal-chem" title={`${t('CHEM')} ${personalChem.value}/${personalChem.max}`}><em>{t('CHEM')}</em> {personalChem.value}/{personalChem.max}</span> : undefined}
     portrait={locked
       ? <LockKeyhole size={compact ? 25 : 34} />
       : isMyPro
@@ -10401,7 +10408,7 @@ function HltvSyncBadge({ sync }: { sync: RosterSyncState }) {
   </span>;
 }
 
-function PageTitle({ eyebrow, title, subtitle, action }: { eyebrow: string; title: string; subtitle?: string; action?: ReactNode }) { const { t } = useI18n(); return <div className="page-title-row"><div><div className="eyebrow">{t(eyebrow)}</div><h1>{t(title)}</h1>{subtitle ? <p>{t(subtitle)}</p> : null}</div>{action}</div>; }
+function PageTitle({ eyebrow, title, subtitle, action }: { eyebrow?: string; title: string; subtitle?: string; action?: ReactNode }) { const { t } = useI18n(); return <div className="page-title-row"><div>{eyebrow ? <div className="eyebrow">{t(eyebrow)}</div> : null}<h1>{t(title)}</h1>{subtitle ? <p>{t(subtitle)}</p> : null}</div>{action}</div>; }
 const CHEM_REGION: Record<string, string> = {
   SK: 'Europe/CIS', UA: 'Europe/CIS', RU: 'Europe/CIS', DE: 'Europe/CIS', PL: 'Europe/CIS', RO: 'Europe/CIS', IL: 'Europe/CIS',
   LT: 'Europe/CIS', FI: 'Europe/CIS', DK: 'Europe/CIS', HU: 'Europe/CIS', EE: 'Europe/CIS', BA: 'Europe/CIS', FR: 'Europe/CIS',

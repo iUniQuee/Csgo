@@ -1891,7 +1891,7 @@
 .sound-toggle:hover { color: #f97316; border-color: #f97316; }
 
 /* ==== Team chemistry breakdown above the lineup ==== */
-.chem-breakdown { margin-top: .9rem; border: 1px solid #1f2a3a; border-radius: .85rem; background: linear-gradient(135deg, #141d2b, #0d1522); padding: 1rem 1.1rem; }
+.chem-breakdown { position: relative; margin-top: .9rem; border: 1px solid #1f2a3a; border-radius: .85rem; background: linear-gradient(135deg, #141d2b, #0d1522); padding: 1rem 1.1rem; }
 .chem-breakdown-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
 .chem-breakdown-head h3 { margin: .15rem 0 0; font-size: 1.6rem; font-weight: 800; line-height: 1; color: #f8fafc; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
 .chem-breakdown-head h3 small { margin-left: .15rem; font-size: .8rem; font-weight: 700; color: #64748b; }
@@ -1919,7 +1919,8 @@
 .chem-seg.coach, .chem-chip.coach i, .chem-dot.coach, .chem-key.coach i { background: #2dd4bf; }
 .chem-seg.mypro, .chem-chip.mypro i, .chem-dot.mypro, .chem-key.mypro i { background: #f8fafc; }
 .chem-dot.red, .chem-key.red i { background: #f87171; }
-.chem-breakdown-list { display: flex; flex-wrap: wrap; gap: .4rem .85rem; margin-top: .7rem; }
+.chem-breakdown-list { position: absolute; left: 1rem; right: 1rem; top: calc(100% - .35rem); z-index: 45; display: flex; flex-wrap: wrap; gap: .4rem .85rem; margin-top: 0; padding: .6rem .75rem; border: 1px solid #263244; border-radius: .6rem; background: #0b1220; box-shadow: 0 10px 26px rgba(0, 0, 0, .55); opacity: 0; visibility: hidden; pointer-events: none; transform: translateY(-4px); transition: opacity .15s ease, transform .15s ease, visibility .15s; }
+.chem-breakdown:hover .chem-breakdown-list, .chem-breakdown:focus-within .chem-breakdown-list { opacity: 1; visibility: visible; pointer-events: auto; transform: translateY(0); }
 .chem-chip { display: inline-flex; align-items: center; gap: .35rem; font-size: 10px; font-weight: 700; letter-spacing: .04em; color: #94a3b8; }
 .chem-chip i { width: 8px; height: 8px; border-radius: 2px; }
 .chem-chip b { color: #e2e8f0; font-weight: 800; font-variant-numeric: tabular-nums; }
@@ -3178,7 +3179,7 @@ body { -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
   position: relative;
   z-index: 19;
   display: flex;
-  height: 60px;
+  height: 46px;
   align-items: stretch;
   overflow: hidden;
   border-bottom: 1px solid rgba(51, 65, 85, .7);
@@ -3348,7 +3349,7 @@ body { -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
 .evolution-confirm:disabled { opacity: .45; cursor: not-allowed; }
 
 @media (max-width: 700px) {
-  .live-drops-bar { height: 54px; }
+  .live-drops-bar { height: 42px; }
   .live-drops-title { padding: 0 .55rem; }
   .live-drops-title small { display: none; }
   .live-drops-row { gap: .35rem; padding-left: .35rem; }
@@ -8893,3 +8894,16 @@ html[lang="mn"] .fut-card.master-card.coach-fut-card .card-body .card-stats.coac
   .card-back.cb-back .cb-champion { font-size: 5px; letter-spacing: .015em; }
   .card-back.cb-back .cb-certified { font-size: 6.5px; letter-spacing: .02em; }
 }
+
+
+/* ==== My Squad cleanup: hero, hover menu, personal chemistry, coach button ==== */
+.squad-slot-card-wrap { position: relative; display: flex; justify-content: center; width: 100%; }
+.card-personal-chem { position: absolute; top: 2px; right: 3px; z-index: 5; display: inline-flex; align-items: center; gap: .15rem; padding: .05rem .3rem; border-radius: 999px; border: 1px solid rgba(52, 211, 153, .38); background: rgba(2, 6, 23, .72); color: #a7f3d0; font-size: 7px; font-weight: 800; line-height: 1.25; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.card-personal-chem em { font-style: normal; font-size: 5.5px; font-weight: 800; letter-spacing: .04em; color: #6ee7b7; opacity: .9; }
+.squad-card-menu { position: absolute; left: 50%; top: 50%; z-index: 30; display: flex; flex-direction: column; gap: .2rem; width: min(78%, 130px); padding: .3rem; border-radius: .6rem; border: 1px solid rgba(148, 163, 184, .35); background: rgba(2, 6, 23, .94); box-shadow: 0 8px 22px rgba(0, 0, 0, .55); opacity: 0; visibility: hidden; pointer-events: none; transform: translate(-50%, -50%) scale(.97); transition: opacity .15s ease, transform .15s ease, visibility .15s; }
+.squad-slot:hover .squad-card-menu, .squad-slot:focus-within .squad-card-menu { opacity: 1; visibility: visible; pointer-events: auto; transform: translate(-50%, -50%) scale(1); }
+.squad-card-menu button { display: block; width: 100%; padding: .25rem .4rem; border-radius: .4rem; border: 1px solid rgba(148, 163, 184, .18); background: rgba(30, 41, 59, .85); color: #e2e8f0; font-size: .58rem; font-weight: 800; letter-spacing: .03em; line-height: 1.3; white-space: nowrap; }
+.squad-card-menu button:hover, .squad-card-menu button:focus-visible { border-color: rgba(251, 146, 60, .55); background: rgba(251, 146, 60, .18); color: #ffedd5; }
+.squad-card-menu button.danger:hover, .squad-card-menu button.danger:focus-visible { border-color: rgba(248, 113, 113, .55); background: rgba(248, 113, 113, .16); color: #fecaca; }
+.coach-squad-slot .slot-label-button { display: inline-flex; align-items: center; justify-content: center; padding: .24rem .7rem; border-radius: 999px; border: 1px solid rgba(148, 163, 184, .42); background: rgba(226, 232, 240, .08); color: #e2e8f0; transition: background .15s ease, border-color .15s ease, color .15s ease; }
+.coach-squad-slot .slot-label-button:hover, .coach-squad-slot .slot-label-button:focus-visible { border-color: rgba(251, 146, 60, .65); background: rgba(251, 146, 60, .14); color: #ffedd5; }
