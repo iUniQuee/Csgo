@@ -9,6 +9,18 @@
  */
 const TEAM_LOGOS: Record<string, string> = {
   '1win': '/teams/1win.webp',
+  'team vitality': '/teams/vitality.webp',
+  'vitality': '/teams/vitality.webp',
+  'team spirit': '/teams/spirit.webp',
+  'spirit': '/teams/spirit.webp',
+  'navi': '/teams/navi.webp',
+  'natus vincere': '/teams/navi.webp',
+  'sk gaming': '/teams/sk-gaming.webp',
+  'fnatic': '/teams/fnatic.webp',
+  'ninjas in pyjamas': '/teams/nip.webp',
+  'nip': '/teams/nip.webp',
+  'imperial fe': '/teams/imperial-fe.webp',
+  'big equipa': '/teams/big-equipa.webp',
 };
 
 const STYLE = `
