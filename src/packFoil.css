@@ -1,0 +1,329 @@
+/* ==== Foil booster packs: metallic wrapper, crimped edges, tear line ==== */
+
+/* Store pack card gives the taller booster pack its own space. */
+.pack-product .pack-art {
+  height: auto;
+  min-height: 14.2rem;
+  padding: .85rem .5rem .55rem;
+  overflow: visible;
+  justify-content: center;
+}
+
+.fb-pack {
+  --fb-color: #cbd5e1;
+  --fb-glow: rgba(203, 213, 225, .6);
+  --fb-badge: #e2e8f0;
+  --fb-gx: 50%;
+  --fb-gy: 50%;
+  position: relative;
+  display: block;
+  width: 8.4rem;
+  aspect-ratio: .68;
+  flex: 0 0 auto;
+  user-select: none;
+  -webkit-user-select: none;
+  transform-style: preserve-3d;
+  transition: transform .22s ease-out;
+  filter: drop-shadow(0 14px 18px rgba(0, 0, 0, .55)) drop-shadow(0 0 14px color-mix(in srgb, var(--fb-color) 35%, transparent));
+  border-radius: .35rem;
+}
+.fb-pack.fb-modal {
+  width: min(16rem, 68vw);
+  transition: none;
+}
+.pack-product:hover .fb-pack {
+  filter: drop-shadow(0 18px 22px rgba(0, 0, 0, .6)) drop-shadow(0 0 20px color-mix(in srgb, var(--fb-color) 55%, transparent));
+}
+
+/* Main wrapper body */
+.fb-body {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  overflow: hidden;
+  border-radius: .35rem;
+  padding-top: 16%;
+  border: 1px solid color-mix(in srgb, var(--fb-color) 55%, #ffffff);
+  background:
+    radial-gradient(circle at 50% 44%, color-mix(in srgb, var(--fb-color) 46%, transparent), transparent 60%),
+    linear-gradient(158deg,
+      color-mix(in srgb, var(--fb-color) 58%, #ffffff 8%) 0%,
+      color-mix(in srgb, var(--fb-color) 66%, #060b14 34%) 30%,
+      color-mix(in srgb, var(--fb-color) 40%, #081120 60%) 58%,
+      color-mix(in srgb, var(--fb-color) 74%, #05080f 26%) 100%);
+  box-shadow: inset 0 0 22px rgba(0, 0, 0, .45);
+}
+
+/* Pointer-following holographic glare */
+.fb-glare {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  pointer-events: none;
+  mix-blend-mode: overlay;
+  background: radial-gradient(circle at var(--fb-gx) var(--fb-gy), rgba(255, 255, 255, .5) 0%, rgba(255, 255, 255, .07) 42%, transparent 72%);
+  transition: background .12s linear;
+}
+
+/* Vertical foil streaks */
+.fb-streaks {
+  position: absolute;
+  inset: 0;
+  z-index: 11;
+  pointer-events: none;
+  background:
+    linear-gradient(105deg, transparent 0 8%, rgba(255, 255, 255, .16) 8% 11%, transparent 11% 22%, rgba(255, 255, 255, .08) 22% 24%, transparent 24% 78%, rgba(255, 255, 255, .14) 78% 81%, transparent 81% 92%, rgba(255, 255, 255, .1) 92% 94%, transparent 94%);
+  mix-blend-mode: screen;
+}
+
+/* Crimped (pressed) edges */
+.fb-crimp {
+  width: 100%;
+  height: 7%;
+  min-height: .5rem;
+  opacity: .55;
+  flex: 0 0 auto;
+  background-image: repeating-linear-gradient(90deg, rgba(0, 0, 0, .6) 0 2px, rgba(255, 255, 255, .42) 2px 4px);
+}
+.fb-crimp-top { border-radius: .3rem .3rem 0 0; }
+.fb-crimp-bottom { border-radius: 0 0 .3rem .3rem; }
+
+.fb-title {
+  position: relative;
+  z-index: 12;
+  margin-top: .15rem;
+  padding: 0 .35rem;
+  text-align: center;
+  font-size: clamp(.7rem, 3.2cqw, 1.15rem);
+  font-weight: 900;
+  letter-spacing: .08em;
+  line-height: 1.1;
+  color: #ffffff;
+  text-shadow: 0 0 10px color-mix(in srgb, var(--fb-color) 70%, transparent), 0 2px 4px rgba(0, 0, 0, .85);
+}
+.fb-pack.fb-modal .fb-title { font-size: 1.25rem; }
+
+/* Center emblem */
+.fb-emblem {
+  position: relative;
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 3rem;
+  height: 3rem;
+  margin: auto 0;
+  transform: rotate(45deg);
+  border-radius: .55rem;
+  border: 2px solid rgba(255, 255, 255, .55);
+  background: color-mix(in srgb, var(--fb-color) 18%, #070c16 82%);
+  box-shadow: inset 0 0 12px rgba(0, 0, 0, .6), 0 0 16px color-mix(in srgb, var(--fb-color) 45%, transparent);
+}
+.fb-emblem span {
+  transform: rotate(-45deg);
+  font-size: 1.45rem;
+  line-height: 1;
+  color: #ffffff;
+  text-shadow: 0 0 10px rgba(255, 255, 255, .85);
+}
+.fb-pack.fb-modal .fb-emblem { width: 4.2rem; height: 4.2rem; border-radius: .75rem; }
+.fb-pack.fb-modal .fb-emblem span { font-size: 2rem; }
+
+.fb-foot {
+  position: relative;
+  z-index: 12;
+  padding: 0 .35rem .3rem;
+  text-align: center;
+}
+.fb-sub {
+  margin: 0;
+  font-size: .55rem;
+  font-weight: 800;
+  letter-spacing: .14em;
+  color: var(--fb-badge);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, .8);
+}
+.fb-pack.fb-modal .fb-sub { font-size: .68rem; }
+.fb-pill {
+  display: inline-block;
+  margin-top: .3rem;
+  padding: .12rem .55rem;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, .32);
+  background: rgba(0, 0, 0, .5);
+  font-size: .52rem;
+  font-weight: 800;
+  letter-spacing: .08em;
+  color: #ffffff;
+}
+.fb-pack.fb-modal .fb-pill { font-size: .64rem; }
+
+/* Removable top strip above the tear line */
+.fb-top {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  height: 15%;
+  border-radius: .35rem .35rem 0 0;
+  border: 1px solid color-mix(in srgb, var(--fb-color) 55%, #ffffff);
+  border-bottom: 0;
+  background: linear-gradient(160deg,
+    color-mix(in srgb, var(--fb-color) 58%, #ffffff 8%) 0%,
+    color-mix(in srgb, var(--fb-color) 66%, #060b14 34%) 100%);
+  transition: transform .5s ease-in, opacity .5s ease-in;
+}
+.fb-pack.is-torn .fb-top {
+  transform: translate(9rem, -7rem) rotate(35deg);
+  opacity: 0;
+}
+.fb-zip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: 1 1 auto;
+  padding: 0 .4rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: .5rem;
+  letter-spacing: .16em;
+  color: rgba(255, 255, 255, .78);
+}
+.fb-pack.fb-modal .fb-zip { font-size: .62rem; }
+
+/* Dashed tear line with glowing progress */
+.fb-tear {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 15%;
+  height: 2px;
+  z-index: 30;
+  border-bottom: 2px dashed rgba(255, 255, 255, .72);
+  pointer-events: none;
+}
+.fb-tear i {
+  display: block;
+  height: 2px;
+  max-width: 100%;
+  background: #ffffff;
+  box-shadow: 0 0 12px #ffffff;
+  transition: width .07s linear;
+}
+
+/* Torn silver edge that stays after the strip leaves */
+.fb-torn-edge {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 13.6%;
+  height: .55rem;
+  z-index: 25;
+  opacity: 0;
+  pointer-events: none;
+  background: linear-gradient(90deg, rgba(255, 255, 255, .9), rgba(255, 255, 255, .4));
+  clip-path: polygon(0 0, 5% 100%, 10% 0, 15% 100%, 20% 0, 25% 100%, 30% 0, 35% 100%, 40% 0, 45% 100%, 50% 0, 55% 100%, 60% 0, 65% 100%, 70% 0, 75% 100%, 80% 0, 85% 100%, 90% 0, 95% 100%, 100% 0);
+  transition: opacity .2s ease-out;
+}
+.fb-pack.is-torn .fb-torn-edge { opacity: .85; }
+
+/* ==== Tear stage inside the pack overlay ==== */
+.pack-modal.is-tearing .pack-cards,
+.pack-modal.is-tearing .reveal-footer {
+  display: none;
+}
+.pack-tear-stage {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: .85rem;
+  padding: 1.1rem 0 .5rem;
+}
+.pack-tear-hint {
+  margin: 0;
+  font-size: .82rem;
+  font-weight: 800;
+  color: #fbbf24;
+  animation: packTearPulse 1.4s ease-in-out infinite;
+}
+@keyframes packTearPulse {
+  0%, 100% { opacity: .55; }
+  50% { opacity: 1; }
+}
+.pack-tear-wrap {
+  position: relative;
+  display: flex;
+  justify-content: center;
+}
+.pack-tear-zone {
+  position: absolute;
+  left: -.5rem;
+  right: -.5rem;
+  top: 0;
+  height: 24%;
+  z-index: 40;
+  cursor: grab;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.pack-tear-zone:active { cursor: grabbing; }
+.pack-tear-back {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: .72rem;
+  color: #94a3b8;
+  text-decoration: underline;
+}
+.pack-tear-back:hover { color: #ffffff; }
+
+/* Rarity-coloured light burst after the tear */
+.pack-burst {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: 0;
+  width: min(36rem, 130vw);
+  aspect-ratio: 1;
+  margin: 0;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  background: radial-gradient(circle,
+    color-mix(in srgb, var(--burst-color, #fbbf24) 85%, #ffffff 15%) 0%,
+    color-mix(in srgb, var(--burst-color, #fbbf24) 55%, transparent) 26%,
+    transparent 62%);
+  animation: packBurst 1.1s ease-out both;
+}
+@keyframes packBurst {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(.2); }
+  28% { opacity: .95; }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(1.15); }
+}
+
+/* ==== Mount points used by the pack booster enhancer ==== */
+.pack-foil-mount {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.pack-tear-mount {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  justify-content: center;
+}
+.pack-modal.is-tearing > p {
+  display: none;
+}
+.pack-modal.is-tearing .pack-burst {
+  display: none;
+}
