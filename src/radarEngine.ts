@@ -7,6 +7,7 @@
  * `advanceRadar` step, so both resolve the same round identically.
  */
 import { mulberry32, type Rng } from './matchEngine';
+import { isWalkable } from './data/radarFloor';
 import {
   chanceFromPower,
   chemistryPower,
@@ -1327,19 +1328,52 @@ const applyHoldPose = (
   agent.angle = agent.baseAngle + Math.sin((tick + agent.sweep) * 0.08) * 8;
 };
 
+/** True when the walk from the agent's current spot to (x, y) stays on walkable floor. */
+const stepWalkable = (map: RadarMap, agent: Agent, x: number, y: number): boolean => {
+  // A restored/initial spot already off the floor keeps the old movement so it can walk out.
+  if (!isWalkable(map.name, agent.x, agent.y)) return true;
+  const dx = x - agent.x;
+  const dy = y - agent.y;
+  const length = Math.hypot(dx, dy);
+  const samples = Math.max(1, Math.ceil(length / 0.2));
+  for (let index = 1; index <= samples; index += 1) {
+    const t = index / samples;
+    if (!isWalkable(map.name, agent.x + dx * t, agent.y + dy * t)) return false;
+  }
+  return true;
+};
+
+/** First walkable step near `angle` (used only when a forced movement is blocked). */
+const walkableStepNear = (map: RadarMap, agent: Agent, angle: number, dist: number): Point | null => {
+  for (const offset of [0, 45, -45, 90, -90, 135, -135, 180]) {
+    const rad = ((angle + offset) * Math.PI) / 180;
+    const x = clamp(agent.x + Math.cos(rad) * dist, 6, 94);
+    const y = clamp(agent.y + Math.sin(rad) * dist, 6, 94);
+    if (stepWalkable(map, agent, x, y)) return { x, y };
+  }
+  return null;
+};
+
 /** Slide sideways and re-issue the rest of the path after a 0.2 s block. */
-const slideDetour = (agent: Agent, target: Point): void => {
+const slideDetour = (agent: Agent, target: Point, map: RadarMap): void => {
   const base = angleTo(agent, target);
   const candidate = (angle: number): Point => ({
     x: clamp(agent.x + Math.cos((angle * Math.PI) / 180) * 1.8, 4, 96),
     y: clamp(agent.y + Math.sin((angle * Math.PI) / 180) * 1.8, 4, 96),
   });
-  const first = candidate(base + 65);
-  const second = candidate(base - 65);
-  const slide = distance(agent, first) >= distance(agent, second) ? first : second;
+  let slide: Point | null = null;
+  for (const offset of [65, -65, 90, -90, 45, -45, 120, -120, 180]) {
+    const next = candidate(base + offset);
+    if (stepWalkable(map, agent, next.x, next.y)) {
+      slide = next;
+      break;
+    }
+  }
   const remaining = agent.path.slice(Math.max(1, agent.waypoint));
-  agent.x = slide.x;
-  agent.y = slide.y;
+  if (slide) {
+    agent.x = slide.x;
+    agent.y = slide.y;
+  }
   agent.path = [{ x: agent.x, y: agent.y }, ...(remaining.length ? remaining : [target])];
   agent.waypoint = 1;
   agent.holding = false;
@@ -1780,8 +1814,15 @@ export const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelis
             const dx = agent.x - fire.x;
             const dy = agent.y - fire.y;
             const gap = Math.hypot(dx, dy) || 1;
-            agent.x = clamp(agent.x + (dx / gap) * 1.4, 6, 94);
-            agent.y = clamp(agent.y + (dy / gap) * 1.4, 6, 94);
+            const nextX = clamp(agent.x + (dx / gap) * 1.4, 6, 94);
+            const nextY = clamp(agent.y + (dy / gap) * 1.4, 6, 94);
+            if (stepWalkable(map, agent, nextX, nextY)) {
+              agent.x = nextX;
+              agent.y = nextY;
+            } else {
+              const slide = walkableStepNear(map, agent, (Math.atan2(dy, dx) * 180) / Math.PI, 1.4);
+              if (slide) { agent.x = slide.x; agent.y = slide.y; }
+            }
             const nextStep = {
               x: clamp(agent.x + (dx / gap) * 1.5, 6, 94),
               y: clamp(agent.y + (dy / gap) * 1.5, 6, 94),
@@ -1799,8 +1840,15 @@ export const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelis
         const dx = agent.x - fire.x;
         const dy = agent.y - fire.y;
         const gap = Math.hypot(dx, dy) || 1;
-        agent.x = clamp(agent.x + (dx / gap) * 1.15, 6, 94);
-        agent.y = clamp(agent.y + (dy / gap) * 1.15, 6, 94);
+        const nextX = clamp(agent.x + (dx / gap) * 1.15, 6, 94);
+        const nextY = clamp(agent.y + (dy / gap) * 1.15, 6, 94);
+        if (stepWalkable(map, agent, nextX, nextY)) {
+          agent.x = nextX;
+          agent.y = nextY;
+        } else {
+          const slide = walkableStepNear(map, agent, (Math.atan2(dy, dx) * 180) / Math.PI, 1.15);
+          if (slide) { agent.x = slide.x; agent.y = slide.y; }
+        }
         agent.angle = (Math.atan2(dy, dx) * 180) / Math.PI;
         agent.holding = false;
         agent.moving = true;
@@ -1895,6 +1943,11 @@ export const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelis
       const gap = Math.hypot(dx, dy);
       if (gap < 1.1) {
         if (gap > 0.02) {
+          if (!stepWalkable(map, agent, target.x, target.y)) {
+            agent.stuckMs += Math.max(0, elapsedMs);
+            if (agent.stuckMs >= STUCK_LIMIT_MS) slideDetour(agent, target, map);
+            return;
+          }
           agent.x = target.x;
           agent.y = target.y;
           agent.stuckMs = 0;
@@ -1915,13 +1968,17 @@ export const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelis
       const step = Math.min(gap, agent.speed * (executing ? (tactic === 'Aggressive' ? 1.48 : 1.28) : 1) * tacticSpeed * setupSprint * retakeSprint * diveBoost);
       const beforeX = agent.x;
       const beforeY = agent.y;
-      agent.x += (dx / gap) * step;
-      agent.y += (dy / gap) * step;
+      const nextX = agent.x + (dx / gap) * step;
+      const nextY = agent.y + (dy / gap) * step;
+      if (stepWalkable(map, agent, nextX, nextY)) {
+        agent.x = nextX;
+        agent.y = nextY;
+      }
       agent.angle = angleTo(agent, target);
       agent.moving = true;
       if (Math.hypot(agent.x - beforeX, agent.y - beforeY) < 0.04) {
         agent.stuckMs += Math.max(0, elapsedMs);
-        if (agent.stuckMs >= STUCK_LIMIT_MS) slideDetour(agent, target);
+        if (agent.stuckMs >= STUCK_LIMIT_MS) slideDetour(agent, target, map);
       } else {
         agent.stuckMs = 0;
       }
