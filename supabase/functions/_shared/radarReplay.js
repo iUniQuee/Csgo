@@ -1970,9 +1970,23 @@ var advanceRadar = (state, map, ours, theirs, economy, tactic, swapSides = false
           DUEL_POWER_SCALE
         ), 0.5, 0.94);
         const attackerWins = rng() < attackerEdge;
+        const victimFacing = angleGap(victim.angle, angleTo(victim, attacker)) <= victim.halfAngle + 10;
+        type = behind ? "flank" : "angle";
+        if (!attackerWins && !victimFacing) {
+          attacker.nextShotAt = shotClock + attacker.rechamberMs;
+          if (attacker.role === "AWPer") {
+            attacker.awpRetreatUntil = roundElapsed + AWP_RETREAT_MS;
+            attacker.path = [{ x: attacker.x, y: attacker.y }];
+            attacker.waypoint = 1;
+          }
+          tracers.push({ id: `${now}-miss-${attacker.id}`, from: { x: attacker.x, y: attacker.y }, to: { x: victim.x, y: victim.y }, side: attacker.side, type, miss: true, at: now });
+          victim.alert = { x: attacker.x, y: attacker.y };
+          victim.alertUntil = roundElapsed + 1200;
+          victim.angle = turnToward(victim.angle, angleTo(victim, attacker), 120);
+          continue;
+        }
         winner = attackerWins ? attacker : victim;
         loser = attackerWins ? victim : attacker;
-        type = behind ? "flank" : "angle";
         weapon = weaponFor(winner, type, rng);
         attacker.nextShotAt = shotClock + attacker.rechamberMs;
         if (attacker.role === "AWPer") {

@@ -2373,9 +2373,25 @@ export const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelis
           DUEL_POWER_SCALE,
         ), 0.5, 0.94);
         const attackerWins = rng() < attackerEdge;
+        const victimFacing = angleGap(victim.angle, angleTo(victim, attacker)) <= victim.halfAngle + 10;
+        type = behind ? 'flank' : 'angle';
+        if (!attackerWins && !victimFacing) {
+          // The shot misses: the victim hears it, turns toward the attacker and
+          // can only fight back once the attacker is inside its cone.
+          attacker.nextShotAt = shotClock + attacker.rechamberMs;
+          if (attacker.role === 'AWPer') {
+            attacker.awpRetreatUntil = roundElapsed + AWP_RETREAT_MS;
+            attacker.path = [{ x: attacker.x, y: attacker.y }];
+            attacker.waypoint = 1;
+          }
+          tracers.push({ id: `${now}-miss-${attacker.id}`, from: { x: attacker.x, y: attacker.y }, to: { x: victim.x, y: victim.y }, side: attacker.side, type, miss: true, at: now });
+          victim.alert = { x: attacker.x, y: attacker.y };
+          victim.alertUntil = roundElapsed + 1200;
+          victim.angle = turnToward(victim.angle, angleTo(victim, attacker), 120);
+          continue;
+        }
         winner = attackerWins ? attacker : victim;
         loser = attackerWins ? victim : attacker;
-        type = behind ? 'flank' : 'angle';
         weapon = weaponFor(winner, type, rng);
         attacker.nextShotAt = shotClock + attacker.rechamberMs;
         if (attacker.role === 'AWPer') {
