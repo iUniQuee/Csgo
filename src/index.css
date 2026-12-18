@@ -1988,6 +1988,7 @@
 .card-inspect-meta { display: flex; flex-wrap: wrap; gap: .35rem .9rem; margin-top: .45rem; }
 .card-inspect-meta span { display: inline-flex; align-items: center; gap: .3rem; font-size: 10px; font-weight: 700; letter-spacing: .05em; color: #94a3b8; }
 .card-inspect-meta svg { color: #fdba74; }
+.card-inspect-mypro-badge { display: inline-flex; align-self: flex-start; align-items: center; margin-top: .5rem; border: 1px solid rgba(251, 191, 36, .6); border-radius: 999px; background: linear-gradient(135deg, rgba(251, 191, 36, .24), rgba(245, 158, 11, .08)); padding: .22rem .65rem; font-size: 9px; font-weight: 900; letter-spacing: .14em; color: #fde68a; }
 .card-inspect-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .45rem; margin-top: 1rem; }
 .card-inspect-stats span { display: flex; flex-direction: column; align-items: center; gap: .15rem; border: 1px solid #263244; border-radius: .6rem; background: #101a28; padding: .5rem .25rem; }
 .card-inspect-stats small { font-size: 8px; font-weight: 900; letter-spacing: .12em; color: #64748b; }
@@ -3812,6 +3813,7 @@ body { -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
 }
 .squad-picker-equip:hover, .squad-picker-equip.active { border-color: rgba(251, 146, 60, .6); color: #fdba74; }
 .squad-picker-equip.active { background: rgba(251, 146, 60, .12); }
+.squad-picker-active-badge { display: inline-flex; align-items: center; justify-content: center; gap: .2rem; border: 1px solid rgba(52, 211, 153, .45); border-radius: 999px; background: rgba(16, 185, 129, .14); padding: .34rem .45rem; font-size: .52rem; font-weight: 800; line-height: 1.15; letter-spacing: .02em; text-align: center; color: #6ee7b7; pointer-events: none; user-select: none; }
 .squad-picker-modal .empty-club { min-height: 240px; }
 
 .tradeup-reveal-modal {

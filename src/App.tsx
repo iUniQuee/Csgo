@@ -6629,7 +6629,7 @@ function SquadPickerModal({ role, cards, activeId, mode = 'add', onSelect, onClo
       <p className="squad-picker-lead">{t(mode === 'swap' ? 'Choose an owned, unlocked reserve for this exact role. The slot is never left empty.' : 'Choose an owned card for this role.')}</p>
       {sorted.length ? <div className="squad-picker-grid">{sorted.map((card) => <div className={`squad-picker-item ${activeId === card.instanceId ? 'selected' : ''}`} key={card.instanceId}>
         <FutCard card={card} compact onClick={() => onSelect(card)} />
-        <button className={`squad-picker-equip ${activeId === card.instanceId ? 'active' : ''}`} onClick={() => onSelect(card)}>{activeId === card.instanceId ? t('In Squad') : t('Add to Squad')}</button>
+        {activeId === card.instanceId ? <span className="squad-picker-active-badge">✓ {t('Active in squad')}</span> : <button className="squad-picker-equip" onClick={() => onSelect(card)}>{t('Add to Squad')}</button>}
       </div>)}</div> : <div className="empty-club"><Box size={30} /><h3>{t('No cards found')}</h3><p>{t('No owned cards for this role.')}</p></div>}
     </div>
   </div></ModalPortal>;
@@ -7051,7 +7051,7 @@ const CARD_BACK_RARITY_COLORS: Record<string, string> = {
 };
 const CARD_BACK_RARITY_LABELS: Record<string, string> = {
   Common: 'ЭНГИЙН',
-  Uncommon: 'ХОВОР БУС',
+  Uncommon: 'UNCOMMON',
   Rare: 'ХОВОР',
   Legendary: 'ДОМОГТ',
   Epic: 'ЭПИК',
@@ -7203,7 +7203,8 @@ function CardInspectModal({ card, slot, onClose, action, album, inspectOnly = fa
         <div className="eyebrow orange">{t(cardTagForCard({ ...card, ovr: power.ovr }).name)} · {t(roleLabel(card.role))} · OVR {power.ovr}</div>
         {inspectOnly && <div className="card-inspect-lock">🔎 {t('INSPECT ONLY')} · {t('This card belongs to another manager. Upgrade and transfer actions are hidden.')}{ownerLabel ? ` · ${t('Owner')}: ${ownerLabel}` : ''}</div>}
         <h2>{card.name}</h2>
-        <div className="card-inspect-meta"><span><Shield size={12} /> {card.team || t('Free agent')}</span><span><Globe size={12} /> {region}</span>{card.serial && <span className={card.oneOfOne ? 'serial-stamp one-of-one' : 'serial-stamp'}>{card.serial}</span>}</div>
+        {!isMyPro && <div className="card-inspect-meta"><span><Shield size={12} /> {card.team || t('Free agent')}</span><span><Globe size={12} /> {region}</span>{card.serial && <span className={card.oneOfOne ? 'serial-stamp one-of-one' : 'serial-stamp'}>{card.serial}</span>}</div>}
+        {isMyPro && <div className="card-inspect-mypro-badge">MY PRO</div>}
         {!inspectOnly && isMyPro && onPhotoChange && <MyProPhotoButton photo={photo} onChange={(next) => { setPhoto(next ?? undefined); onPhotoChange(next); }} className="card-inspect-photo" />}
         {editionNote && <div className={`card-edition-perk grade-${cardTagForCard({ ...card, ovr: power.ovr }).slug}`}>{editionNote}</div>}
         <div className="card-inspect-stats">{stats.map((stat) => <span key={stat.key}><small>{stat.label}</small><b>{stat.value}</b></span>)}</div>
