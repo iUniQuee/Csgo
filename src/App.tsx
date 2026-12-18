@@ -6685,9 +6685,9 @@ function SquadPage({ owned, squad, setSquad, coachCard, setCoachCard, ownedCoach
           <div><span>{t('CARDS')}</span><strong>{owned.length}</strong></div>
         </div>
       </div>
-      <div className="squad-hero-tactics"><PreMatchTactics tactic={tactic} onChange={setTactic} /></div>
       <div className="squad-emblem" style={{ '--emblem-color': avatarDetails[profile.avatar].color } as React.CSSProperties}>{avatarDetails[profile.avatar].icon}<span>{clubMonogram(profile.teamName)}</span></div>
     </div>
+    <PreMatchTactics tactic={tactic} onChange={setTactic} />
     </div>
     <div className="section-row">
       <div><div className="eyebrow">{t('STARTING FIVE + COACH')}</div><h3>{t('Active Lineup • 5 Roles + Coach')}</h3></div>
