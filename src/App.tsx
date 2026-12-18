@@ -6343,7 +6343,7 @@ function DailyQuizModal({ quiz, onGuess, onClose }: { quiz: QuizState; onGuess: 
   </div></div></ModalPortal>;
 }
 
-function CoachSquadSlot({ coach, onOpen, onInspect }: { coach?: CoachCard; onOpen: () => void; onInspect?: (coach: CoachCard) => void }) {
+function CoachSquadSlot({ coach, onOpen, onInspect, onRemove }: { coach?: CoachCard; onOpen: () => void; onInspect?: (coach: CoachCard) => void; onRemove: () => void }) {
   const { t } = useI18n();
   if (!coach) {
     return <div className="squad-slot coach-squad-slot">
@@ -6355,9 +6355,15 @@ function CoachSquadSlot({ coach, onOpen, onInspect }: { coach?: CoachCard; onOpe
       <div className="slot-label coach-slot-label">{t('Head Coach')}</div>
     </div>;
   }
-  return <div className="squad-slot coach-squad-slot">
-    <CoachCollectibleCard coach={coach} onClick={() => (onInspect ? onInspect(coach) : onOpen())} />
-    <div className="slot-label coach-slot-label"><button type="button" className="slot-label-button" onClick={onOpen}>{t('Head Coach')} · {t('Change')}</button></div>
+  return <div className="squad-slot coach-squad-slot filled">
+    <div className="squad-slot-card-wrap">
+      <CoachCollectibleCard coach={coach} onClick={() => (onInspect ? onInspect(coach) : onOpen())} />
+      <div className="squad-card-menu" role="menu">
+        <button type="button" role="menuitem" onClick={(event) => { event.stopPropagation(); onOpen(); }}>{t('Change')}</button>
+        <button type="button" role="menuitem" onClick={(event) => { event.stopPropagation(); if (onInspect) onInspect(coach); else onOpen(); }}>{t('Details')}</button>
+        <button type="button" role="menuitem" className="danger" onClick={(event) => { event.stopPropagation(); onRemove(); }}>{t('Unequip')}</button>
+      </div>
+    </div>
   </div>;
 }
 
@@ -6679,6 +6685,7 @@ function SquadPage({ owned, squad, setSquad, coachCard, setCoachCard, ownedCoach
           <div><span>{t('CARDS')}</span><strong>{owned.length}</strong></div>
         </div>
       </div>
+      <div className="squad-hero-tactics"><PreMatchTactics tactic={tactic} onChange={setTactic} /></div>
       <div className="squad-emblem" style={{ '--emblem-color': avatarDetails[profile.avatar].color } as React.CSSProperties}>{avatarDetails[profile.avatar].icon}<span>{clubMonogram(profile.teamName)}</span></div>
     </div>
     </div>
@@ -6686,8 +6693,7 @@ function SquadPage({ owned, squad, setSquad, coachCard, setCoachCard, ownedCoach
       <div><div className="eyebrow">{t('STARTING FIVE + COACH')}</div><h3>{t('Active Lineup • 5 Roles + Coach')}</h3></div>
     </div>
     <TeamChemistryBar cards={squadCards} perks={perks} chemistry={chemistry} tactChemBonus={tactChemBonus} coach={equippedCoach} myProChemBonus={myProChemBonus} />
-    <div className="squad-grid coach-grid">{roles.map((role) => { const slotted = owned.find((item) => item.instanceId === squad[role]); return <SquadSlot key={role} role={role} card={slotted} personalChem={slotted ? personalChemistry(slotted, squadCards) : undefined} onOpenPicker={() => { setPickerMode('add'); setPickerRole(role); }} onSwap={() => { setPickerMode('swap'); setPickerRole(role); }} onRemove={() => setSquad({ ...squad, [role]: '' })} onInspect={() => { const equipped = owned.find((item) => item.instanceId === squad[role]); if (equipped) { setInspectSlot(role); setInspect(equipped); } }} />; })}<CoachSquadSlot coach={equippedCoach} onOpen={() => setCoachOpen(true)} onInspect={setCoachInspect} /></div>
-    <PreMatchTactics tactic={tactic} onChange={setTactic} />
+    <div className="squad-grid coach-grid">{roles.map((role) => { const slotted = owned.find((item) => item.instanceId === squad[role]); return <SquadSlot key={role} role={role} card={slotted} onOpenPicker={() => { setPickerMode('add'); setPickerRole(role); }} onSwap={() => { setPickerMode('swap'); setPickerRole(role); }} onRemove={() => setSquad({ ...squad, [role]: '' })} onInspect={() => { const equipped = owned.find((item) => item.instanceId === squad[role]); if (equipped) { setInspectSlot(role); setInspect(equipped); } }} />; })}<CoachSquadSlot coach={equippedCoach} onOpen={() => setCoachOpen(true)} onInspect={setCoachInspect} onRemove={() => setCoachCard('')} /></div>
     {inspect && <CardInspectModal card={inspect} slot={inspectSlot ?? undefined} onClose={() => { setInspect(null); setInspectSlot(null); }} onPhotoChange={inspect.myPro ? onMyProPhotoChange : undefined} action={squadIds.has(inspect.instanceId) ? { label: t('Swap Player'), onClick: () => { setInspect(null); setPickerMode('swap'); setPickerRole(inspect.role); } } : { label: t('Add to Squad'), onClick: () => { setSquad({ ...squad, [inspect.role]: inspect.instanceId }); setInspect(null); } }} />}
     {liveCoachInspect && <CoachInspectModal coach={liveCoachInspect} onClose={() => setCoachInspect(null)} action={{ label: t('Change coach'), onClick: () => { setCoachInspect(null); setCoachOpen(true); } }} evolution={{ stars: liveCoachInspect.stars ?? 1, wins: coachWins[liveCoachInspect.id] ?? 0, coins, coaches: ownedCoaches, onEvolve: onEvolveCoach }} />}
     {coachOpen && <CoachPickerModal coaches={ownedCoaches} selected={equippedCoach} onSelect={(coach) => { if (ownedCoaches.some((ownedCoach) => ownedCoach.instanceId === coach.instanceId)) setCoachCard(coach.instanceId ?? ''); setCoachOpen(false); }} onClose={() => setCoachOpen(false)} />}
@@ -6715,12 +6721,12 @@ function DailyQuestsPanel({ quests, onClaim, compact = false }: { quests: QuestS
   </div>;
 }
 
-function SquadSlot({ role, card, personalChem, onOpenPicker, onSwap, onInspect, onRemove }: { role: Role; card?: OwnedCard; personalChem?: number; onOpenPicker: () => void; onSwap: () => void; onInspect: () => void; onRemove: () => void }) {
+function SquadSlot({ role, card, onOpenPicker, onSwap, onInspect, onRemove }: { role: Role; card?: OwnedCard; onOpenPicker: () => void; onSwap: () => void; onInspect: () => void; onRemove: () => void }) {
   const { t } = useI18n();
   const inSlot = !card || slotForRole(card.role) === slotForRole(role);
   return <div className={`squad-slot ${card ? 'filled' : ''}`}>{card ? <>
     <div className="squad-slot-card-wrap">
-      <FutCard card={card} compact onClick={onInspect} personalChem={personalChem !== undefined ? { value: personalChem, max: 20 } : undefined} />
+      <FutCard card={card} compact onClick={onInspect} />
       <div className="squad-card-menu" role="menu">
         <button type="button" role="menuitem" onClick={(event) => { event.stopPropagation(); onSwap(); }}>{t('Change')}</button>
         <button type="button" role="menuitem" onClick={(event) => { event.stopPropagation(); onInspect(); }}>{t('Details')}</button>
@@ -7473,9 +7479,10 @@ function ClubPage({ coins, owned, albumLocks, albumBonusClubs, albumCoachBonusCl
           const equipped = coach.instanceId === coachCard;
           const nextStar = coachNextStar(coachStarCount(coachStars[coach.instanceId ?? '']));
           return <div className="club-item" key={coach.instanceId ?? coach.id}>
+            {equipped && <span className="squad-card-badge" title={t('In Squad')} aria-label={t('In Squad')}><BadgeCheck size={13} strokeWidth={2.6} /></span>}
             <CoachCollectibleCard coach={coach} onClick={() => setCoachInspect(coach)} />
             <div className="club-actions coach-club-actions">
-              <button onClick={() => onEquipCoach(coach.instanceId ?? '')} className={equipped ? 'active' : ''} disabled={equipped}>{equipped ? <BadgeCheck size={14} /> : <Shield size={14} />} {equipped ? t('In Squad') : t('Equip Coach')}</button>
+              {!equipped && <button onClick={() => onEquipCoach(coach.instanceId ?? '')}><Shield size={14} /> {t('Equip Coach')}</button>}
               {nextStar && <button onClick={() => setCoachEvolveTarget(coach)} className="upgrade-button"><Star size={13} /> {t('Evolve')} <b>★{nextStar.star}</b></button>}
               {!equipped && ownedCoaches.length > 1 && !savedCoaches.includes(coach.instanceId ?? '') && <button onClick={() => setCoachSellTarget(coach)} className="sell-button"><Coins size={13} /> {t('Quick Sell')} +{coachQuickSellValue(coach).toLocaleString()}</button>}
             </div>
@@ -7587,10 +7594,11 @@ function CoachCatalog({ ownedCoaches, savedCoaches, coachCard, onEquip, onInspec
       {ownedList.length ? <div className="club-grid coach-club-grid">{ownedList.map((coach) => {
         const equipped = coachCard === coach.instanceId;
         return <div className="club-item" key={coach.instanceId ?? coach.id}>
+          {equipped && <span className="squad-card-badge" title={t('In Squad')} aria-label={t('In Squad')}><BadgeCheck size={13} strokeWidth={2.6} /></span>}
           <CoachCollectibleCard coach={coach} onClick={() => onInspect(coach)} />
-          <div className="club-actions coach-club-actions">
-            <button type="button" onClick={() => onEquip(coach.instanceId ?? '')} className={equipped ? 'active' : ''} disabled={equipped}>{equipped ? <><BadgeCheck size={14} /> {t('In Squad')}</> : <><Shield size={14} /> {t('Equip Coach')}</>}</button>
-          </div>
+          {!equipped && <div className="club-actions coach-club-actions">
+            <button type="button" onClick={() => onEquip(coach.instanceId ?? '')}><Shield size={14} /> {t('Equip Coach')}</button>
+          </div>}
         </div>;
       })}</div> : <div className="empty-club"><Box size={32} /><h3>{t('No coaches found')}</h3><p>{t('Try another coach name, team or country.')}</p></div>}
     </section>
