@@ -1988,6 +1988,7 @@
 .card-inspect-meta { display: flex; flex-wrap: wrap; gap: .35rem .9rem; margin-top: .45rem; }
 .card-inspect-meta span { display: inline-flex; align-items: center; gap: .3rem; font-size: 10px; font-weight: 700; letter-spacing: .05em; color: #94a3b8; }
 .card-inspect-meta svg { color: #fdba74; }
+.card-inspect-serial { display: flex; margin-top: .45rem; }
 .card-inspect-mypro-badge { display: inline-flex; align-self: flex-start; align-items: center; margin-top: .5rem; border: 1px solid rgba(251, 191, 36, .6); border-radius: 999px; background: linear-gradient(135deg, rgba(251, 191, 36, .24), rgba(245, 158, 11, .08)); padding: .22rem .65rem; font-size: 9px; font-weight: 900; letter-spacing: .14em; color: #fde68a; }
 .card-inspect-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .45rem; margin-top: 1rem; }
 .card-inspect-stats span { display: flex; flex-direction: column; align-items: center; gap: .15rem; border: 1px solid #263244; border-radius: .6rem; background: #101a28; padding: .5rem .25rem; }
@@ -2002,6 +2003,7 @@
 .card-inspect-facts small { display: block; font-size: 8px; font-weight: 900; letter-spacing: .12em; color: #526078; }
 .card-inspect-facts strong { display: block; margin-top: .2rem; font-size: 11px; font-weight: 800; color: #e2e8f0; }
 .card-inspect-action { margin-top: 1rem; }
+.card-inspect-evolve { width: 100%; margin-top: .9rem; }
 
 /* Inspect modal: smooth 3D flip from the card face to its official card back. */
 .card-flip-column { display: flex; width: 100%; flex-direction: column; align-items: center; gap: .55rem; }
