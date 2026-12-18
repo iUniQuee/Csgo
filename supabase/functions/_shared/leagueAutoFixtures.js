@@ -58,7 +58,7 @@ var TWO_STAGE_RANK_PAIRS = [
   [[1, 3], [5, 2], [7, 4], [9, 6], [11, 8], [13, 10], [15, 12], [16, 14]],
   [[1, 2], [3, 4], [5, 6], [7, 8], [9, 10], [11, 12], [13, 14], [15, 16]]
 ];
-var firstStageRanked = (teams, fixtures) => {
+var rankedBeforeSlot = (teams, fixtures, beforeSlot) => {
   const table = new Map(teams.map((team) => [team.clubId, {
     id: team.clubId,
     ovr: Math.max(1, Math.min(99, Math.round(Number(team.ovr) || 50))),
@@ -66,7 +66,7 @@ var firstStageRanked = (teams, fixtures) => {
     roundDiff: 0,
     wins: 0
   }]));
-  fixtures.filter((fixture) => fixture.round >= 0 && fixture.round < AUTO_TWO_STAGE_START_SLOT).slice().sort((a, b) => a.round - b.round).forEach((fixture) => {
+  fixtures.filter((fixture) => fixture.round >= 0 && fixture.round < beforeSlot).slice().sort((a, b) => a.round - b.round).forEach((fixture) => {
     if (fixture.homeId === "bye" || fixture.awayId === "bye") return;
     const home = table.get(fixture.homeId);
     const away = table.get(fixture.awayId);
@@ -94,7 +94,7 @@ function planAutoRoundFixtures(opts) {
   const byId = new Map(opts.teams.map((team) => [team.clubId, team]));
   let pairs;
   if (isTwoStageAutoSlot(opts.dayKey, slot)) {
-    const ranked = firstStageRanked(opts.teams, opts.fixtures);
+    const ranked = rankedBeforeSlot(opts.teams, opts.fixtures, slot);
     const pattern = TWO_STAGE_RANK_PAIRS[slot - AUTO_TWO_STAGE_START_SLOT] ?? [];
     pairs = pattern.flatMap(([homeRank, awayRank]) => {
       const homeId = ranked[homeRank - 1];

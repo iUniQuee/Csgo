@@ -30,6 +30,7 @@ import {
   leagueRoundFixtures,
   leagueRoundsElapsed,
   planLeagueRoundFixtures,
+  rankLeagueTeams,
   LEAGUE_DRAW_CHANCE,
   seededRandom,
   simulateLeagueTable,
@@ -1293,7 +1294,7 @@ function leagueSlotPairs(league: LeagueState, own?: OwnLineup, teamRating = 0): 
   const slot = league.slot ?? 0;
   const dayKey = league.dayKey ?? leagueDayKey();
   if (isTwoStageSlot(dayKey, slot)) {
-    // Rounds 16–24: rank from the first 15 rounds of the day's round-robin.
+    // Rounds 16–24: rank from every round played before the slot.
     const rated = league.teams.map((team) => {
       if (team.id !== 'user') return team;
       const next = own
@@ -8430,7 +8431,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
   // reads this club's division first, so index 0 is always its own table.
   const canonicalRowsRef = useRef<SharedStanding[]>([]);
   // The day's recorded `league_rounds` rows for this division. Rounds 16–24
-  // rank the 16 clubs from the real slots 0–14 results kept here.
+  // rank the 16 clubs from every real recorded result before the slot.
   const [divisionFixtures, setDivisionFixtures] = useState<{ dayKey: string; division: number; rows: LockedFixture[] }>({ dayKey: '', division: -1, rows: [] });
   // Every seat in the live room is stamped with the same season round, so the
   // table can never mix a 3/0 BOT with a 1/0 manager who just joined.
@@ -8466,8 +8467,8 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
     const dayKey = league.dayKey ?? leagueDayKey();
     let pair: [string, string] | undefined;
     if (isTwoStageSlot(dayKey, slot)) {
-      // Rounds 16–24 rank the day's 16 clubs from the recorded slots 0–14
-      // results; the live fixture is the ranked bracket's pair for us.
+      // Rounds 16–24 rank the day's 16 clubs from every recorded result
+      // before the slot; the live fixture is the ranked bracket's pair for us.
       const teams: LeagueTeam[] = rows.map((row) => ({
         id: row.clubId,
         name: row.clubName,
@@ -8479,7 +8480,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
         ? divisionFixtures.rows
         : [];
       // Same plan the hourly lock uses: recorded rounds stay frozen, missing
-      // earlier rounds are generated, and this slot is ranked from slots 0–14.
+      // earlier rounds are generated, and this slot is ranked from rounds 0..slot-1.
       const plan = planLeagueRoundFixtures({
         teams,
         round: slot + 1,
@@ -9592,47 +9593,20 @@ function LeagueScheduleModal({ teams, ownId, dayKey, division, season, slot, cur
 }) {
   const { t } = useI18n();
   const twoStageDay = isTwoStageSlot(dayKey, 15);
-  const stageOneComplete = !twoStageDay || slot >= 15;
-  const { fixtures, firstStage } = useMemo(() => {
-    if (stageOneComplete) {
-      const planned = planLeagueRoundFixtures({
-        teams, round: SLOTS_PER_DAY, dayKey, division, season, existing: recorded,
-      }).fixtures;
-      return {
-        fixtures: planned,
-        firstStage: planned.filter((fixture) => fixture.round >= 0 && fixture.round < 15),
-      };
+  const fixtures = useMemo(() => planLeagueRoundFixtures({
+    teams, round: SLOTS_PER_DAY, dayKey, division, season, existing: recorded,
+  }).fixtures, [teams, dayKey, division, season, recorded]);
+  const rankBySlot = useMemo(() => {
+    const ranks = new Map<number, Map<string, number>>();
+    if (!twoStageDay) return ranks;
+    for (let rankSlot = 15; rankSlot < SLOTS_PER_DAY; rankSlot += 1) {
+      // At the start of each round the rank comes from every round before it.
+      const prior = fixtures.filter((fixture) => fixture.round < rankSlot);
+      const table = simulateLeagueTable(teams, rankSlot, dayKey, division, season, undefined, prior);
+      ranks.set(rankSlot, new Map(rankLeagueTeams(table).map((teamId, index) => [teamId, index + 1])));
     }
-    // Round 15 is not finished yet: show the fixed first stage and the second
-    // stage pairs ranked by the standings of the rounds completed so far.
-    const fixed = planLeagueRoundFixtures({
-      teams, round: 15, dayKey, division, season, existing: recorded,
-    }).fixtures;
-    const current = planLeagueRoundFixtures({
-      teams, round: Math.max(0, Math.min(slot, 15)), dayKey, division, season, existing: recorded,
-    }).fixtures;
-    const secondStage = Array.from({ length: SLOTS_PER_DAY - 15 }, (_, index) => index + 15)
-      .flatMap((round) => leagueRoundFixtures(teams, round, dayKey, division, season, current));
-    return {
-      fixtures: [...fixed, ...secondStage],
-      firstStage: current.filter((fixture) => fixture.round >= 0 && fixture.round < 15),
-    };
-  }, [teams, dayKey, division, season, slot, recorded, stageOneComplete]);
-  const rankById = useMemo(() => {
-    if (!twoStageDay) return new Map<string, number>();
-    // Before round 15 is complete, the bracket pairs clubs by the rounds already
-    // played; simulate only those rounds so the badges match the pairings.
-    const rankRounds = stageOneComplete ? 15 : Math.max(0, Math.min(slot, 15));
-    const table = simulateLeagueTable(teams, rankRounds, dayKey, division, season, undefined, firstStage);
-    const ranked = [...table].sort((a, b) =>
-      b.points - a.points
-      || b.roundDiff - a.roundDiff
-      || b.wins - a.wins
-      || b.ovr - a.ovr
-      || a.id.localeCompare(b.id),
-    );
-    return new Map(ranked.map((team, index) => [team.id, index + 1]));
-  }, [teams, dayKey, division, season, firstStage, twoStageDay, stageOneComplete, slot]);
+    return ranks;
+  }, [teams, dayKey, division, season, fixtures, twoStageDay]);
   const byRound = new Map<number, typeof fixtures>();
   fixtures.forEach((fixture) => {
     const group = byRound.get(fixture.round);
@@ -9655,11 +9629,11 @@ function LeagueScheduleModal({ teams, ownId, dayKey, division, season, slot, cur
           <p>{t('League time (UTC+8)')} · {t('Round')} 1 00:30 – 24 23:30</p>
         </div>
       </div>
-      {twoStageDay && <div className="schedule-stage-intro">{t('The first 15 rounds set the ranking. Rounds 16–24 are paired by rank (#1 vs #10).')}</div>}
+      {twoStageDay && <div className="schedule-stage-intro">{t('Rounds 16–24 are paired by rank (#1 vs #10).')}</div>}
       <div className="schedule-rounds">
         {rounds.map((round) => (
           <Fragment key={round.slot}>
-            {twoStageDay && round.slot === 15 && <div className="schedule-stage-note">{t('Determined after round 15')}</div>}
+            {twoStageDay && round.slot === 15 && <div className="schedule-stage-note">{t('Rankings refresh at the start of every round from the current table.')}</div>}
             <article className={`schedule-round ${round.number === currentRound ? 'is-current' : ''}`}>
               <header className="schedule-round-head">
                 <span>{t('Round')} {round.number}</span>
@@ -9672,8 +9646,9 @@ function LeagueScheduleModal({ teams, ownId, dayKey, division, season, slot, cur
                   const homeOwn = fixture.homeId === ownId;
                   const awayOwn = fixture.awayId === ownId;
                   const showRank = twoStageDay && round.slot >= 15;
-                  const homeRank = showRank ? rankById.get(fixture.homeId) : undefined;
-                  const awayRank = showRank ? rankById.get(fixture.awayId) : undefined;
+                  const rankById = showRank ? rankBySlot.get(round.slot) : undefined;
+                  const homeRank = rankById?.get(fixture.homeId);
+                  const awayRank = rankById?.get(fixture.awayId);
                   return <div className="schedule-pair" key={`${round.slot}|${fixture.homeId}|${fixture.awayId}`}>
                     <span className={`schedule-team ${homeOwn ? 'is-own' : ''}`}>
                       <span className="schedule-team-name">{nameById.get(fixture.homeId) ?? 'BYE'}</span>

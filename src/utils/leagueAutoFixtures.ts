@@ -105,7 +105,12 @@ const TWO_STAGE_RANK_PAIRS: ReadonlyArray<ReadonlyArray<readonly [number, number
   [[1, 2], [3, 4], [5, 6], [7, 8], [9, 10], [11, 12], [13, 14], [15, 16]],
 ];
 
-const firstStageRanked = (teams: AutoStandingRow[], fixtures: AutoFixtureRow[]): string[] => {
+/**
+ * Rank the clubs from every recorded fixture before `beforeSlot` (rounds
+ * 0..beforeSlot-1, including earlier second-stage rounds) with the league
+ * tie-break: points → round difference → wins → OVR → id.
+ */
+const rankedBeforeSlot = (teams: AutoStandingRow[], fixtures: AutoFixtureRow[], beforeSlot: number): string[] => {
   const table = new Map(teams.map((team) => [team.clubId, {
     id: team.clubId,
     ovr: Math.max(1, Math.min(99, Math.round(Number(team.ovr) || 50))),
@@ -114,7 +119,7 @@ const firstStageRanked = (teams: AutoStandingRow[], fixtures: AutoFixtureRow[]):
     wins: 0,
   }]));
   fixtures
-    .filter((fixture) => fixture.round >= 0 && fixture.round < AUTO_TWO_STAGE_START_SLOT)
+    .filter((fixture) => fixture.round >= 0 && fixture.round < beforeSlot)
     .slice()
     .sort((a, b) => a.round - b.round)
     .forEach((fixture) => {
@@ -150,8 +155,8 @@ const firstStageRanked = (teams: AutoStandingRow[], fixtures: AutoFixtureRow[]):
  * The eight canonical fixtures of one division round.
  *
  * Rounds 0–14 use the unchanged round-robin schedule. Rounds 15–23 on/after
- * 2026-12-17 use the ranked two-stage bracket over the recorded slots 0–14
- * results from `league_rounds`.
+ * 2026-12-17 use the ranked two-stage bracket over every recorded fixture
+ * before the slot (rounds 0..slot-1) from `league_rounds`.
  */
 export function planAutoRoundFixtures(opts: {
   teams: AutoStandingRow[];
@@ -165,7 +170,7 @@ export function planAutoRoundFixtures(opts: {
   const byId = new Map(opts.teams.map((team) => [team.clubId, team]));
   let pairs: [string, string][];
   if (isTwoStageAutoSlot(opts.dayKey, slot)) {
-    const ranked = firstStageRanked(opts.teams, opts.fixtures);
+    const ranked = rankedBeforeSlot(opts.teams, opts.fixtures, slot);
     const pattern = TWO_STAGE_RANK_PAIRS[slot - AUTO_TWO_STAGE_START_SLOT] ?? [];
     pairs = pattern.flatMap(([homeRank, awayRank]) => {
       const homeId = ranked[homeRank - 1];

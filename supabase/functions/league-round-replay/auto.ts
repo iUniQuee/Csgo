@@ -250,14 +250,21 @@ export async function handleLeagueRoundAuto(
             used.add(pair.awayId);
             playedPairs.add(fixtureKey(pair));
             const row = saved.row;
+            const homeScore = Number(row?.home_score ?? replay.homeScore);
+            const awayScore = Number(row?.away_score ?? replay.awayScore);
             results.push({
               division,
               round,
               homeId: pair.homeId,
               awayId: pair.awayId,
               created: saved.created,
-              homeScore: Number(row?.home_score ?? replay.homeScore),
-              awayScore: Number(row?.away_score ?? replay.awayScore),
+              homeScore,
+              awayScore,
+            });
+            // Later second-stage rounds rank from every fixture before them,
+            // including the rounds this batch has just saved.
+            fixtures.push({
+              division, round, homeId: pair.homeId, awayId: pair.awayId, homeScore, awayScore,
             });
             if (saved.created) {
               created += 1;

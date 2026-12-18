@@ -3,11 +3,14 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import {
   planLeagueRoundFixtures,
   simulateLeagueTable,
   buildSchedule,
+  leagueRoundFixtures,
   leagueRoundsElapsed,
+  rankLeagueTeams,
   type LeagueFixture,
 } from '../src/utils/leagueTable';
 import {
@@ -1825,6 +1828,14 @@ for (const mapId of ['Mirage', 'Ancient', 'Dust2', 'Anubis'] as const) {
       teams: autoRows, fixtures: recordedAuto, dayKey: twoStageDay, division: 0, round,
     }).map((pair) => `${pair.homeId}|${pair.awayId}`).sort();
     assert.deepEqual(actual, expected, `auto two-stage round ${round} pairs match client plan`);
+    // The database records every round before the next one, so each later
+    // round ranks from all recorded fixtures before it (rounds 0..slot-1).
+    fullPlan.fixtures.filter((fixture) => fixture.round === round).forEach((fixture) => {
+      recordedAuto.push({
+        division: 0, round, homeId: fixture.homeId, awayId: fixture.awayId,
+        homeScore: fixture.homeScore, awayScore: fixture.awayScore,
+      });
+    });
   }
   assert.equal(buildAutoSchedule(['a', 'b', 'c']).length, 3, 'odd schedule has bye handled');
 
@@ -2230,6 +2241,109 @@ for (const mapId of ['Mirage', 'Ancient', 'Dust2', 'Anubis'] as const) {
   });
   assert.equal(failResponse.status, 200, 'profile lookup failure still resolves the fixture');
   assert.equal((failResponse.body.matchups as ReplayMatchup).home.source, 'neutral');
+}
+
+// Two-stage ranking refreshes at the start of every round from the current table.
+{
+  const twoStageDay = '2026-12-17';
+  const division = 2;
+  const teams = makeTeams();
+  const schedule = buildSchedule(teams.map((team) => team.id));
+  // Rounds 1-15 stay the unchanged round-robin, recorded as 12:12 draws so the
+  // table starts fully level and OVR/id decide the first ranking.
+  const recordedFirst: LeagueFixture[] = [];
+  for (let slot = 0; slot < 15; slot += 1) {
+    schedule[slot].forEach(([homeId, awayId]) => {
+      recordedFirst.push({ round: slot, homeId, awayId, homeScore: 12, awayScore: 12 });
+    });
+  }
+  const pattern: ReadonlyArray<ReadonlyArray<readonly [number, number]>> = [
+    [[1, 10], [8, 12], [6, 14], [4, 16], [2, 15], [3, 13], [5, 11], [7, 9]],
+    [[1, 9], [11, 7], [13, 5], [15, 3], [16, 2], [14, 4], [12, 6], [10, 8]],
+    [[1, 8], [6, 10], [4, 12], [2, 14], [3, 16], [5, 15], [7, 13], [9, 11]],
+    [[1, 7], [9, 5], [11, 3], [13, 2], [15, 4], [16, 6], [14, 8], [12, 10]],
+    [[1, 6], [4, 8], [2, 10], [3, 12], [5, 14], [7, 16], [9, 15], [11, 13]],
+    [[1, 5], [7, 3], [9, 2], [11, 4], [13, 6], [15, 8], [16, 10], [14, 12]],
+    [[1, 4], [2, 6], [3, 8], [5, 10], [7, 12], [9, 14], [11, 16], [13, 15]],
+    [[1, 3], [5, 2], [7, 4], [9, 6], [11, 8], [13, 10], [15, 12], [16, 14]],
+    [[1, 2], [3, 4], [5, 6], [7, 8], [9, 10], [11, 12], [13, 14], [15, 16]],
+  ];
+  const expectedPairs = (ranked: string[], slot: number): [string, string][] =>
+    pattern[slot - 15].map(([homeRank, awayRank]) => [ranked[homeRank - 1], ranked[awayRank - 1]] as [string, string]);
+  const roundPairs = (fixtures: LeagueFixture[], slot: number): [string, string][] =>
+    fixtures.filter((fixture) => fixture.round === slot).map((fixture) => [fixture.homeId, fixture.awayId] as [string, string]);
+
+  // Round 16 pairs use the rank of every round before it (rounds 1-15).
+  const rankedBefore15 = rankLeagueTeams(simulateLeagueTable(teams, 15, twoStageDay, division, season, undefined, recordedFirst));
+  const round16 = leagueRoundFixtures(teams, 15, twoStageDay, division, season, recordedFirst).map((fixture) => [fixture.homeId, fixture.awayId] as [string, string]);
+  assert.deepEqual(round16, expectedPairs(rankedBefore15, 15), 'round 16 pairs use the rank from rounds 1-15');
+
+  // Round 16 results change the table: the old #1 loses, the old #2 wins.
+  const recordedRound16: LeagueFixture[] = round16.map(([homeId, awayId]) => {
+    if (homeId === rankedBefore15[0]) return { round: 15, homeId, awayId, homeScore: 0, awayScore: 13 };
+    if (homeId === rankedBefore15[1]) return { round: 15, homeId, awayId, homeScore: 13, awayScore: 0 };
+    return { round: 15, homeId, awayId, homeScore: 12, awayScore: 12 };
+  });
+  const recordedThrough15: LeagueFixture[] = [...recordedFirst, ...recordedRound16];
+  const rankedBefore16 = rankLeagueTeams(simulateLeagueTable(teams, 16, twoStageDay, division, season, undefined, recordedThrough15));
+  assert.notDeepEqual(rankedBefore16, rankedBefore15, 'the table order changes after round 16');
+  assert.equal(rankedBefore16[0], rankedBefore15[1], 'round 17 starts with the new #1');
+
+  // Round 17 pairs and # numbers use the refreshed rank (rounds 1-16).
+  const round17 = leagueRoundFixtures(teams, 16, twoStageDay, division, season, recordedThrough15).map((fixture) => [fixture.homeId, fixture.awayId] as [string, string]);
+  assert.deepEqual(round17, expectedPairs(rankedBefore16, 16), 'round 17 pairs and ranks refresh from the current table');
+  assert.notDeepEqual(round17, expectedPairs(rankedBefore15, 16), 'round 17 does not reuse the old round 16 rank');
+
+  // Recorded rounds stay exactly as recorded; later rounds use the new rank.
+  const fullPlan = planLeagueRoundFixtures({
+    teams, round: 24, dayKey: twoStageDay, division, season,
+    existing: recordedThrough15,
+    frozenRounds: Array.from({ length: 16 }, (_, slot) => slot),
+  });
+  assert.deepEqual(
+    fullPlan.fixtures.filter((fixture) => fixture.round < 16),
+    recordedThrough15,
+    'recorded rounds 1-16 are not rewritten',
+  );
+  assert.deepEqual(roundPairs(fullPlan.fixtures, 16), round17, 'the full plan pairs round 17 by the refreshed rank');
+
+  // Every second-stage round uses all 16 clubs once with no duplicate pair.
+  for (let slot = 15; slot < 24; slot += 1) {
+    const fixtures = fullPlan.fixtures.filter((fixture) => fixture.round === slot);
+    assert.equal(fixtures.length, 8, `round ${slot + 1} has 8 fixtures`);
+    const clubs = new Set(fixtures.flatMap((fixture) => [fixture.homeId, fixture.awayId]));
+    assert.equal(clubs.size, 16, `round ${slot + 1} uses all 16 clubs exactly once`);
+    assert.ok(fixtures.every((fixture) => fixture.homeId !== fixture.awayId), `round ${slot + 1} has no self fixture`);
+    const pairKeys = fixtures.map((fixture) => [fixture.homeId, fixture.awayId].sort().join('|'));
+    assert.equal(new Set(pairKeys).size, 8, `round ${slot + 1} has no duplicate pair`);
+  }
+
+  // Auto planner (source and bundled shared JS) gives the same pairs.
+  const autoRows: AutoStandingRow[] = teams.map((team) => ({
+    division, clubId: team.id, userId: null, kind: 'bot', ovr: team.ovr,
+  }));
+  const toAutoRows = (fixtures: LeagueFixture[]): AutoFixtureRow[] => fixtures.map((fixture) => ({
+    division, round: fixture.round, homeId: fixture.homeId, awayId: fixture.awayId,
+    homeScore: fixture.homeScore, awayScore: fixture.awayScore,
+  }));
+  const sharedAuto = await import(pathToFileURL(join(process.cwd(), 'supabase/functions/_shared/leagueAutoFixtures.js')).href);
+  const autoRound16 = planAutoRoundFixtures({
+    teams: autoRows, fixtures: toAutoRows(recordedFirst), dayKey: twoStageDay, division, round: 15,
+  }).map((pair) => [pair.homeId, pair.awayId] as [string, string]);
+  assert.deepEqual(autoRound16, round16, 'auto round 16 pairs match the client plan');
+  const recordedAuto: AutoFixtureRow[] = toAutoRows(recordedThrough15);
+  for (let slot = 16; slot < 24; slot += 1) {
+    const clientPairs = roundPairs(fullPlan.fixtures, slot);
+    const autoPairs = planAutoRoundFixtures({
+      teams: autoRows, fixtures: recordedAuto, dayKey: twoStageDay, division, round: slot,
+    }).map((pair) => [pair.homeId, pair.awayId] as [string, string]);
+    const sharedPairs = sharedAuto.planAutoRoundFixtures({
+      teams: autoRows, fixtures: recordedAuto, dayKey: twoStageDay, division, round: slot,
+    }).map((pair: { homeId: string; awayId: string }) => [pair.homeId, pair.awayId] as [string, string]);
+    assert.deepEqual(autoPairs, clientPairs, `auto round ${slot + 1} pairs match the client plan`);
+    assert.deepEqual(sharedPairs, clientPairs, `shared JS round ${slot + 1} pairs match the client plan`);
+    recordedAuto.push(...toAutoRows(fullPlan.fixtures.filter((fixture) => fixture.round === slot)));
+  }
 }
 
 console.log('league reset tests passed');

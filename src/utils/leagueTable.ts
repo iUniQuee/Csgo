@@ -337,14 +337,71 @@ const storedFixtureScore = ({ homeScore, awayScore }: FixtureScores): FixtureSco
     : { homeScore, awayScore };
 };
 
-/** First 15 rounds (slots 0–14) of the day's unchanged round-robin, seeded. */
-const firstStageFixturesFor = (teams: LeagueTeam[], dayKey: string, division: number, season: number): LeagueFixture[] => {
+/** Same tie-break as the ranked second stage: points → RD → wins → OVR → id. */
+export const rankLeagueTeams = (teams: LeagueTeam[]): string[] =>
+  [...teams]
+    .sort((a, b) => b.points - a.points
+      || b.roundDiff - a.roundDiff
+      || b.wins - a.wins
+      || b.ovr - a.ovr
+      || a.id.localeCompare(b.id))
+    .map((team) => team.id);
+
+/**
+ * Rank the 16 clubs by every fixture played before `beforeSlot` (rounds
+ * 0..beforeSlot-1, including earlier second-stage rounds) with the same rules
+ * as the league table: points → round difference → wins → OVR → id.
+ */
+const rankTeamsBeforeSlot = (
+  teams: LeagueTeam[],
+  fixtures: Iterable<LeagueFixture>,
+  beforeSlot: number,
+): string[] => {
+  const table = teams.map(emptyTeamStats);
+  const byId = new Map(table.map((team) => [team.id, team]));
+  [...fixtures]
+    .filter((fixture) => fixture.round >= 0 && fixture.round < beforeSlot)
+    .sort((a, b) => a.round - b.round)
+    .forEach((fixture) => {
+      if (fixture.homeId === 'bye' || fixture.awayId === 'bye') return;
+      const home = byId.get(fixture.homeId);
+      const away = byId.get(fixture.awayId);
+      if (!home || !away || home === away) return;
+      applyFixture(home, away, fixture.homeScore, fixture.awayScore);
+    });
+  return rankLeagueTeams(table);
+};
+
+/** One second-stage round's pairs for a ranked order (`TWO_STAGE_RANK_PAIRS`). */
+const twoStagePairsFromRanking = (ranked: string[], slot: number): [string, string][] => {
+  const pattern = TWO_STAGE_RANK_PAIRS[slot - TWO_STAGE_START_SLOT] ?? [];
+  return pattern.flatMap(([homeRank, awayRank]) => {
+    const homeId = ranked[homeRank - 1];
+    const awayId = ranked[awayRank - 1];
+    return homeId && awayId ? [[homeId, awayId] as [string, string]] : [];
+  });
+};
+
+/**
+ * Generate every fixture of rounds 0..beforeSlot-1 in slot order. Rounds 1–15
+ * use the round-robin; each second-stage round is paired from the rank of all
+ * rounds played before it.
+ */
+const earlierFixturesFor = (
+  teams: LeagueTeam[],
+  beforeSlot: number,
+  dayKey: string,
+  division: number,
+  season: number,
+): LeagueFixture[] => {
   const schedule = buildSchedule(teams.map((team) => team.id));
   const byId = new Map(teams.map((team) => [team.id, team]));
   const fixtures: LeagueFixture[] = [];
-  const lastSlot = Math.min(TWO_STAGE_START_SLOT, schedule.length);
-  for (let slot = 0; slot < lastSlot; slot += 1) {
-    (schedule[slot] ?? []).forEach(([homeId, awayId]) => {
+  for (let slot = 0; slot < beforeSlot; slot += 1) {
+    const pairs = isTwoStageSlot(dayKey, slot)
+      ? twoStagePairsFromRanking(rankTeamsBeforeSlot(teams, fixtures, slot), slot)
+      : schedule[slot % Math.max(1, schedule.length)] ?? [];
+    pairs.forEach(([homeId, awayId]) => {
       if (homeId === 'bye' || awayId === 'bye') return;
       const home = byId.get(homeId);
       const away = byId.get(awayId);
@@ -358,9 +415,9 @@ const firstStageFixturesFor = (teams: LeagueTeam[], dayKey: string, division: nu
 };
 
 /**
- * Rank the 16 clubs by the first 15 rounds' recorded results (points →
- * round difference → wins → OVR, same as `sortLeague`) and pair the ranks by
- * the round's bracket. Teams joined later skip their pre-join rounds.
+ * Rank the clubs from every fixture before `slot` (rounds 0..slot-1) and pair
+ * the ranks by the round's bracket. Without supplied fixtures the earlier
+ * rounds are generated in order with the same engine.
  */
 const twoStagePairsFor = (
   teams: LeagueTeam[],
@@ -368,36 +425,11 @@ const twoStagePairsFor = (
   dayKey: string,
   division: number,
   season: number,
-  firstStage?: Iterable<LeagueFixture>,
+  earlier?: Iterable<LeagueFixture>,
 ): [string, string][] => {
-  const stage = firstStage ? [...firstStage] : firstStageFixturesFor(teams, dayKey, division, season);
-  const table = teams.map(emptyTeamStats);
-  const byId = new Map(table.map((team) => [team.id, team]));
-  stage
-    .filter((fixture) => fixture.round >= 0 && fixture.round < TWO_STAGE_START_SLOT)
-    .sort((a, b) => a.round - b.round)
-    .forEach((fixture) => {
-      if (fixture.homeId === 'bye' || fixture.awayId === 'bye') return;
-      const home = byId.get(fixture.homeId);
-      const away = byId.get(fixture.awayId);
-      if (!home || !away || home === away) return;
-      // Recorded fixtures are real played matches; joinRound only skips
-      // generated fixtures for a club that had not joined yet.
-      applyFixture(home, away, fixture.homeScore, fixture.awayScore);
-    });
-  const ranked = [...table]
-    .sort((a, b) => b.points - a.points
-      || b.roundDiff - a.roundDiff
-      || b.wins - a.wins
-      || b.ovr - a.ovr
-      || a.id.localeCompare(b.id))
-    .map((team) => team.id);
-  const pattern = TWO_STAGE_RANK_PAIRS[slot - TWO_STAGE_START_SLOT] ?? [];
-  const pairs = pattern.flatMap(([homeRank, awayRank]) => {
-    const homeId = ranked[homeRank - 1];
-    const awayId = ranked[awayRank - 1];
-    return homeId && awayId ? [[homeId, awayId] as [string, string]] : [];
-  });
+  const prior = earlier ? [...earlier] : earlierFixturesFor(teams, slot, dayKey, division, season);
+  const ranked = rankTeamsBeforeSlot(teams, prior, slot);
+  const pairs = twoStagePairsFromRanking(ranked, slot);
   if (pairs.length) return pairs;
   const schedule = buildSchedule(teams.map((team) => team.id));
   return schedule[slot % Math.max(1, schedule.length)] ?? [];
@@ -406,9 +438,9 @@ const twoStagePairsFor = (
 /**
  * The eight head-to-head fixtures of one :30 round for a 16-club division.
  * Rounds 1–15 use the unchanged round-robin `buildSchedule`; rounds 16–24 on a
- * day from 2026-12-17 use the ranked two-stage pairs from slots 0–14 results.
- * `firstStage` supplies the recorded/simulated slots 0–14; without it the
- * first stage is generated with the same fixture engine.
+ * day from 2026-12-17 use the ranked two-stage pairs from every round played
+ * before that slot (rounds 0..slot-1). `earlier` supplies those recorded or
+ * simulated fixtures; without it they are generated in order by the same engine.
  */
 export function leagueRoundFixtures(
   teams: LeagueTeam[],
@@ -416,13 +448,13 @@ export function leagueRoundFixtures(
   dayKey: string,
   division: number,
   season = INITIAL_SEASON,
-  firstStage?: Iterable<LeagueFixture>,
+  earlier?: Iterable<LeagueFixture>,
 ): LeagueFixture[] {
   const slot = clampInt(round, 0, SLOTS_PER_DAY - 1);
   const byId = new Map(teams.map((team) => [team.id, team]));
   let pairs: [string, string][];
   if (isTwoStageSlot(dayKey, slot)) {
-    pairs = twoStagePairsFor(teams, slot, dayKey, division, season, firstStage);
+    pairs = twoStagePairsFor(teams, slot, dayKey, division, season, earlier);
   } else {
     const schedule = buildSchedule(teams.map((team) => team.id));
     pairs = schedule[slot % Math.max(1, schedule.length)] ?? [];
@@ -501,9 +533,9 @@ export function planLeagueRoundFixtures(opts: {
   }
   const fixtures: LeagueFixture[] = [];
   const missing: LeagueFixture[] = [];
-  // Slots 0–14 results (recorded, or generated by the catch-up) rank the
-  // second stage. They are collected while the loop runs in slot order.
-  const firstStage: LeagueFixture[] = [];
+  // Every fixture before a slot (recorded, or generated by the catch-up) ranks
+  // that slot's second-stage pairs. Collected in slot order as the loop runs.
+  const earlier: LeagueFixture[] = [];
   for (let slot = fromRound; slot < rounds; slot += 1) {
     const recorded = existingByRound.get(slot);
     if (recorded && recorded.length) {
@@ -511,7 +543,7 @@ export function planLeagueRoundFixtures(opts: {
       // its pairs (a live result locked before the hourly pass) is topped up
       // with the remaining pairs for clubs that did not play this round yet.
       fixtures.push(...recorded);
-      if (slot < TWO_STAGE_START_SLOT) firstStage.push(...recorded);
+      earlier.push(...recorded);
       const used = new Set<string>();
       recorded.forEach((fixture) => {
         if (fixture.homeId === fixture.awayId) return;
@@ -524,7 +556,7 @@ export function planLeagueRoundFixtures(opts: {
         opts.dayKey,
         division,
         season,
-        isTwoStageSlot(opts.dayKey, slot) ? firstStage : undefined,
+        earlier,
       );
       fullRound.forEach((fixture) => {
         if (used.has(fixture.homeId) || used.has(fixture.awayId)) return;
@@ -535,7 +567,7 @@ export function planLeagueRoundFixtures(opts: {
         used.add(fixture.awayId);
         fixtures.push(fixture);
         missing.push(fixture);
-        if (slot < TWO_STAGE_START_SLOT) firstStage.push(fixture);
+        earlier.push(fixture);
       });
       continue;
     }
@@ -546,11 +578,11 @@ export function planLeagueRoundFixtures(opts: {
       opts.dayKey,
       division,
       season,
-      isTwoStageSlot(opts.dayKey, slot) ? firstStage : undefined,
+      earlier,
     ).filter((fixture) => eligibleForSlot(fixture, slot));
     fixtures.push(...generated);
     missing.push(...generated);
-    if (slot < TWO_STAGE_START_SLOT) firstStage.push(...generated);
+    earlier.push(...generated);
   }
   return { fixtures, missing };
 }
@@ -611,7 +643,7 @@ export function simulateLeagueTable(
       if (group) group.push(fixture); else recordedByRound.set(slot, [fixture]);
     }
   }
-  const firstStageFixtures: LeagueFixture[] = [];
+  const earlierFixtures: LeagueFixture[] = [];
   for (let slot = firstRound; slot < rounds; slot += 1) {
     const recordedRound = recordedByRound.get(slot);
     if (recordedRound && recordedRound.length) {
@@ -632,17 +664,15 @@ export function simulateLeagueTable(
           homeScore: fixture.homeScore, awayScore: fixture.awayScore,
         };
         applyFixture(home, away, recorded.homeScore, recorded.awayScore);
-        if (slot < TWO_STAGE_START_SLOT) {
-          firstStageFixtures.push({
-            round: slot, homeId: fixture.homeId, awayId: fixture.awayId,
-            homeScore: recorded.homeScore, awayScore: recorded.awayScore,
-          });
-        }
+        earlierFixtures.push({
+          round: slot, homeId: fixture.homeId, awayId: fixture.awayId,
+          homeScore: recorded.homeScore, awayScore: recorded.awayScore,
+        });
       });
       continue;
     }
     const pairs = isTwoStageSlot(dayKey, slot)
-      ? twoStagePairsFor(teams, slot, dayKey, division, season, firstStageFixtures)
+      ? twoStagePairsFor(teams, slot, dayKey, division, season, earlierFixtures)
       : schedule[slot % schedule.length] ?? [];
     pairs.forEach(([homeId, awayId]) => {
       if (homeId === 'bye' || awayId === 'bye') return;
@@ -668,9 +698,7 @@ export function simulateLeagueTable(
         awayCoachTactical: away.coachTactical,
       });
       applyFixture(home, away, homeScore, awayScore);
-      if (slot < TWO_STAGE_START_SLOT) {
-        firstStageFixtures.push({ round: slot, homeId, awayId, homeScore, awayScore });
-      }
+      earlierFixtures.push({ round: slot, homeId, awayId, homeScore, awayScore });
     });
   }
   return table;
