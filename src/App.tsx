@@ -3159,7 +3159,7 @@ const PACK_DESCRIPTIONS: Record<PackId, { description: string; odds: string }> =
     odds: '65.0% Uncommon (60–69 OVR) · 28.0% Rare (70–79 OVR) · 6.0% Legendary (80–84 OVR) · 0.7% Epic (85–89 OVR) · 0.3% Mythic (90–92 OVR) · Serial chance: Epic 25%, Mythic 20% (Standard unnumbered base)',
   },
   legend: {
-    description: 'Elite player cards. A lucky pull is numbered from that player\'s unused numbers, or 1 of 1 (one copy per champion, never unnumbered).',
+    description: 'Elite player cards. Lucky pulls are numbered or 1 of 1 (one copy per champion).',
     odds: '52.0% Legendary (80–84 OVR) · 45.0% Epic (85–89 OVR) · 2.1% Mythic (90–92 OVR) · 0.5% Wonderkid (93–94 OVR) · 0.3% OTW (95–96 OVR) · 0.1% 1 of 1 (99 OVR · 9 official champions) · Serial chance: Epic 25%, Mythic 20%, Wonderkid 15%, OTW 10% (Standard unnumbered base; 1 of 1 one copy per champion)',
   },
 
@@ -7268,7 +7268,7 @@ function StorePage({ coins, level, dailyReadyAt, onBuyPack, rosterSync, streak, 
   const remaining = Math.max(0, dailyReadyAt - now);
   const dailyReady = remaining === 0;
   return <>
-    <PageTitle eyebrow="STORE / PACKS" title="Store / Packs"  action={<HltvSyncBadge sync={rosterSync} />} />
+    <PageTitle title="Store / Packs"  action={<HltvSyncBadge sync={rosterSync} />} />
     <DailyStreakBar streak={streak} today={dayKeyOf(now)} yesterday={dayKeyOf(now - 86400000)} onClaim={onClaimStreak} />
     {discountPct > 0 && <div className="vip-strip"><Percent size={15} /><strong>{t('MANAGER STORE DISCOUNT')}</strong><span>{t('Level')} {level} {t('manager')}: {t('every pack is')} {Math.round(discountPct * 100)}% {t('cheaper')} ({storeDiscountLabel(level)}).</span></div>}
     <div className="pack-grid pack-grid-five">
@@ -7276,7 +7276,7 @@ function StorePage({ coins, level, dailyReadyAt, onBuyPack, rosterSync, streak, 
         const price = Math.round(pack.price * (1 - discountPct));
         const cooling = pack.id === 'daily' && !dailyReady;
         const disabled = pack.id === 'daily' ? !dailyReady : coins < price;
-        return <PackProduct key={pack.id} pack={pack} price={price} discountPct={discountPct} disabled={disabled} bulkDisabled={coins < price * 5} cooldownLabel={cooling ? countdownLabel(remaining) : undefined} onBuy={() => onBuyPack(pack.id)} onBuyBulk={pack.bulk ? () => onBuyPack(pack.id, 5) : undefined} />;
+        return <PackProduct key={pack.id} pack={pack} price={price} discountPct={discountPct} disabled={disabled} insufficientCoins={pack.id !== 'daily' && coins < price} bulkDisabled={coins < price * 5} cooldownLabel={cooling ? countdownLabel(remaining) : undefined} onBuy={() => onBuyPack(pack.id)} onBuyBulk={pack.bulk ? () => onBuyPack(pack.id, 5) : undefined} />;
       })}
     </div>
   </>;
@@ -7328,7 +7328,7 @@ function PackFoil({ pack, icon }: { pack: PackDefinition; icon: ReactNode }) {
   </div>;
 }
 
-function PackProduct({ pack, price, discountPct, disabled, bulkDisabled, cooldownLabel, onBuy, onBuyBulk }: { pack: PackDefinition; price: number; discountPct: number; disabled: boolean; bulkDisabled?: boolean; cooldownLabel?: string; onBuy: () => void; onBuyBulk?: () => void }) {
+function PackProduct({ pack, price, discountPct, disabled, insufficientCoins, bulkDisabled, cooldownLabel, onBuy, onBuyBulk }: { pack: PackDefinition; price: number; discountPct: number; disabled: boolean; insufficientCoins?: boolean; bulkDisabled?: boolean; cooldownLabel?: string; onBuy: () => void; onBuyBulk?: () => void }) {
   const { t } = useI18n();
   const config = tierLook(pack.tier);
   const accent = pack.color ?? config.color;
@@ -7348,6 +7348,7 @@ function PackProduct({ pack, price, discountPct, disabled, bulkDisabled, cooldow
         <button className={`buy-button ${onBuyBulk ? 'w-full py-3' : ''}`} disabled={disabled} onClick={onBuy}>{isDaily ? <Gift size={15} /> : <Coins size={15} />}{isDaily ? t('FREE') : price.toLocaleString()}<span>{cooldownLabel ? `${t('READY IN')} ${cooldownLabel}` : isDaily ? t('CLAIM PACK') : t('BUY PACK')}</span></button>
         {onBuyBulk && <button className="buy-button buy-bulk w-full py-2.5" disabled={bulkDisabled} onClick={onBuyBulk} title={`${t('Open 5 packs for')} ${(price * 5).toLocaleString()} ${t('coins')}`}><span>{t('BUY 5×')}</span><b>{(price * 5).toLocaleString()}</b></button>}
       </div>
+      {insufficientCoins && <small className="pack-insufficient-coins">{t('Not enough coins for this pack')}</small>}
       {discountPct > 0 && pack.price > 0 && <small className="pack-vip">{t('MANAGER')} −{Math.round(discountPct * 100)}% <s>{pack.price.toLocaleString()}</s></small>}
       {isDaily && <small className="pack-cooldown">{cooldownLabel ? t('One free pack every 24 hours') : t('Free pack ready to claim')}</small>}
     </div>
@@ -7426,7 +7427,10 @@ function ClubPage({ coins, owned, albumLocks, albumBonusClubs, albumCoachBonusCl
   const { t } = useI18n();
   const [view, setView] = useState<'owned' | 'catalog' | 'coaches' | 'teams' | 'trade'>('owned');
   const [tierFilter, setTierFilter] = useState<CardTagName | 'All'>('All');
-  const [roleFilter, setRoleFilter] = useState<Role | 'All'>('All');
+  const [roleFilter, setRoleFilter] = useState<Role | 'All' | 'COACH'>('All');
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [sortByOvr, setSortByOvr] = useState(false);
+  const [evolveOnly, setEvolveOnly] = useState(false);
   const [query, setQuery] = useState('');
   const [sellTarget, setSellTarget] = useState<OwnedCard | null>(null);
   const [coachSellTarget, setCoachSellTarget] = useState<CoachCard | null>(null);
@@ -7438,8 +7442,9 @@ function ClubPage({ coins, owned, albumLocks, albumBonusClubs, albumCoachBonusCl
   const albumLockedIds = new Set(Object.values(albumLocks));
   // Album copies are vaulted: they are not part of the working inventory.
   const inventory = owned.filter((card) => !albumLockedIds.has(card.instanceId));
+  const canEvolveCard = (card: OwnedCard): boolean => !card.myPro && cardPower(card).ovr < 99 && cardLevel(card.level) < CARD_MAX_LEVEL;
   const filtered = inventory
-    .filter((card) => (tierFilter === 'All' || ownedCardTag(card).name === tierFilter) && (roleFilter === 'All' || card.role === roleFilter) && card.name.toLowerCase().includes(query.toLowerCase()))
+    .filter((card) => (tierFilter === 'All' || ownedCardTag(card).name === tierFilter) && (roleFilter === 'All' || (roleFilter !== 'COACH' && card.role === roleFilter)) && (!evolveOnly || canEvolveCard(card)) && card.name.toLowerCase().includes(query.toLowerCase()))
     .sort((a, b) => cardPower(b).ovr - cardPower(a).ovr || a.name.localeCompare(b.name));
   // The active lineup is pinned to the top row in role order, ahead of any
   // OVR sort; the rest of My Cards follows as usual.
@@ -7453,13 +7458,18 @@ function ClubPage({ coins, owned, albumLocks, albumBonusClubs, albumCoachBonusCl
     (right.instanceId === coachCard ? 1 : 0) - (left.instanceId === coachCard ? 1 : 0)
     || coachStarCount(right.stars) - coachStarCount(left.stars)
     || right.ovr - left.ovr);
+  const sortedCards = sortByOvr ? filtered : orderedCards;
+  const visibleCoaches = (roleFilter === 'All' || roleFilter === 'COACH')
+    ? orderedCoaches.filter((coach) => !evolveOnly || Boolean(coachNextStar(coachStarCount(coachStars[coach.instanceId ?? '']))))
+    : [];
+  if (sortByOvr) visibleCoaches.sort((left, right) => right.ovr - left.ovr || left.name.localeCompare(right.name));
   const ownedTotal = inventory.length + orderedCoaches.length;
   const addToSquad = (card: OwnedCard): void => { if (Object.values(squad).includes(card.instanceId)) return; setSquad({ ...squad, [card.role]: card.instanceId }); };
   const ownedIds = new Set(owned.map((card) => card.id));
   const activeCardIds = new Set(Object.values(squad).filter(Boolean));
   const isProtectedCard = (card: OwnedCard): boolean => card.myPro || activeCardIds.has(card.instanceId) || card.id === coachCard || albumLockedIds.has(card.instanceId);
   const completedClubs = CLUB_GROUPS.filter((club) => club.players.every((player) => Boolean(albumLocks[player.id]))).length;
-  return <><PageTitle eyebrow="YOUR COLLECTION" title="Collection" subtitle={view === 'owned' ? undefined : view === 'teams' ? t('Complete all five players in the Album to earn 1,500 coins and unlock that club crest. Add its head coach for the 6/6 bonus.') : view === 'trade' ? undefined : `${t('Explore every player available in the')} ${catalogPlayerTotal}-${t('card database.')}`} action={<div className="club-tabs"><button className={view === 'owned' ? 'active' : ''} onClick={() => setView('owned')}>{t('My Owned Cards')} <span>{ownedTotal}</span></button><button className={view === 'trade' ? 'active' : ''} onClick={() => setView('trade')}>{t('Trade-Up')} <span>10 → 1</span></button><button className={view === 'catalog' ? 'active' : ''} onClick={() => setView('catalog')}>{t('All Players Catalog')} <span>{catalogPlayerTotal}</span></button><button className={view === 'teams' ? 'active' : ''} onClick={() => setView('teams')}>{t('Teams')} <span>{completedClubs}/{CLUB_GROUPS.length}</span></button></div>} />{view === 'owned' ? <><div className="club-toolbar"><div className="search-box"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('Search player...')} /></div><Filter size={14} className="text-slate-500" /><div className="pill-row"><button className={`filter-pill ${tierFilter === 'All' ? 'active' : ''}`} onClick={() => setTierFilter('All')}>{t('All')}<span>{ownedTotal}</span></button>{CARD_TAG_FILTER_ORDER.map((tag) => <button key={tag.name} className={`filter-pill is-tag ${tierFilter === tag.name ? 'active' : ''}`} style={{ '--tag-color': tag.color } as React.CSSProperties} onClick={() => setTierFilter(tag.name)}>{t(tag.name)}<span>{inventory.filter((card) => ownedCardTag(card).name === tag.name).length}</span></button>)}</div><div className="pill-row">{(['All', ...roles] as (Role | 'All')[]).map((role) => <button key={role} className={`filter-pill ${roleFilter === role ? 'active' : ''}`} onClick={() => setRoleFilter(role)}>{role === 'All' ? t('All') : t(roleLabel(role))}</button>)}</div></div>{(orderedCards.length > 0 || orderedCoaches.length > 0) ? <div className="club-grid">{orderedCards.map((card) => <div className={`club-item${Boolean(albumLocks[card.id]) && albumLocks[card.id] !== card.instanceId ? ' has-album-mark' : ''}`} key={card.instanceId}>{Boolean(albumLocks[card.id]) && albumLocks[card.id] !== card.instanceId && <span className="album-duplicate-mark" title={t('Already in Album')} aria-label={t('Already in Album')}><BadgeCheck size={11} strokeWidth={2.6} /></span>}<FutCard card={card} compact isNew={newCardIds.includes(card.instanceId)} onClick={() => setInspect(card)} /><div className="club-actions"><button onClick={() => addToSquad(card)} className={Object.values(squad).includes(card.instanceId) ? 'active' : ''}>{Object.values(squad).includes(card.instanceId) ? <BadgeCheck size={14} /> : <Shield size={14} />} {Object.values(squad).includes(card.instanceId) ? t('In Squad') : t('Add to Squad')}</button>{!card.myPro && cardPower(card).ovr < 99 && cardLevel(card.level) < CARD_MAX_LEVEL && <button onClick={() => setEvolveTarget(card)} className="upgrade-button"><Star size={13} /> {t('Evolve')} <b>★{cardLevel(card.level) + 1}</b></button>}{!isProtectedCard(card) && <button onClick={() => setSellTarget(card)} className="sell-button"><Coins size={13} /> {t('Quick Sell')} +{quickSellValue(card).toLocaleString()}</button>}</div></div>)}{orderedCoaches.map((coach) => {
+  return <><PageTitle eyebrow="YOUR COLLECTION" title="Collection" subtitle={view === 'owned' ? undefined : view === 'teams' ? t('Complete all five players in the Album to earn 1,500 coins and unlock that club crest. Add its head coach for the 6/6 bonus.') : view === 'trade' ? undefined : `${t('Explore every player available in the')} ${catalogPlayerTotal}-${t('card database.')}`} action={<div className="club-tabs"><button className={view === 'owned' ? 'active' : ''} onClick={() => setView('owned')}>{t('My Owned Cards')} <span>{ownedTotal}</span></button><button className={view === 'trade' ? 'active' : ''} onClick={() => setView('trade')}>{t('Trade-Up')} <span>10 → 1</span></button><button className={view === 'catalog' ? 'active' : ''} onClick={() => setView('catalog')}>{t('All Players Catalog')} <span>{catalogPlayerTotal}</span></button><button className={view === 'teams' ? 'active' : ''} onClick={() => setView('teams')}>{t('Teams')} <span>{completedClubs}/{CLUB_GROUPS.length}</span></button></div>} />{view === 'owned' ? <><div className="club-toolbar"><div className="search-box"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('Search player...')} /></div><div className="club-filter-wrap"><button type="button" className={`club-filter-trigger${filterOpen ? ' is-open' : ''}${(sortByOvr || evolveOnly) ? ' has-active' : ''}`} onClick={() => setFilterOpen((open) => !open)} aria-label={t('Filter')} aria-expanded={filterOpen}><Filter size={14} /></button>{filterOpen && <><div className="club-filter-backdrop" onClick={() => setFilterOpen(false)} /><div className="club-filter-menu" role="menu"><button type="button" role="menuitemcheckbox" aria-checked={sortByOvr} className={`club-filter-option${sortByOvr ? ' active' : ''}`} onClick={() => setSortByOvr((on) => !on)}><span>{t('Sort by OVR (High to Low)')}</span>{sortByOvr && <Check size={13} />}</button><button type="button" role="menuitemcheckbox" aria-checked={evolveOnly} className={`club-filter-option${evolveOnly ? ' active' : ''}`} onClick={() => setEvolveOnly((on) => !on)}><span>{t('Show only evolvable cards')}</span>{evolveOnly && <Check size={13} />}</button></div></>}</div><div className="pill-row"><button className={`filter-pill ${tierFilter === 'All' ? 'active' : ''}`} onClick={() => setTierFilter('All')}>{t('All')}<span>{ownedTotal}</span></button>{CARD_TAG_FILTER_ORDER.map((tag) => { const tagCount = inventory.filter((card) => ownedCardTag(card).name === tag.name).length; return <button key={tag.name} className={`filter-pill is-tag ${tierFilter === tag.name ? 'active' : ''}`} style={{ '--tag-color': tag.color } as React.CSSProperties} onClick={() => setTierFilter(tag.name)} disabled={tagCount === 0} aria-disabled={tagCount === 0}>{t(tag.name)}<span>{tagCount}</span></button>; })}</div><div className="pill-row">{(['All', ...roles, 'COACH'] as (Role | 'All' | 'COACH')[]).map((role) => <button key={role} className={`filter-pill ${roleFilter === role ? 'active' : ''}`} onClick={() => setRoleFilter(role)}>{role === 'All' ? t('All') : role === 'COACH' ? t('COACH') : t(roleLabel(role))}</button>)}</div></div>{(sortedCards.length > 0 || visibleCoaches.length > 0) ? <div className="club-grid">{sortedCards.map((card) => <div className={`club-item${Boolean(albumLocks[card.id]) && albumLocks[card.id] !== card.instanceId ? ' has-album-mark' : ''}`} key={card.instanceId}>{activeCardIds.has(card.instanceId) && <span className="squad-card-badge" title={t('In Squad')} aria-label={t('In Squad')}><BadgeCheck size={13} strokeWidth={2.6} /></span>}{Boolean(albumLocks[card.id]) && albumLocks[card.id] !== card.instanceId && <span className="album-duplicate-mark" title={t('Already in Album')} aria-label={t('Already in Album')}><BadgeCheck size={11} strokeWidth={2.6} /></span>}<FutCard card={card} compact isNew={newCardIds.includes(card.instanceId)} onClick={() => setInspect(card)} /><div className="club-actions">{canEvolveCard(card) && <button onClick={() => setEvolveTarget(card)} className="upgrade-button"><Star size={13} /> {t('Evolve')} <b>★{cardLevel(card.level) + 1}</b></button>}{!isProtectedCard(card) && <button onClick={() => setSellTarget(card)} className="sell-button"><Coins size={13} /> {t('Quick Sell')} +{quickSellValue(card).toLocaleString()}</button>}</div></div>)}{visibleCoaches.map((coach) => {
           const equipped = coach.instanceId === coachCard;
           const nextStar = coachNextStar(coachStarCount(coachStars[coach.instanceId ?? '']));
           return <div className="club-item" key={coach.instanceId ?? coach.id}>
