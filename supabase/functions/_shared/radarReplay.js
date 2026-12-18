@@ -1185,7 +1185,13 @@ var replanAfterDeath = (agents, map, fallen, c4) => {
 };
 var advanceRadar = (state, map, ours, theirs, economy, tactic, swapSides = false, elapsedMs = 250, rng = Math.random, powerContext, now = Date.now()) => {
   const ourSideNow = powerContext?.ourSide ?? (swapSides ? "t" : "ct");
-  const powerOf = (agent, lastMan) => slotPower(agent, agent.slot, lastMan) + chemistryPower(powerContext?.chemistry ?? 0) + coachPower(powerContext?.coachTactical ?? 0);
+  const sideAwarePower = powerContext?.opponentChemistry !== void 0 || powerContext?.opponentCoachTactical !== void 0;
+  const powerOf = (agent, lastMan) => {
+    const ours2 = agent.side === ourSideNow;
+    const chemistry = sideAwarePower && !ours2 ? powerContext?.opponentChemistry ?? 0 : powerContext?.chemistry ?? 0;
+    const coachTactical = sideAwarePower && !ours2 ? powerContext?.opponentCoachTactical ?? 0 : powerContext?.coachTactical ?? 0;
+    return slotPower(agent, agent.slot, lastMan) + chemistryPower(chemistry) + coachPower(coachTactical);
+  };
   const edgeOf = (agent, clutch2) => {
     const ours2 = agent.side === ourSideNow;
     const stance = ours2 ? tactic : powerContext?.opponentTactic ?? "Balanced";
@@ -1902,7 +1908,7 @@ var advanceRadar = (state, map, ours, theirs, economy, tactic, swapSides = false
       let type;
       let weapon;
       if (ctSees && tSees) {
-        const antiEco = tactic === "Defensive" && economy.theirs === "Eco" ? 7 : 0;
+        const antiEco = sideAwarePower ? (ourSideNow === "ct" ? tactic : powerContext?.opponentTactic ?? "Balanced") === "Defensive" && (ourSideNow === "ct" ? economy.theirs : economy.ours) === "Eco" ? 7 : 0 : tactic === "Defensive" && economy.theirs === "Eco" ? 7 : 0;
         const liveCt = agents.filter((agent) => agent.side === "ct" && agent.alive).length;
         const liveT = agents.filter((agent) => agent.side === "t" && agent.alive).length;
         const ctRating = duelRating(pair.ct, pair.t, pair.gap, false) + (pair.ct.holding ? 4 : 2) + antiEco;
@@ -2046,8 +2052,446 @@ function roundMvp(kills, winnerSide, roster) {
 // src/utils/liveMatchPlan.ts
 var isLiveMatchDecided = (score) => score.us + score.them <= 24 ? score.us >= 13 || score.them >= 13 : Math.max(score.us, score.them) >= 16 && Math.abs(score.us - score.them) >= 2;
 
+// src/data/cardTags.ts
+var tag = (name, color, min, max, gem, serialTotal, accent) => ({
+  name,
+  color,
+  ...accent ? { accent } : {},
+  soft: `${color}26`,
+  slug: name.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
+  min,
+  max,
+  gem,
+  ...serialTotal ? { serialTotal } : {}
+});
+var CARD_TAGS = [
+  tag("Common", "#b5703a", 40, 54, "Bronze"),
+  tag("Uncommon", "#c3cbd9", 55, 69, "Silver"),
+  tag("Rare", "#4ade80", 70, 79, "Emerald"),
+  tag("Legendary", "#f5c451", 80, 84, "Gold"),
+  tag("Epic", "#b91c1c", 85, 89, "Ruby", 149),
+  tag("Mythic", "#a855f7", 90, 92, "Amethyst", 99),
+  tag("Wonderkid", "#3b82f6", 93, 94, "Diamond", 75),
+  tag("OTW", "#ef4444", 95, 96, "Pink Diamond", 25),
+  tag("1 of 1", "#f8fafc", 99, 99, "Dark Matter", void 0, "#fbbf24")
+];
+var TAG_BY_NAME = new Map(CARD_TAGS.map((entry) => [entry.name, entry]));
+var tagNamed = (name) => TAG_BY_NAME.get(name) ?? CARD_TAGS[0];
+var cardTagFor = (ovr) => {
+  const rating = Number.isFinite(ovr) ? Math.round(ovr) : CARD_TAGS[0].min;
+  if (rating >= 99) return tagNamed("1 of 1");
+  if (rating >= 97) return tagNamed("OTW");
+  if (rating >= 95) return tagNamed("OTW");
+  if (rating >= 93) return tagNamed("Wonderkid");
+  if (rating >= 90) return tagNamed("Mythic");
+  if (rating >= 85) return tagNamed("Epic");
+  if (rating >= 80) return tagNamed("Legendary");
+  if (rating >= 70) return tagNamed("Rare");
+  if (rating >= 55) return tagNamed("Uncommon");
+  return tagNamed("Common");
+};
+var isOneOfOneCard = (card) => Boolean(card.oneOfOne) || card.rarity === "1 of 1" || String(card.serial ?? "").toUpperCase() === "1 OF 1";
+var cardTagForCard = (card) => {
+  const rating = Number.isFinite(card.ovr) ? Math.round(card.ovr) : 40;
+  if (card.myPro) return cardTagFor(Math.min(96, rating));
+  if (isOneOfOneCard(card)) return tagNamed("1 of 1");
+  if (rating >= 97) return tagNamed("OTW");
+  return cardTagFor(rating);
+};
+var CARD_TAG_FILTER_ORDER = [...CARD_TAGS].reverse();
+
+// src/utils/cardStats.ts
+var CARD_STAT_AXES = ["aim", "rfl", "sns", "clt"];
+var MIN_STAT_SPREAD = 12;
+var MIN_STAT = 1;
+var MAX_STAT = 99;
+var ROLE_PROFILE = {
+  AWPer: { aim: 10, rfl: -11, sns: -4, clt: 5 },
+  Entry: { aim: 9, rfl: 6, sns: -8, clt: -7 },
+  IGL: { aim: -9, rfl: -7, sns: 10, clt: 6 },
+  Rifler: { aim: 8, rfl: 5, sns: -7, clt: -6 },
+  Lurker: { aim: -7, rfl: 6, sns: 8, clt: -7 }
+};
+var normalizeCardRole = (role) => role === "Support" ? "Lurker" : role === "AWPer" || role === "Entry" || role === "IGL" || role === "Rifler" || role === "Lurker" ? role : "Rifler";
+var profileFor = (role) => ROLE_PROFILE[normalizeCardRole(role)];
+var hash32 = (value) => {
+  let hash = 2166136261;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  hash ^= hash >>> 15;
+  hash = Math.imul(hash, 2246822507);
+  hash ^= hash >>> 13;
+  return hash >>> 0;
+};
+var clampStat = (value) => Math.max(MIN_STAT, Math.min(MAX_STAT, Math.round(value)));
+var spreadOf = (values) => Math.max(...values) - Math.min(...values);
+var indexOfMax = (values) => values.indexOf(Math.max(...values));
+var indexOfMin = (values) => values.indexOf(Math.min(...values));
+var roleSubStats = (ovr, role, seed) => {
+  const base = clampStat(Number(ovr) || 1);
+  const profile = profileFor(role);
+  const key = `${typeof seed === "number" ? "n" : "s"}:${seed}`;
+  const offsets = CARD_STAT_AXES.map((axis) => profile[axis] + (hash32(`${key}#${axis}`) >>> 11) % 7 - 3);
+  const drift = Math.round(offsets.reduce((sum, value) => sum + value, 0) / offsets.length);
+  const wanted = offsets.map((offset) => base + offset - drift);
+  const slide = Math.min(0, MAX_STAT - Math.max(...wanted)) + Math.max(0, MIN_STAT - Math.min(...wanted));
+  const values = wanted.map((value) => clampStat(value + slide));
+  for (let guard = 0; guard < 4 * MAX_STAT && spreadOf(values) < MIN_STAT_SPREAD; guard += 1) {
+    const high = indexOfMax(values);
+    const low = indexOfMin(values);
+    if (values[high] < MAX_STAT) values[high] += 1;
+    else if (values[low] > MIN_STAT) values[low] -= 1;
+    else break;
+  }
+  const priority = CARD_STAT_AXES.map((_, index) => index).sort((left, right) => profile[CARD_STAT_AXES[right]] - profile[CARD_STAT_AXES[left]]);
+  const fits = (next) => spreadOf(next) >= MIN_STAT_SPREAD && new Set(next).size === next.length;
+  let difference = 4 * base - values.reduce((sum, value) => sum + value, 0);
+  while (difference !== 0) {
+    let changed = false;
+    for (const index of priority) {
+      if (difference > 0 && values[index] < MAX_STAT) {
+        const next = [...values];
+        next[index] += 1;
+        if (!fits(next)) continue;
+        values[index] += 1;
+        difference -= 1;
+        changed = true;
+      } else if (difference < 0 && values[index] > MIN_STAT) {
+        const next = [...values];
+        next[index] -= 1;
+        if (!fits(next)) continue;
+        values[index] -= 1;
+        difference += 1;
+        changed = true;
+      }
+      if (difference === 0) break;
+    }
+    if (!changed) break;
+  }
+  for (let guard = 0; guard < 2 * MAX_STAT && new Set(values).size < values.length; guard += 1) {
+    const index = [...priority].reverse().find((axis) => values.some((value, other) => other !== axis && value === values[axis]));
+    if (index === void 0) break;
+    let moved = false;
+    for (const delta of [-1, 1]) {
+      const candidate = values[index] + delta;
+      if (candidate < MIN_STAT || candidate > MAX_STAT) continue;
+      if (values.some((value, other) => other !== index && value === candidate)) continue;
+      const next = [...values];
+      next[index] = candidate;
+      if (spreadOf(next) < MIN_STAT_SPREAD) continue;
+      values[index] = candidate;
+      moved = true;
+      break;
+    }
+    if (!moved) break;
+  }
+  return { aim: values[0], rfl: values[1], sns: values[2], clt: values[3] };
+};
+
+// src/utils/leagueLineup.ts
+var LEAGUE_ROLES = ["Entry", "AWPer", "IGL", "Rifler", "Lurker"];
+var CHEM_ROLE_POINTS = 24;
+var CHEM_LINK_POINTS = { team: 8, country: 5, region: 2, myPro: 5 };
+var CHEM_REGION = {
+  SK: "Europe/CIS",
+  UA: "Europe/CIS",
+  RU: "Europe/CIS",
+  DE: "Europe/CIS",
+  PL: "Europe/CIS",
+  RO: "Europe/CIS",
+  IL: "Europe/CIS",
+  LT: "Europe/CIS",
+  FI: "Europe/CIS",
+  DK: "Europe/CIS",
+  HU: "Europe/CIS",
+  EE: "Europe/CIS",
+  BA: "Europe/CIS",
+  FR: "Europe/CIS",
+  LV: "Europe/CIS",
+  NO: "Europe/CIS",
+  SE: "Europe/CIS",
+  TR: "Europe/CIS",
+  PT: "Europe/CIS",
+  BY: "Europe/CIS",
+  GB: "Europe/CIS",
+  MK: "Europe/CIS",
+  ES: "Europe/CIS",
+  CZ: "Europe/CIS",
+  GR: "Europe/CIS",
+  RS: "Europe/CIS",
+  XK: "Europe/CIS",
+  MN: "Asia-Pacific",
+  KZ: "Asia-Pacific",
+  AU: "Asia-Pacific",
+  CN: "Asia-Pacific",
+  BR: "Americas",
+  CA: "Americas",
+  US: "Americas",
+  AR: "Americas",
+  GT: "Americas"
+};
+var clamp4 = (value, min, max) => Math.min(max, Math.max(min, value));
+var finite = (value) => {
+  const number = typeof value === "string" && value.trim() !== "" ? Number(value) : value;
+  return typeof number === "number" && Number.isFinite(number) ? number : null;
+};
+var asRecord = (value) => value && typeof value === "object" && !Array.isArray(value) ? value : null;
+var normalizeRole = (role, fallback) => {
+  if (role === "Support") return "Lurker";
+  return LEAGUE_ROLES.includes(String(role)) ? role : fallback;
+};
+var regionFor = (country) => CHEM_REGION[country.trim().toUpperCase()] ?? "";
+var MY_PRO_TRAIT_BONUS = {
+  "Tactical Genius": { aim: 0, rfl: 0, sns: 0, clt: 0, chem: 5 },
+  "Clutch Master": { aim: 0, rfl: 0, sns: 0, clt: 3, chem: 0 },
+  "Entry Demon": { aim: 0, rfl: 3, sns: 0, clt: 0, chem: 0 },
+  Deadeye: { aim: 3, rfl: 0, sns: 0, clt: 0, chem: 0 }
+};
+var myProTraitsFor = (card) => {
+  const stored = Array.isArray(card.myProTraits) ? card.myProTraits.filter((trait) => typeof trait === "string") : [];
+  const derived = [];
+  if ((finite(card.wins) ?? 0) >= 100) derived.push("Tactical Genius");
+  if ((finite(card.myProClutches) ?? 0) >= 50) derived.push("Clutch Master");
+  if ((finite(card.myProPicks) ?? 0) >= 250) derived.push("Entry Demon");
+  if ((finite(card.kills) ?? 0) >= 500) derived.push("Deadeye");
+  return [.../* @__PURE__ */ new Set([...stored, ...derived])];
+};
+var myProBonuses = (traits) => traits.reduce((sum, trait) => {
+  const bonus = MY_PRO_TRAIT_BONUS[trait];
+  if (!bonus) return sum;
+  return { aim: sum.aim + bonus.aim, rfl: sum.rfl + bonus.rfl, sns: sum.sns + bonus.sns, clt: sum.clt + bonus.clt, chem: sum.chem + bonus.chem };
+}, { aim: 0, rfl: 0, sns: 0, clt: 0, chem: 0 });
+var perkTier = (level, slot) => slot === 1 ? level >= 30 ? 3 : level >= 15 ? 2 : 1 : level >= 40 ? 3 : level >= 20 ? 2 : 1;
+var perkScale = (level, slot, values) => values[perkTier(level, slot) - 1];
+var readPerks = (row, saveData) => {
+  if (Array.isArray(row.perks)) return row.perks.filter((perk) => typeof perk === "string");
+  const profile = asRecord(saveData?.profile);
+  const legacy = [profile?.perk, profile?.perk2].filter((perk) => typeof perk === "string");
+  if (legacy.length) return legacy;
+  return Array.isArray(saveData?.perks) ? (saveData?.perks).filter((perk) => typeof perk === "string") : [];
+};
+var readCards = (row, saveData) => {
+  const lists = [
+    row.owned_cards,
+    saveData?.owned,
+    saveData?.ownedCards,
+    saveData?.cards
+  ];
+  const cards = [];
+  const seen = /* @__PURE__ */ new Set();
+  lists.forEach((list) => {
+    if (!Array.isArray(list)) return;
+    list.forEach((entry) => {
+      const card = asRecord(entry);
+      if (!card) return;
+      const typed = card;
+      const key = String(typed.instanceId ?? typed.id ?? typed.name ?? "");
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      cards.push(typed);
+    });
+  });
+  return cards;
+};
+var coachBonusesFor = (ovr) => ovr <= 54 ? { chemBonus: 1, tacticalBonus: 0 } : ovr <= 64 ? { chemBonus: 2, tacticalBonus: 0 } : ovr <= 79 ? { chemBonus: 3, tacticalBonus: 1 } : ovr <= 87 ? { chemBonus: 4, tacticalBonus: 1 } : { chemBonus: 5, tacticalBonus: 2 };
+var readCoach = (saveData) => {
+  if (!saveData) return { chemBonus: 0, tacticalBonus: 0 };
+  const owned = Array.isArray(saveData.ownedCoaches) ? saveData.ownedCoaches : [];
+  const copies = owned.flatMap((entry) => {
+    if (typeof entry === "string") return [{ id: entry, instanceId: entry }];
+    const record = asRecord(entry);
+    return record ? [record] : [];
+  });
+  if (!copies.length) return { chemBonus: 0, tacticalBonus: 0 };
+  const wanted = [saveData.coachCard, saveData.coachId, saveData.coach, saveData.activeCoach, saveData.equippedCoach].filter((value) => typeof value === "string" && Boolean(value.trim()));
+  const copy = wanted.flatMap((key) => copies.filter((entry) => entry.instanceId === key || entry.id === key))[0] ?? copies[0];
+  const copyId = typeof copy.instanceId === "string" ? copy.instanceId : "";
+  const id = typeof copy.id === "string" ? copy.id : "";
+  const starsMap = asRecord(saveData.coachStars ?? saveData.activeCoachStars) ?? {};
+  const starsRaw = finite(starsMap[copyId]) ?? finite(starsMap[id]) ?? finite(copy.stars) ?? 1;
+  const stars = clamp4(Math.floor(starsRaw), 1, 5);
+  const extra = stars - 1;
+  const baseChem = finite(copy.chemBonus);
+  const baseTact = finite(copy.tacticalBonus);
+  const baseOvr = finite(copy.ovr) ?? 42;
+  const fallback = coachBonusesFor(baseOvr);
+  const chemBonus = (baseChem ?? fallback.chemBonus) + extra;
+  const tacticalBonus = (baseTact ?? fallback.tacticalBonus) + extra;
+  return { chemBonus: Math.max(0, chemBonus), tacticalBonus: Math.max(0, tacticalBonus) };
+};
+var chemistryLink = (a, b) => {
+  const tagA = cardTagForCard({ ovr: a.ovr, oneOfOne: a.oneOfOne, rarity: a.rarity, serial: a.serial, myPro: a.myPro });
+  const tagB = cardTagForCard({ ovr: b.ovr, oneOfOne: b.oneOfOne, rarity: b.rarity, serial: b.serial, myPro: b.myPro });
+  const universal = !a.myPro && tagA.min >= 90 || !b.myPro && tagB.min >= 90;
+  const myPro = a.myPro || b.myPro;
+  const team = a.team === b.team;
+  const country = Boolean(a.country && a.country === b.country);
+  const region = Boolean(regionFor(a.country) && regionFor(a.country) === regionFor(b.country));
+  if (universal || team) return CHEM_LINK_POINTS.team;
+  if (country) return CHEM_LINK_POINTS.country;
+  if (region) return CHEM_LINK_POINTS.region;
+  if (myPro) return CHEM_LINK_POINTS.myPro;
+  return 0;
+};
+var calculateChemistry = (cards, perks, tactChemBonus, coachChemBonus, myProChemBonus) => {
+  if (!cards.length) return 0;
+  let pairPoints = 0;
+  cards.forEach((card, index) => {
+    cards.slice(index + 1).forEach((other) => {
+      pairPoints += chemistryLink(card, other);
+    });
+  });
+  const tactical = perks.includes("Tactical Genius") ? Math.max(3, tactChemBonus) : tactChemBonus;
+  const raw = cards.length / 5 * CHEM_ROLE_POINTS + pairPoints + Math.max(0, tactical) + Math.max(0, coachChemBonus) + Math.max(0, myProChemBonus);
+  return Math.min(100, Math.round(raw));
+};
+var resolveCard = (card, slot, perks, level) => {
+  const name = typeof card.name === "string" ? card.name.trim() : "";
+  if (!name) return null;
+  const role = normalizeRole(card.role, slot);
+  const baseOvr = clamp4(Math.round(finite(card.ovr) ?? 0), 1, 99);
+  if (!(baseOvr >= 1)) return null;
+  const levelBonus = card.myPro ? 0 : clamp4(Math.floor(finite(card.level) ?? 1), 1, 5) - 1;
+  const generated = roleSubStats(baseOvr, role, name);
+  const hasStoredStats = [card.aim, card.rfl, card.sns, card.clt].some((value) => finite(value) !== null);
+  const stat = (value, key) => {
+    const raw = finite(value);
+    if (raw !== null) return raw;
+    return hasStoredStats ? baseOvr : generated[key];
+  };
+  const mastery = card.myPro ? myProBonuses(myProTraitsFor(card)) : { aim: 0, rfl: 0, sns: 0, clt: 0, chem: 0 };
+  const aimPerk = perks.includes("Aim Coach") ? perkScale(level, 1, [2, 4, 6]) : 0;
+  const clutchPerk = perks.includes("Clutch Master") ? perkScale(level, 2, [3, 6, 9]) : 0;
+  return {
+    name,
+    role,
+    slot,
+    ovr: Math.min(99, baseOvr + levelBonus),
+    aim: Math.min(99, stat(card.aim, "aim") + levelBonus + mastery.aim + Math.max(0, aimPerk - 2)),
+    rfl: Math.min(99, stat(card.rfl, "rfl") + levelBonus + mastery.rfl),
+    sns: Math.min(99, stat(card.sns, "sns") + levelBonus + mastery.sns),
+    clt: Math.min(99, stat(card.clt, "clt") + levelBonus + mastery.clt + clutchPerk),
+    team: typeof card.team === "string" ? card.team : "",
+    country: typeof card.country === "string" ? card.country : "",
+    myPro: Boolean(card.myPro),
+    oneOfOne: Boolean(card.oneOfOne) || card.serial === "1 OF 1" || card.rarity === "1 of 1",
+    rarity: typeof card.rarity === "string" ? card.rarity : "",
+    serial: typeof card.serial === "string" ? card.serial : "",
+    level: clamp4(Math.floor(finite(card.level) ?? 1), 1, 5)
+  };
+};
+var neutralReplaySide = (prefix) => ({
+  source: "neutral",
+  players: LEAGUE_ROLES.map((role, index) => ({
+    name: `${prefix}${index + 1}`,
+    role,
+    slot: role,
+    ovr: 70,
+    aim: 70,
+    rfl: 70,
+    sns: 70,
+    clt: 70
+  })),
+  chemistry: 0,
+  coachTactical: 0
+});
+var botReplaySide = (ovr, prefix) => {
+  const value = finite(ovr);
+  if (value === null || value < 40) return null;
+  const rating = clamp4(Math.round(value), 40, 99);
+  const players = LEAGUE_ROLES.map((role, index) => {
+    const line = roleSubStats(rating, role, `${prefix}:bot:${role}:${index}`);
+    return { name: `${prefix}${index + 1}`, role, slot: role, ovr: rating, aim: line.aim, rfl: line.rfl, sns: line.sns, clt: line.clt };
+  });
+  return {
+    source: "bot",
+    players,
+    chemistry: 60,
+    coachTactical: Math.min(6, Math.max(1, Math.round((rating - 50) / 8)))
+  };
+};
+var profileReplaySide = (row, prefix) => {
+  const saveData = asRecord(row.save_data);
+  const cards = readCards(row, saveData);
+  const squad = asRecord(row.active_squad);
+  const squadList = Array.isArray(row.active_squad) ? row.active_squad : null;
+  if (!squad && !squadList) return null;
+  const findCard = (entry) => {
+    if (typeof entry === "string") {
+      return cards.find((card) => card.instanceId === entry) ?? cards.find((card) => card.id === entry) ?? null;
+    }
+    const record = asRecord(entry);
+    if (!record) return null;
+    const key = [record.instanceId, record.id].find((value) => typeof value === "string" && Boolean(value));
+    return (key ? cards.find((card) => card.instanceId === key) ?? cards.find((card) => card.id === key) : null) ?? (typeof record.name === "string" ? record : null);
+  };
+  const perks = readPerks(row, saveData);
+  const level = clamp4(Math.floor(finite(row.level) ?? finite(asRecord(saveData?.profile)?.level) ?? finite(saveData?.level) ?? 1), 1, 100);
+  const resolved = [];
+  let myProChemBonus = 0;
+  for (const slot of LEAGUE_ROLES) {
+    const entry = squad ? squad[slot] : squadList ? squadList[LEAGUE_ROLES.indexOf(slot)] : void 0;
+    const card = findCard(entry);
+    if (!card) return null;
+    const player = resolveCard(card, slot, perks, level);
+    if (!player) return null;
+    resolved.push(player);
+    if (card.myPro && myProTraitsFor(card).includes("Tactical Genius")) myProChemBonus = 5;
+  }
+  const coach = readCoach(saveData);
+  const tactChemBonus = perks.includes("Tactical Genius") ? perkScale(level, 1, [3, 6, 10]) : 0;
+  const chemistry = calculateChemistry(resolved, perks, tactChemBonus, coach.chemBonus, myProChemBonus);
+  const players = resolved.map((card) => ({
+    name: card.name,
+    role: card.role,
+    slot: card.slot,
+    ovr: card.ovr,
+    aim: card.aim,
+    rfl: card.rfl,
+    sns: card.sns,
+    clt: card.clt
+  }));
+  void prefix;
+  return {
+    source: "profile",
+    players,
+    chemistry,
+    coachTactical: coach.tacticalBonus
+  };
+};
+var isHumanStanding = (standing) => Boolean(standing.userId) || standing.kind === "human" || standing.kind === "player" || standing.clubId.startsWith("online-");
+var profileUserId = (standing) => {
+  if (standing.userId) return standing.userId;
+  if (standing.clubId.startsWith("online-")) return standing.clubId.slice("online-".length) || null;
+  return null;
+};
+var resolveReplaySide = async (standing, prefix, getProfile) => {
+  if (isHumanStanding(standing)) {
+    const userId = profileUserId(standing);
+    if (userId && getProfile) {
+      try {
+        const row = await getProfile(userId);
+        const side = row ? profileReplaySide(row, prefix) : null;
+        if (side) return side;
+      } catch {
+      }
+    }
+    return neutralReplaySide(prefix);
+  }
+  return botReplaySide(Number(standing.ovr), prefix) ?? neutralReplaySide(prefix);
+};
+var resolveReplayMatchup = async (homeStanding, awayStanding, getProfile) => {
+  const [home, away] = await Promise.all([
+    resolveReplaySide(homeStanding, "H", getProfile),
+    resolveReplaySide(awayStanding, "A", getProfile)
+  ]);
+  return { home, away };
+};
+
 // src/utils/radarReplay.ts
-var REPLAY_ENGINE = "radar-replay-v1";
+var REPLAY_ENGINE = "radar-replay-v2";
 var REPLAY_ROLES = ["Entry", "AWPer", "IGL", "Rifler", "Lurker"];
 var REPLAY_TACTICS = ["Aggressive", "Balanced", "Defensive"];
 var RADAR_MAPS = ["Mirage", "Dust2", "Ancient", "Anubis"];
@@ -2063,16 +2507,48 @@ var leagueReplaySeed = (input) => {
 };
 var replayMapFor = (seed) => RADAR_MAPS[Math.abs(Math.floor(seed)) % RADAR_MAPS.length];
 var replayTacticFor = (seed) => REPLAY_TACTICS[(seed >>> 0) % REPLAY_TACTICS.length];
-var canonicalReplayLineup = (prefix) => REPLAY_ROLES.map((role, index) => ({
-  name: `${prefix}${index + 1}`,
-  role,
-  slot: role,
-  ovr: 70,
-  aim: 70,
-  rfl: 70,
-  sns: 70,
-  clt: 70
-}));
+var canonicalReplayLineup = (prefix) => neutralReplaySide(prefix).players;
+var engineRoster = (side, prefix) => {
+  const players = Array.isArray(side.players) ? side.players.slice(0, 5) : [];
+  return LEAGUE_ROLES.map((role, index) => {
+    const player = players[index];
+    return {
+      name: `${prefix}${index + 1}`,
+      role: player?.role ?? role,
+      slot: player?.slot ?? player?.role ?? role,
+      ovr: Number.isFinite(Number(player?.ovr)) ? Number(player?.ovr) : 70,
+      aim: Number.isFinite(Number(player?.aim)) ? Number(player?.aim) : 70,
+      rfl: Number.isFinite(Number(player?.rfl)) ? Number(player?.rfl) : 70,
+      sns: Number.isFinite(Number(player?.sns)) ? Number(player?.sns) : 70,
+      clt: Number.isFinite(Number(player?.clt)) ? Number(player?.clt) : 70
+    };
+  });
+};
+var normalizeSide = (side, prefix) => {
+  if (!side || !Array.isArray(side.players) || side.players.length < 5) return neutralReplaySide(prefix);
+  return {
+    source: side.source ?? "neutral",
+    players: side.players.slice(0, 5).map((player, index) => {
+      const role = LEAGUE_ROLES[index];
+      const clampStat2 = (value, fallback) => {
+        const number = Number(value);
+        return Number.isFinite(number) ? Math.max(1, Math.min(99, Math.round(number))) : fallback;
+      };
+      return {
+        name: typeof player.name === "string" && player.name.trim() ? player.name.trim() : `${prefix}${index + 1}`,
+        role: player.role ?? role,
+        slot: player.slot ?? player.role ?? role,
+        ovr: clampStat2(player.ovr, 70),
+        aim: clampStat2(player.aim, 70),
+        rfl: clampStat2(player.rfl, 70),
+        sns: clampStat2(player.sns, 70),
+        clt: clampStat2(player.clt, 70)
+      };
+    }),
+    chemistry: Math.max(0, Math.min(100, Math.round(Number(side.chemistry) || 0))),
+    coachTactical: Math.max(0, Math.min(20, Math.round(Number(side.coachTactical) || 0)))
+  };
+};
 var replayEconomyForRound = (round) => {
   const cycle = (Math.max(1, round) - 1) % 8 + 1;
   if (cycle === 1) return { ours: "Pistol", theirs: "Pistol" };
@@ -2096,14 +2572,16 @@ var teamFromSlot = (slot, name, home, away) => {
   const awayIndex = away.findIndex((player) => player.name === name);
   return { team: "away", index: Math.max(0, awayIndex), slot: slotKey("them", Math.max(0, awayIndex)) };
 };
-function runLeagueReplay(input) {
+function runLeagueReplay(input, matchup) {
   const seed = leagueReplaySeed(input);
   const matchId = leagueReplayMatchId(input);
   const mapId = replayMapFor(seed);
   const map = radarMapById(mapId);
   const tactic = replayTacticFor(seed);
-  const home = canonicalReplayLineup("H");
-  const away = canonicalReplayLineup("A");
+  const homeSnap = normalizeSide(matchup?.home, "H");
+  const awaySnap = normalizeSide(matchup?.away, "A");
+  const home = engineRoster(homeSnap, "H");
+  const away = engineRoster(awaySnap, "A");
   const rounds = [];
   const kda = {
     home: REPLAY_ROLES.map((role, index) => ({ index, slot: index, name: `H${index + 1}`, role, kills: 0, deaths: 0, assists: 0 })),
@@ -2124,11 +2602,14 @@ function runLeagueReplay(input) {
       ourSide: homeSide,
       ourCounter: false,
       theirCounter: false,
-      chemistry: 0,
-      coachTactical: 0
+      chemistry: homeSnap.chemistry,
+      coachTactical: homeSnap.coachTactical,
+      opponentChemistry: awaySnap.chemistry,
+      opponentCoachTactical: awaySnap.coachTactical
     };
     const rng = radarRngFor(seed, round);
-    let state = createRadarRound(map, home, away, swapSides, round, { memory, ctAdaptation, coachTactical: 0 });
+    const tCoachTactical = homeSide === "t" ? homeSnap.coachTactical : awaySnap.coachTactical;
+    let state = createRadarRound(map, home, away, swapSides, round, { memory, ctAdaptation, coachTactical: tCoachTactical });
     let now = 0;
     for (let step = 0; step < 6e3 && state.respawnAt === null; step += 1) {
       state = advanceRadar(state, map, home, away, economy, tactic, swapSides, 250, rng, powerContext, now);
@@ -2223,7 +2704,8 @@ function runLeagueReplay(input) {
     winnerId,
     elapsedMs,
     rounds,
-    kda
+    kda,
+    matchups: { home: homeSnap, away: awaySnap }
   };
 }
 var localReplayScore = (replay, weAreHome) => weAreHome ? { us: replay.homeScore, them: replay.awayScore } : { us: replay.awayScore, them: replay.homeScore };
@@ -2293,9 +2775,11 @@ var localRoundLogFromReplay = (replay, weAreHome) => replay.rounds.map((entry) =
   };
 });
 export {
+  LEAGUE_ROLES,
   REPLAY_ENGINE,
   REPLAY_ROLES,
   REPLAY_TACTICS,
+  botReplaySide,
   canonicalReplayLineup,
   leagueReplayMatchId,
   leagueReplaySeed,
@@ -2304,8 +2788,12 @@ export {
   localRoundLogFromReplay,
   localizeReplayRound,
   localizeReplayRounds,
+  neutralReplaySide,
+  profileReplaySide,
   replayEconomyForRound,
   replayMapFor,
   replayTacticFor,
+  resolveReplayMatchup,
+  resolveReplaySide,
   runLeagueReplay
 };

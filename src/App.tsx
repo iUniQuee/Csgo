@@ -123,6 +123,24 @@ const canonicalRadarRoster = (names: string[]): RadarDuelist[] => CANONICAL_RADA
   sns: 70,
   clt: 70,
 }));
+/** Local display names for a stored replay: v2 uses the stored lineup snapshot. */
+const replayLocalNames = (
+  replay: LeagueReplayResult,
+  weAreHome: boolean,
+  ours: Array<{ name: string }>,
+  theirs: Array<{ name: string }>,
+): { oursNames: string[]; theirsNames: string[] } => {
+  const matchups = replay.matchups;
+  if (!matchups) {
+    return { oursNames: ours.map((player) => player.name), theirsNames: theirs.map((player) => player.name) };
+  }
+  const local = weAreHome ? matchups.home : matchups.away;
+  const other = weAreHome ? matchups.away : matchups.home;
+  return {
+    oursNames: local.players.map((player, index) => ours[index]?.name || player.name),
+    theirsNames: other.players.map((player) => player.name),
+  };
+};
 /**
  * A live map that is on screen survives a page reload. The snapshot carries the
  * fixture (enemy, seed, map, stance), the scoreboard (round, score, round log,
@@ -8792,23 +8810,46 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
       opponentRoster.push({ name: player.name, role: player.role, ovr: player.ovr, aim: player.aim, rfl: player.rfl, sns: player.sns, clt: player.clt });
     }
   }
-  // A league or challenge match against a real manager is replayed from the
-  // shared seed on both clients. Pass the radar the identical neutral line
-  // (same roles, stats, stance, chemistry and coach) and keep each side's own
-  // five names mapped to the home/away slot, so both screens produce the exact
-  // same kills and K/D/A.
-  const syncedCanonical = Boolean(matchPlan?.canonical && (leagueLive || challengeLive));
-  const radarLineup: Duelist[] = syncedCanonical
-    ? canonicalRadarRoster(squad.map((player) => player.name)).map((player) => ({ ...player, role: player.role as Duelist['role'], slot: player.slot as Duelist['slot'] }))
-    : squad;
-  const radarOpponentRoster: RadarDuelist[] = syncedCanonical
-    ? canonicalRadarRoster(opponentRoster.map((player) => player.name))
-    : opponentRoster;
+  // A new (v2) stored replay carries each club's real lineup snapshot: cards,
+  // coach TACTICAL and chemistry. The live radar runs those exact inputs so
+  // both clients animate the match the server stored. Old v1 replays and
+  // challenges keep the canonical neutral line.
+  const replayMatchup = leagueLive && matchPlan?.replay ? matchPlan.replay.matchups : undefined;
+  const replayLocalSide = replayMatchup && matchPlan ? (matchPlan.weAreHome ? replayMatchup.home : replayMatchup.away) : null;
+  const replayOtherSide = replayMatchup && matchPlan ? (matchPlan.weAreHome ? replayMatchup.away : replayMatchup.home) : null;
+  const replayDuelists = (side: typeof replayLocalSide, names: string[]): Duelist[] => side
+    ? side.players.map((player, index) => ({
+      name: names[index] || player.name,
+      role: player.role as Duelist['role'],
+      slot: player.slot as Duelist['slot'],
+      ovr: player.ovr,
+      aim: player.aim,
+      rfl: player.rfl,
+      sns: player.sns,
+      clt: player.clt,
+    }))
+    : [];
+  const replayOurs: Duelist[] = replayLocalSide ? replayDuelists(replayLocalSide, squad.map((player) => player.name)) : [];
+  const replayTheirs: RadarDuelist[] = replayOtherSide ? replayDuelists(replayOtherSide, []) : [];
+  const syncedCanonical = Boolean(matchPlan?.canonical && (leagueLive || challengeLive)) && !replayMatchup;
+  const radarLineup: Duelist[] = replayOurs.length
+    ? replayOurs
+    : syncedCanonical
+      ? canonicalRadarRoster(squad.map((player) => player.name)).map((player) => ({ ...player, role: player.role as Duelist['role'], slot: player.slot as Duelist['slot'] }))
+      : squad;
+  const radarOpponentRoster: RadarDuelist[] = replayTheirs.length
+    ? replayTheirs
+    : syncedCanonical
+      ? canonicalRadarRoster(opponentRoster.map((player) => player.name))
+      : opponentRoster;
   const canonicalTactic: Tactic = matchPlan ? TACTICS[(matchPlan.seed >>> 0) % TACTICS.length] : tactic;
-  const radarTactic: Tactic = syncedCanonical ? canonicalTactic : tactic;
-  const radarOpponentTactic: Tactic = syncedCanonical ? canonicalTactic : opponentStance;
-  const radarChemistry = syncedCanonical ? 0 : chemistry;
-  const radarCoachTactical = syncedCanonical ? 0 : coachTactical;
+  const replayTactic = matchPlan?.replay?.tactic;
+  const radarTactic: Tactic = replayTactic ?? (syncedCanonical ? canonicalTactic : tactic);
+  const radarOpponentTactic: Tactic = replayTactic ?? (syncedCanonical ? canonicalTactic : opponentStance);
+  const radarChemistry = replayLocalSide ? replayLocalSide.chemistry : syncedCanonical ? 0 : chemistry;
+  const radarCoachTactical = replayLocalSide ? replayLocalSide.coachTactical : syncedCanonical ? 0 : coachTactical;
+  const radarOpponentChemistry = replayOtherSide ? replayOtherSide.chemistry : undefined;
+  const radarOpponentCoachTactical = replayOtherSide ? replayOtherSide.coachTactical : undefined;
   const slot = league.slot ?? 0;
   const liveHour = liveSlotHour(now);
   const liveWindowStart = liveHour === null ? null : slotStartOfDay(dayStartOf(now), liveHour);
@@ -9220,8 +9261,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
     const storedLocal = replay && storedEntry && matchPlan
       ? localizeReplayRound(replay, roundNumber, {
         weAreHome: matchPlan.weAreHome,
-        oursNames: squad.map((player) => player.name),
-        theirsNames: opponentRoster.map((player) => player.name),
+        ...replayLocalNames(replay, matchPlan.weAreHome, squad, opponentRoster),
       })
       : null;
     if (replay && !storedLocal) {
@@ -9297,8 +9337,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
       const weAreHome = matchPlan.weAreHome;
       const names = {
         weAreHome,
-        oursNames: squad.map((player) => player.name),
-        theirsNames: opponentRoster.map((player) => player.name),
+        ...replayLocalNames(replay, weAreHome, squad, opponentRoster),
       };
       const replayRounds = localizeReplayRounds(replay, names);
       const storedLog = localRoundLogFromReplay(replay, weAreHome);
@@ -9490,7 +9529,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
     {scrimLimitReached && <div className="auth-message error" role="status">{scrimLimitLabel}</div>}
     <div className="confirm-actions"><button className="league-ghost" onClick={() => setScrimOpen(false)}>{t('Cancel')}</button><button className="primary-button" disabled={scrimLimitReached} onClick={startScrim}><Play size={15} fill="currentColor" /> {scrimLimitReached ? `${t('LIMIT REACHED')} (${SCRIM_DAILY_LIMIT}/${SCRIM_DAILY_LIMIT})` : `${t('START MATCH ·')} ${scrimsToday}/${SCRIM_DAILY_LIMIT} ${t('SCRIMS USED')}`}</button></div>
   </div></div> : null;
-  if (live || result) return <><ArenaLive teamName={teamName} emblem={emblem} accent={accent} lineup={radarLineup} opponentRoster={radarOpponentRoster} economy={matchPlan?.replay && leagueLive && !matchPlan.weAreHome ? { ours: economy.theirs, theirs: economy.ours } : economy} tactic={radarTactic} coachTactical={radarCoachTactical} chemistry={radarChemistry} opponentStance={radarOpponentTactic} seed={matchPlan?.seed} radarStorageKey={liveRadarKey(userId)} radarMap={radarMap} highlight={highlight} broadcast={leagueLive} resultNote={resultNote} opponent={displayOpponent} score={score} round={round} roundLog={roundLog} ourSide={ourSide} alive={alive} paused={paused} speed={speed} setSpeed={setSpeed} onPause={() => setPaused((current) => !current)} onRound={playRound} onSkip={skipToResult} result={result} onExit={() => { matchLockRef.current = false; setLive(false); setResult(null); setFinished(null); setScoreboard(null); setLeagueLive(false); setScrimLive(false); setChallengeLive(false); setChallengeOpponent(null); liveSlotRef.current = null; slotStartRef.current = null; liveFixtureRef.current = null; clearLiveMatch(userId); clearLiveResult(userId); }} />{scoreboardModal}{recapModal}</>;
+  if (live || result) return <><ArenaLive teamName={teamName} emblem={emblem} accent={accent} lineup={radarLineup} opponentRoster={radarOpponentRoster} economy={matchPlan?.replay && leagueLive && !matchPlan.weAreHome ? { ours: economy.theirs, theirs: economy.ours } : economy} tactic={radarTactic} coachTactical={radarCoachTactical} chemistry={radarChemistry} opponentChemistry={radarOpponentChemistry} opponentCoachTactical={radarOpponentCoachTactical} opponentStance={radarOpponentTactic} seed={matchPlan?.seed} radarStorageKey={liveRadarKey(userId)} radarMap={radarMap} highlight={highlight} broadcast={leagueLive} resultNote={resultNote} opponent={displayOpponent} score={score} round={round} roundLog={roundLog} ourSide={ourSide} alive={alive} paused={paused} speed={speed} setSpeed={setSpeed} onPause={() => setPaused((current) => !current)} onRound={playRound} onSkip={skipToResult} result={result} onExit={() => { matchLockRef.current = false; setLive(false); setResult(null); setFinished(null); setScoreboard(null); setLeagueLive(false); setScrimLive(false); setChallengeLive(false); setChallengeOpponent(null); liveSlotRef.current = null; slotStartRef.current = null; liveFixtureRef.current = null; clearLiveMatch(userId); clearLiveResult(userId); }} />{scoreboardModal}{recapModal}</>;
   const seasonCode = String(Math.max(0, Number(league.season) || 0)).padStart(2, '0');
   const scheduleDayKey = league.dayKey ?? leagueDayKey(now);
   const scheduleRows = canonicalRowsRef.current;
@@ -10112,7 +10151,7 @@ function MatchRecapModal({ info, onClose }: { info: { matches: LeagueMatchLog[];
   </div></div>;
 }
 
-function ArenaLive({ opponent, score, round, roundLog, ourSide, alive, paused, speed, setSpeed, onPause, onRound, onSkip, result, onExit, broadcast, resultNote, teamName, emblem, accent, lineup, opponentRoster, economy, tactic, coachTactical, chemistry, opponentStance, radarMap, radarStorageKey, highlight, seed }: { opponent: { name: string; ovr: number; reward: number }; teamName: string; emblem?: EmblemId; accent?: string; lineup: Duelist[]; opponentRoster: RadarDuelist[]; economy: RoundEconomy; tactic: Tactic; coachTactical: number; chemistry: number; opponentStance: Tactic; radarMap: RadarMapId; radarStorageKey: string; highlight: MatchHighlight; seed?: number; score: { us: number; them: number }; round: number; roundLog: Array<{ round: number; usWon: boolean; us: number; them: number }>; ourSide: 'ct' | 't'; alive: { us: number; them: number }; paused: boolean; speed: number; setSpeed: (speed: number) => void; onPause: () => void; onRound: (result: RadarRoundResult) => void; onSkip: () => void; result: 'win' | 'loss' | 'draw' | null; onExit: () => void; broadcast?: boolean; resultNote?: string }) {
+function ArenaLive({ opponent, score, round, roundLog, ourSide, alive, paused, speed, setSpeed, onPause, onRound, onSkip, result, onExit, broadcast, resultNote, teamName, emblem, accent, lineup, opponentRoster, economy, tactic, coachTactical, chemistry, opponentChemistry, opponentCoachTactical, opponentStance, radarMap, radarStorageKey, highlight, seed }: { opponent: { name: string; ovr: number; reward: number }; teamName: string; emblem?: EmblemId; accent?: string; lineup: Duelist[]; opponentRoster: RadarDuelist[]; economy: RoundEconomy; tactic: Tactic; coachTactical: number; chemistry: number; opponentChemistry?: number; opponentCoachTactical?: number; opponentStance: Tactic; radarMap: RadarMapId; radarStorageKey: string; highlight: MatchHighlight; seed?: number; score: { us: number; them: number }; round: number; roundLog: Array<{ round: number; usWon: boolean; us: number; them: number }>; ourSide: 'ct' | 't'; alive: { us: number; them: number }; paused: boolean; speed: number; setSpeed: (speed: number) => void; onPause: () => void; onRound: (result: RadarRoundResult) => void; onSkip: () => void; result: 'win' | 'loss' | 'draw' | null; onExit: () => void; broadcast?: boolean; resultNote?: string }) {
   const { t } = useI18n();
   const matchPoint = score.us >= 12 || score.them >= 12;
   return <div className="arena-live-page">{highlight && <div className={`match-highlight ${highlight.kind}`}><span className="match-highlight-icon">{highlight.kind === 'thrifty' ? <Coins size={20} /> : <Flame size={20} />}</span><div><strong>{highlight.title}</strong><small>{highlight.note}</small></div></div>}
@@ -10130,7 +10169,7 @@ function ArenaLive({ opponent, score, round, roundLog, ourSide, alive, paused, s
       </div>
       <div className="mr12-track-foot"><span>{t('CT HALF · R1–12')}</span><span>{t('HALF-TIME SIDE SWAP')}</span><span>{t('T HALF · R13–24')}</span></div>
     </div>
-    <div className="arena-live-grid"><div><TacticalRadar mapId={radarMap} ours={lineup} theirs={opponentRoster} opponentName={opponent.name} round={round} paused={paused || Boolean(result)} speed={speed} broadcast={broadcast} economy={economy} tactic={tactic} coachTactical={coachTactical} chemistry={chemistry} opponentTactic={opponentStance} swapSides={ourSide === 't'} seed={seed} storageKey={radarStorageKey} onRoundEnd={onRound} /><div className="arena-round-history"><span className="arena-round-history-label">{t('ROUND HISTORY')}</span><div className="arena-round-history-strip">{roundLog.length === 0 ? <span className="arena-round-history-empty">{t('R1')} — · {t('R2')} —</span> : roundLog.slice(-16).map((entry) => <span key={entry.round} className={`arena-history-pill ${entry.usWon ? 'win' : 'loss'}`} title={`Round ${entry.round} · ${entry.us}:${entry.them}`}><b>R{entry.round}</b><i>{entry.usWon ? 'W' : 'L'}</i></span>)}</div></div><div className="arena-controls"><button onClick={onPause} className="control-button">{paused ? <Play size={14} fill="currentColor" /> : <span>Ⅱ</span>} {paused ? t('Play') : t('Pause')}</button>{broadcast && <span className="broadcast-controls"><span className="broadcast-dot" /> {t('LIVE')} · {speed}x {t('speed')}</span>}<button onClick={() => setSpeed(speed === 1 ? 2 : speed === 2 ? 4 : 1)} className={`control-button ${speed > 1 ? 'selected' : ''}`}><Zap size={14} /> {speed}x {t('Speed')}</button><button onClick={onSkip} className="control-button accent">{t('Skip to Result')} <Trophy size={14} /></button></div></div></div>{result && <div className="arena-result"><div className={`result-icon ${result}`}>{result === 'win' ? <Trophy size={28} /> : result === 'draw' ? <BadgeCheck size={28} /> : <Shield size={28} />}</div><div className="eyebrow">{t('MATCH COMPLETE · MR12')}</div><h2>{result === 'win' ? t('VICTORY') : result === 'draw' ? t('DRAW') : t('DEFEAT')}</h2><p>{resultNote || (result === 'draw' ? `${score.us}–${score.them} · ${t('Both clubs take 1 point from the 12–12 draw.')}` : result === 'win' ? `${t('You beat')} ${opponent.name} ${score.us}–${score.them} ${t('and earned')} ${opponent.reward.toLocaleString()} ${t('coins')}.` : `${opponent.name} ${t('takes the map')} ${score.them}–${score.us}. ${t('Rebuild and try again.')}`)}</p><button className="primary-button" onClick={onExit}>{t('Return to Arena')} <ChevronRight size={15} /></button></div>}</div>;
+    <div className="arena-live-grid"><div><TacticalRadar mapId={radarMap} ours={lineup} theirs={opponentRoster} opponentName={opponent.name} round={round} paused={paused || Boolean(result)} speed={speed} broadcast={broadcast} economy={economy} tactic={tactic} coachTactical={coachTactical} chemistry={chemistry} opponentChemistry={opponentChemistry} opponentCoachTactical={opponentCoachTactical} opponentTactic={opponentStance} swapSides={ourSide === 't'} seed={seed} storageKey={radarStorageKey} onRoundEnd={onRound} /><div className="arena-round-history"><span className="arena-round-history-label">{t('ROUND HISTORY')}</span><div className="arena-round-history-strip">{roundLog.length === 0 ? <span className="arena-round-history-empty">{t('R1')} — · {t('R2')} —</span> : roundLog.slice(-16).map((entry) => <span key={entry.round} className={`arena-history-pill ${entry.usWon ? 'win' : 'loss'}`} title={`Round ${entry.round} · ${entry.us}:${entry.them}`}><b>R{entry.round}</b><i>{entry.usWon ? 'W' : 'L'}</i></span>)}</div></div><div className="arena-controls"><button onClick={onPause} className="control-button">{paused ? <Play size={14} fill="currentColor" /> : <span>Ⅱ</span>} {paused ? t('Play') : t('Pause')}</button>{broadcast && <span className="broadcast-controls"><span className="broadcast-dot" /> {t('LIVE')} · {speed}x {t('speed')}</span>}<button onClick={() => setSpeed(speed === 1 ? 2 : speed === 2 ? 4 : 1)} className={`control-button ${speed > 1 ? 'selected' : ''}`}><Zap size={14} /> {speed}x {t('Speed')}</button><button onClick={onSkip} className="control-button accent">{t('Skip to Result')} <Trophy size={14} /></button></div></div></div>{result && <div className="arena-result"><div className={`result-icon ${result}`}>{result === 'win' ? <Trophy size={28} /> : result === 'draw' ? <BadgeCheck size={28} /> : <Shield size={28} />}</div><div className="eyebrow">{t('MATCH COMPLETE · MR12')}</div><h2>{result === 'win' ? t('VICTORY') : result === 'draw' ? t('DRAW') : t('DEFEAT')}</h2><p>{resultNote || (result === 'draw' ? `${score.us}–${score.them} · ${t('Both clubs take 1 point from the 12–12 draw.')}` : result === 'win' ? `${t('You beat')} ${opponent.name} ${score.us}–${score.them} ${t('and earned')} ${opponent.reward.toLocaleString()} ${t('coins')}.` : `${opponent.name} ${t('takes the map')} ${score.them}–${score.us}. ${t('Rebuild and try again.')}`)}</p><button className="primary-button" onClick={onExit}>{t('Return to Arena')} <ChevronRight size={15} /></button></div>}</div>;
 }
 
 function ProfilePage({ profile, setProfile, managerXp, trophies, career, myPro, onCreateMyPro, onInspectMyPro, onAbsorbMyPro, onMyProPhotoChange, albumMilestoneClaims, achievements, achievementCtx, onClaimAchievement, onEquipTitle, matchHistory = [], leagueHistory = [], division = 0 }: { profile: Profile; setProfile: (profile: Profile) => void; managerXp: number; trophies: LeagueTrophy[]; career: CareerStats; myPro: OwnedCard | null; onCreateMyPro: () => void; onInspectMyPro: () => void; onAbsorbMyPro: () => void; onMyProPhotoChange: MyProPhotoChange; albumMilestoneClaims: number[]; achievements: AchievementState; achievementCtx: AchievementContext; onClaimAchievement: (id: string) => void; onEquipTitle: (title?: string) => void; matchHistory?: SavedMatchReport[]; leagueHistory?: LeagueAutoMatch[]; division?: number }) {

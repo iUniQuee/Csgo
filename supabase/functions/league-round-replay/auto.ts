@@ -19,7 +19,9 @@ import {
   type AutoStandingRow,
 } from '../_shared/leagueAutoFixtures.js';
 import {
+  resolveReplayMatchup,
   runLeagueReplay,
+  type LeagueProfileRow,
   type LeagueReplayResult,
 } from '../_shared/radarReplay.js';
 import type {
@@ -36,6 +38,8 @@ export type AutoDeps = {
   getFixtures(season: number, dayKey: string): Promise<AutoFixtureRow[]>;
   getResets(season: number, dayKey: string): Promise<AutoResetRow[]>;
   getStoredReplay(input: ReplayInput): Promise<StoredReplayRow | null>;
+  /** Optional human-club profile lookup for real lineups; missing falls back to neutral. */
+  getClubProfile?(userId: string): Promise<LeagueProfileRow | null>;
   saveReplayAtomic(
     input: ReplayInput,
     replay: LeagueReplayResult,
@@ -226,7 +230,16 @@ export async function handleLeagueRoundAuto(
               skipped += 1;
               continue;
             }
-            const replay = runLeagueReplay(input);
+            const homeRow = teams.find((team) => team.clubId === pair.homeId);
+            const awayRow = teams.find((team) => team.clubId === pair.awayId);
+            const matchup = homeRow && awayRow
+              ? await resolveReplayMatchup(
+                { clubId: homeRow.clubId, userId: homeRow.userId, kind: homeRow.kind, ovr: homeRow.ovr },
+                { clubId: awayRow.clubId, userId: awayRow.userId, kind: awayRow.kind, ovr: awayRow.ovr },
+                deps.getClubProfile,
+              )
+              : undefined;
+            const replay = runLeagueReplay(input, matchup);
             const saved = await deps.saveReplayAtomic(input, replay, null);
             if (!saved.ok) {
               failed += 1;

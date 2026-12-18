@@ -10,7 +10,9 @@ import {
   leagueReplaySeed,
   replayMapFor,
   replayTacticFor,
+  resolveReplayMatchup,
   runLeagueReplay,
+  type LeagueProfileRow,
   type LeagueReplayResult,
   type ReplayKda,
   type ReplayRound,
@@ -23,6 +25,7 @@ export type ReplayStanding = {
   club_id: string;
   user_id: string | null;
   kind: string | null;
+  ovr?: number | null;
 };
 
 export type ReplayInput = {
@@ -60,6 +63,8 @@ export type LeagueReplayResponse = LeagueReplayResult & {
 
 export type HandlerDeps = {
   getStanding(input: ReplayInput, clubId: string): Promise<ReplayStanding | null>;
+  /** Optional human-club profile lookup for real lineups; missing falls back to neutral. */
+  getClubProfile?(userId: string): Promise<LeagueProfileRow | null>;
   getStoredReplay(input: ReplayInput): Promise<StoredReplayRow | null>;
   saveReplayAtomic(
     input: ReplayInput,
@@ -159,6 +164,7 @@ export const replayFromRow = (row: StoredReplayRow, created: boolean): LeagueRep
     elapsedMs: Number(data.elapsedMs) || 0,
     rounds,
     kda: normalizeKda(row.kda, data.kda),
+    ...(data.matchups ? { matchups: data.matchups } : {}),
   };
 };
 
@@ -191,7 +197,12 @@ export async function handleLeagueRoundReplay(
     const stored = await deps.getStoredReplay(input);
     if (stored) return { status: 200, body: replayFromRow(stored, false) as unknown as Record<string, unknown> };
 
-    const replay = runLeagueReplay(input);
+    const matchup = await resolveReplayMatchup(
+      { clubId: homeStanding.club_id, userId: homeStanding.user_id, kind: homeStanding.kind, ovr: homeStanding.ovr },
+      { clubId: awayStanding.club_id, userId: awayStanding.user_id, kind: awayStanding.kind, ovr: awayStanding.ovr },
+      deps.getClubProfile,
+    );
+    const replay = runLeagueReplay(input, matchup);
     const saved = await deps.saveReplayAtomic(input, replay, userId);
     if (!saved.ok) {
       return errorResult(409, 'SAVE_REFUSED', saved.reason || 'The replay could not be saved.');

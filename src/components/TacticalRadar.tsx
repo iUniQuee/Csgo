@@ -142,7 +142,7 @@ const readSavedRadarState = (key: string | undefined, mapId: RadarMapId, round: 
   }
 };
 
-export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused, speed, broadcast, economy, tactic, opponentTactic = 'Balanced',   coachTactical = 0, chemistry = 0, swapSides = false, seed, storageKey, onRoundEnd }: {
+export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused, speed, broadcast, economy, tactic, opponentTactic = 'Balanced',   coachTactical = 0, chemistry = 0, opponentChemistry, opponentCoachTactical, swapSides = false, seed, storageKey, onRoundEnd }: {
   mapId: RadarMapId;
   ours: RadarDuelist[];
   theirs: RadarDuelist[];
@@ -158,6 +158,10 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
   coachTactical?: number;
   /** Team chemistry 0–100: +1 power per 25 points for every player. */
   chemistry?: number;
+  /** Opponent chemistry when both sides carry their own value (league replay). */
+  opponentChemistry?: number;
+  /** Opponent coach TACTICAL when both sides carry their own value (league replay). */
+  opponentCoachTactical?: number;
   swapSides?: boolean;
   /** Shared deterministic match seed: both clients replay the same radar beats. */
   seed?: number;
@@ -181,12 +185,17 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
     theirCounter,
     chemistry: chemistry ?? 0,
     coachTactical,
-  }), [foeStance, ourSide, ourCounter, theirCounter, chemistry, coachTactical]);
+    ...(opponentChemistry !== undefined ? { opponentChemistry } : {}),
+    ...(opponentCoachTactical !== undefined ? { opponentCoachTactical } : {}),
+  }), [foeStance, ourSide, ourCounter, theirCounter, chemistry, coachTactical, opponentChemistry, opponentCoachTactical]);
   const powerRef = useRef(powerContext);
   powerRef.current = powerContext;
+  const tCoachTactical = swapSides ? coachTactical : (opponentCoachTactical ?? coachTactical);
+  const tCoachRef = useRef(tCoachTactical);
+  tCoachRef.current = tCoachTactical;
   const ourRoster = ours;
   const theirRoster = theirs;
-  const rosterKey = `${ours.map((player) => player.name).join('|')}::${theirs.map((player) => player.name).join('|')}::${swapSides ? 'swap' : 'normal'}::${tactic}::${foeStance}::${coachTactical}::${chemistry ?? 0}`;
+  const rosterKey = `${ours.map((player) => player.name).join('|')}::${theirs.map((player) => player.name).join('|')}::${swapSides ? 'swap' : 'normal'}::${tactic}::${foeStance}::${coachTactical}::${chemistry ?? 0}::${opponentCoachTactical ?? ''}::${opponentChemistry ?? ''}`;
   const rosterRef = useRef({ ours: ourRoster, theirs: theirRoster });
   rosterRef.current = { ours: ourRoster, theirs: theirRoster };
   const economyRef = useRef(economy);
@@ -246,8 +255,8 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
     // map, so the next round remembers the previous two executes and adapts.
     // A saved state restored at tick 0 is the same round, so it keeps them too.
     const carry = previous && previousKey.startsWith(`${mapId}|`) && (previous.round < round || sameRound)
-      ? { memory: previous.memory, ctAdaptation: previous.ctAdaptation, coachTactical: powerRef.current.coachTactical }
-      : { coachTactical: powerRef.current.coachTactical };
+      ? { memory: previous.memory, ctAdaptation: previous.ctAdaptation, coachTactical: tCoachRef.current }
+      : { coachTactical: tCoachRef.current };
     const fresh = createRadarRound(radarMapById(mapId), rosterRef.current.ours, rosterRef.current.theirs, swapSides, round, carry);
     stateRef.current = fresh;
     setState(fresh);

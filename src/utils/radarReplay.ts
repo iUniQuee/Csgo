@@ -24,8 +24,13 @@ import { matchSeed, type SimRole } from '../matchEngine';
 import { roundMvp } from '../services/matchStats';
 import { slotPower } from './tacticalPower';
 import { isLiveMatchDecided } from './liveMatchPlan';
+import { LEAGUE_ROLES, neutralReplaySide, resolveReplayMatchup, resolveReplaySide, botReplaySide, profileReplaySide } from './leagueLineup';
+import type { LeagueProfileRow, LeagueSideStanding, ReplayLineupSource, ReplayMatchup, ReplaySideSnapshot } from './leagueLineup';
 
-export const REPLAY_ENGINE = 'radar-replay-v1';
+export { LEAGUE_ROLES, neutralReplaySide, resolveReplayMatchup, resolveReplaySide, botReplaySide, profileReplaySide };
+export type { LeagueProfileRow, LeagueSideStanding, ReplayLineupSource, ReplayMatchup, ReplaySideSnapshot };
+
+export const REPLAY_ENGINE = 'radar-replay-v2';
 export const REPLAY_ROLES: SimRole[] = ['Entry', 'AWPer', 'IGL', 'Rifler', 'Lurker'];
 export const REPLAY_TACTICS: RadarTactic[] = ['Aggressive', 'Balanced', 'Defensive'];
 const RADAR_MAPS: RadarMapId[] = ['Mirage', 'Dust2', 'Ancient', 'Anubis'];
@@ -105,6 +110,8 @@ export type LeagueReplayResult = {
   elapsedMs: number;
   rounds: ReplayRound[];
   kda: ReplayKda;
+  /** v2 lineup snapshot used by the live radar animation. Absent on old v1 rows. */
+  matchups?: ReplayMatchup;
 };
 
 export type LeagueReplayRequest = LeagueReplayInput;
@@ -130,16 +137,50 @@ export const replayTacticFor = (seed: number): RadarTactic => REPLAY_TACTICS[(se
 
 /** Canonical neutral five: both sides and both clients use these exact stats. */
 export const canonicalReplayLineup = (prefix: 'H' | 'A'): RadarDuelist[] =>
-  REPLAY_ROLES.map((role, index) => ({
-    name: `${prefix}${index + 1}`,
-    role,
-    slot: role,
-    ovr: 70,
-    aim: 70,
-    rfl: 70,
-    sns: 70,
-    clt: 70,
-  }));
+  neutralReplaySide(prefix).players;
+
+/** Engine roster: real stats/roles but stable H1..H5 / A1..A5 names for localization. */
+const engineRoster = (side: ReplaySideSnapshot, prefix: 'H' | 'A'): RadarDuelist[] => {
+  const players = Array.isArray(side.players) ? side.players.slice(0, 5) : [];
+  return LEAGUE_ROLES.map((role, index) => {
+    const player = players[index];
+    return {
+      name: `${prefix}${index + 1}`,
+      role: (player?.role ?? role) as SimRole,
+      slot: (player?.slot ?? player?.role ?? role) as SimRole,
+      ovr: Number.isFinite(Number(player?.ovr)) ? Number(player?.ovr) : 70,
+      aim: Number.isFinite(Number(player?.aim)) ? Number(player?.aim) : 70,
+      rfl: Number.isFinite(Number(player?.rfl)) ? Number(player?.rfl) : 70,
+      sns: Number.isFinite(Number(player?.sns)) ? Number(player?.sns) : 70,
+      clt: Number.isFinite(Number(player?.clt)) ? Number(player?.clt) : 70,
+    };
+  });
+};
+const normalizeSide = (side: ReplaySideSnapshot | undefined, prefix: 'H' | 'A'): ReplaySideSnapshot => {
+  if (!side || !Array.isArray(side.players) || side.players.length < 5) return neutralReplaySide(prefix);
+  return {
+    source: side.source ?? 'neutral',
+    players: side.players.slice(0, 5).map((player, index) => {
+      const role = LEAGUE_ROLES[index];
+      const clampStat = (value: unknown, fallback: number): number => {
+        const number = Number(value);
+        return Number.isFinite(number) ? Math.max(1, Math.min(99, Math.round(number))) : fallback;
+      };
+      return {
+        name: typeof player.name === 'string' && player.name.trim() ? player.name.trim() : `${prefix}${index + 1}`,
+        role: (player.role ?? role) as SimRole,
+        slot: (player.slot ?? player.role ?? role) as SimRole,
+        ovr: clampStat(player.ovr, 70),
+        aim: clampStat(player.aim, 70),
+        rfl: clampStat(player.rfl, 70),
+        sns: clampStat(player.sns, 70),
+        clt: clampStat(player.clt, 70),
+      };
+    }),
+    chemistry: Math.max(0, Math.min(100, Math.round(Number(side.chemistry) || 0))),
+    coachTactical: Math.max(0, Math.min(20, Math.round(Number(side.coachTactical) || 0))),
+  };
+};
 
 type EconomyRound = 'Pistol' | 'Eco' | 'Force Buy' | 'Full Buy';
 export const replayEconomyForRound = (round: number): { ours: EconomyRound; theirs: EconomyRound } => {
@@ -172,14 +213,16 @@ const teamFromSlot = (slot: string | undefined, name: string, home: RadarDuelist
  * Runs one human league fixture headlessly, round by round, with the exact
  * step function, seed and canonical inputs the live radar uses.
  */
-export function runLeagueReplay(input: LeagueReplayInput): LeagueReplayResult {
+export function runLeagueReplay(input: LeagueReplayInput, matchup?: ReplayMatchup): LeagueReplayResult {
   const seed = leagueReplaySeed(input);
   const matchId = leagueReplayMatchId(input);
   const mapId = replayMapFor(seed);
   const map = radarMapById(mapId);
   const tactic = replayTacticFor(seed);
-  const home = canonicalReplayLineup('H');
-  const away = canonicalReplayLineup('A');
+  const homeSnap = normalizeSide(matchup?.home, 'H');
+  const awaySnap = normalizeSide(matchup?.away, 'A');
+  const home = engineRoster(homeSnap, 'H');
+  const away = engineRoster(awaySnap, 'A');
   const rounds: ReplayRound[] = [];
   const kda: ReplayKda = {
     home: REPLAY_ROLES.map((role, index) => ({ index, slot: index, name: `H${index + 1}`, role, kills: 0, deaths: 0, assists: 0 })),
@@ -202,11 +245,15 @@ export function runLeagueReplay(input: LeagueReplayInput): LeagueReplayResult {
       ourSide: homeSide,
       ourCounter: false,
       theirCounter: false,
-      chemistry: 0,
-      coachTactical: 0,
+      chemistry: homeSnap.chemistry,
+      coachTactical: homeSnap.coachTactical,
+      opponentChemistry: awaySnap.chemistry,
+      opponentCoachTactical: awaySnap.coachTactical,
     };
     const rng = radarRngFor(seed, round);
-    let state = createRadarRound(map, home, away, swapSides, round, { memory, ctAdaptation, coachTactical: 0 });
+    // The T side's head coach drives its execute selection; the home side is T after half-time.
+    const tCoachTactical = homeSide === 't' ? homeSnap.coachTactical : awaySnap.coachTactical;
+    let state = createRadarRound(map, home, away, swapSides, round, { memory, ctAdaptation, coachTactical: tCoachTactical });
     let now = 0;
     for (let step = 0; step < 6000 && state.respawnAt === null; step += 1) {
       state = advanceRadar(state, map, home, away, economy, tactic, swapSides, 250, rng, powerContext, now);
@@ -306,6 +353,7 @@ export function runLeagueReplay(input: LeagueReplayInput): LeagueReplayResult {
     elapsedMs,
     rounds,
     kda,
+    matchups: { home: homeSnap, away: awaySnap },
   };
 }
 

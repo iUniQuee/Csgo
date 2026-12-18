@@ -104,6 +104,9 @@ type RadarPowerContext = {
   theirCounter: boolean;
   chemistry: number;
   coachTactical: number;
+  /** Optional per-side values (league replay). When omitted both sides use ours. */
+  opponentChemistry?: number;
+  opponentCoachTactical?: number;
 };
 
 export type RadarMapId = 'Mirage' | 'Ancient' | 'Dust2' | 'Anubis';
@@ -1409,10 +1412,14 @@ const replanAfterDeath = (agents: Agent[], map: RadarMap, fallen: Agent, c4: C4)
 
 export const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelist[], theirs: RadarDuelist[], economy: RadarEconomy, tactic: RadarTactic, swapSides = false, elapsedMs = 250, rng: Rng = Math.random, powerContext?: RadarPowerContext, now: number = Date.now()): RadarState => {
   const ourSideNow: Side = powerContext?.ourSide ?? (swapSides ? 't' : 'ct');
+  const sideAwarePower = powerContext?.opponentChemistry !== undefined || powerContext?.opponentCoachTactical !== undefined;
   /** One player's power, from the one shared model, chemistry and coach included. */
-  const powerOf = (agent: Agent, lastMan: boolean): number => slotPower(agent, agent.slot, lastMan)
-    + chemistryPower(powerContext?.chemistry ?? 0)
-    + coachPower(powerContext?.coachTactical ?? 0);
+  const powerOf = (agent: Agent, lastMan: boolean): number => {
+    const ours = agent.side === ourSideNow;
+    const chemistry = sideAwarePower && !ours ? (powerContext?.opponentChemistry ?? 0) : (powerContext?.chemistry ?? 0);
+    const coachTactical = sideAwarePower && !ours ? (powerContext?.opponentCoachTactical ?? 0) : (powerContext?.coachTactical ?? 0);
+    return slotPower(agent, agent.slot, lastMan) + chemistryPower(chemistry) + coachPower(coachTactical);
+  };
   /** The stance edge of the side this agent plays for, in absolute win chance. */
   const edgeOf = (agent: Agent, clutch: boolean): number => {
     const ours = agent.side === ourSideNow;
@@ -2290,7 +2297,10 @@ export const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelis
       let weapon: Weapon;
 
       if (ctSees && tSees) {
-        const antiEco = tactic === 'Defensive' && economy.theirs === 'Eco' ? 7 : 0;
+        const antiEco = sideAwarePower
+          ? ((ourSideNow === 'ct' ? tactic : (powerContext?.opponentTactic ?? 'Balanced')) === 'Defensive'
+            && (ourSideNow === 'ct' ? economy.theirs : economy.ours) === 'Eco' ? 7 : 0)
+          : (tactic === 'Defensive' && economy.theirs === 'Eco' ? 7 : 0);
         // CLT only gets the last-man weighting when this player is the side's
         // final survivor; otherwise the base AIM/RFL/SNS/CLT line decides it.
         const liveCt = agents.filter((agent) => agent.side === 'ct' && agent.alive).length;

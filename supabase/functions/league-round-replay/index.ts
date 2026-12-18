@@ -25,6 +25,7 @@ import {
   handleLeagueRoundAuto,
   type AutoDeps,
 } from './auto.ts';
+import type { LeagueProfileRow } from '../_shared/radarReplay.js';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -107,6 +108,26 @@ Deno.serve(async (req: Request) => {
       .maybeSingle();
     if (reversed.error) throw reversed.error;
     return (reversed.data as StoredReplayRow | null) ?? null;
+  };
+
+  // Real club lineups: the service role reads the saved five, coach and perks.
+  // Any lookup failure returns null so the resolver falls back to neutral 70.
+  const getClubProfile = async (userId: string): Promise<LeagueProfileRow | null> => {
+    const id = toText(userId);
+    if (!id) return null;
+    for (const columns of [
+      'id, active_squad, owned_cards, save_data, perks, level',
+      'id, active_squad, owned_cards, save_data',
+      'id, active_squad, owned_cards',
+    ]) {
+      try {
+        const { data, error } = await admin.from('profiles').select(columns).eq('id', id).maybeSingle();
+        if (!error) return (data as LeagueProfileRow | null) ?? null;
+      } catch {
+        // Try the next column set; the fixture still plays with neutral fallback.
+      }
+    }
+    return null;
   };
 
   const saveReplayAtomic = async (input: ReplayInput, replay, lockedBy: string | null) => {
@@ -229,6 +250,7 @@ Deno.serve(async (req: Request) => {
         }
       },
       getStoredReplay,
+      getClubProfile,
       saveReplayAtomic,
       async syncStandings(season: number, dayKey: string): Promise<boolean> {
         const { error } = await admin.rpc('sync_league_day_from_rounds', {
@@ -262,7 +284,7 @@ Deno.serve(async (req: Request) => {
     async getStanding(input: ReplayInput, clubId: string): Promise<ReplayStanding | null> {
       const { data, error } = await admin
         .from('league_standings')
-        .select('season, day_key, division, club_id, user_id, kind')
+        .select('season, day_key, division, club_id, user_id, kind, ovr')
         .eq('season', input.season)
         .eq('day_key', input.dayKey)
         .eq('division', input.division)
@@ -272,6 +294,7 @@ Deno.serve(async (req: Request) => {
       return (data as ReplayStanding | null) ?? null;
     },
     getStoredReplay,
+    getClubProfile,
     saveReplayAtomic,
   });
 

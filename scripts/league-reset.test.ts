@@ -62,13 +62,25 @@ import { radarRoundPlan } from '../src/utils/radarSeries';
 import { teamPower } from '../src/utils/tacticalPower';
 import { skipScoreFromPlan } from '../src/utils/liveMatchPlan';
 import {
+  LEAGUE_ROLES,
+  REPLAY_ENGINE,
+  botReplaySide,
   leagueReplaySeed,
   localPlanFromReplay,
   localReplayScore,
   localRoundLogFromReplay,
   localizeReplayRounds,
+  neutralReplaySide,
+  profileReplaySide,
+  replayEconomyForRound,
+  replayTacticFor,
+  resolveReplayMatchup,
+  resolveReplaySide,
   runLeagueReplay,
+  type LeagueProfileRow,
+  type ReplayMatchup,
 } from '../src/utils/radarReplay';
+import { roleSubStats } from '../src/utils/cardStats';
 import {
   handleLeagueRoundReplay,
   type ReplayStanding,
@@ -1890,10 +1902,16 @@ for (const mapId of ['Mirage', 'Ancient', 'Dust2', 'Anubis'] as const) {
   assert.deepEqual(createdRounds, [3, 5, 10], 'only rounds 3, 5 and 10 are backfilled');
   assert.equal(mockFixtures.some((row) => row.round === 2 && row.homeScore === 13 && row.awayScore === 5), true, 'live result round 2 stays untouched');
   const storedSample = storedReplays.get(`0|3|${[humanRoundPair(3)[0], humanRoundPair(3)[1]].sort().join('|')}`);
-  const expectedReplay = runLeagueReplay({ season: 1, dayKey: autoDay, division: 0, round: 3, homeId: humanRoundPair(3)[0], awayId: humanRoundPair(3)[1] });
-  assert.equal(storedSample?.home_score, expectedReplay.homeScore, 'auto replay uses canonical deterministic engine (home)');
-  assert.equal(storedSample?.away_score, expectedReplay.awayScore, 'auto replay uses canonical deterministic engine (away)');
-  assert.deepEqual(storedSample?.kda, expectedReplay.kda, 'auto replay stores canonical KDA');
+  const expectedHomeRow = autoRows.find((row) => row.clubId === humanRoundPair(3)[0])!;
+  const expectedAwayRow = autoRows.find((row) => row.clubId === humanRoundPair(3)[1])!;
+  const expectedMatchup = await resolveReplayMatchup(
+    { clubId: expectedHomeRow.clubId, userId: expectedHomeRow.userId, kind: expectedHomeRow.kind, ovr: expectedHomeRow.ovr },
+    { clubId: expectedAwayRow.clubId, userId: expectedAwayRow.userId, kind: expectedAwayRow.kind, ovr: expectedAwayRow.ovr },
+  );
+  const expectedReplay = runLeagueReplay({ season: 1, dayKey: autoDay, division: 0, round: 3, homeId: humanRoundPair(3)[0], awayId: humanRoundPair(3)[1] }, expectedMatchup);
+  assert.equal(storedSample?.home_score, expectedReplay.homeScore, 'auto replay uses the resolved deterministic engine (home)');
+  assert.equal(storedSample?.away_score, expectedReplay.awayScore, 'auto replay uses the resolved deterministic engine (away)');
+  assert.deepEqual(storedSample?.kda, expectedReplay.kda, 'auto replay stores the resolved KDA');
 
   const secondAuto = await handleLeagueRoundAuto({ auto: true, dayKey: autoDay, season: 1 }, autoDeps);
   assert.equal(secondAuto.status, 200, 'second auto run succeeds');
@@ -1932,6 +1950,286 @@ for (const mapId of ['Mirage', 'Ancient', 'Dust2', 'Anubis'] as const) {
   const autoHandler = readFileSync('supabase/functions/league-round-replay/auto.ts', 'utf8');
   assert.match(autoHandler, /runLeagueReplay/);
   assert.match(autoHandler, /saveReplayAtomic/);
+}
+
+// League replay v2: real club lineups, coach/chemistry and live radar parity.
+{
+  const cardsFor = (ovr: number, prefix: string) => LEAGUE_ROLES.map((role, index) => {
+    const line = roleSubStats(ovr, role, `${prefix}:${role}:${index}`);
+    return {
+      instanceId: `${prefix}-${index}`,
+      name: `${prefix} ${role}`,
+      team: `${prefix} Team`,
+      country: index % 2 === 0 ? 'MN' : 'SE',
+      role,
+      ovr,
+      aim: line.aim,
+      rfl: line.rfl,
+      sns: line.sns,
+      clt: line.clt,
+      level: 3,
+    };
+  });
+  const squadFor = (prefix: string) => Object.fromEntries(LEAGUE_ROLES.map((role, index) => [role, `${prefix}-${index}`]));
+  const monotoneProfile: LeagueProfileRow = {
+    id: 'user-a',
+    level: 30,
+    perks: ['Tactical Genius'],
+    active_squad: squadFor('mon'),
+    owned_cards: [...cardsFor(92, 'mon'), { ...cardsFor(92, 'mon')[0], instanceId: 'bench-1', name: 'Bench', ovr: 40 }],
+    save_data: {
+      coachCard: 'coach-copy-1',
+      coachId: 'coach-maaraa',
+      ownedCoaches: [{ id: 'coach-maaraa', instanceId: 'coach-copy-1', ovr: 88, chemBonus: 4, tacticalBonus: 1 }],
+      coachStars: { 'coach-copy-1': 3 },
+    },
+  };
+
+  // Profile resolution: active five with level bonus, chemistry and coach stars.
+  const resolvedProfile = profileReplaySide(monotoneProfile, 'H');
+  assert.ok(resolvedProfile, 'profile with active five resolves');
+  assert.equal(resolvedProfile!.source, 'profile');
+  assert.equal(resolvedProfile!.players.length, 5);
+  assert.equal(resolvedProfile!.players[0].ovr, 94, 'level 3 adds +2 OVR to a regular card');
+  assert.equal(resolvedProfile!.players[0].slot, 'Entry', 'slot follows active_squad');
+  assert.equal(resolvedProfile!.players[1].role, 'AWPer', 'natural role stays on the card');
+  assert.equal(resolvedProfile!.coachTactical, 3, 'coach tactical 1 + 2 coach stars');
+  assert.ok(resolvedProfile!.chemistry > 0 && resolvedProfile!.chemistry <= 100, 'chemistry is calculated');
+  assert.ok(
+    resolvedProfile!.chemistry >= 24 + 4 + 3 + 3,
+    'chemistry includes role points, coach chem bonus, coach stars and Tactical Genius',
+  );
+
+  // Missing profile, incomplete active five and lookup failure fall back to neutral 70.
+  const neutralFor = async (row: LeagueProfileRow | null, fail = false) => resolveReplaySide(
+    { clubId: 'online-user-x', userId: 'user-x', kind: 'human', ovr: 80 },
+    'H',
+    async () => { if (fail) throw new Error('lookup failed'); return row; },
+  );
+  for (const [label, side] of [
+    ['missing profile', await neutralFor(null)],
+    ['lookup failure', await neutralFor(null, true)],
+    ['missing active_squad', await neutralFor({ ...monotoneProfile, active_squad: undefined })],
+    ['incomplete active_squad', await neutralFor({ ...monotoneProfile, active_squad: { Entry: 'mon-0', AWPer: 'mon-1', IGL: 'mon-2', Rifler: 'mon-3' } })],
+  ] as const) {
+    assert.equal(side.source, 'neutral', `${label} falls back to neutral`);
+    assert.equal(side.chemistry, 0, `${label} has zero chemistry`);
+    assert.equal(side.coachTactical, 0, `${label} has zero coach tactical`);
+    assert.ok(side.players.every((player) => player.ovr === 70 && player.aim === 70 && player.rfl === 70 && player.sns === 70 && player.clt === 70), `${label} uses the 70 line`);
+  }
+  assert.equal(neutralReplaySide('H').players.length, 5);
+
+  // Bot club: role-shaped five at its league_standings OVR, settled chemistry/coach.
+  const bot = botReplaySide(85, 'A');
+  assert.ok(bot);
+  assert.equal(bot!.source, 'bot');
+  assert.equal(bot!.players.length, 5);
+  assert.ok(bot!.players.every((player) => player.ovr === 85), 'bot players carry the standings OVR');
+  assert.equal(bot!.players[0].role, 'Entry');
+  assert.equal(bot!.chemistry, 60);
+  assert.equal(bot!.coachTactical, 4);
+  assert.equal(botReplaySide(39, 'A'), null, 'a missing/placeholder OVR has no bot lineup');
+  assert.equal((await resolveReplaySide({ clubId: 'eco-low', ovr: 39 }, 'A')).source, 'neutral', 'a missing/placeholder OVR falls back to neutral');
+
+  // Real lineup replay is deterministic for the same seed and stable across both orientations.
+  const replayInput = { season: 1, dayKey: '2026-12-18', division: 2, round: 4, homeId: 'online-user-a', awayId: 'online-user-b' };
+  const matchup = await resolveReplayMatchup(
+    { clubId: 'online-user-a', userId: 'user-a', kind: 'human', ovr: 80 },
+    { clubId: 'online-user-b', userId: 'user-b', kind: 'human', ovr: 70 },
+    async (id) => (id === 'user-a' ? monotoneProfile : {
+      ...monotoneProfile,
+      id: 'user-b',
+      active_squad: squadFor('low'),
+      owned_cards: cardsFor(62, 'low'),
+      save_data: { ownedCoaches: [] },
+      perks: [],
+    }),
+  );
+  assert.equal(matchup.home.source, 'profile');
+  assert.equal(matchup.away.source, 'profile');
+  assert.notEqual(matchup.home.coachTactical, matchup.away.coachTactical);
+  const replayV2 = runLeagueReplay(replayInput, matchup);
+  assert.equal(replayV2.engine, REPLAY_ENGINE);
+  assert.equal(REPLAY_ENGINE, 'radar-replay-v2');
+  assert.deepEqual(replayV2.matchups, matchup, 'lineup snapshot is stored in the replay');
+  assert.deepEqual(runLeagueReplay(replayInput, matchup), replayV2, 'real-lineup replay is deterministic');
+  assert.notDeepEqual(replayV2.rounds, runLeagueReplay(replayInput).rounds, 'real lineups change the stored rounds vs neutral 70');
+
+  // High OVR/stats beats low OVR/stats far more often over many seeds, both sides.
+  const sideAt = (ovr: number, prefix: string, chemistry = 40, coachTactical = 2): ReplayMatchup['home'] => ({
+    source: 'profile',
+    players: LEAGUE_ROLES.map((role, index) => {
+      const line = roleSubStats(ovr, role, `${prefix}:fight:${role}`);
+      return { name: `${prefix}${index + 1}`, role, slot: role, ovr, aim: line.aim, rfl: line.rfl, sns: line.sns, clt: line.clt };
+    }),
+    chemistry,
+    coachTactical,
+  });
+  const high = sideAt(90, 'HI', 80, 4);
+  const low = sideAt(62, 'LO', 30, 0);
+  let highWins = 0;
+  let lowWins = 0;
+  const seeds = 12;
+  for (let index = 0; index < seeds; index += 1) {
+    for (const flip of [false, true]) {
+      const input = { season: 1, dayKey: `2026-12-${String(18 + (index % 10)).padStart(2, '0')}`, division: 1, round: index, homeId: 'high-club', awayId: 'low-club' };
+      const result = runLeagueReplay(input, flip ? { home: low, away: high } : { home: high, away: low });
+      const highHome = !flip;
+      const highWon = highHome ? result.homeScore > result.awayScore : result.awayScore > result.homeScore;
+      if (highWon) highWins += 1; else lowWins += 1;
+    }
+  }
+  assert.equal(highWins + lowWins, seeds * 2);
+  assert.ok(highWins >= seeds * 2 * 0.75, `high OVR wins most games (${highWins}/${seeds * 2})`);
+  assert.ok(highWins > lowWins * 3, 'high OVR dominates low OVR');
+
+  // Coach TACTICAL and chemistry change outcomes by themselves.
+  const baseEleven = sideAt(78, 'EQ', 0, 0);
+  const boosted = sideAt(78, 'EQ', 100, 6);
+  let boostedWins = 0;
+  let baseWins = 0;
+  for (let index = 0; index < 8; index += 1) {
+    for (const flip of [false, true]) {
+      const input = { season: 1, dayKey: '2026-12-28', division: 4, round: index, homeId: 'boosted', awayId: 'base' };
+      const result = runLeagueReplay(input, flip ? { home: baseEleven, away: boosted } : { home: boosted, away: baseEleven });
+      const boostedHome = !flip;
+      if (boostedHome ? result.homeScore > result.awayScore : result.awayScore > result.homeScore) boostedWins += 1;
+      else baseWins += 1;
+    }
+  }
+  assert.equal(boostedWins + baseWins, 16);
+  assert.ok(boostedWins > baseWins, `coach and chemistry give a real edge (${boostedWins} vs ${baseWins})`);
+
+  // Stored vs live animation: run the exact client radar loop (both perspectives)
+  // on a Defensive seed and compare every round, kill and survivor count.
+  let parityInput = replayInput;
+  let parityMatchup = matchup;
+  for (let round = 0; round < 60; round += 1) {
+    const candidate = { season: 1, dayKey: '2026-12-29', division: 5, round, homeId: 'online-user-a', awayId: 'online-user-b' };
+    if (replayTacticFor(leagueReplaySeed(candidate)) !== 'Defensive') continue;
+    parityInput = candidate;
+    parityMatchup = {
+      home: sideAt(86, 'PH', 55, 4),
+      away: sideAt(74, 'PA', 70, 1),
+    };
+    break;
+  }
+  assert.equal(replayTacticFor(leagueReplaySeed(parityInput)), 'Defensive', 'parity test uses the Defensive tactic');
+  const parityReplay = runLeagueReplay(parityInput, parityMatchup);
+  const parityMap = radarMapById(parityReplay.map);
+  const homeRoster = parityMatchup.home.players.map((player, index) => ({ ...player, name: `H${index + 1}` }));
+  const awayRoster = parityMatchup.away.players.map((player, index) => ({ ...player, name: `A${index + 1}` }));
+  const simulateLive = (weAreHome: boolean): void => {
+    const localSide = weAreHome ? parityMatchup.home : parityMatchup.away;
+    const otherSide = weAreHome ? parityMatchup.away : parityMatchup.home;
+    const ours = weAreHome ? homeRoster : awayRoster;
+    const theirs = weAreHome ? awayRoster : homeRoster;
+    let memory: RadarState['memory'] | undefined;
+    let ctAdaptation: RadarState['ctAdaptation'] | undefined;
+    for (const stored of parityReplay.rounds) {
+      const round = stored.round;
+      const ourSide: 'ct' | 't' = weAreHome ? stored.homeSide : (stored.homeSide === 'ct' ? 't' : 'ct');
+      const swapSides = ourSide === 't';
+      const economy = replayEconomyForRound(round);
+      const localEconomy = weAreHome ? economy : { ours: economy.theirs, theirs: economy.ours };
+      const powerContext = {
+        opponentTactic: parityReplay.tactic,
+        ourSide,
+        ourCounter: false,
+        theirCounter: false,
+        chemistry: localSide.chemistry,
+        coachTactical: localSide.coachTactical,
+        opponentChemistry: otherSide.chemistry,
+        opponentCoachTactical: otherSide.coachTactical,
+      };
+      const tCoach = swapSides ? localSide.coachTactical : otherSide.coachTactical;
+      const rng = radarRngFor(parityReplay.seed, round);
+      let state = createRadarRound(parityMap, ours, theirs, swapSides, round, { memory, ctAdaptation, coachTactical: tCoach });
+      let now = 0;
+      for (let step = 0; step < 6000 && state.respawnAt === null; step += 1) {
+        state = advanceRadar(state, parityMap, ours, theirs, localEconomy, parityReplay.tactic, swapSides, 250, rng, powerContext, now);
+        now += 250;
+      }
+      assert.notEqual(state.respawnAt, null, `live round ${round} settles`);
+      memory = state.memory;
+      ctAdaptation = state.ctAdaptation;
+      const winnerSide = state.winner ?? (state.agents.some((agent) => agent.side === 'ct' && agent.alive) ? 'ct' : 't');
+      const localWon = winnerSide === ourSide;
+      assert.equal(localWon, weAreHome ? stored.homeWon : !stored.homeWon, `live winner matches stored (home=${weAreHome}, R${round})`);
+      const localAlive = state.agents.filter((agent) => agent.side === ourSide && agent.alive).length;
+      const otherAlive = state.agents.filter((agent) => agent.side !== ourSide && agent.alive).length;
+      assert.equal(localAlive, weAreHome ? stored.homeAlive : stored.awayAlive, `live survivors match stored (home=${weAreHome}, R${round})`);
+      assert.equal(otherAlive, weAreHome ? stored.awayAlive : stored.homeAlive, `live enemy survivors match stored (home=${weAreHome}, R${round})`);
+      assert.equal(state.kills.length, stored.kills.length, `live kill count matches stored (home=${weAreHome}, R${round})`);
+      const teamOf = (slot: string): 'home' | 'away' => {
+        const us = slot.startsWith('us#');
+        return us ? (weAreHome ? 'home' : 'away') : (weAreHome ? 'away' : 'home');
+      };
+      const indexOf = (slot: string): number => Number(slot.split('#')[1]);
+      const liveKills = state.kills.map((kill) => `${teamOf(kill.killerSlot)}${indexOf(kill.killerSlot)}>${teamOf(kill.victimSlot)}${indexOf(kill.victimSlot)}|${kill.killerSide}|${kill.victimSide}|${kill.weapon}|${kill.at}|${kill.trade ? 1 : 0}`);
+      const storedKills = stored.kills.map((kill) => `${kill.killerTeam}${kill.killerIndex}>${kill.victimTeam}${kill.victimIndex}|${kill.killerSide}|${kill.victimSide}|${kill.weapon}|${kill.at}|${kill.trade ? 1 : 0}`);
+      assert.deepEqual(liveKills, storedKills, `live kill order matches stored (home=${weAreHome}, R${round})`);
+    }
+  };
+  simulateLive(true);
+  simulateLive(false);
+
+  // Edge handler with real profiles: returns matchups in the stored row and
+  // keeps an already stored (locked) row untouched.
+  const profileInput = { season: 1, dayKey: '2026-12-19', division: 1, round: 6, homeId: 'online-user-a', awayId: 'online-user-b' };
+  const profileStandings: Record<string, ReplayStanding> = {
+    'online-user-a': { season: 1, day_key: profileInput.dayKey, division: 1, club_id: 'online-user-a', user_id: 'user-a', kind: 'human', ovr: 80 },
+    'online-user-b': { season: 1, day_key: profileInput.dayKey, division: 1, club_id: 'online-user-b', user_id: 'user-b', kind: 'human', ovr: 70 },
+  };
+  const profileStored = new Map<string, StoredReplayRow>();
+  const profileDeps = {
+    async getStanding(_input: typeof profileInput, clubId: string) { return profileStandings[clubId] ?? null; },
+    async getClubProfile(userId: string) {
+      if (userId === 'user-a') return monotoneProfile;
+      return { ...monotoneProfile, id: 'user-b', active_squad: squadFor('low'), owned_cards: cardsFor(62, 'low'), save_data: { ownedCoaches: [] }, perks: [] };
+    },
+    async getStoredReplay(_input: typeof profileInput) { return profileStored.get('row') ?? null; },
+    async saveReplayAtomic(_input: typeof profileInput, replay: typeof replayV2) {
+      if (profileStored.has('row')) return { ok: true as const, created: false, row: profileStored.get('row')! };
+      const row: StoredReplayRow = {
+        season: replay.season, day_key: replay.dayKey, division: replay.division, round: replay.round,
+        home_id: replay.homeId, away_id: replay.awayId, match_id: replay.matchId, seed: replay.seed,
+        home_score: replay.homeScore, away_score: replay.awayScore, winner_id: replay.winnerId,
+        replay_data: replay, kda: replay.kda, engine: replay.engine, locked_by: 'user-a',
+      };
+      profileStored.set('row', row);
+      return { ok: true as const, created: true, row };
+    },
+  };
+  const firstProfileResponse = await handleLeagueRoundReplay(profileInput, 'user-a', profileDeps);
+  assert.equal(firstProfileResponse.status, 200);
+  assert.equal(firstProfileResponse.body.engine, 'radar-replay-v2');
+  assert.equal(firstProfileResponse.body.created, true);
+  assert.equal((firstProfileResponse.body.matchups as ReplayMatchup).home.source, 'profile');
+  assert.equal((firstProfileResponse.body.matchups as ReplayMatchup).home.chemistry, resolvedProfile!.chemistry, 'stored snapshot keeps the profile chemistry');
+  const lockedRow = profileStored.get('row')!;
+  const secondProfileResponse = await handleLeagueRoundReplay(profileInput, 'user-b', profileDeps);
+  assert.equal(secondProfileResponse.status, 200);
+  assert.equal(secondProfileResponse.body.created, false);
+  assert.equal(secondProfileResponse.body.homeScore, lockedRow.home_score, 'locked stored score is returned unchanged');
+  assert.equal((secondProfileResponse.body.matchups as ReplayMatchup).away.source, 'profile', 'stored snapshot is returned on refresh');
+  // Profile lookup failure never fails the fixture.
+  const failInput = { ...profileInput, round: 7 };
+  const failResponse = await handleLeagueRoundReplay(failInput, 'user-a', {
+    ...profileDeps,
+    async getStoredReplay() { return null; },
+    async saveReplayAtomic(_input: typeof profileInput, replay: typeof replayV2) {
+      return { ok: true as const, created: true, row: {
+        season: replay.season, day_key: replay.dayKey, division: replay.division, round: replay.round,
+        home_id: replay.homeId, away_id: replay.awayId, match_id: replay.matchId, seed: replay.seed,
+        home_score: replay.homeScore, away_score: replay.awayScore, winner_id: replay.winnerId,
+        replay_data: replay, kda: replay.kda, engine: replay.engine,
+      } };
+    },
+    async getClubProfile() { throw new Error('profile store down'); },
+  });
+  assert.equal(failResponse.status, 200, 'profile lookup failure still resolves the fixture');
+  assert.equal((failResponse.body.matchups as ReplayMatchup).home.source, 'neutral');
 }
 
 console.log('league reset tests passed');
