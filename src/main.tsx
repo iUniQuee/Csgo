@@ -5,6 +5,7 @@ import './index.css';
 import './progression.css';
 import { LanguageProvider } from './i18n';
 import { installTeamLogos } from './teamLogos';
+import { installPackBoosters } from './packBooster';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
@@ -13,6 +14,7 @@ createRoot(document.getElementById('root')!).render(
 );
 
 installTeamLogos();
+installPackBoosters();
 
 // Installable PWA: register the offline-shell worker in production builds.
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
