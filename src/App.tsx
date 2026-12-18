@@ -8288,7 +8288,7 @@ function MarketPage({ userId, coins, owned, ownedCoaches, coachCard, squad, save
 function PreMatchTactics({ tactic, onChange }: { tactic: Tactic; onChange: (tactic: Tactic) => void }) {
   const { t } = useI18n();
   return <div className="prematch-tactics">
-    <div className="prematch-tactics-head"><span className="eyebrow orange">⚔️ {t('PRE-MATCH TACTICS')}</span><strong>{t(tactic)}</strong><small>{t(STANCE_BONUS[tactic])}</small></div>
+    <div className="prematch-tactics-head"><span className="eyebrow orange">⚔️ {t('PRE-MATCH TACTICS')}</span><small>{t(STANCE_BONUS[tactic])}</small></div>
     <div className="tactic-options">{TACTICS.map((item) => <button key={item} className={`tactic-option ${item === tactic ? 'active' : ''}`} onClick={() => onChange(item)}><span className="tactic-radio" /><b>{t(item)}</b><small>{t(STANCE_BONUS[item])}</small></button>)}</div>
     <div className="tactic-counter">🤺 {t('Rock-paper-scissors')}: <b>{t(tactic)}</b> ▸ {t(STANCE_COUNTERS[tactic])} · +3% {t('radar duel edge when countered.')}</div>
   </div>;

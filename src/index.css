@@ -8974,11 +8974,16 @@ html[lang="mn"] .fut-card.master-card.coach-fut-card .card-body .card-stats.coac
 }
 
 /* ==== My Squad: tactics inside hero, coach actions, collection coach badge ==== */
-.squad-hero { gap: 1rem; }
-.squad-hero > .squad-hero-copy { flex: 0 1 auto; min-width: 0; }
-.squad-hero-tactics { position: relative; z-index: 10; flex: 1 1 auto; min-width: 0; max-width: 620px; margin: 0 auto; }
-.squad-hero-tactics .prematch-tactics { grid-template-columns: minmax(0, 1fr); margin-bottom: 0; }
-.squad-hero > .squad-emblem { flex-shrink: 0; }
+.squad-hero { gap: 1.25rem; justify-content: space-between; }
+.squad-hero > .squad-hero-copy { flex: 0 0 auto; min-width: 0; }
+.squad-hero-tactics { position: relative; z-index: 10; flex: 1 1 auto; min-width: 0; margin: 0; }
+.squad-hero-tactics .prematch-tactics { grid-template-columns: minmax(0, 1fr); margin-bottom: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
+.squad-hero > .squad-emblem { flex-shrink: 0; margin-right: 0; }
+@media (min-width: 900px) {
+  .squad-hero-tactics .prematch-tactics { grid-template-columns: minmax(170px, .7fr) minmax(0, 1.3fr); align-items: center; column-gap: 1rem; row-gap: .35rem; }
+  .squad-hero-tactics .tactic-counter { grid-column: 1 / -1; margin-top: 0; padding-top: .35rem; }
+  .squad-hero-tactics .prematch-tactics-head { gap: .1rem; }
+}
 @media (max-width: 899px) {
   .squad-hero { flex-wrap: wrap; row-gap: .85rem; }
   .squad-hero-tactics { order: 3; flex: 1 1 100%; max-width: none; margin: 0; }
