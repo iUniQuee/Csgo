@@ -6480,6 +6480,7 @@ function CoachInspectModal({ coach, onClose, action, evolution, save, pull }: { 
   const next = coachNextStar(stars);
   const wins = evolution?.wins ?? 0;
   const ready = Boolean(next) && wins >= (next?.wins ?? 0) && (evolution?.coins ?? 0) >= (next?.coins ?? 0);
+  const region = chemistryRegion(coach.country) || coach.country;
   return <ModalPortal><div className="league-overlay card-inspect-overlay" onClick={onClose}>
     <div className="card-inspect-modal" role="dialog" aria-modal="true" aria-label={`${coach.name} coach details`} onClick={(event) => event.stopPropagation()}>
       <button className="overlay-close" onClick={onClose} aria-label="Close coach details"><X size={18} /></button>
@@ -6489,6 +6490,7 @@ function CoachInspectModal({ coach, onClose, action, evolution, save, pull }: { 
           front={<CoachCollectibleCard coach={coach} />}
           back={<CardBackFace
             serial={coach.starter ? t('STARTER') : 'COACH'}
+            footerLabel={t('COACH OFFICIAL CARD')}
             rarity={CARD_BACK_RARITY_LABELS[coachTierFor(coach.ovr)] ?? coachTierFor(coach.ovr).toUpperCase()}
             accent={CARD_BACK_RARITY_COLORS[coachTierFor(coach.ovr)] ?? forOvr(coach.ovr).color}
             stats={[
@@ -6511,8 +6513,8 @@ function CoachInspectModal({ coach, onClose, action, evolution, save, pull }: { 
       <div className="card-inspect-body">
         <div className="eyebrow orange">{t(coachTierFor(coach.ovr))} · COACH</div>
         <h2>{coach.name}</h2>
-        <div className="card-inspect-meta"><span><Shield size={12} /> {coach.team}</span><span><Globe size={12} /> {coach.country}</span>{coach.starter && <span className="serial-stamp">{t('STARTER')}</span>}</div>
-        <div className={`card-edition-perk ${coachTierClass(coach)}`}>{coach.specialty}</div>
+        <div className="card-inspect-meta"><span><Shield size={12} /> {coach.team}</span><span><Globe size={12} /> {region}</span>{coach.starter && <span className="serial-stamp">{t('STARTER')}</span>}</div>
+        <div className={`card-edition-perk ${coachTierClass(coach)}`}>{t(coach.specialty)}</div>
         <div className="card-inspect-stats coach-inspect-stats">
           <span><small>{t('CHEMISTRY')}</small><b>+{coach.chemBonus}</b></span>
           <span><small>{t('TACTICAL')}</small><b>+{coach.tacticalBonus}</b></span>
@@ -6521,6 +6523,20 @@ function CoachInspectModal({ coach, onClose, action, evolution, save, pull }: { 
           <div className="coach-star-track" aria-label={`${stars} / ${COACH_MAX_STARS} ${t('stars')}`}><b>{'★'.repeat(stars)}</b><em>{'★'.repeat(COACH_MAX_STARS - stars)}</em></div>
           <small>{t('Each star adds')} <b>+1 OVR · +1 CHEM · +1 TACT</b></small>
         </div>
+        <div className="card-inspect-facts">
+          <div><small>{t('PRO TEAM')}</small><strong>{coach.team || t('Free agent')}</strong></div>
+          <div><small>{t('REGION')}</small><strong>{region}</strong></div>
+          <div><small>{t('COUNTRY')}</small><strong>{coach.country || '—'}</strong></div>
+        </div>
+        {save && <button
+          type="button"
+          className={`album-lock-button card-inspect-album ${save.saved ? 'is-locked' : ''}`}
+          disabled={save.disabled}
+          onClick={save.onToggle}
+        >
+          <LockKeyhole size={14} />
+          {save.saved ? <>🔓 {t('Unlock to Inventory')}</> : <>🔒 {t('Lock to Album')}</>}
+        </button>}
         {evolution && (next
           ? <div className="coach-evolution-card">
             <div className="coach-evolution-progress"><span><Trophy size={12} /> {t('TEAM WINS WITH THIS COACH')}</span><b>{wins.toLocaleString()} / {next.wins.toLocaleString()}</b><i><em style={{ width: `${Math.min(100, Math.round((wins / next.wins) * 100))}%` }} /></i></div>
@@ -6528,22 +6544,6 @@ function CoachInspectModal({ coach, onClose, action, evolution, save, pull }: { 
             <button type="button" className="primary-button coach-evolve-button" disabled={!ready} onClick={() => setEvolveOpen(true)}>{ready ? <><Star size={14} /> {t('Evolve to')} ★{next.star}</> : <><Lock size={13} /> {t('Wins or coins not met')}</>}</button>
           </div>
           : <div className="coach-maxed"><Star size={14} /> {t('★5 MAX · fully evolved')}</div>)}
-        {save && <>
-          <button
-            type="button"
-            className={`album-lock-button card-inspect-album ${save.saved ? 'is-locked' : ''}`}
-            disabled={save.disabled}
-            onClick={save.onToggle}
-          >
-            <LockKeyhole size={14} />
-            {save.saved ? <>🔓 {t('Unlock to Inventory')}</> : <>🔒 {t('Lock to Album')}</>}
-          </button>
-          <div className="card-inspect-album-note">
-            {save.saved
-              ? `🔒 ${t('Locked in the Sticker Album. Unlock it here to use it again — it counts toward team completion while locked.')}`
-              : t('Locked cards are protected: they leave your inventory but stay collected in All Players Catalog.')}
-          </div>
-        </>}
         {action && <button type="button" className="primary-button card-inspect-action" onClick={action.onClick}>{action.label}</button>}
       </div>
     </div>
@@ -7054,7 +7054,7 @@ const CARD_BACK_RARITY_LABELS: Record<string, string> = {
   Uncommon: 'UNCOMMON',
   Rare: 'ХОВОР',
   Legendary: 'ДОМОГТ',
-  Epic: 'ЭПИК',
+  Epic: 'EPIC',
   Mythic: 'МИФИК',
   Wonderkid: 'WONDERKID',
   OTW: 'OTW',
@@ -7072,9 +7072,11 @@ const formatCardBackDate = (at?: number): string => {
 /** The official card back. Every rarity, including 1 OF 1, MY PRO and coach
  * cards, uses the carbon-fiber certificate structure; 1 OF 1 keeps the
  * gold/black treatment through `.is-one-of-one-back`. */
-function CardBackFace({ serial, oneOfOne = false, rarity = 'COMMON', accent = CARD_BACK_RARITY_COLORS.Common, rows, stats, career }: {
+function CardBackFace({ serial, oneOfOne = false, hideSerial = false, footerLabel, rarity = 'COMMON', accent = CARD_BACK_RARITY_COLORS.Common, rows, stats, career }: {
   serial: string;
   oneOfOne?: boolean;
+  hideSerial?: boolean;
+  footerLabel?: string;
   rarity?: string;
   accent?: string;
   rows: Array<{ label: string; value: string | number }>;
@@ -7096,12 +7098,12 @@ function CardBackFace({ serial, oneOfOne = false, rarity = 'COMMON', accent = CA
     '--cb-accent-glow': `${accent}66`,
   } as React.CSSProperties;
   return <div className={`card-back cb-back${oneOfOne ? ' is-one-of-one-back' : ''}`} style={backStyle}>
-    <div className="cb-top"><span>{t('OFFICIAL CARD BACK')}</span><i>CS2 UT</i></div>
-    <div className="cb-serial-frame">
+    <div className="cb-top"><span>{t('OFFICIAL CARD BACK')}</span><i>{hideSerial ? 'MY PRO' : 'CS2 UT'}</i></div>
+    {!hideSerial && <div className="cb-serial-frame">
       <span className="cb-serial-kicker">{t('SERIAL')}</span>
       <strong className="cb-serial-title">{rarity} {t('SERIAL')}</strong>
       <span className="cb-serial-number">{serialText}</span>
-    </div>
+    </div>}
     <div className={`cb-stats ${stats.length === 2 ? 'is-two' : ''}`}>{stats.map((stat) => <span className="cb-stat" key={stat.label}><small>{t(stat.label)}</small><b>{stat.value}</b></span>)}</div>
     <div className="cb-section cb-owner">
       <h4 className="cb-heading">{t('OWNER INFORMATION')}</h4>
@@ -7115,7 +7117,7 @@ function CardBackFace({ serial, oneOfOne = false, rarity = 'COMMON', accent = CA
       <span className="cb-emblem" aria-hidden="true">
         <svg viewBox="0 0 48 54" fill="none"><path d="M24 3 42 9v14c0 12.3-7.5 21.4-18 27C13.5 44.4 6 35.3 6 23V9L24 3Z" fill="currentColor" fillOpacity=".12" stroke="currentColor" strokeWidth="2" /><path d="m24 13 9 4v8c0 6.4-3.6 11.4-9 14.4-5.4-3-9-8-9-14.4v-8l9-4Z" fill="currentColor" fillOpacity=".2" stroke="currentColor" strokeWidth="1.6" /><path d="m20 24 3 3 6-7" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>
       </span>
-      <span className="cb-champion">{t('CHAMPION OFFICIAL CARD')}</span>
+      <span className="cb-champion">{footerLabel ?? t('CHAMPION OFFICIAL CARD')}</span>
       <span className="cb-certified">{t('CERTIFIED - CS2 UT')}</span>
     </div>
   </div>;
@@ -7186,6 +7188,7 @@ function CardInspectModal({ card, slot, onClose, action, album, inspectOnly = fa
           back={<CardBackFace
             serial={serialStamp}
             oneOfOne={oneOfOne}
+            hideSerial={isMyPro}
             rarity={CARD_BACK_RARITY_LABELS[backTag.name] ?? backTag.name.toUpperCase()}
             accent={isMyPro ? backTag.color : (CARD_BACK_RARITY_COLORS[backTag.name] ?? backTag.color)}
             stats={stats.map((stat) => ({ label: stat.label, value: stat.value }))}
@@ -7206,9 +7209,11 @@ function CardInspectModal({ card, slot, onClose, action, album, inspectOnly = fa
       <div className="card-inspect-body">
         <div className="eyebrow orange">{t(cardTagForCard({ ...card, ovr: power.ovr }).name)} · {t(roleLabel(card.role))} · OVR {power.ovr}</div>
         {inspectOnly && <div className="card-inspect-lock">🔎 {t('INSPECT ONLY')} · {t('This card belongs to another manager. Upgrade and transfer actions are hidden.')}{ownerLabel ? ` · ${t('Owner')}: ${ownerLabel}` : ''}</div>}
-        <h2>{card.name}</h2>
+        <div className="card-inspect-name-row">
+          <h2>{card.name}</h2>
+          {isMyPro && <span className="card-inspect-mypro-badge">MY PRO</span>}
+        </div>
         {!isMyPro && card.serial && <div className="card-inspect-serial"><span className={card.oneOfOne ? 'serial-stamp one-of-one' : 'serial-stamp'}>{card.serial}</span></div>}
-        {isMyPro && <div className="card-inspect-mypro-badge">MY PRO</div>}
         {!inspectOnly && isMyPro && onPhotoChange && <MyProPhotoButton photo={photo} onChange={(next) => { setPhoto(next ?? undefined); onPhotoChange(next); }} className="card-inspect-photo" />}
         {editionNote && <div className={`card-edition-perk grade-${cardTagForCard({ ...card, ovr: power.ovr }).slug}`}>{editionNote}</div>}
         <div className="card-inspect-stats">{stats.map((stat) => <span key={stat.key}><small>{stat.label}</small><b>{stat.value}</b></span>)}</div>
@@ -7251,13 +7256,6 @@ function CardInspectModal({ card, slot, onClose, action, album, inspectOnly = fa
             <LockKeyhole size={14} />
             {album.alreadyInAlbum && !album.locked ? <>✅ {t('Already in Album')}</> : album.locked ? <>🔓 {t('Unlock to Inventory')}</> : <>🔒 {t('Lock to Album')}</>}
           </button>
-          <div className="card-inspect-album-note">
-            {album.alreadyInAlbum && !album.locked
-              ? t('This player is already collected in your album. This duplicate can be sold, traded or used in a Trade-Up.')
-              : album.locked
-                ? `🔒 ${t('Locked in the Sticker Album. Unlock it here to use it again — it counts toward team completion while locked.')}`
-                : t('Locked cards are protected: they leave your inventory but stay collected in All Players Catalog.')}
-          </div>
         </>}
         {canDirectEvolve && <button type="button" className="primary-button card-inspect-evolve" onClick={onEvolve}>{t('Upgrade to ★').replace('★', `★${level + 1}`)}</button>}
         {!inspectOnly && action && <button className="primary-button card-inspect-action" disabled={action.disabled} onClick={action.onClick}>{action.label}</button>}
