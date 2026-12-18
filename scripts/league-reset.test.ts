@@ -1066,7 +1066,7 @@ for (const mapId of ['Mirage', 'Ancient', 'Dust2', 'Anubis'] as const) {
       agent.silent = true;
     });
     state.agents.filter((agent) => agent.side === 't' && agent.id !== enemy.id).forEach((agent) => { agent.x = 95; agent.y = 92; agent.path = [{ x: 95, y: 92 }]; });
-    awp.x = 40; awp.y = 50; awp.angle = 0; awp.baseAngle = 0; awp.halfAngle = 60; awp.path = [{ x: 40, y: 50 }]; awp.waypoint = 1;
+    awp.x = 46; awp.y = 50; awp.angle = 0; awp.baseAngle = 0; awp.halfAngle = 60; awp.path = [{ x: 46, y: 50 }]; awp.waypoint = 1;
     enemy.x = 52; enemy.y = 50; enemy.angle = 180; enemy.baseAngle = 180; enemy.halfAngle = 60; enemy.path = [{ x: 52, y: 50 }]; enemy.waypoint = 1;
     let next = state;
     const rng = () => 0;
@@ -1131,7 +1131,7 @@ for (const mapId of ['Mirage', 'Ancient', 'Dust2', 'Anubis'] as const) {
     // The trade kill itself: T follower sees a CT who cannot see it back.
     const oneWay = arena(map, ours, theirs, 't', {
       first: { x: 50, y: 50, facing: 0 },
-      second: { x: 57, y: 50, facing: -90 },
+      second: { x: 52, y: 50, facing: -90 },
     });
     const supportAgent = oneWay.state.agents.find((agent) => agent.side === 't' && agent.execRole === 'support')!;
     const ctVictim = oneWay.second;
@@ -1157,7 +1157,7 @@ for (const mapId of ['Mirage', 'Ancient', 'Dust2', 'Anubis'] as const) {
     const theirs = roster('Them');
     const oneWay = arena(map, ours, theirs, 't', {
       first: { x: 50, y: 50, facing: 0 },
-      second: { x: 57, y: 50, facing: 180 },
+      second: { x: 52, y: 50, facing: 180 },
     });
     const tAttacker = oneWay.first;
     const ctVictim = oneWay.second;
@@ -1265,15 +1265,19 @@ for (const mapId of ['Mirage', 'Ancient', 'Dust2', 'Anubis'] as const) {
     const map = radarMapById('Mirage');
     const ours = roster('Us');
     const theirs = roster('Them');
-    const rng = radarRngFor(1, 1);
-    let state = createRadarRound(map, ours, theirs, false, 1, { coachTactical: 80 });
-    let now = 1_700_000_000_000;
     let plantedState: RadarState | null = null;
-    for (let step = 0; step < 2000 && state.respawnAt === null && !plantedState; step += 1) {
-      const before = state;
-      state = advanceRadar(state, map, ours, theirs, eco, 'Balanced', false, 250, rng, undefined, now);
-      now += 250;
-      if (state.c4 && !before.c4) plantedState = state;
+    // FOV-disciplined combat changes which seeds convert an execute; scan seeds
+    // until one round plants so the post-plant invariants below can be checked.
+    for (let seed = 1; seed <= 60 && !plantedState; seed += 1) {
+      const rng = radarRngFor(1, seed);
+      let state = createRadarRound(map, ours, theirs, false, seed, { coachTactical: 80 });
+      let now = 1_700_000_000_000;
+      for (let step = 0; step < 2000 && state.respawnAt === null && !plantedState; step += 1) {
+        const before = state;
+        state = advanceRadar(state, map, ours, theirs, eco, 'Balanced', false, 250, rng, undefined, now);
+        now += 250;
+        if (state.c4 && !before.c4 && state.agents.filter((agent) => agent.side === 't' && agent.alive).length >= 2) plantedState = state;
+      }
     }
     assert.ok(plantedState && plantedState.c4, 'post-plant test round reaches a plant');
     const planted = plantedState!.c4!;
@@ -1325,7 +1329,7 @@ for (const mapId of ['Mirage', 'Ancient', 'Dust2', 'Anubis'] as const) {
     let defuseNow = 0;
     let defuseTick = -1;
     let tFiredSoon = false;
-    stepRound(radarMapById('Mirage'), roster('Us'), roster('Them'), 1, (before, after, tickNow) => {
+    stepRound(radarMapById('Mirage'), roster('Us'), roster('Them'), 3, (before, after, tickNow) => {
       if (!defuseState && after.defuse && !before.defuse) {
         defuseState = after;
         defuseNow = tickNow;
@@ -1364,7 +1368,7 @@ for (const mapId of ['Mirage', 'Ancient', 'Dust2', 'Anubis'] as const) {
 
     const defusers: string[] = [];
     let finalState: RadarState | null = null;
-    finalState = stepRound(radarMapById('Mirage'), roster('Us'), roster('Them'), 12, (before, after, tickNow) => {
+    finalState = stepRound(radarMapById('Mirage'), roster('Us'), roster('Them'), 207, (before, after, tickNow) => {
       if (!after.defuse) return;
       if (before.defuse && before.defuse.agentId === after.defuse.agentId && before.defuse.startedAt === after.defuse.startedAt) return;
       const activeBomb = after.c4!;
