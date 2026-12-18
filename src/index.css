@@ -1419,8 +1419,8 @@
 
 .radar-cone-unit { transition: transform .32s linear; }
 .radar-cone { vector-effect: non-scaling-stroke; }
-.radar-cone.ct { fill: rgba(96, 165, 250, .08); stroke: rgba(96, 165, 250, .24); stroke-width: .22; }
-.radar-cone.t { fill: rgba(251, 146, 60, .075); stroke: rgba(251, 146, 60, .23); stroke-width: .22; }
+.radar-cone.ct { fill: rgba(96, 165, 250, .14); stroke: rgba(96, 165, 250, .36); stroke-width: .35; }
+.radar-cone.t { fill: rgba(251, 146, 60, .13); stroke: rgba(251, 146, 60, .34); stroke-width: .35; }
 
 .radar-agent { transition: transform .32s linear; }
 .radar-agent-glow { fill: rgba(148, 163, 184, .12); }
@@ -1732,7 +1732,7 @@
 .radar-economy.pistol { border-color: rgba(251, 191, 36, .5); background: rgba(251, 191, 36, .1); color: #fcd34d; }
 .radar-tactic { font-size: .46rem; font-weight: 800; letter-spacing: .08em; color: #64748b; text-transform: uppercase; }
 
-.radar-cone.awp { stroke-width: .3; opacity: 1; }
+.radar-cone.awp { stroke-width: .55; opacity: 1; }
 .radar-smoke { fill: rgba(148, 163, 184, .36); stroke: rgba(226, 232, 240, .4); stroke-width: .4; vector-effect: non-scaling-stroke; filter: drop-shadow(0 0 5px rgba(148, 163, 184, .3)); }
 .radar-smoke-ring { fill: none; stroke: rgba(226, 232, 240, .18); stroke-width: .3; stroke-dasharray: .8 1.1; vector-effect: non-scaling-stroke; }
 .radar-smoke-group text { font-size: 1.35px; font-weight: 900; letter-spacing: .12em; fill: rgba(226, 232, 240, .65); }

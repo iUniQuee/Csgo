@@ -44,15 +44,6 @@ import {
   MIRAGE_T_MID,
   type RadarPoint,
 } from './data/radarNav';
-import {
-  isWalkable,
-  nearestWalkable,
-  radarFloorKey,
-  rayCastFloor,
-  segmentClear,
-} from './data/radarFloor';
-
-type FloorKey = ReturnType<typeof radarFloorKey>;
 
 export type RadarDuelist = {
   name: string;
@@ -607,9 +598,6 @@ const navAdjacency = (nav: NavGraph): number[][] => {
 const navRoute = (map: RadarMap, from: Point, to: Point): Point[] | null => {
   const nav = map.nav;
   if (!nav || nav.nodes.length === 0) return null;
-  const floorKey = radarFloorKey(map.name);
-  // Never route onto a wall pixel: a non-walkable goal snaps to the nearest floor cell.
-  const goalPoint = isWalkable(floorKey, to.x, to.y) ? to : (nearestWalkable(floorKey, to.x, to.y) ?? to);
   const start = nearestNavNode(nav, from);
   const goal = nearestNavNode(nav, to);
   const adjacency = navAdjacency(nav);
@@ -641,10 +629,7 @@ const navRoute = (map: RadarMap, from: Point, to: Point): Point[] | null => {
     path.push(nav.nodes[node]);
     if (node === start) break;
   }
-  const nodes = path.reverse();
-  // Follow every nav node in order: cutting corners across open floor would drag
-  // agents through sightlines they were routed around.
-  const points = [from, ...nodes, goalPoint];
+  const points = [from, ...path.reverse(), to];
   return points.filter((point, index) => index === 0 || distance(point, points[index - 1]) > 0.25);
 };
 
@@ -1188,12 +1173,10 @@ const pointSegmentDistance = (point: Point, start: Point, end: Point): number =>
  * player standing inside it can still see out. Blanketing the bomb spot would
  * otherwise blind every duel on the site and hand out free defuses.
  */
-const canSee = (viewer: Agent, target: Agent, smokes: Smoke[], clock: number, floorKey: FloorKey): boolean => {
+const canSee = (viewer: Agent, target: Agent, smokes: Smoke[], clock: number): boolean => {
   if (!viewer.alive || !target.alive || clock < viewer.blindUntil) return false;
   if (distance(viewer, target) > viewer.range) return false;
   if (angleGap(viewer.angle, angleTo(viewer, target)) > viewer.halfAngle) return false;
-  // A wall or dark block between the two cuts the sightline: the cone is blocked by the map floor.
-  if (!segmentClear(floorKey, viewer.x, viewer.y, target.x, target.y)) return false;
   return !smokes.some((smoke) =>
     distance(viewer, smoke) >= smoke.radius
     && pointSegmentDistance({ x: smoke.x, y: smoke.y }, viewer, target) < smoke.radius,
@@ -1207,48 +1190,24 @@ const canSee = (viewer: Agent, target: Agent, smokes: Smoke[], clock: number, fl
  * entry choke; a post-plant defender faces its assigned bomb/entry sightline.
  * This is always a walkable point, never a wall or its own position.
  */
-const openHoldAngle = (agent: Agent, map: RadarMap, floorKey: FloorKey): number => {
+const openHoldAngle = (agent: Agent, map: RadarMap): number => {
   const here = { x: agent.x, y: agent.y };
-  let desired = agent.baseAngle;
   if (agent.postPlantFocus && distance(here, agent.postPlantFocus) > 0.05) {
-    desired = angleTo(here, agent.postPlantFocus);
+    return angleTo(here, agent.postPlantFocus);
+  }
+  const siteKey: 'A' | 'B' = agent.lane === 'mid' ? nearestSite(map, here) : agent.lane;
+  const sitePoint = map.sites[siteKey];
+  if (agent.side === 'ct') {
+    const approach = map.tRoutes[agent.lane];
+    const choke = approach[approach.length - 2] ?? approach[approach.length - 1] ?? sitePoint;
+    if (distance(here, choke) > 0.05) return angleTo(here, choke);
   } else {
-    const siteKey: 'A' | 'B' = agent.lane === 'mid' ? nearestSite(map, here) : agent.lane;
-    const sitePoint = map.sites[siteKey];
-    if (agent.side === 'ct') {
-      const approach = map.tRoutes[agent.lane];
-      const choke = approach[approach.length - 2] ?? approach[approach.length - 1] ?? sitePoint;
-      if (distance(here, choke) > 0.05) desired = angleTo(here, choke);
-    } else {
-      const target = distance(here, sitePoint) > 0.6 ? sitePoint : backAlongRoute(map.ctRoutes[siteKey], 5);
-      const choke = map.ctRoutes[siteKey][map.ctRoutes[siteKey].length - 2] ?? sitePoint;
-      if (distance(here, target) > 0.05) desired = angleTo(here, target);
-      else if (distance(here, choke) > 0.05) desired = angleTo(here, choke);
-    }
+    const target = distance(here, sitePoint) > 0.6 ? sitePoint : backAlongRoute(map.ctRoutes[siteKey], 5);
+    if (distance(here, target) > 0.05) return angleTo(here, target);
+    const choke = map.ctRoutes[siteKey][map.ctRoutes[siteKey].length - 2] ?? sitePoint;
+    if (distance(here, choke) > 0.05) return angleTo(here, choke);
   }
-  return openSightAngle(floorKey, here.x, here.y, desired);
-};
-
-/**
- * A stationary player must watch an open lane, never a wall. When the wanted
- * angle runs into a wall within `minRange` cells, sweep outward and take the
- * nearest angle with a clear line down an exit/corridor.
- */
-const openSightAngle = (floorKey: FloorKey, x: number, y: number, desired: number, minRange = 6): number => {
-  if (!isWalkable(floorKey, x, y)) return desired;
-  const reach = (angle: number): number => rayCastFloor(floorKey, x, y, angle, 12);
-  if (reach(desired) >= minRange) return desired;
-  let best = desired;
-  let bestReach = reach(desired);
-  for (let offset = 10; offset <= 170; offset += 10) {
-    for (const sign of [1, -1]) {
-      const candidate = desired + sign * offset;
-      const value = reach(candidate);
-      if (value >= minRange) return candidate;
-      if (value > bestReach + 0.01) { bestReach = value; best = candidate; }
-    }
-  }
-  return best;
+  return agent.baseAngle;
 };
 
 /**
@@ -1313,7 +1272,6 @@ const assignPostPlantDefender = (agent: Agent, map: RadarMap, site: 'A' | 'B', s
 const applyHoldPose = (
   agent: Agent,
   map: RadarMap,
-  floorKey: FloorKey,
   tick: number,
   roundElapsed: number,
   thinking: boolean,
@@ -1329,7 +1287,7 @@ const applyHoldPose = (
     agent.holdAnchor = { x: agent.x, y: agent.y };
   }
   if (naturalHold) {
-    if (thinking || !wasHolding) agent.baseAngle = openHoldAngle(agent, map, floorKey);
+    if (thinking || !wasHolding) agent.baseAngle = openHoldAngle(agent, map);
   } else if (!wasHolding) {
     // Single-point hold: defer one tick so tests and callers that park an
     // agent with an explicit facing keep that exact facing for the first tick.
@@ -1339,24 +1297,13 @@ const applyHoldPose = (
   const radians = (agent.baseAngle * Math.PI) / 180;
   const phase = (tick + Math.floor(agent.sweep)) % 2 === 0 ? 1 : -1;
   const offset = phase * JIGGLE_AMPLITUDE;
-  let nextX = clamp(anchor.x + Math.cos(radians) * offset, 4, 96);
-  let nextY = clamp(anchor.y + Math.sin(radians) * offset, 4, 96);
-  // The jiggle step must stay on the walkable floor: a wall-side peek slides along the cell instead.
-  if (isWalkable(floorKey, anchor.x, anchor.y) && !isWalkable(floorKey, nextX, nextY)) {
-    for (let turn = 1; turn <= 8; turn += 1) {
-      const angle = radians + (turn * Math.PI) / 4;
-      const candidateX = clamp(anchor.x + Math.cos(angle) * offset, 4, 96);
-      const candidateY = clamp(anchor.y + Math.sin(angle) * offset, 4, 96);
-      if (isWalkable(floorKey, candidateX, candidateY)) { nextX = candidateX; nextY = candidateY; break; }
-    }
-  }
-  agent.x = nextX;
-  agent.y = nextY;
+  agent.x = clamp(anchor.x + Math.cos(radians) * offset, 4, 96);
+  agent.y = clamp(anchor.y + Math.sin(radians) * offset, 4, 96);
   agent.angle = agent.baseAngle + Math.sin((tick + agent.sweep) * 0.08) * 8;
 };
 
 /** Slide sideways and re-issue the rest of the path after a 0.2 s block. */
-const slideDetour = (agent: Agent, target: Point, floorKey: FloorKey): void => {
+const slideDetour = (agent: Agent, target: Point): void => {
   const base = angleTo(agent, target);
   const candidate = (angle: number): Point => ({
     x: clamp(agent.x + Math.cos((angle * Math.PI) / 180) * 1.8, 4, 96),
@@ -1364,13 +1311,7 @@ const slideDetour = (agent: Agent, target: Point, floorKey: FloorKey): void => {
   });
   const first = candidate(base + 65);
   const second = candidate(base - 65);
-  let slide = distance(agent, first) >= distance(agent, second) ? first : second;
-  if (!isWalkable(floorKey, slide.x, slide.y)) {
-    const options = [65, -65, 90, -90, 120, -120, 180]
-      .map((offset) => candidate(base + offset))
-      .filter((point) => isWalkable(floorKey, point.x, point.y));
-    slide = options[0] ?? nearestWalkable(floorKey, slide.x, slide.y) ?? slide;
-  }
+  const slide = distance(agent, first) >= distance(agent, second) ? first : second;
   const remaining = agent.path.slice(Math.max(1, agent.waypoint));
   agent.x = slide.x;
   agent.y = slide.y;
@@ -1382,22 +1323,6 @@ const slideDetour = (agent: Agent, target: Point, floorKey: FloorKey): void => {
   agent.stuckMs = 0;
   agent.baseAngle = angleTo(agent, agent.path[1] ?? target);
   agent.angle = agent.baseAngle;
-};
-
-/** A walkable step `reach` cells away from `from`, preferring the direct away direction then fanning out. */
-const walkableAwayPoint = (agent: Agent, from: Point, reach: number, floorKey: FloorKey): Point | null => {
-  const base = (Math.atan2(agent.y - from.y, agent.x - from.x) * 180) / Math.PI;
-  for (const offset of [0, 35, -35, 70, -70, 105, -105, 140, -140, 180]) {
-    const rad = ((base + offset) * Math.PI) / 180;
-    const point = {
-      x: clamp(agent.x + Math.cos(rad) * reach, 4, 96),
-      y: clamp(agent.y + Math.sin(rad) * reach, 4, 96),
-    };
-    if (isWalkable(floorKey, point.x, point.y) && distance(point, agent) >= reach * 0.4) return point;
-  }
-  const rad = (base * Math.PI) / 180;
-  const near = nearestWalkable(floorKey, clamp(agent.x + Math.cos(rad) * reach, 4, 96), clamp(agent.y + Math.sin(rad) * reach, 4, 96));
-  return near && distance(near, agent) >= 0.8 ? near : null;
 };
 
 const backAlongRoute = (route: Point[], back: number): Point => {
@@ -1507,7 +1432,6 @@ export const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelis
   // screen.
   if (state.respawnAt !== null) return state;
 
-  const floorKey = radarFloorKey(map.name);
   const agents = state.agents.map((agent) => ({ ...agent, alert: agent.alert ? { ...agent.alert } : null }));
   const tick = state.tick + 1;
   const roundElapsed = state.roundElapsed + Math.max(0, elapsedMs);
@@ -1831,15 +1755,12 @@ export const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelis
             const dx = agent.x - fire.x;
             const dy = agent.y - fire.y;
             const gap = Math.hypot(dx, dy) || 1;
-            const outStep = nearestWalkable(floorKey, clamp(agent.x + (dx / gap) * 1.4, 6, 94), clamp(agent.y + (dy / gap) * 1.4, 6, 94))
-              ?? { x: clamp(agent.x + (dx / gap) * 1.4, 6, 94), y: clamp(agent.y + (dy / gap) * 1.4, 6, 94) };
-            agent.x = outStep.x;
-            agent.y = outStep.y;
-            const rawNext = {
+            agent.x = clamp(agent.x + (dx / gap) * 1.4, 6, 94);
+            agent.y = clamp(agent.y + (dy / gap) * 1.4, 6, 94);
+            const nextStep = {
               x: clamp(agent.x + (dx / gap) * 1.5, 6, 94),
               y: clamp(agent.y + (dy / gap) * 1.5, 6, 94),
             };
-            const nextStep = isWalkable(floorKey, rawNext.x, rawNext.y) ? rawNext : (nearestWalkable(floorKey, rawNext.x, rawNext.y) ?? rawNext);
             agent.path = [{ x: agent.x, y: agent.y }, nextStep];
             agent.waypoint = 1;
             agent.holding = false;
@@ -1853,11 +1774,8 @@ export const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelis
         const dx = agent.x - fire.x;
         const dy = agent.y - fire.y;
         const gap = Math.hypot(dx, dy) || 1;
-        const burnStep = walkableAwayPoint(agent, fire, 1.6, floorKey);
-        if (burnStep) {
-          agent.x = burnStep.x;
-          agent.y = burnStep.y;
-        }
+        agent.x = clamp(agent.x + (dx / gap) * 1.15, 6, 94);
+        agent.y = clamp(agent.y + (dy / gap) * 1.15, 6, 94);
         agent.angle = (Math.atan2(dy, dx) * 180) / Math.PI;
         agent.holding = false;
         agent.moving = true;
@@ -1893,13 +1811,10 @@ export const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelis
             const awayX = agent.x - nearestEnemy.x;
             const awayY = agent.y - nearestEnemy.y;
             const awayGap = Math.hypot(awayX, awayY) || 1;
-            const rawCover = { x: clamp(agent.x + (awayX / awayGap) * 8, 6, 94), y: clamp(agent.y + (awayY / awayGap) * 8, 6, 94) };
-            const cover = isWalkable(floorKey, rawCover.x, rawCover.y) ? rawCover : walkableAwayPoint(agent, nearestEnemy, 8, floorKey);
-            if (cover && distance(cover, agent) >= 0.8) {
-              agent.path = [{ x: agent.x, y: agent.y }, cover];
-              event = `${agent.name} repositions to cover after the shot.`;
-              assigned = true;
-            }
+            const cover = { x: clamp(agent.x + (awayX / awayGap) * 8, 6, 94), y: clamp(agent.y + (awayY / awayGap) * 8, 6, 94) };
+            agent.path = [{ x: agent.x, y: agent.y }, cover];
+            event = `${agent.name} repositions to cover after the shot.`;
+            assigned = true;
           }
           if (assigned) {
             agent.waypoint = 1;
@@ -1916,25 +1831,22 @@ export const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelis
       // The CTs get early footspeed (shorter rotations, anchors must be set), but
       // the T push is never frozen in spawn waiting for them.
       let target = agent.path[agent.waypoint];
-      if (!isWalkable(floorKey, target.x, target.y)) {
-        target = nearestWalkable(floorKey, target.x, target.y) ?? target;
-        agent.path[agent.waypoint] = target;
-      }
       // Molotov on the way: back off instead of walking into the fire.
       const fireAhead = fires.find((fire) => distance(agent, fire) > fire.radius
         && (distance(target, fire) < fire.radius + 1 || pointSegmentDistance(fire, agent, target) < fire.radius * 0.9));
       if (fireAhead) {
-        const back = walkableAwayPoint(agent, fireAhead, 3, floorKey);
-        if (back && distance(back, agent) > 0.8) {
-          agent.path = [{ x: agent.x, y: agent.y }, back];
-          agent.waypoint = 1;
-          target = back;
-          agent.holding = false;
-          agent.moving = true;
-          agent.angle = angleTo(agent, back);
-          agent.baseAngle = agent.angle;
-          event = `MOLOTOV ahead — ${agent.name} backs off.`;
-        }
+        const awayX = agent.x - fireAhead.x;
+        const awayY = agent.y - fireAhead.y;
+        const awayGap = Math.hypot(awayX, awayY) || 1;
+        const back = { x: clamp(agent.x + (awayX / awayGap) * 3, 6, 94), y: clamp(agent.y + (awayY / awayGap) * 3, 6, 94) };
+        agent.path = [{ x: agent.x, y: agent.y }, back];
+        agent.waypoint = 1;
+        target = back;
+        agent.holding = false;
+        agent.moving = true;
+        agent.angle = angleTo(agent, back);
+        agent.baseAngle = agent.angle;
+        event = `MOLOTOV ahead — ${agent.name} backs off.`;
       }
       // Smoke on the way: wait for it to clear once, then move on.
       const smokeAhead = smokes.find((smoke) => distance(agent, smoke) >= smoke.radius
@@ -1946,7 +1858,7 @@ export const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelis
           event = `SMOKE ahead — ${agent.name} waits for it to clear.`;
         }
         if (roundElapsed < (agent.smokeWaitUntil ?? 0)) {
-          applyHoldPose(agent, map, floorKey, tick, roundElapsed, thinking);
+          applyHoldPose(agent, map, tick, roundElapsed, thinking);
           return;
         }
       }
@@ -1978,30 +1890,17 @@ export const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelis
       const step = Math.min(gap, agent.speed * (executing ? (tactic === 'Aggressive' ? 1.48 : 1.28) : 1) * tacticSpeed * setupSprint * retakeSprint * diveBoost);
       const beforeX = agent.x;
       const beforeY = agent.y;
-      // Walkable collision: a mover may never step off the floor into a wall or dark block.
-      // If the straight step is blocked, slide along the open axis; if both are blocked, stay and detour.
-      const nextX = agent.x + (dx / gap) * step;
-      const nextY = agent.y + (dy / gap) * step;
-      const onFloor = isWalkable(floorKey, agent.x, agent.y);
-      const free = (x: number, y: number): boolean => !onFloor || isWalkable(floorKey, x, y);
-      if (free(nextX, nextY)) {
-        agent.x = nextX;
-        agent.y = nextY;
-      } else if (free(nextX, agent.y)) {
-        agent.x = nextX;
-      } else if (free(agent.x, nextY)) {
-        agent.y = nextY;
-      }
+      agent.x += (dx / gap) * step;
+      agent.y += (dy / gap) * step;
       agent.angle = angleTo(agent, target);
       agent.moving = true;
       if (Math.hypot(agent.x - beforeX, agent.y - beforeY) < 0.04) {
         agent.stuckMs += Math.max(0, elapsedMs);
-        if (agent.stuckMs >= STUCK_LIMIT_MS) slideDetour(agent, target, floorKey);
+        if (agent.stuckMs >= STUCK_LIMIT_MS) slideDetour(agent, target);
       } else {
         agent.stuckMs = 0;
       }
-      if (agent.alertUntil > roundElapsed && agent.alert
-        && segmentClear(floorKey, agent.x, agent.y, agent.alert.x, agent.alert.y)) {
+      if (agent.alertUntil > roundElapsed && agent.alert) {
         agent.angle = turnToward(agent.angle, angleTo(agent, agent.alert), 13);
       }
       // Lurkers and riflers walk silently: no footstep ring and no sound alert.
@@ -2040,9 +1939,8 @@ export const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelis
       }
     }
     const defusing = Boolean(c4 && agent.side === 'ct' && defuse?.agentId === agent.id && distance(agent, c4) < 3.6);
-    applyHoldPose(agent, map, floorKey, tick, roundElapsed, thinking, defusing);
-    if (agent.alertUntil > roundElapsed && agent.alert
-      && segmentClear(floorKey, agent.x, agent.y, agent.alert.x, agent.alert.y)) {
+    applyHoldPose(agent, map, tick, roundElapsed, thinking, defusing);
+    if (agent.alertUntil > roundElapsed && agent.alert) {
       agent.angle = turnToward(agent.angle, angleTo(agent, agent.alert), 15);
     } else if (agent.holding && agent.path.length > 1) {
       agent.angle = agent.baseAngle + Math.sin((tick + agent.sweep) * 0.08) * 8;
@@ -2388,8 +2286,8 @@ export const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelis
     };
 
     for (const pair of pairs) {
-      const ctSees = canSee(pair.ct, pair.t, smokes, roundElapsed, floorKey);
-      const tSees = canSee(pair.t, pair.ct, smokes, roundElapsed, floorKey);
+      const ctSees = canSee(pair.ct, pair.t, smokes, roundElapsed);
+      const tSees = canSee(pair.t, pair.ct, smokes, roundElapsed);
       if (!ctSees && !tSees) continue;
       if (!ready(pair.ct) && !ready(pair.t)) continue;
 
@@ -2450,45 +2348,20 @@ export const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelis
           DUEL_POWER_SCALE,
         ), 0.5, 0.94);
         const attackerWins = rng() < attackerEdge;
+        winner = attackerWins ? attacker : victim;
+        loser = attackerWins ? victim : attacker;
         type = behind ? 'flank' : 'angle';
+        weapon = weaponFor(winner, type, rng);
         attacker.nextShotAt = shotClock + attacker.rechamberMs;
         if (attacker.role === 'AWPer') {
           attacker.awpRetreatUntil = roundElapsed + AWP_RETREAT_MS;
           attacker.path = [{ x: attacker.x, y: attacker.y }];
           attacker.waypoint = 1;
         }
-        if (!attackerWins) {
-          // Outside the victim's cone (behind its back, beside it, or behind a wall)
-          // it cannot return fire: it hears the shot, turns toward the attacker
-          // first, and only then fights. A victim that is facing the attacker with
-          // clear floor still trades the shot (only a smoke sits between them).
-          const facingAttacker = distance(victim, attacker) <= victim.range
-            && angleGap(victim.angle, angleTo(victim, attacker)) <= victim.halfAngle
-            && segmentClear(floorKey, victim.x, victim.y, attacker.x, attacker.y);
-          if (!facingAttacker) {
-            victim.angle = turnToward(victim.angle, angleTo(victim, attacker), 120);
-            victim.baseAngle = victim.angle;
-            victim.alert = { x: attacker.x, y: attacker.y };
-            victim.alertUntil = roundElapsed + 1400;
-            tracers.push({ id: `${now}-miss-${attacker.id}`, from: { x: attacker.x, y: attacker.y }, to: { x: victim.x, y: victim.y }, side: attacker.side, type, miss: true, at: now });
-            continue;
-          }
-          winner = victim;
-          loser = attacker;
-          weapon = weaponFor(winner, type, rng);
-          tracers.push({ id: `${now}-${winner.id}`, from: { x: winner.x, y: winner.y }, to: { x: loser.x, y: loser.y }, side: winner.side, type, weapon, at: now });
-          event = behind
-            ? `${winner.name} catches ${loser.name} from behind · FLANK.`
-            : `${winner.name} punishes ${loser.name} outside their cone.`;
-        } else {
-          winner = attacker;
-          loser = victim;
-          weapon = weaponFor(winner, type, rng);
-          tracers.push({ id: `${now}-${winner.id}`, from: { x: winner.x, y: winner.y }, to: { x: loser.x, y: loser.y }, side: winner.side, type, weapon, at: now });
-          event = behind
-            ? `${winner.name} catches ${loser.name} from behind · FLANK.`
-            : `${winner.name} punishes ${loser.name} outside their cone.`;
-        }
+        tracers.push({ id: `${now}-${winner.id}`, from: { x: winner.x, y: winner.y }, to: { x: loser.x, y: loser.y }, side: winner.side, type, weapon, at: now });
+        event = behind
+          ? `${winner.name} catches ${loser.name} from behind · FLANK.`
+          : `${winner.name} punishes ${loser.name} outside their cone.`;
       }
 
       loser.alive = false;

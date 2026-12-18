@@ -13,7 +13,6 @@ import {
   type TabStatLine,
 } from '../utils/radarTabLedger';
 import type { Rng, SimRole } from '../matchEngine';
-import { radarFloorKey, rayCastFloor } from '../data/radarFloor';
 import { adrFromDamage, roundMvp } from '../services/matchStats';
 import { slotPower } from '../utils/tacticalPower';
 import {
@@ -61,21 +60,11 @@ function WeaponGlyph({ weapon }: { weapon: Weapon }) {
 }
 
 
-/**
- * Vision cone in the agent's local frame (the caller rotates the group by the
- * agent angle). The raymarch uses world angles and shortens each spoke where a
- * wall or dark block cuts it, so the drawn cone matches what the agent can see.
- */
-const conePath = (floorKey: ReturnType<typeof radarFloorKey>, x: number, y: number, facing: number, range: number, halfAngle: number): string => {
-  const steps = 12;
-  let points = '';
-  for (let i = 0; i <= steps; i += 1) {
-    const offset = -halfAngle + (2 * halfAngle * i) / steps;
-    const dist = Math.max(0.35, Math.min(range, rayCastFloor(floorKey, x, y, facing + offset, range)));
-    const rad = (offset * Math.PI) / 180;
-    points += `L${(dist * Math.cos(rad)).toFixed(2)} ${(dist * Math.sin(rad)).toFixed(2)}`;
-  }
-  return `M0 0${points}Z`;
+const conePath = (range = 18, halfAngle = 33): string => {
+  const half = (halfAngle * Math.PI) / 180;
+  const left = { x: range * Math.cos(-half), y: range * Math.sin(-half) };
+  const right = { x: range * Math.cos(half), y: range * Math.sin(half) };
+  return `M0 0L${left.x.toFixed(2)} ${left.y.toFixed(2)}A${range} ${range} 0 0 1 ${right.x.toFixed(2)} ${right.y.toFixed(2)}Z`;
 };
 
 
@@ -718,7 +707,7 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
             {state.agents.filter((agent) => agent.alive && state.roundElapsed >= agent.blindUntil).map((agent) => (
               <g key={`cone-${agent.id}`} className="radar-cone-unit" style={{ transform: `translate(${agent.x}px, ${agent.y}px)` }}>
                 <g transform={`rotate(${agent.angle})`}>
-                  <path className={`radar-cone ${agent.side} ${agent.role === 'AWPer' ? 'awp' : ''}`} d={conePath(radarFloorKey(map.name), agent.x, agent.y, agent.angle, Math.min(agent.range, agent.role === 'AWPer' ? 14 : 11), agent.halfAngle)} />
+                  <path className={`radar-cone ${agent.side} ${agent.role === 'AWPer' ? 'awp' : ''}`} d={conePath(agent.range, agent.halfAngle)} />
                 </g>
               </g>
             ))}
