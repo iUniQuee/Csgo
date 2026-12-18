@@ -316,7 +316,7 @@ const clearLiveResult = (userId: string | null): void => {
 };
 import { DEFAULT_ACCENT, EMBLEM_ACCENTS, EMBLEMS, TeamEmblem, type EmblemId } from './emblems';
 import { loadCloudProfile, saveCloudProfile } from './services/profileService';
-import { absorbMyProOnServer, claimEliteBonusOnServer, claimRewardOnServer, claimSeasonPrizeOnServer, evolveCardOnServer, evolveCoachOnServer, marketBuyBotOnServer, marketBuyOnServer, marketCancelOnServer, marketClaimOnServer, marketListOnServer, quickSellCardOnServer, quickSellCoachOnServer, tradeEscrowCoinsOnServer, tradeSettleCoinsOnServer } from './services/coinService';
+import { absorbMyProOnServer, claimEliteBonusOnServer, claimRewardOnServer, claimScrimWinOnServer, claimSeasonPrizeOnServer, evolveCardOnServer, evolveCoachOnServer, marketBuyBotOnServer, marketBuyOnServer, marketCancelOnServer, marketClaimOnServer, marketListOnServer, quickSellCardOnServer, quickSellCoachOnServer, tradeEscrowCoinsOnServer, tradeSettleCoinsOnServer } from './services/coinService';
 import { isSupabaseConfigured } from './services/supabase';
 import { fetchMonthlyRoster, fallbackRosterSync, monthYearLabel, syncStateFromRoster, type MonthlyRoster, type RosterSyncState } from './services/rosterService';
 import { authErrorMessage, authService, type AuthSession } from './services/authService';
@@ -1298,6 +1298,13 @@ const LEAGUE_WIN_COINS = 150;
 const LEAGUE_DRAW_COINS = 60;
 const LEAGUE_LOSS_COINS = 0;
 const SCRIM_WIN_COINS = 200;
+const SCRIM_OPPONENT_REWARDS: Record<string, number> = {
+  tier2: 500,
+  g2: 750,
+  faze: 1000,
+  vitality: 1600,
+  spirit: 2000,
+};
 const SCRIM_WIN_CAP = 5;
 const SCRIM_DAILY_LIMIT = 5;
 const DAY_MS = 86400000;
@@ -5343,7 +5350,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     setToast(`✨ ${name} · ${t('MY PRO card created')} · OVR 50 · ${t(roleLabel(card.role))}`);
   };
   const updateSquad = (next: Record<Role, string>): void => { setSquad(next); };
-  const resolveScrimmage = async (won: boolean, asScrim = true): Promise<void> => {
+  const resolveScrimmage = async (won: boolean, asScrim = true, opponentId?: string): Promise<void> => {
     const today = dayKeyOf(Date.now());
     const current = questsRef.current;
     const base = current.day === today ? current : createQuestState(today);
@@ -5375,9 +5382,10 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     const next: QuestState = { ...afterPlay, scrimWins: afterPlay.scrimWins + 1 };
     questsRef.current = next;
     setQuests(next);
-    let prize = Math.round(SCRIM_WIN_COINS * (1 + perkValues.matchPrizePct / 100));
+    const baseReward = opponentId ? (SCRIM_OPPONENT_REWARDS[opponentId] ?? SCRIM_WIN_COINS) : SCRIM_WIN_COINS;
+    let prize = Math.round(baseReward * (1 + perkValues.matchPrizePct / 100));
     if (cloudUserId) {
-      const result = await claimRewardOnServer('scrim_win');
+      const result = opponentId ? await claimScrimWinOnServer(opponentId) : await claimRewardOnServer('scrim_win');
       if (!result.ok) { setToast(result.message); return; }
       prize = result.amount;
       applyServerCoins(result.coins);
@@ -8478,7 +8486,7 @@ function LeagueStandings({ teams, division, divisionName, zone, teamName, emblem
     </div>
   </div>;
 }
-function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivision, teamRating, chemistry, perks, league, setLeague, onWin, onMvpBonus, squad, scrimWins, scrimsPlayed, onScrimmage, onCareerMatch, recentForm, ecosystem, teamName, emblem, accent, liveSlotRef, tactic, setTactic, coachTactical, onTrade, lastMatchReport, onSaveMatchReport }: { managerTitle?: string; managerName?: string; displayOvr?: number; teamRating: number; chemistry: number; perks: Perk[]; teamName: string; emblem?: EmblemId; accent?: string; league: LeagueState; setLeague: (next: LeagueState) => void;       onWin: (reward: number, xp: number, message?: string, reason?: CoinReason) => void; onMvpBonus: (amount: number) => void; squad: Duelist[]; scrimWins: number; onScrimmage: (won: boolean, asScrim?: boolean) => void;   onCareerMatch: (won: boolean, map: RadarMapId, score: { us: number; them: number }, opponent: string, board?: MatchScoreboard, asScrim?: boolean, draw?: boolean) => void; recentForm: MatchForm[]; scrimsPlayed: number; ecosystem: EcoTeam[]; userId: string | null; liveSlotRef: { current: number | null }; tactic: Tactic; setTactic: (tactic: Tactic) => void; coachTactical: number; onTrade: (target: TradeTarget) => void; lastMatchReport: SavedMatchReport | null; onSaveMatchReport: (report: SavedMatchReport) => void; serverDivision?: number | null }) {
+function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivision, teamRating, chemistry, perks, league, setLeague, onWin, onMvpBonus, squad, scrimWins, scrimsPlayed, onScrimmage, onCareerMatch, recentForm, ecosystem, teamName, emblem, accent, liveSlotRef, tactic, setTactic, coachTactical, onTrade, lastMatchReport, onSaveMatchReport }: { managerTitle?: string; managerName?: string; displayOvr?: number; teamRating: number; chemistry: number; perks: Perk[]; teamName: string; emblem?: EmblemId; accent?: string; league: LeagueState; setLeague: (next: LeagueState) => void;       onWin: (reward: number, xp: number, message?: string, reason?: CoinReason) => void; onMvpBonus: (amount: number) => void; squad: Duelist[]; scrimWins: number; onScrimmage: (won: boolean, asScrim?: boolean, opponentId?: string) => void;   onCareerMatch: (won: boolean, map: RadarMapId, score: { us: number; them: number }, opponent: string, board?: MatchScoreboard, asScrim?: boolean, draw?: boolean) => void; recentForm: MatchForm[]; scrimsPlayed: number; ecosystem: EcoTeam[]; userId: string | null; liveSlotRef: { current: number | null }; tactic: Tactic; setTactic: (tactic: Tactic) => void; coachTactical: number; onTrade: (target: TradeTarget) => void; lastMatchReport: SavedMatchReport | null; onSaveMatchReport: (report: SavedMatchReport) => void; serverDivision?: number | null }) {
   const { t } = useI18n();
   // A refresh in the middle of a live map resumes exactly that map.
   const restoredLive = useMemo<LiveMatchSnapshot | null>(() => readLiveMatch(userId), [userId]);
@@ -9073,7 +9081,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
     setScrimLive(kind === 'scrim');
     if (kind !== 'challenge') { setChallengeLive(false); setChallengeOpponent(null); challengePracticeRef.current = false; }
     if (kind === 'scrim') {
-      setScrimOpponent({ id: quickOpponent.id, name: quickOpponent.name, ovr: quickOpponent.ovr, reward: SCRIM_WIN_COINS, color: quickOpponent.color, ecoName: quickOpponent.ecoName });
+      setScrimOpponent({ id: quickOpponent.id, name: quickOpponent.name, ovr: quickOpponent.ovr, reward: quickOpponent.reward, color: quickOpponent.color, ecoName: quickOpponent.ecoName });
     }
     if (highlightTimerRef.current) { window.clearTimeout(highlightTimerRef.current); highlightTimerRef.current = null; }
     setHighlight(null);
@@ -9328,7 +9336,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
     }
     if (!practiceChallenge && !bo3) onCareerMatch(won, radarMap, finalScore, opponent.name, board, scrimLive, drew);
     setScoreboard(board);
-    if (board.mvp.team === 'us') onMvpBonus(board.bonus);
+    if (board.mvp.team === 'us' && !(scrimLive && !won)) onMvpBonus(board.bonus);
     let finalNote = '';
     if (leagueLive) {
       // A reload during the map restores the slot start from the snapshot, and
@@ -9356,11 +9364,11 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
         finalNote = `${won ? t('League win') : drew ? t('League draw') : t('League loss')} · ${t('this slot was already settled by the league clock')}`;
       }
     } else if (scrimLive) {
-      onScrimmage(won);
+      onScrimmage(won, true, opponent.id);
       finalNote = drew
         ? t('Friendly match drawn 12–12 · the daily quest still counted')
         : won
-          ? scrimWins >= SCRIM_WIN_CAP ? `${t('Friendly win')} · ${t('daily paid-win cap reached')} (${SCRIM_WIN_CAP}/${SCRIM_WIN_CAP}) — ${t('no coins this time')}` : `${t('Friendly win')} · +${SCRIM_WIN_COINS} ${t('coins')} · ${scrimWins + 1}/${SCRIM_WIN_CAP} ${t('paid wins today')}`
+          ? scrimWins >= SCRIM_WIN_CAP ? `${t('Friendly win')} · ${t('daily paid-win cap reached')} (${SCRIM_WIN_CAP}/${SCRIM_WIN_CAP}) — ${t('no coins this time')}` : `${t('Friendly win')} · +${opponent.reward} ${t('coins')} · ${scrimWins + 1}/${SCRIM_WIN_CAP} ${t('paid wins today')}`
           : t('Friendly match lost · the daily quest still counted');
     } else if (challengeLive) {
       if (bo3) {
