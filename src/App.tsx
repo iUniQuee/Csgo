@@ -316,7 +316,7 @@ const clearLiveResult = (userId: string | null): void => {
 };
 import { DEFAULT_ACCENT, EMBLEM_ACCENTS, EMBLEMS, TeamEmblem, type EmblemId } from './emblems';
 import { loadCloudProfile, saveCloudProfile } from './services/profileService';
-import { absorbMyProOnServer, claimRewardOnServer, claimSeasonPrizeOnServer, evolveCardOnServer, evolveCoachOnServer, marketBuyBotOnServer, marketBuyOnServer, marketCancelOnServer, marketClaimOnServer, marketListOnServer, quickSellCardOnServer, quickSellCoachOnServer, tradeEscrowCoinsOnServer, tradeSettleCoinsOnServer } from './services/coinService';
+import { absorbMyProOnServer, claimEliteBonusOnServer, claimRewardOnServer, claimSeasonPrizeOnServer, evolveCardOnServer, evolveCoachOnServer, marketBuyBotOnServer, marketBuyOnServer, marketCancelOnServer, marketClaimOnServer, marketListOnServer, quickSellCardOnServer, quickSellCoachOnServer, tradeEscrowCoinsOnServer, tradeSettleCoinsOnServer } from './services/coinService';
 import { isSupabaseConfigured } from './services/supabase';
 import { fetchMonthlyRoster, fallbackRosterSync, monthYearLabel, syncStateFromRoster, type MonthlyRoster, type RosterSyncState } from './services/rosterService';
 import { authErrorMessage, authService, type AuthSession } from './services/authService';
@@ -1361,6 +1361,8 @@ const createQuestState = (day = dayKeyOf(Date.now())): QuestState => ({ day, pac
 const questDef = (id: QuestId): QuestDefinition => dailyQuests.find((quest) => quest.id === id) ?? dailyQuests[0];
 const questValue = (quests: QuestState, id: QuestId): number => quests[id];
 const promotionCoins = (divisionIndex: number): number => Math.round(divisions[Math.max(0, Math.min(divisions.length - 1, divisionIndex))].reward * 0.15);
+/** Global Elite (Division 15) top-3 bonus: a separate daily reward, not a promotion. */
+const ELITE_DIVISION_BONUS = 22500;
 
 function leagueSlotPairs(league: LeagueState, own?: OwnLineup, teamRating = 0): [string, string][] {
   const slot = league.slot ?? 0;
@@ -1493,7 +1495,8 @@ function finalizeLeagueDay(
   const promoted = movement.promoted;
   const relegated = movement.relegated;
   const nextDivision = movement.next;
-  const coins = promoted ? promotionCoins(nextDivision) : 0;
+  const eliteTop3 = !promoted && league.division === divisions.length - 1 && rank <= promotionSlots(league.division, 1);
+  const coins = promoted ? promotionCoins(nextDivision) : eliteTop3 ? ELITE_DIVISION_BONUS : 0;
   const dayKey = league.dayKey ?? dayKeyOf(Date.now());
   const dayResult: LeagueDayResult = { dayKey, division: league.division, rank, promoted, relegated, coins, wins: userRow?.wins ?? 0, losses: userRow?.losses ?? 0 };
   // Same division: wipe records for the new day, humans keep their Zone A seat.
@@ -4387,6 +4390,7 @@ function App() {
     if (next !== current) {
       leagueRef.current = next;
       setLeague(next);
+      const eliteDay = result.dayResult && result.dayResult.division === divisions.length - 1 && result.dayResult.rank <= promotionSlots(result.dayResult.division, 1) ? result.dayResult : null;
       if (result.matches.length || result.dayResult) {
         // The recap reports the server's locked fixtures for the rounds this
         // catch-up played — the exact rows `league_standings` ranks — so a
@@ -4414,10 +4418,30 @@ function App() {
         }
         // Nothing was locked yet (a brand-new day): keep the local catch-up.
         const matches = serverMatches.length ? serverMatches : result.matches;
-        const coins = usedServer && serverMatches.length
+        let coins = usedServer && serverMatches.length
           ? serverMatches.reduce((sum, match) => sum + match.coins, 0)
           : result.coins;
-        if (coins) {
+        if (eliteDay) {
+          // Division 15 top 3: match coins and the 22,500 bonus are two
+          // separate ledger entries, never one merged claim.
+          const matchCoins = matches.reduce((sum, match) => sum + match.coins, 0);
+          if (matchCoins) {
+            if (cloudUserId) {
+              const reward = await claimRewardOnServer(leagueCoinReason(matches, false), `league:${recapDayKey}`, matchCoins);
+              if (reward.ok) applyServerCoins(reward.coins);
+            } else {
+              setCoins((value) => value + matchCoins, leagueCoinReason(matches, false), `league:${recapDayKey}`);
+            }
+          }
+          const season = Math.max(1, Math.floor(Number(opening.season) || 1));
+          if (cloudUserId) {
+            const bonus = await claimEliteBonusOnServer(season, eliteDay.dayKey, eliteDay.division, eliteDay.rank);
+            if (bonus.ok) applyServerCoins(bonus.coins);
+          } else {
+            setCoins((value) => value + eliteDay.coins, 'promotion', `elite:${season}:${eliteDay.dayKey}`);
+          }
+          coins = matchCoins + eliteDay.coins;
+        } else if (coins) {
           if (cloudUserId) {
             const reward = await claimRewardOnServer(leagueCoinReason(matches, Boolean(result.dayResult?.promoted)), `league:${recapDayKey}`, coins);
             if (reward.ok) applyServerCoins(reward.coins);
@@ -8894,7 +8918,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
   const ourRank = Math.max(1, sortedTeams.findIndex((team) => team.id === 'user') + 1);
   const seasonPrize = seasonPayout(division.reward, ourRank);
   const canPromote = league.division < divisions.length - 1;
-  const promotionReward = ourRank <= promoteCount && canPromote ? promotionCoins(league.division) : 0;
+  const promotionReward = ourRank <= promoteCount ? (canPromote ? promotionCoins(league.division + 1) : ELITE_DIVISION_BONUS) : 0;
   const seasonMonthStart = monthStartAt(now);
   const seasonMonthEnd = monthEndAt(now);
   const seasonMonthProgress = Math.min(100, Math.max(0, Math.round(((now - seasonMonthStart) / Math.max(1, seasonMonthEnd - seasonMonthStart)) * 100)));
@@ -10372,6 +10396,7 @@ function MatchRecapModal({ info, onClose }: { info: { matches: LeagueMatchLog[];
   const record = draws ? `${wins}W — ${draws}D — ${losses}L` : `${wins}W — ${losses}L`;
   const day = info.day;
   const nextDivision = day ? (day.promoted ? day.division + 2 : day.relegated ? day.division : day.division + 1) : 0;
+  const eliteBonus = Boolean(day && !day.promoted && day.division === divisions.length - 1 && day.rank <= promotionSlots(day.division, 1) && day.coins > 0);
   return <div className="league-overlay"><div className="recap-modal">
     <div className={`recap-emblem ${day?.promoted ? 'up' : day?.relegated ? 'down' : ''}`}>{day?.promoted ? <Sparkles size={26} /> : day?.relegated ? <RotateCcw size={26} /> : <Trophy size={26} />}</div>
     <div className="eyebrow orange">{t('MATCH RECAP')}{day ? ` · ${day.dayKey}` : ''}</div>
@@ -10379,7 +10404,7 @@ function MatchRecapModal({ info, onClose }: { info: { matches: LeagueMatchLog[];
     <p>{day ? (day.promoted ? t('Top 3 in your division — the next tier is waiting.') : day.relegated ? t('Bottom 3 finish — rebuild and climb back.') : t('The table closed and your division seat is secured.')) : t('Missed hourly :30 league matches were simulated automatically and the 16-team table is up to date.')}</p>
     <div className="recap-stats"><span><small>{t('MATCHES')}</small><strong>{matchCount}</strong></span><span><small>{draws ? t('W/D/L') : t('WIN / LOSS')}</small><strong>{draws ? `${wins} / ${draws} / ${losses}` : `${wins} / ${losses}`}</strong></span><span><small>{t('COINS')}</small><strong><Coins size={13} /> +{info.coins.toLocaleString()}</strong></span></div>
     {info.matches.length > 0 && <div className="match-recap-list">{info.matches.slice(-12).map((match, index) => <div key={`${match.dayKey}-${match.slot}-${index}`} className={`recap-row ${match.won ? 'win' : match.draw ? 'draw' : 'loss'}`}><span className="recap-slot">{slotClockLabel(match.slot)}</span><b>{match.opponent}</b><span className="recap-score">{match.us} : {match.them}</span><span className="recap-coins">+{match.coins.toLocaleString()}</span></div>)}</div>}
-    {day && <div className={`recap-day ${day.promoted ? 'up' : day.relegated ? 'down' : ''}`}><div><strong>{day.promoted ? `🎉 ${t('PROMOTED!')}` : day.relegated ? t('RELEGATED') : t('SEASON COMPLETE')} · {day.promoted || day.relegated ? t('division movement confirmed') : t('standings finalized')}</strong><small>{t('Division')} {day.division + 1} · {t('rank')} #{day.rank} / 16 · {day.wins}W {day.losses}L</small></div><b>{day.promoted ? <><Sparkles size={14} /> {t('Promoted to Division')} {nextDivision} · +{day.coins.toLocaleString()} {t('coins')}</> : day.relegated ? <><RotateCcw size={14} /> {t('Relegated to Division')} {nextDivision}</> : <><BadgeCheck size={14} /> {t('Stayed in Division')} {nextDivision}</>}</b></div>}
+    {day && <div className={`recap-day ${day.promoted ? 'up' : day.relegated ? 'down' : ''}`}><div><strong>{day.promoted ? `🎉 ${t('PROMOTED!')}` : day.relegated ? t('RELEGATED') : t('SEASON COMPLETE')} · {day.promoted || day.relegated ? t('division movement confirmed') : t('standings finalized')}</strong><small>{t('Division')} {day.division + 1} · {t('rank')} #{day.rank} / 16 · {day.wins}W {day.losses}L</small></div><b>{day.promoted ? <><Sparkles size={14} /> {t('Promoted to Division')} {nextDivision} · +{day.coins.toLocaleString()} {t('coins')}</> : day.relegated ? <><RotateCcw size={14} /> {t('Relegated to Division')} {nextDivision}</> : <><BadgeCheck size={14} /> {t('Stayed in Division')} {nextDivision}{eliteBonus ? <> · +{day.coins.toLocaleString()} {t('coins')}</> : null}</>}</b></div>}
     <button className="primary-button season-continue" onClick={onClose}>{t('Continue')} <ChevronRight size={15} /></button>
   </div></div>;
 }

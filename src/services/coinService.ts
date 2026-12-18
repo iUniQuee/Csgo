@@ -41,7 +41,7 @@ const ERROR_MESSAGES: Record<string, string> = {
 };
 
 const CODE_PATTERN = /(UNAUTHORIZED|PROFILE_NOT_FOUND|CARD_NOT_FOUND|COACH_NOT_FOUND|MY_PRO_PROTECTED|MY_PRO_MISSING|ALBUM_LOCKED|CARD_IN_SQUAD|LAST_COACH|COACH_EQUIPPED|INVALID_FODDER|INSUFFICIENT_COINS|MAX_STAR|NOT_ENOUGH_WINS|INVALID_PRICE|LISTING_NOT_FOUND|OWN_LISTING|INVALID_IMPORT|ALREADY_CLAIMED|NO_LEVEL_REWARD|INVALID_REWARD|NOT_ELIGIBLE|SCRIM_CAP|TRADE_NOT_FOUND|INVALID_KIND|MARKET_LEVEL_REQUIRED|INVALID_REQUEST)/;
-const CONFIG_PATTERN = /(quick_sell_card_atomic|quick_sell_coach_atomic|evolve_card_atomic|evolve_coach_atomic|absorb_my_pro_atomic|claim_reward|claim_season_prize|market_list_atomic|market_cancel_atomic|market_buy_atomic|market_buy_bot_atomic|market_claim_atomic|trade_escrow_coins|trade_settle_coins|save_profile|does not exist|schema cache)/i;
+const CONFIG_PATTERN = /(quick_sell_card_atomic|quick_sell_coach_atomic|evolve_card_atomic|evolve_coach_atomic|absorb_my_pro_atomic|claim_reward|claim_season_prize|claim_elite_bonus|market_list_atomic|market_cancel_atomic|market_buy_atomic|market_buy_bot_atomic|market_claim_atomic|trade_escrow_coins|trade_settle_coins|save_profile|does not exist|schema cache)/i;
 
 const readErrorCode = (message: string, fallback = 'SERVER_ERROR'): string => {
   const match = CODE_PATTERN.exec(message);
@@ -163,6 +163,24 @@ export const claimRewardOnServer = async (kind: string, ref = '', amount?: numbe
 };
 
 export type SeasonPrizeClaimResult = { ok: true; coins: number; amount: number; ref: string } | ServerActionError;
+
+export type EliteBonusClaimResult = { ok: true; coins: number; amount: number; ref: string } | ServerActionError;
+
+export const claimEliteBonusOnServer = async (season: number, dayKey: string, division: number, place: number): Promise<EliteBonusClaimResult> => {
+  const result = await callRpc('claim_elite_bonus', {
+    p_season: Math.max(1, Math.floor(season)),
+    p_day_key: String(dayKey || ''),
+    p_division: Math.floor(division),
+    p_place: Math.floor(place),
+  }, 'Could not claim the division bonus.');
+  if (!result.ok) return result;
+  return {
+    ok: true,
+    coins: Math.max(0, Math.floor(numberField(result.data, 'coins'))),
+    amount: Math.max(0, Math.floor(numberField(result.data, 'amount'))),
+    ref: String(result.data.ref ?? ''),
+  };
+};
 
 export const claimSeasonPrizeOnServer = async (monthKey: string, season: number, division: number, place: number): Promise<SeasonPrizeClaimResult> => {
   const result = await callRpc('claim_season_prize', {
