@@ -14,16 +14,16 @@ const TEAM_LOGOS: Record<string, string> = {
 const STYLE = `
 .card-team-logo {
   position: absolute;
-  right: .55rem;
-  top: 4.05rem;
+  right: 5.913%;
+  top: 16.2cqw;
   z-index: 12;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 2.15rem;
-  height: 1.22rem;
-  padding: .12rem .22rem;
-  border-radius: 5px;
+  width: 18cqw;
+  height: 10.3cqw;
+  padding: 1cqw 1.8cqw;
+  border-radius: 2.7cqw;
   border: 1px solid rgba(226,232,240,.55);
   background: rgba(248,250,252,.92);
   box-shadow: 0 2px 7px rgba(2,6,23,.4);
