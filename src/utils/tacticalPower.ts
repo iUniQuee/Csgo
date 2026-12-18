@@ -54,10 +54,10 @@ export type PowerPlayer = PowerStats & { name?: string; slot?: string };
 export const POWER_ROLES = ['Entry', 'AWPer', 'IGL', 'Rifler', 'Lurker'] as const;
 export type PowerRole = (typeof POWER_ROLES)[number];
 /**
- * The role edge a card gets when it plays its own natural slot. Every role now
- * brings a small edge, so no single role is the only one worth fielding.
+ * The role edge a card gets when it plays its own natural slot. Extra role
+ * points are disabled: every role is 0.
  */
-export const ROLE_EDGE: Record<PowerRole, number> = { Entry: 3, AWPer: AWP_EDGE, IGL: 2, Rifler: 2, Lurker: 2 };
+export const ROLE_EDGE: Record<PowerRole, number> = { Entry: 0, AWPer: 0, IGL: 0, Rifler: 0, Lurker: 0 };
 
 /** `Support` is the ecosystem's name for the Lurker slot. */
 export const slotForRole = (role?: string): PowerRole => {

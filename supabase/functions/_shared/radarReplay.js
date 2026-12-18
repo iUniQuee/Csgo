@@ -1,12 +1,11 @@
 // src/utils/tacticalPower.ts
 var STAT_WEIGHTS = { aim: 0.38, rfl: 0.22, sns: 0.18, clt: 0.12, ovr: 0.1 };
-var AWP_EDGE = 4;
 var LAST_MAN_CLT_WEIGHT = 0.12;
 var CHEM_POWER_PER_25 = 1;
 var COACH_POWER_PER_POINT = 0.8;
 var DUEL_POWER_SCALE = 22;
 var clamp = (value, min, max) => Math.min(max, Math.max(min, value));
-var ROLE_EDGE = { Entry: 3, AWPer: AWP_EDGE, IGL: 2, Rifler: 2, Lurker: 2 };
+var ROLE_EDGE = { Entry: 0, AWPer: 0, IGL: 0, Rifler: 0, Lurker: 0 };
 var slotForRole = (role) => {
   if (role === "AWPer" || role === "Entry" || role === "IGL" || role === "Rifler" || role === "Lurker") return role;
   if (role === "Support") return "Lurker";

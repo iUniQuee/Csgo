@@ -6723,7 +6723,6 @@ function DailyQuestsPanel({ quests, onClaim, compact = false }: { quests: QuestS
 
 function SquadSlot({ role, card, onOpenPicker, onSwap, onInspect, onRemove }: { role: Role; card?: OwnedCard; onOpenPicker: () => void; onSwap: () => void; onInspect: () => void; onRemove: () => void }) {
   const { t } = useI18n();
-  const inSlot = !card || slotForRole(card.role) === slotForRole(role);
   return <div className={`squad-slot ${card ? 'filled' : ''}`}>{card ? <>
     <div className="squad-slot-card-wrap">
       <FutCard card={card} compact onClick={onInspect} />
@@ -6733,7 +6732,6 @@ function SquadSlot({ role, card, onOpenPicker, onSwap, onInspect, onRemove }: { 
         <button type="button" role="menuitem" className="danger" onClick={(event) => { event.stopPropagation(); onRemove(); }}>{t('Unequip')}</button>
       </div>
     </div>
-    <div className={`slot-role-bonus ${inSlot ? 'in-slot' : 'out-slot'}`}>{inSlot ? t(roleEdgeLabel(card.role)) : `⚠ ${t('OUT OF POSITION')}`}</div>
   </> : <button type="button" className="coach-card-slot empty-player-slot" onClick={onOpenPicker} aria-label={`${t('Add player')} · ${t(roleLabel(role))}`}>
     <span className="coach-card-glow" />
     <span className="coach-card-top"><span>{t('ROLE SLOT')}</span><b>--</b></span>
@@ -7203,10 +7201,6 @@ function CardInspectModal({ card, slot, onClose, action, album, inspectOnly = fa
       </div>
       <div className="card-inspect-body">
         <div className="eyebrow orange">{t(cardTagForCard({ ...card, ovr: power.ovr }).name)} · {t(roleLabel(card.role))} · OVR {power.ovr}</div>
-        {(() => {
-          const inSlot = !slot || slotForRole(slot) === slotForRole(card.role);
-          return <div className={`card-role-edge ${inSlot ? 'in-slot' : 'out-slot'}`}>{inSlot ? t(roleEdgeLabel(card.role)) : `⚠ ${t('OUT OF POSITION')}`}</div>;
-        })()}
         {inspectOnly && <div className="card-inspect-lock">🔎 {t('INSPECT ONLY')} · {t('This card belongs to another manager. Upgrade and transfer actions are hidden.')}{ownerLabel ? ` · ${t('Owner')}: ${ownerLabel}` : ''}</div>}
         <h2>{card.name}</h2>
         <div className="card-inspect-meta"><span><Shield size={12} /> {card.team || t('Free agent')}</span><span><Globe size={12} /> {region}</span>{card.serial && <span className={card.oneOfOne ? 'serial-stamp one-of-one' : 'serial-stamp'}>{card.serial}</span>}</div>

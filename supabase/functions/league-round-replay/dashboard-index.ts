@@ -9,7 +9,7 @@ var CHEM_POWER_PER_25 = 1;
 var COACH_POWER_PER_POINT = 0.8;
 var DUEL_POWER_SCALE = 22;
 var clamp = (value, min, max) => Math.min(max, Math.max(min, value));
-var ROLE_EDGE = { Entry: 3, AWPer: AWP_EDGE, IGL: 2, Rifler: 2, Lurker: 2 };
+var ROLE_EDGE = { Entry: 0, AWPer: 0, IGL: 0, Rifler: 0, Lurker: 0 };
 var slotForRole = (role) => {
   if (role === "AWPer" || role === "Entry" || role === "IGL" || role === "Rifler" || role === "Lurker") return role;
   if (role === "Support") return "Lurker";
