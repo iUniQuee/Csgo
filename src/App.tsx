@@ -8360,7 +8360,6 @@ function LeagueStandings({ teams, division, divisionName, zone, teamName, emblem
     <div className="standings-legend">
       <span className="promotion">{t('1–3 PROMOTE')}</span>
       {division > 0 ? <span className="relegation">{t('14–16 RELEGATE')}</span> : <span className="floor">{t('DIVISION 1 · NO RELEGATION')}</span>}
-      <span>{t('LAST 5 · W / L')}</span>
     </div>
   </div>;
 }
@@ -10245,7 +10244,6 @@ function ProfilePage({ profile, setProfile, managerXp, trophies, career, myPro, 
     <div className="profile-layout">
       <div className="profile-left">
       <div className="profile-card">
-        <div className="eyebrow profile-card-eyebrow">{t('MANAGER IDENTITY')}</div>
         <div className="profile-portrait" style={{ backgroundColor: safeAvatar.color }}>{safeAvatar.icon}</div>
         <h2>{profile.nickname || t('New Manager')}</h2>
         {profile.title && <span className="profile-title-badge">🏅 {t(profile.title)}</span>}
