@@ -154,6 +154,14 @@ const liveRadarKey = (userId: string | null): string => `${LIVE_MATCH_KEY}:radar
 const LIVE_RESULT_KEY = 'cs2-ultimate-team:live-result';
 const liveResultKey = (userId: string | null): string => `${LIVE_RESULT_KEY}:${userId ?? 'local'}`;
 type MatchPlan = { matchId: string; seed: number; localPlan: boolean[]; weAreHome: boolean; homeId: string; season: number; canonical?: boolean; replay?: LeagueReplayResult | null };
+type ChallengeBo3Series = {
+  active: boolean;
+  opponent: ChallengeManager;
+  map: number;
+  us: number;
+  them: number;
+  rounds: Array<{ round: number; usWon: boolean; usAlive: number; themAlive: number; mvp: string }>;
+};
 type LiveMatchSnapshot = {
   userId: string | null;
   at: number;
@@ -163,6 +171,7 @@ type LiveMatchSnapshot = {
   scrimOpponent: { id: string; name: string; ovr: number; reward: number; color: string; ecoName: string } | null;
   challengeOpponent: ChallengeManager | null;
   challengePractice: boolean;
+  challengeBo3?: ChallengeBo3Series | null;
   matchPlan: MatchPlan | null;
   fixture: { ownClubId: string; rivalClubId: string; weAreHome: boolean } | null;
   radarMap: RadarMapId;
@@ -8447,6 +8456,9 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
   // A friend series started after the daily friendly cap: the match is practice,
   // so its finish must not pay coins, Manager XP, card XP or MY PRO XP.
   const challengePracticeRef = useRef(Boolean(restoredLive?.challengePractice));
+  // Live radar Best-of-3 series started from the Challenge window: each map is
+  // played on the radar and the series ends at two map wins.
+  const challengeBo3Ref = useRef<ChallengeBo3Series | null>(restoredLive?.challengeBo3 ?? null);
   const zoneIndex = league.zone ?? 0;
   const zoneCount = league.zoneCount ?? 1;
   // Every 16-club division promotes exactly its top three clubs.
@@ -8931,7 +8943,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
   const scrimLimitReached = scrimsToday >= SCRIM_DAILY_LIMIT;
   const scrimLimitLabel = `${t('Daily Scrim Limit Reached')} (${SCRIM_DAILY_LIMIT}/${SCRIM_DAILY_LIMIT}) — ${t('Resets Tomorrow')}`;
 
-  const beginMatch = (kind: 'quick' | 'league' | 'scrim' | 'challenge', challenged?: ChallengeManager, replay?: LeagueReplayResult): void => {
+  const beginMatch = (kind: 'quick' | 'league' | 'scrim' | 'challenge', challenged?: ChallengeManager, replay?: LeagueReplayResult, seriesMap = 0): void => {
     if (kind === 'scrim' && scrimLimitReached) return;
     if (kind === 'league' && userId && !canonicalFixture) return;
     if (kind === 'league' && userId && !replay) return;
@@ -8959,15 +8971,16 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
           : pair[0] === 'user';
     // Sorted club/lineup names: both managers know the same locked lineups, so
     // the signature and therefore the seed are identical on both clients.
+    const seriesSuffix = seriesMap > 1 ? `:m${seriesMap}` : '';
     const signature = kind === 'challenge'
-      ? [ourId, rivalId].sort().join(':')
+      ? `${[ourId, rivalId].sort().join(':')}${seriesSuffix}`
       : kind === 'league' && canonicalFixture
         ? [canonicalFixture.ownClubId, canonicalFixture.rivalClubId].sort().join('|')
         : [teamName, leagueOpponentTeam?.name ?? opponent.name].sort().join('|');
     const matchId = serverReplay
       ? serverReplay.matchId
       : synced
-        ? `${kind}:${league.season}:${league.division}:${kind === 'league' ? `${league.dayKey ?? ''}:${liveSlot}` : challenged?.userId ?? ''}:${[ourId, rivalId].sort().join(':')}`
+        ? `${kind}:${league.season}:${league.division}:${kind === 'league' ? `${league.dayKey ?? ''}:${liveSlot}` : `${challenged?.userId ?? ''}${seriesSuffix}`}:${[ourId, rivalId].sort().join(':')}`
         : '';
     const seed = serverReplay ? serverReplay.seed : matchSeed(matchId, league.season, 0, signature);
     // AI opponents keep their real strength edge. Against a real manager the
@@ -9018,7 +9031,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
     clearLiveResult(userId);
     setFinished(null);
     setReplayError('');
-    setRadarMap(serverReplay ? serverReplay.map : pickRadarMap(seed));
+    setRadarMap(serverReplay ? serverReplay.map : pickRadarMap(seriesMap > 1 ? seed + seriesMap * 104729 : seed));
     setOpponentStance(TACTICS[synced ? (seed >>> 0) % TACTICS.length : Math.floor(Math.random() * TACTICS.length)]);
     if (synced && userId) {
       void broadcastMatchEvent({ type: 'start', matchId, season: league.season, round: 0, seed, score: { us: 0, them: 0 }, homeId: weAreHome ? ourId : rivalId, senderId: userId });
@@ -9168,7 +9181,24 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
     // A practice friend series (daily friendly cap reached) pays nothing, so
     // the career record and the card XP it grants are skipped with it.
     const practiceChallenge = challengeLive && challengePracticeRef.current;
-    if (!practiceChallenge) onCareerMatch(won, radarMap, finalScore, opponent.name, board, scrimLive, drew);
+    const bo3 = challengeLive && challengeBo3Ref.current?.active ? challengeBo3Ref.current : null;
+    let seriesComplete = false;
+    if (bo3) {
+      bo3.us += won ? 1 : 0;
+      if (!won && !drew) bo3.them += 1;
+      const lastRound = radarRoundsRef.current[radarRoundsRef.current.length - 1];
+      bo3.rounds.push({
+        round: bo3.map,
+        usWon: won,
+        usAlive: lastRound?.usAlive ?? 5,
+        themAlive: lastRound?.themAlive ?? 5,
+        mvp: lastRound?.mvp || board.mvp.name,
+      });
+      bo3.map += 1;
+      seriesComplete = bo3.us >= 2 || bo3.them >= 2 || bo3.rounds.length >= 3;
+      setChallengeSeries({ opponent: bo3.opponent, rounds: [...bo3.rounds], us: bo3.us, them: bo3.them, practice: practiceChallenge });
+    }
+    if (!practiceChallenge && !bo3) onCareerMatch(won, radarMap, finalScore, opponent.name, board, scrimLive, drew);
     setScoreboard(board);
     if (board.mvp.team === 'us') onMvpBonus(board.bonus);
     let finalNote = '';
@@ -9205,7 +9235,23 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
           ? scrimWins >= SCRIM_WIN_CAP ? `${t('Friendly win')} · ${t('daily paid-win cap reached')} (${SCRIM_WIN_CAP}/${SCRIM_WIN_CAP}) — ${t('no coins this time')}` : `${t('Friendly win')} · +${SCRIM_WIN_COINS} ${t('coins')} · ${scrimWins + 1}/${SCRIM_WIN_CAP} ${t('paid wins today')}`
           : t('Friendly match lost · the daily quest still counted');
     } else if (challengeLive) {
-      if (practiceChallenge) {
+      if (bo3) {
+        const seriesLabel = `${t('Series')} ${bo3.us}–${bo3.them}`;
+        if (practiceChallenge) {
+          finalNote = `${t('Daily Scrim Limit Reached')} · ${t('Practice match — 0 Coins · 0 Manager XP · 0 MY PRO XP')}${seriesComplete ? '' : ` · ${seriesLabel}`}`;
+        } else if (!seriesComplete) {
+          finalNote = `${t('MAP')} ${bo3.rounds.length} · ${outcome === 'win' ? t('VICTORY') : outcome === 'draw' ? t('DRAW') : t('DEFEAT')} ${finalScore.us}–${finalScore.them} · ${seriesLabel}`;
+        } else {
+          // A BO3 uses one scrim credit and records one career series result,
+          // settled only when the series is decided (first to two maps).
+          const seriesWon = bo3.us > bo3.them;
+          onScrimmage(seriesWon, true);
+          onCareerMatch(seriesWon, radarMap, { us: bo3.us, them: bo3.them }, opponent.name);
+          finalNote = seriesWon
+            ? `${t('Friendly challenge won vs')} ${opponent.name} · ${seriesLabel} · +${MANAGER_XP.scrimWin} ${t('Manager XP')} · ${t('cards levelled up')}`
+            : `${t('Friendly challenge lost vs')} ${opponent.name} · ${seriesLabel} · +${MANAGER_XP.scrimLoss} ${t('Manager XP')} · ${t('the daily quest still counted')}`;
+        }
+      } else if (practiceChallenge) {
         finalNote = `${t('Daily Scrim Limit Reached')} · ${t('Practice match — 0 Coins · 0 Manager XP · 0 MY PRO XP')}`;
       } else {
         onScrimmage(won, true);
@@ -9280,6 +9326,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
       scrimOpponent,
       challengeOpponent,
       challengePractice: challengePracticeRef.current,
+      challengeBo3: challengeBo3Ref.current ? { ...challengeBo3Ref.current, rounds: [...challengeBo3Ref.current.rounds] } : null,
       matchPlan,
       fixture: liveFixtureRef.current,
       radarMap,
@@ -9528,24 +9575,18 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
     setChallengeOpen(true); setChallengeRulesOpen(false); setChallengeSeries(null); setChallengeTerm(''); setChallengeResults(null); findChallengers('');
   };
   const startChallenge = (opponent: ChallengeManager): void => {
-    const rounds: Array<{ round: number; usWon: boolean; usAlive: number; themAlive: number; mvp: string }> = [];
-    let us = 0; let them = 0;
-    for (let index = 1; index <= 3 && us < 2 && them < 2; index += 1) {
-      const sim = simulateRound({ squad, teamRating, chemistry, perks, opponentName: opponent.clubName, opponentOvr: opponent.ovr, round: index, tactic, coachTactical });
-      rounds.push({ round: index, usWon: sim.usWon, usAlive: sim.usAlive, themAlive: sim.themAlive, mvp: sim.mvp });
-      if (sim.usWon) us += 1; else them += 1;
-    }
-    // After the daily 5/5 allowance the friend series is practice only: no
-    // scrimmage counter, coins, Manager XP or MY PRO XP are awarded.
-    const practice = scrimLimitReached;
-    setChallengeSeries({ opponent, rounds, us, them, practice });
-    if (!practice) {
-      // A friend series is a friendly: it uses one of the five daily scrims, so
-      // the cap covers it exactly like an AI scrimmage.
-      onScrimmage(us > them, true);
-      onCareerMatch(us > them, radarMap, { us, them }, opponent.clubName);
-    }
-    if (us > them) playSound('win');
+    // The Challenge window plays a live Best-of-3 on the radar: every map is a
+    // live MR12 map and the first club to two map wins takes the series.
+    // After the daily 5/5 allowance the series is practice only: no scrimmage
+    // counter, coins, Manager XP or MY PRO XP are awarded.
+    challengePracticeRef.current = scrimLimitReached;
+    challengeBo3Ref.current = { active: true, opponent, map: 1, us: 0, them: 0, rounds: [] };
+    setChallengeSeries(null);
+    setChallengeOpponent(opponent);
+    setChallengeLive(true);
+    setChallengeOpen(false);
+    setChallengeRulesOpen(false);
+    beginMatch('challenge', opponent, undefined, 1);
   };
   const closeChallenge = (): void => { setChallengeOpen(false); setChallengeRulesOpen(false); setChallengeSeries(null); setChallengeResults(null); setChallengeTerm(''); };
   const challengeModal = challengeOpen ? <div className="league-overlay" onClick={closeChallenge}><div className="challenge-modal challenge-friend-modal" onClick={(event) => event.stopPropagation()}>
@@ -9593,7 +9634,27 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
     {scrimLimitReached && <div className="auth-message error" role="status">{scrimLimitLabel}</div>}
     <div className="confirm-actions"><button className="league-ghost" onClick={() => setScrimOpen(false)}>{t('Cancel')}</button><button className="primary-button" disabled={scrimLimitReached} onClick={startScrim}><Play size={15} fill="currentColor" /> {scrimLimitReached ? `${t('LIMIT REACHED')} (${SCRIM_DAILY_LIMIT}/${SCRIM_DAILY_LIMIT})` : `${t('START MATCH ·')} ${scrimsToday}/${SCRIM_DAILY_LIMIT} ${t('SCRIMS USED')}`}</button></div>
   </div></div> : null;
-  if (live || result) return <><ArenaLive teamName={teamName} emblem={emblem} accent={accent} lineup={radarLineup} opponentRoster={radarOpponentRoster} economy={matchPlan?.replay && leagueLive && !matchPlan.weAreHome ? { ours: economy.theirs, theirs: economy.ours } : economy} tactic={radarTactic} coachTactical={radarCoachTactical} chemistry={radarChemistry} opponentChemistry={radarOpponentChemistry} opponentCoachTactical={radarOpponentCoachTactical} opponentStance={radarOpponentTactic} seed={matchPlan?.seed} radarStorageKey={liveRadarKey(userId)} radarMap={radarMap} highlight={highlight} broadcast={leagueLive} resultNote={resultNote} opponent={displayOpponent} score={score} round={round} roundLog={roundLog} ourSide={ourSide} alive={alive} paused={paused} speed={speed} setSpeed={setSpeed} onPause={() => setPaused((current) => !current)} onRound={playRound} onSkip={skipToResult} result={result} onExit={() => { matchLockRef.current = false; setLive(false); setResult(null); setFinished(null); setScoreboard(null); setLeagueLive(false); setScrimLive(false); setChallengeLive(false); setChallengeOpponent(null); liveSlotRef.current = null; slotStartRef.current = null; liveFixtureRef.current = null; clearLiveMatch(userId); clearLiveResult(userId); }} />{scoreboardModal}{recapModal}</>;
+  if (live || result) return <><ArenaLive teamName={teamName} emblem={emblem} accent={accent} lineup={radarLineup} opponentRoster={radarOpponentRoster} economy={matchPlan?.replay && leagueLive && !matchPlan.weAreHome ? { ours: economy.theirs, theirs: economy.ours } : economy} tactic={radarTactic} coachTactical={radarCoachTactical} chemistry={radarChemistry} opponentChemistry={radarOpponentChemistry} opponentCoachTactical={radarOpponentCoachTactical} opponentStance={radarOpponentTactic} seed={matchPlan?.seed} radarStorageKey={liveRadarKey(userId)} radarMap={radarMap} highlight={highlight} broadcast={leagueLive} resultNote={resultNote} opponent={displayOpponent} score={score} round={round} roundLog={roundLog} ourSide={ourSide} alive={alive} paused={paused} speed={speed} setSpeed={setSpeed} onPause={() => setPaused((current) => !current)} onRound={playRound} onSkip={skipToResult} result={result} onExit={() => {
+    matchLockRef.current = false;
+    const series = challengeLive && challengeBo3Ref.current?.active ? challengeBo3Ref.current : null;
+    if (series && challengeOpponent) {
+      const seriesDone = series.us >= 2 || series.them >= 2 || series.rounds.length >= 3;
+      if (!seriesDone) {
+        // Continue the BO3 with the next live radar map.
+        setResult(null); setFinished(null); setScoreboard(null); setResultNote('');
+        clearLiveResult(userId);
+        beginMatch('challenge', challengeOpponent, undefined, series.map);
+        return;
+      }
+      // The series is decided: close the live view and show the BO3 result modal.
+      setChallengeSeries({ opponent: series.opponent, rounds: [...series.rounds], us: series.us, them: series.them, practice: challengePracticeRef.current });
+      challengeBo3Ref.current = null;
+      setLive(false); setResult(null); setFinished(null); setScoreboard(null); setLeagueLive(false); setScrimLive(false); setChallengeLive(false); setChallengeOpponent(null); liveSlotRef.current = null; slotStartRef.current = null; liveFixtureRef.current = null; clearLiveMatch(userId); clearLiveResult(userId);
+      setChallengeOpen(true);
+      return;
+    }
+    setLive(false); setResult(null); setFinished(null); setScoreboard(null); setLeagueLive(false); setScrimLive(false); setChallengeLive(false); setChallengeOpponent(null); liveSlotRef.current = null; slotStartRef.current = null; liveFixtureRef.current = null; clearLiveMatch(userId); clearLiveResult(userId);
+  }} exitLabel={challengeLive && challengeBo3Ref.current?.active && !(challengeBo3Ref.current.us >= 2 || challengeBo3Ref.current.them >= 2 || challengeBo3Ref.current.rounds.length >= 3) ? t('Next map') : undefined} />{scoreboardModal}{recapModal}</>;
   const seasonCode = String(Math.max(0, Number(league.season) || 0)).padStart(2, '0');
   const scheduleDayKey = league.dayKey ?? leagueDayKey(now);
   const scheduleRows = canonicalRowsRef.current;
@@ -10188,7 +10249,7 @@ function MatchRecapModal({ info, onClose }: { info: { matches: LeagueMatchLog[];
   </div></div>;
 }
 
-function ArenaLive({ opponent, score, round, roundLog, ourSide, alive, paused, speed, setSpeed, onPause, onRound, onSkip, result, onExit, broadcast, resultNote, teamName, emblem, accent, lineup, opponentRoster, economy, tactic, coachTactical, chemistry, opponentChemistry, opponentCoachTactical, opponentStance, radarMap, radarStorageKey, highlight, seed }: { opponent: { name: string; ovr: number; reward: number }; teamName: string; emblem?: EmblemId; accent?: string; lineup: Duelist[]; opponentRoster: RadarDuelist[]; economy: RoundEconomy; tactic: Tactic; coachTactical: number; chemistry: number; opponentChemistry?: number; opponentCoachTactical?: number; opponentStance: Tactic; radarMap: RadarMapId; radarStorageKey: string; highlight: MatchHighlight; seed?: number; score: { us: number; them: number }; round: number; roundLog: Array<{ round: number; usWon: boolean; us: number; them: number }>; ourSide: 'ct' | 't'; alive: { us: number; them: number }; paused: boolean; speed: number; setSpeed: (speed: number) => void; onPause: () => void; onRound: (result: RadarRoundResult) => void; onSkip: () => void; result: 'win' | 'loss' | 'draw' | null; onExit: () => void; broadcast?: boolean; resultNote?: string }) {
+function ArenaLive({ opponent, score, round, roundLog, ourSide, alive, paused, speed, setSpeed, onPause, onRound, onSkip, result, onExit, exitLabel, broadcast, resultNote, teamName, emblem, accent, lineup, opponentRoster, economy, tactic, coachTactical, chemistry, opponentChemistry, opponentCoachTactical, opponentStance, radarMap, radarStorageKey, highlight, seed }: { opponent: { name: string; ovr: number; reward: number }; teamName: string; emblem?: EmblemId; accent?: string; lineup: Duelist[]; opponentRoster: RadarDuelist[]; economy: RoundEconomy; tactic: Tactic; coachTactical: number; chemistry: number; opponentChemistry?: number; opponentCoachTactical?: number; opponentStance: Tactic; radarMap: RadarMapId; radarStorageKey: string; highlight: MatchHighlight; seed?: number; score: { us: number; them: number }; round: number; roundLog: Array<{ round: number; usWon: boolean; us: number; them: number }>; ourSide: 'ct' | 't'; alive: { us: number; them: number }; paused: boolean; speed: number; setSpeed: (speed: number) => void; onPause: () => void; onRound: (result: RadarRoundResult) => void; onSkip: () => void; result: 'win' | 'loss' | 'draw' | null; onExit: () => void; exitLabel?: string; broadcast?: boolean; resultNote?: string }) {
   const { t } = useI18n();
   const matchPoint = score.us >= 12 || score.them >= 12;
   return <div className="arena-live-page">{highlight && <div className={`match-highlight ${highlight.kind}`}><span className="match-highlight-icon">{highlight.kind === 'thrifty' ? <Coins size={20} /> : <Flame size={20} />}</span><div><strong>{highlight.title}</strong><small>{highlight.note}</small></div></div>}
@@ -10206,7 +10267,7 @@ function ArenaLive({ opponent, score, round, roundLog, ourSide, alive, paused, s
       </div>
       <div className="mr12-track-foot"><span>{t('CT HALF · R1–12')}</span><span>{t('HALF-TIME SIDE SWAP')}</span><span>{t('T HALF · R13–24')}</span></div>
     </div>
-    <div className="arena-live-grid"><div><TacticalRadar mapId={radarMap} ours={lineup} theirs={opponentRoster} opponentName={opponent.name} round={round} paused={paused || Boolean(result)} speed={speed} broadcast={broadcast} economy={economy} tactic={tactic} coachTactical={coachTactical} chemistry={chemistry} opponentChemistry={opponentChemistry} opponentCoachTactical={opponentCoachTactical} opponentTactic={opponentStance} swapSides={ourSide === 't'} seed={seed} storageKey={radarStorageKey} onRoundEnd={onRound} /><div className="arena-round-history"><span className="arena-round-history-label">{t('ROUND HISTORY')}</span><div className="arena-round-history-strip">{roundLog.length === 0 ? <span className="arena-round-history-empty">{t('R1')} — · {t('R2')} —</span> : roundLog.slice(-16).map((entry) => <span key={entry.round} className={`arena-history-pill ${entry.usWon ? 'win' : 'loss'}`} title={`Round ${entry.round} · ${entry.us}:${entry.them}`}><b>R{entry.round}</b><i>{entry.usWon ? 'W' : 'L'}</i></span>)}</div></div><div className="arena-controls"><button onClick={onPause} className="control-button">{paused ? <Play size={14} fill="currentColor" /> : <span>Ⅱ</span>} {paused ? t('Play') : t('Pause')}</button>{broadcast && <span className="broadcast-controls"><span className="broadcast-dot" /> {t('LIVE')} · {speed}x {t('speed')}</span>}<button onClick={() => setSpeed(speed === 1 ? 2 : speed === 2 ? 4 : 1)} className={`control-button ${speed > 1 ? 'selected' : ''}`}><Zap size={14} /> {speed}x {t('Speed')}</button><button onClick={onSkip} className="control-button accent">{t('Skip to Result')} <Trophy size={14} /></button></div></div></div>{result && <div className="arena-result"><div className={`result-icon ${result}`}>{result === 'win' ? <Trophy size={28} /> : result === 'draw' ? <BadgeCheck size={28} /> : <Shield size={28} />}</div><div className="eyebrow">{t('MATCH COMPLETE · MR12')}</div><h2>{result === 'win' ? t('VICTORY') : result === 'draw' ? t('DRAW') : t('DEFEAT')}</h2><p>{resultNote || (result === 'draw' ? `${score.us}–${score.them} · ${t('Both clubs take 1 point from the 12–12 draw.')}` : result === 'win' ? `${t('You beat')} ${opponent.name} ${score.us}–${score.them} ${t('and earned')} ${opponent.reward.toLocaleString()} ${t('coins')}.` : `${opponent.name} ${t('takes the map')} ${score.them}–${score.us}. ${t('Rebuild and try again.')}`)}</p><button className="primary-button" onClick={onExit}>{t('Return to Arena')} <ChevronRight size={15} /></button></div>}</div>;
+    <div className="arena-live-grid"><div><TacticalRadar mapId={radarMap} ours={lineup} theirs={opponentRoster} opponentName={opponent.name} round={round} paused={paused || Boolean(result)} speed={speed} broadcast={broadcast} economy={economy} tactic={tactic} coachTactical={coachTactical} chemistry={chemistry} opponentChemistry={opponentChemistry} opponentCoachTactical={opponentCoachTactical} opponentTactic={opponentStance} swapSides={ourSide === 't'} seed={seed} storageKey={radarStorageKey} onRoundEnd={onRound} /><div className="arena-round-history"><span className="arena-round-history-label">{t('ROUND HISTORY')}</span><div className="arena-round-history-strip">{roundLog.length === 0 ? <span className="arena-round-history-empty">{t('R1')} — · {t('R2')} —</span> : roundLog.slice(-16).map((entry) => <span key={entry.round} className={`arena-history-pill ${entry.usWon ? 'win' : 'loss'}`} title={`Round ${entry.round} · ${entry.us}:${entry.them}`}><b>R{entry.round}</b><i>{entry.usWon ? 'W' : 'L'}</i></span>)}</div></div><div className="arena-controls"><button onClick={onPause} className="control-button">{paused ? <Play size={14} fill="currentColor" /> : <span>Ⅱ</span>} {paused ? t('Play') : t('Pause')}</button>{broadcast && <span className="broadcast-controls"><span className="broadcast-dot" /> {t('LIVE')} · {speed}x {t('speed')}</span>}<button onClick={() => setSpeed(speed === 1 ? 2 : speed === 2 ? 4 : 1)} className={`control-button ${speed > 1 ? 'selected' : ''}`}><Zap size={14} /> {speed}x {t('Speed')}</button><button onClick={onSkip} className="control-button accent">{t('Skip to Result')} <Trophy size={14} /></button></div></div></div>{result && <div className="arena-result"><div className={`result-icon ${result}`}>{result === 'win' ? <Trophy size={28} /> : result === 'draw' ? <BadgeCheck size={28} /> : <Shield size={28} />}</div><div className="eyebrow">{t('MATCH COMPLETE · MR12')}</div><h2>{result === 'win' ? t('VICTORY') : result === 'draw' ? t('DRAW') : t('DEFEAT')}</h2><p>{resultNote || (result === 'draw' ? `${score.us}–${score.them} · ${t('Both clubs take 1 point from the 12–12 draw.')}` : result === 'win' ? `${t('You beat')} ${opponent.name} ${score.us}–${score.them} ${t('and earned')} ${opponent.reward.toLocaleString()} ${t('coins')}.` : `${opponent.name} ${t('takes the map')} ${score.them}–${score.us}. ${t('Rebuild and try again.')}`)}</p><button className="primary-button" onClick={onExit}>{exitLabel || t('Return to Arena')} <ChevronRight size={15} /></button></div>}</div>;
 }
 
 function ProfilePage({ profile, setProfile, managerXp, trophies, career, myPro, onCreateMyPro, onInspectMyPro, onAbsorbMyPro, onMyProPhotoChange, albumMilestoneClaims, achievements, achievementCtx, onClaimAchievement, onEquipTitle, matchHistory = [], leagueHistory = [], division = 0 }: { profile: Profile; setProfile: (profile: Profile) => void; managerXp: number; trophies: LeagueTrophy[]; career: CareerStats; myPro: OwnedCard | null; onCreateMyPro: () => void; onInspectMyPro: () => void; onAbsorbMyPro: () => void; onMyProPhotoChange: MyProPhotoChange; albumMilestoneClaims: number[]; achievements: AchievementState; achievementCtx: AchievementContext; onClaimAchievement: (id: string) => void; onEquipTitle: (title?: string) => void; matchHistory?: SavedMatchReport[]; leagueHistory?: LeagueAutoMatch[]; division?: number }) {

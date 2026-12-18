@@ -1357,6 +1357,9 @@ const MN_EXTRA: Record<string, string> = {
   'NO PRIZE': 'ШАГНАЛГҮЙ',
   'Season ends in:': 'Улирал дуусахад:',
   'Ranks 1–3 promote · 14–16 relegate': '1–3-р байр дэвшиж, 14–16-р байр унана',
+  // Live radar BO3 challenge series
+  'Next map': 'ДАРААГИЙН КАРТ',
+  'Series': 'ЦУВРАЛ',
   'Prize is paid only after the season ends. Only the Top 3 earn a prize: 1st 100%, 2nd 65%, 3rd 40%.': 'Шагнал нь улирал дууссаны дараа л олгогдоно. Зөвхөн Топ 3-т шагналтай: 1-р 100%, 2-р 65%, 3-р 40%.',
 };
 
