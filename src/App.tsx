@@ -7080,12 +7080,12 @@ const formatCardBackDate = (at?: number): string => {
 /** The official card back. Every rarity, including 1 OF 1, MY PRO and coach
  * cards, uses the carbon-fiber certificate structure; 1 OF 1 keeps the
  * gold/black treatment through `.is-one-of-one-back`. */
-function CardBackFace({ serial, oneOfOne = false, hideSerial = false, plainSerial = false, serialTitle, footerLabel, rarity = 'COMMON', accent = CARD_BACK_RARITY_COLORS.Common, rows, stats, career }: {
+function CardBackFace({ serial, oneOfOne = false, plainSerial = false, serialTitle, topTag = 'CS2 UT', footerLabel, rarity = 'COMMON', accent = CARD_BACK_RARITY_COLORS.Common, rows, stats, career }: {
   serial: string;
   oneOfOne?: boolean;
-  hideSerial?: boolean;
   plainSerial?: boolean;
   serialTitle?: string;
+  topTag?: string;
   footerLabel?: string;
   rarity?: string;
   accent?: string;
@@ -7110,8 +7110,8 @@ function CardBackFace({ serial, oneOfOne = false, hideSerial = false, plainSeria
     '--cb-accent-glow': `${accent}66`,
   } as React.CSSProperties;
   return <div className={`card-back cb-back${oneOfOne ? ' is-one-of-one-back' : ''}`} style={backStyle}>
-    <div className="cb-top"><span>{t('OFFICIAL CARD BACK')}</span><i>{hideSerial ? 'MY PRO' : 'CS2 UT'}</i></div>
-    {!hideSerial && <div className="cb-serial-frame">
+    <div className="cb-top"><span>{t('OFFICIAL CARD BACK')}</span><i>{topTag}</i></div>
+    <div className="cb-serial-frame">
       {serialTitle
         ? <strong className="cb-serial-title">{serialTitle}</strong>
         : <>
@@ -7119,7 +7119,7 @@ function CardBackFace({ serial, oneOfOne = false, hideSerial = false, plainSeria
           <strong className="cb-serial-title">{rarity} {t('SERIAL')}</strong>
         </>}
       <span className="cb-serial-number">{serialText}</span>
-    </div>}
+    </div>
     <div className={`cb-stats ${stats.length === 2 ? 'is-two' : ''}`}>{stats.map((stat) => <span className="cb-stat" key={stat.label}><small>{t(stat.label)}</small><b>{stat.value}</b></span>)}</div>
     <div className="cb-section cb-owner">
       <h4 className="cb-heading">{t('OWNER INFORMATION')}</h4>
@@ -7181,6 +7181,9 @@ function CardInspectModal({ card, slot, onClose, action, album, inspectOnly = fa
   // Official card back: certificate, origin and career log.
   const oneOfOne = Boolean(card.oneOfOne) || card.rarity === '1 of 1' || card.serial === '1 OF 1';
   const serialStamp = card.serial || (oneOfOne ? ONE_OF_ONE_SERIAL : t('STANDARD'));
+  const rawSerial = String(card.serial ?? '').trim().toUpperCase();
+  const plainSerial = isMyPro || oneOfOne || !rawSerial || rawSerial === 'STANDARD' || rawSerial === 'СТАНДАРТ';
+  const backSerial = isMyPro ? 'MY PRO' : oneOfOne ? ONE_OF_ONE_SERIAL : serialStamp;
   const backTag = cardTagForCard({ ...card, ovr: power.ovr });
   const firstPulledBy = card.pulledBy || t('Unknown manager');
   const pulledOn = formatCardBackDate(card.pulledAt) || t('Unknown date');
@@ -7202,9 +7205,11 @@ function CardInspectModal({ card, slot, onClose, action, album, inspectOnly = fa
           cardKey={`${card.id}-${card.serial ?? 'base'}`}
           front={<FutCard card={{ ...card, myProPhoto: photo }} />}
           back={<CardBackFace
-            serial={serialStamp}
+            serial={backSerial}
             oneOfOne={oneOfOne}
-            hideSerial={isMyPro}
+            plainSerial={plainSerial}
+            serialTitle={plainSerial ? t('SERIAL') : undefined}
+            topTag={isMyPro ? 'MY PRO' : 'CS2 UT'}
             rarity={CARD_BACK_RARITY_LABELS[backTag.name] ?? backTag.name.toUpperCase()}
             accent={isMyPro ? backTag.color : (CARD_BACK_RARITY_COLORS[backTag.name] ?? backTag.color)}
             stats={stats.map((stat) => ({ label: stat.label, value: stat.value }))}
