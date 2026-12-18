@@ -7676,10 +7676,6 @@ function Catalog({ owned, ownedIds, albumLocks, newCardIds, albumBonusClubs, alb
     if (lockedId) return owned.find((card) => card.instanceId === lockedId);
     return owned.find((card) => card.id === baseId);
   };
-  const poolTeams = new Set(activePool.map((card) => card.team));
-  const teamSets = category === 'coach' ? [] : CLUB_GROUPS.filter((club) => poolTeams.has(club.name)).map((club) => ({ name: club.name, have: club.players.filter((player) => Boolean(albumLocks[player.id])).length }))
-    .filter((row) => row.have > 0 && (!term || row.name.toLowerCase().includes(term)))
-    .sort((left, right) => right.have - left.have || left.name.localeCompare(right.name));
   const coachResults = category === 'coach'
     ? COACHES.filter((coach) => matchesSearch(coach) && (filter !== 'missing' || !ownedCoachIds.has(coach.id)))
     : [];
@@ -7731,20 +7727,6 @@ function Catalog({ owned, ownedIds, albumLocks, newCardIds, albumBonusClubs, alb
         </div>;
       })}</div>
     </section>
-    {teamSets.length > 0 && <section className="catalog-team-sets">
-      <div className="catalog-team-sets-head">
-        <div><div className="eyebrow orange">{t('ALBUM TEAM SETS')} · 5/5</div><h3>{t('Team Set Completion')}</h3></div>
-        <span>{teamSets.filter((row) => row.have === CLUB_COMPLETION_TARGET).length} {t('completed')} · +{ALBUM_TEAM_COIN_BONUS.toLocaleString()} {t('coins each')}</span>
-      </div>
-      <div className="catalog-team-grid">{teamSets.map((row) => {
-        const complete = row.have === CLUB_COMPLETION_TARGET;
-        return <div key={row.name} className={`catalog-team-chip ${complete ? 'complete' : ''}`}>
-          <ClubCrest seed={row.name} size={20} />
-          <div><strong>{row.name}</strong><span className="catalog-team-dots">{Array.from({ length: CLUB_COMPLETION_TARGET }, (_, index) => <i key={index} className={index < row.have ? 'on' : ''} />)}</span><small>{row.have}/5 {t('locked')}{complete && albumBonusClubs.includes(row.name) ? ` · +${ALBUM_TEAM_COIN_BONUS.toLocaleString()} ${t('paid')}` : ''}</small></div>
-          {complete && <span className="catalog-team-crown">★ 5/5<br />{t('COMPLETE')}</span>}
-        </div>;
-      })}</div>
-    </section>}
     {/* The Locked pill is the only place the vault is listed: no duplicate shelf on All. */}
     {filter === 'locked' && category !== 'coach' && visibleLockedCards.length > 0 && <section className="catalog-section catalog-locked-grid">
       <div className="catalog-grid">{visibleLockedCards.map((card) => <div className="catalog-item" key={`album-${card.instanceId}`}>
@@ -7822,6 +7804,13 @@ function TeamsPanel({ albumLocks, albumBonusClubs, albumCoachBonusClubs, ownedCo
   const sixCompleted = rows.filter((row) => row.have === CLUB_COMPLETION_TARGET && row.haveCoach).length;
   const unlockedCrests = rows.filter((row) => row.crestUnlocked).length;
   const term = query.trim().toLowerCase();
+  const teamSets = rows.map((row) => {
+    const total = CLUB_COMPLETION_TARGET + (row.haveCoach ? 1 : 0);
+    const ownedInSet = row.have + (row.haveCoach ? 1 : 0);
+    return { name: row.name, haveCoach: row.haveCoach, ownedInSet, total };
+  })
+    .filter((row) => row.ownedInSet > 0 && (!term || row.name.toLowerCase().includes(term)))
+    .sort((left, right) => right.ownedInSet - left.ownedInSet || left.name.localeCompare(right.name));
   const shown = rows.filter((row) => {
     if (term && !row.name.toLowerCase().includes(term)) return false;
     if (filter === 'progress') return row.have > 0 && row.have < CLUB_COMPLETION_TARGET;
@@ -7843,24 +7832,42 @@ function TeamsPanel({ albumLocks, albumBonusClubs, albumCoachBonusClubs, ownedCo
         {([['all', t('All clubs')], ['progress', t('In progress')], ['complete', t('Completed')], ['claimed', t('Crests')]] as Array<['all' | 'progress' | 'complete' | 'claimed', string]>).map(([id, label]) => <button key={id} className={`filter-pill ${filter === id ? 'active' : ''}`} onClick={() => setFilter(id)}>{label}<span>{id === 'all' ? rows.length : id === 'progress' ? rows.filter((row) => row.have > 0 && row.have < CLUB_COMPLETION_TARGET).length : id === 'complete' ? completed : unlockedCrests}</span></button>)}
       </div>
     </div>
-    {shown.length ? <div className="teams-grid">{shown.map((row) => (
+    {teamSets.length > 0 && <section className="catalog-team-sets">
+      <div className="catalog-team-sets-head">
+        <div><div className="eyebrow orange">{t('ALBUM TEAM SETS')} · 5/5</div><h3>{t('Team Set Completion')}</h3></div>
+        <span>{teamSets.filter((row) => row.ownedInSet === row.total).length} {t('completed')} · +{ALBUM_TEAM_COIN_BONUS.toLocaleString()} {t('coins each')}</span>
+      </div>
+      <div className="catalog-team-grid">{teamSets.map((row) => {
+        const complete = row.ownedInSet === row.total;
+        return <div key={row.name} className={`catalog-team-chip ${complete ? 'complete' : ''}`}>
+          <ClubCrest seed={row.name} size={20} />
+          <div><strong>{row.name}</strong><span className="catalog-team-dots">{Array.from({ length: row.total }, (_, index) => <i key={index} className={index < row.ownedInSet ? 'on' : ''} />)}</span><small>{row.ownedInSet}/{row.total} {t('locked')}{complete && albumBonusClubs.includes(row.name) ? ` · +${ALBUM_TEAM_COIN_BONUS.toLocaleString()} ${t('paid')}` : ''}</small></div>
+          {complete && <span className="catalog-team-crown">★ {row.ownedInSet}/{row.total}<br />{t('COMPLETE')}</span>}
+        </div>;
+      })}</div>
+    </section>}
+    {shown.length ? <div className="teams-grid">{shown.map((row) => {
+      const setTotal = CLUB_COMPLETION_TARGET + (row.haveCoach ? 1 : 0);
+      const setOwned = row.have + (row.haveCoach ? 1 : 0);
+      return (
       <div key={row.name} className={`team-card ${row.have === CLUB_COMPLETION_TARGET ? 'complete' : ''} ${row.crestUnlocked ? 'claimed' : ''} ${badge === row.name ? 'equipped' : ''}`}>
         <div className="team-card-head">
           <span className="team-emblem"><ClubCrest seed={row.name} size={28} /></span>
-          <div className="team-card-title"><strong>{row.name}</strong><small>{row.have}/{CLUB_COMPLETION_TARGET} {t('in album')}{row.coach ? ` · ${row.haveCoach ? '6/6' : '5/5'}` : ''}</small></div>
+          <div className="team-card-title"><strong>{row.name}</strong><small>{setOwned}/{setTotal} {t('in album')}</small></div>
           {row.crestUnlocked && <BadgeCheck size={16} className="team-check" />}
         </div>
-        <div className="team-progress"><i style={{ width: `${(row.have / CLUB_COMPLETION_TARGET) * 100}%` }} /></div>
+        <div className="team-progress"><i style={{ width: `${(setOwned / setTotal) * 100}%` }} /></div>
         <ul className="team-roster">{row.players.map((player) => { const have = Boolean(albumLocks[player.id]); return (
-          <li key={player.id} className={have ? 'owned' : ''}><span>{player.name}</span><small>{t(roleLabel(player.role))} · {player.ovr}</small>{have ? <BadgeCheck size={12} /> : <Lock size={12} />}</li>); })}
-          {row.coach && <li className={row.haveCoach ? 'owned coach' : 'coach'}><span>🎧 {row.coach.name}</span><small>{t('HEAD COACH')} · {row.haveCoach ? (row.coachClaimed ? t('6/6 PAID') : t('6/6 BONUS')) : t('NOT OWNED')}</small>{row.haveCoach ? <BadgeCheck size={12} /> : <Lock size={12} />}</li>}
+          <li key={player.id} className={have ? 'owned' : ''}><span>{have ? player.name : t('Not owned')}</span><small>{t(roleLabel(player.role))} · {player.ovr}</small>{have ? <BadgeCheck size={12} /> : <Lock size={12} />}</li>); })}
+          {row.coach && <li className={row.haveCoach ? 'owned coach' : 'coach'}><span>🎧 {row.haveCoach ? row.coach.name : t('Not owned')}</span><small>{row.haveCoach ? `${t('HEAD COACH')} · ${row.coachClaimed ? t('6/6 PAID') : t('6/6 BONUS')}` : t('COACH · NOT OWNED')}</small>{row.haveCoach ? <BadgeCheck size={12} /> : <Lock size={12} />}</li>}
         </ul>
         {row.have === CLUB_COMPLETION_TARGET ? (row.crestUnlocked
           ? <button className={`team-claim ${badge === row.name ? 'equipped' : ''}`} onClick={() => onEquip(badge === row.name ? undefined : row.name)}>{badge === row.name ? <><BadgeCheck size={13} /> {t('Crest equipped · remove')}</> : <><Shield size={13} /> {t('Equip official crest')}</>}</button>
           : <button className="team-claim ready" disabled><Gift size={13} /> {t('Crest unlocking...')}</button>)
           : <div className="team-claim locked"><Lock size={12} /> {CLUB_COMPLETION_TARGET - row.have} {t('player')} {t('missing')}</div>}
       </div>
-    ))}</div> : <div className="empty-club"><Box size={32} /><h3>{t('No clubs match')}</h3><p>{t('Try another search or filter to find your next five-man roster.')}</p></div>}
+      );
+    })}</div> : <div className="empty-club"><Box size={32} /><h3>{t('No clubs match')}</h3><p>{t('Try another search or filter to find your next five-man roster.')}</p></div>}
   </div>;
 }
 
