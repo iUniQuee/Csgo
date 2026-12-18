@@ -7080,7 +7080,7 @@ const formatCardBackDate = (at?: number): string => {
 /** The official card back. Every rarity, including 1 OF 1, MY PRO and coach
  * cards, uses the carbon-fiber certificate structure; 1 OF 1 keeps the
  * gold/black treatment through `.is-one-of-one-back`. */
-function CardBackFace({ serial, oneOfOne = false, plainSerial = false, serialTitle, topTag = 'CS2 UT', footerLabel, rarity = 'COMMON', accent = CARD_BACK_RARITY_COLORS.Common, rows, stats, career }: {
+function CardBackFace({ serial, oneOfOne = false, topTag = 'CS2 UT', footerLabel, accent = CARD_BACK_RARITY_COLORS.Common, rows, stats, career }: {
   serial: string;
   oneOfOne?: boolean;
   plainSerial?: boolean;
@@ -7096,13 +7096,11 @@ function CardBackFace({ serial, oneOfOne = false, plainSerial = false, serialTit
   const { t } = useI18n();
   const trimmedSerial = serial.trim();
   const numbered = /^(\d+)\s*\/\s*(\d+)$/.exec(trimmedSerial);
-  const serialText = plainSerial
-    ? trimmedSerial
-    : numbered
-      ? `№ ${numbered[1]} / ${numbered[2]}`
-      : !trimmedSerial || trimmedSerial.toUpperCase() === 'STANDARD' || trimmedSerial === 'СТАНДАРТ'
-        ? t('BASE CARD')
-        : trimmedSerial;
+  const serialText = numbered
+    ? `№ ${numbered[1]} / ${numbered[2]}`
+    : !trimmedSerial || trimmedSerial.toUpperCase() === 'STANDARD' || trimmedSerial === 'СТАНДАРТ'
+      ? t('STANDARD')
+      : trimmedSerial;
   const backStyle = {
     '--cb-accent': accent,
     '--cb-accent-soft': `${accent}26`,
@@ -7112,12 +7110,7 @@ function CardBackFace({ serial, oneOfOne = false, plainSerial = false, serialTit
   return <div className={`card-back cb-back${oneOfOne ? ' is-one-of-one-back' : ''}`} style={backStyle}>
     <div className="cb-top"><span>{t('OFFICIAL CARD BACK')}</span><i>{topTag}</i></div>
     <div className="cb-serial-frame">
-      {serialTitle
-        ? <strong className="cb-serial-title">{serialTitle}</strong>
-        : <>
-          <span className="cb-serial-kicker">{t('SERIAL')}</span>
-          <strong className="cb-serial-title">{rarity} {t('SERIAL')}</strong>
-        </>}
+      <strong className="cb-serial-title">{t('SERIAL')}</strong>
       <span className="cb-serial-number">{serialText}</span>
     </div>
     <div className={`cb-stats ${stats.length === 2 ? 'is-two' : ''}`}>{stats.map((stat) => <span className="cb-stat" key={stat.label}><small>{t(stat.label)}</small><b>{stat.value}</b></span>)}</div>
