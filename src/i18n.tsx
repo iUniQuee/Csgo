@@ -1355,6 +1355,8 @@ const MN_EXTRA: Record<string, string> = {
   // Arena season progress card
   'SEASON PRIZE': 'УЛИРЛЫН ШАГНАЛ',
   'NO PRIZE': 'ШАГНАЛГҮЙ',
+  'PROMOTION REWARD': 'ДЭВШЛИЙН УРАМШУУЛАЛ',
+  'NO REWARD': 'БАЙХГҮЙ',
   'Season ends in:': 'Улирал дуусахад:',
   'Ranks 1–3 promote · 14–16 relegate': '1–3-р байр дэвшиж, 14–16-р байр унана',
   // Live radar BO3 challenge series

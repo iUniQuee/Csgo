@@ -9047,3 +9047,37 @@ html[lang="mn"] .fut-card.master-card.coach-fut-card .card-body .card-stats.coac
 .profile-left .profile-card .profile-level > strong { float: right; font-size: .92rem; line-height: 1.2; }
 .profile-left .profile-card .profile-level > div { margin-top: .3rem; height: .3rem; }
 .profile-left .profile-card .profile-level > small { margin-top: .22rem; font-size: 9px; line-height: 1.25; }
+
+/* Mobile season progress: always show all four metrics (promotion zone, rank,
+   season prize, promotion reward) in a 2x2 grid without clipping. */
+@media (max-width: 899px) {
+  .league-summary-card .league-season-progress .season-progress-metrics {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    width: 100%;
+    max-width: 100%;
+    overflow: visible !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+    gap: .4rem .55rem;
+  }
+  .league-summary-card .league-season-progress .season-progress-metrics > div {
+    display: flex !important;
+    min-width: 0;
+    overflow: visible !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+  }
+  .league-summary-card .league-season-progress .season-progress-metrics > div:nth-child(n+4) {
+    display: flex !important;
+  }
+  .league-summary-card .league-season-progress .season-progress-metrics small,
+  .league-summary-card .league-season-progress .season-progress-metrics strong {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.25;
+  }
+  .league-summary-card .league-season-progress .season-progress-metrics small { font-size: .46rem; }
+  .league-summary-card .league-season-progress .season-progress-metrics strong { font-size: .66rem; }
+}

@@ -142,6 +142,67 @@ const readSavedRadarState = (key: string | undefined, mapId: RadarMapId, round: 
   }
 };
 
+/**
+ * Name-only sync for a radar state. Older saved rounds and late-arriving
+ * opponent rosters kept placeholder H1..H5 / A1..A5 or old names; every
+ * display name is moved onto the current roster of the same team slot while
+ * positions, clock, kills and ratings stay byte-for-byte the same.
+ */
+const syncRadarNames = (state: RadarState, ours: RadarDuelist[], theirs: RadarDuelist[]): RadarState => {
+  const rosters: Record<'us' | 'them', RadarDuelist[]> = { us: padRoster(ours), them: padRoster(theirs) };
+  const slotName = (slot: string | undefined, fallback: string): string => {
+    const match = /^(us|them)#([0-4])$/.exec(slot ?? '');
+    if (!match) return fallback;
+    return rosters[match[1] as 'us' | 'them'][Number(match[2])]?.name?.trim() || fallback;
+  };
+  const oldNameBySide = new Map<string, string>();
+  let changed = false;
+  const agents = state.agents.map((agent, index) => {
+    const slot = agent.slotId ?? (index < 5 ? slotKey('us', index) : slotKey('them', index - 5));
+    const name = slotName(slot, agent.name);
+    if (name === agent.name) return agent;
+    changed = true;
+    if (agent.name) oldNameBySide.set(`${agent.side}|${agent.name}`, name);
+    return { ...agent, name };
+  });
+  const sideName = (side: Side, name: string): string => oldNameBySide.get(`${side}|${name}`) ?? name;
+  const kills = state.kills.map((kill) => {
+    const killer = kill.killerSlot ? slotName(kill.killerSlot, kill.killer) : sideName(kill.killerSide, kill.killer);
+    const victim = kill.victimSlot ? slotName(kill.victimSlot, kill.victim) : sideName(kill.victimSide, kill.victim);
+    const assistName = kill.assist ? (kill.assist.slot ? slotName(kill.assist.slot, kill.assist.name) : sideName(kill.assist.side, kill.assist.name)) : undefined;
+    if (killer === kill.killer && victim === kill.victim && assistName === kill.assist?.name) return kill;
+    changed = true;
+    return {
+      ...kill,
+      killer,
+      victim,
+      ...(kill.assist && assistName !== undefined ? { assist: { ...kill.assist, name: assistName } } : {}),
+    };
+  });
+  const markers = state.markers.map((marker) => {
+    const name = sideName(marker.side, marker.name);
+    if (name === marker.name) return marker;
+    changed = true;
+    return { ...marker, name };
+  });
+  const clutch = state.clutch ? { ...state.clutch, name: sideName(state.clutch.side, state.clutch.name) } : state.clutch;
+  if (state.clutch && clutch && clutch.name !== state.clutch.name) changed = true;
+  let event = state.event;
+  const replacements = new Map<string, string>();
+  state.agents.forEach((agent, index) => {
+    const slot = agent.slotId ?? (index < 5 ? slotKey('us', index) : slotKey('them', index - 5));
+    const next = slotName(slot, agent.name);
+    if (agent.name && next !== agent.name) replacements.set(agent.name, next);
+  });
+  [...replacements.entries()].sort((a, b) => b[0].length - a[0].length).forEach(([from, to]) => {
+    if (!event.includes(from)) return;
+    event = event.split(from).join(to);
+    changed = true;
+  });
+  if (!changed) return state;
+  return { ...state, agents, kills, markers, clutch, event };
+};
+
 export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused, speed, broadcast, economy, tactic, opponentTactic = 'Balanced',   coachTactical = 0, chemistry = 0, opponentChemistry, opponentCoachTactical, swapSides = false, seed, storageKey, onRoundEnd }: {
   mapId: RadarMapId;
   ours: RadarDuelist[];
@@ -227,7 +288,7 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
     const totals = ledgerTotals(ledger);
     const restoredTab = totals.size ? totals : savedTab;
     initial.current = {
-      state: saved ? saved.state : createRadarRound(map, ourRoster, theirRoster, swapSides, round),
+      state: saved ? syncRadarNames(saved.state, ourRoster, theirRoster) : createRadarRound(map, ourRoster, theirRoster, swapSides, round),
       tab: restoredTab && restoredTab.size ? restoredTab : null,
       ledger,
     };
@@ -246,7 +307,16 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
     if (sameRound) {
       // Same round: only a lineup that arrives before the first tick may replace
       // the board, so a late roster fetch can never rewind a live round.
-      if (stateRef.current.tick !== 0) return;
+      if (stateRef.current.tick !== 0) {
+        // A late opponent roster must still replace placeholder H1..H5 /
+        // A1..A5 names in the running round, without touching its simulation.
+        const renamed = syncRadarNames(stateRef.current, rosterRef.current.ours, rosterRef.current.theirs);
+        if (renamed !== stateRef.current) {
+          stateRef.current = renamed;
+          setState(renamed);
+        }
+        return;
+      }
     }
     const previousKey = roundKeyRef.current;
     const previous = stateRef.current;

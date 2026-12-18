@@ -143,6 +143,49 @@ const remapReportBoard = (board: MatchScoreboard, names: { ours: string[]; their
   if (!board.rows.some((row) => isPlaceholderReplayName(row.name))) return board;
   return { ...board, rows: board.rows.map(rename), mvp: rename(board.mvp) };
 };
+/**
+ * An old saved round event can still carry neutral H1..H5 / A1..A5 names.
+ * Map those home/away slots onto real roster names; never change score or kills.
+ */
+const remapRoundPlaceholders = (round: RadarRoundResult, names: { home: string[]; away: string[] }): RadarRoundResult => {
+  const realName = (team: 'home' | 'away', index: number): string | null => {
+    const value = names[team][index]?.trim();
+    return value && !isPlaceholderReplayName(value) ? value : null;
+  };
+  const mapName = (name: string): string => {
+    if (!isPlaceholderReplayName(name)) return name;
+    const trimmed = name.trim();
+    const team: 'home' | 'away' = trimmed.startsWith('H') ? 'home' : 'away';
+    const index = Number(trimmed.slice(1)) - 1;
+    return realName(team, index) ?? name;
+  };
+  const mapText = (text: string): string => {
+    let next = text;
+    for (let index = 0; index < 5; index += 1) {
+      const home = realName('home', index);
+      const away = realName('away', index);
+      if (home) next = next.split(`H${index + 1}`).join(home);
+      if (away) next = next.split(`A${index + 1}`).join(away);
+    }
+    return next;
+  };
+  const kills = round.kills.map((kill) => {
+    const killer = mapName(kill.killer);
+    const victim = mapName(kill.victim);
+    const assistName = kill.assist ? mapName(kill.assist.name) : undefined;
+    if (killer === kill.killer && victim === kill.victim && assistName === kill.assist?.name) return kill;
+    return {
+      ...kill,
+      killer,
+      victim,
+      ...(kill.assist && assistName !== undefined ? { assist: { ...kill.assist, name: assistName } } : {}),
+    };
+  });
+  const mvp = mapName(round.mvp);
+  const event = mapText(round.event);
+  if (mvp === round.mvp && event === round.event && kills.every((kill, index) => kill === round.kills[index])) return round;
+  return { ...round, mvp, event, kills };
+};
 /** Local display names for a stored replay: v2 uses the stored lineup snapshot. */
 const replayLocalNames = (
   replay: LeagueReplayResult,
@@ -157,8 +200,8 @@ const replayLocalNames = (
   const local = weAreHome ? matchups.home : matchups.away;
   const other = weAreHome ? matchups.away : matchups.home;
   return {
-    oursNames: local.players.map((player, index) => ours[index]?.name || player.name),
-    theirsNames: other.players.map((player, index) => realReplayName(player.name, theirs[index]?.name)),
+    oursNames: local.players.map((player, index) => realReplayName(player.name, ours[index]?.name) || `Stand-in ${index + 1}`),
+    theirsNames: other.players.map((player, index) => realReplayName(player.name, theirs[index]?.name) || `Stand-in ${index + 1}`),
   };
 };
 /**
@@ -8850,13 +8893,18 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
   };
   const ourRank = Math.max(1, sortedTeams.findIndex((team) => team.id === 'user') + 1);
   const seasonPrize = seasonPayout(division.reward, ourRank);
+  const canPromote = league.division < divisions.length - 1;
+  const promotionReward = ourRank <= promoteCount && canPromote ? promotionCoins(league.division) : 0;
   const seasonMonthStart = monthStartAt(now);
   const seasonMonthEnd = monthEndAt(now);
   const seasonMonthProgress = Math.min(100, Math.max(0, Math.round(((now - seasonMonthStart) / Math.max(1, seasonMonthEnd - seasonMonthStart)) * 100)));
   const opponentTeam = leagueLive ? leagueOpponentTeam : scrimLive && scrimOpponent ? league.teams.find((team) => team.id === scrimOpponent.id) : undefined;
   const opponentEco = opponentTeam
     ? ecoTeamById(ecosystem, ecoIdOf(opponentTeam))
-    : ecosystem.find((team) => team.name === (scrimLive && scrimOpponent ? scrimOpponent.ecoName : quickOpponent.ecoName)) ?? ecoTeamsInDivision(ecosystem, 0)[0];
+      ?? ecosystem.find((team) => team.name === opponentTeam.name)
+      ?? ecoTeamsInDivision(ecosystem, league.division).find((team) => team.name === opponentTeam.name)
+    : ecosystem.find((team) => team.name === (scrimLive && scrimOpponent ? scrimOpponent.ecoName : quickOpponent.ecoName))
+      ?? ecoTeamsInDivision(ecosystem, 0)[0];
   const opponentSquad = opponentTeam?.squad ?? [];
   // A challenged manager brings their real five cards onto the radar.
   const challengeRoster: RadarDuelist[] = challengeMatch && challengeOpponent
@@ -8927,13 +8975,27 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
   // The stored replay keeps neutral H1..H5 / A1..A5 slot names for AI and
   // neutral sides; show the real lineup names from the matchups, the
   // opponent's roster or the club's ecosystem five instead.
+  const opponentEcoNames: string[] = opponentEco
+    ? teamRoster(opponentEco).map((player) => player.name.trim()).filter((name) => name && !isPlaceholderReplayName(name))
+    : [];
+  // If the club's ecosystem row is still unknown, fall back to the real
+  // rosters of its division instead of ever showing H1..H5 / A1..A5.
+  const divisionEcoNames: string[] = leagueLive && !opponentEcoNames.length
+    ? ecoTeamsInDivision(ecosystem, league.division).flatMap((team) => teamRoster(team).map((player) => player.name.trim())).filter((name) => name && !isPlaceholderReplayName(name))
+    : [];
+  const opponentFallbackNames = opponentEcoNames.length ? opponentEcoNames : divisionEcoNames;
+  const opponentClubLabel = (leagueOpponentTeam?.name || opponent?.name || '').trim();
   const opponentRosterNames: string[] = Array.from({ length: 5 }, (_, index) => {
-    const matchupName = replayOtherSide?.players[index]?.name ?? '';
-    if (matchupName.trim() && !isPlaceholderReplayName(matchupName)) return matchupName.trim();
-    const rosterName = opponentRoster[index]?.name?.trim() ?? '';
-    if (rosterName && !isPlaceholderReplayName(rosterName)) return rosterName;
-    const ecoName = opponentEco ? teamRoster(opponentEco)[index]?.name?.trim() ?? '' : '';
-    return ecoName || rosterName || matchupName;
+    const candidates = [
+      replayOtherSide?.players[index]?.name ?? '',
+      opponentRoster[index]?.name ?? '',
+      opponentFallbackNames[index] ?? '',
+    ];
+    for (const candidate of candidates) {
+      const trimmed = candidate.trim();
+      if (trimmed && !isPlaceholderReplayName(trimmed)) return trimmed;
+    }
+    return opponentClubLabel ? `${opponentClubLabel} #${index + 1}` : `Stand-in ${index + 1}`;
   });
   const replayOurs: Duelist[] = replayLocalSide ? replayDuelists(replayLocalSide, squad.map((player) => player.name)) : [];
   const replayTheirs: RadarDuelist[] = replayOtherSide ? replayDuelists(replayOtherSide, opponentRosterNames) : [];
@@ -8943,11 +9005,15 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
     : syncedCanonical
       ? canonicalRadarRoster(squad.map((player) => player.name)).map((player) => ({ ...player, role: player.role as Duelist['role'], slot: player.slot as Duelist['slot'] }))
       : squad;
+  const opponentRosterIsReal = opponentRoster.length === 5
+    && opponentRoster.every((player) => Boolean(player.name?.trim()) && !isPlaceholderReplayName(player.name));
   const radarOpponentRoster: RadarDuelist[] = replayTheirs.length
     ? replayTheirs
     : syncedCanonical
-      ? canonicalRadarRoster(opponentRoster.map((player) => player.name))
-      : opponentRoster;
+      ? canonicalRadarRoster(opponentRosterIsReal ? opponentRoster.map((player) => player.name) : opponentRosterNames)
+      : opponentRoster.length > 0
+        ? opponentRoster.map((player, index) => ({ ...player, name: opponentRosterNames[index] ?? player.name }))
+        : canonicalRadarRoster(opponentRosterNames);
   const canonicalTactic: Tactic = matchPlan ? TACTICS[(matchPlan.seed >>> 0) % TACTICS.length] : tactic;
   const replayTactic = matchPlan?.replay?.tactic;
   const radarTactic: Tactic = replayTactic ?? (syncedCanonical ? canonicalTactic : tactic);
@@ -9335,7 +9401,22 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
     score: restoredLive?.score ?? { us: 0, them: 0 },
     round: restoredLive?.round ?? 1,
   });
-  const radarRoundsRef = useRef<RadarRoundResult[]>(restoredLive?.roundEvents ? [...restoredLive.roundEvents] : []);
+  const restoredRoundNames = (() => {
+    const oursNames = squad.map((player) => player.name);
+    if (matchPlan?.replay) {
+      return matchPlan.weAreHome
+        ? { home: oursNames, away: opponentRosterNames }
+        : { home: opponentRosterNames, away: oursNames };
+    }
+    // Friendly/local radar rounds never had neutral home names; any old H/A
+    // placeholder came from the opponent roster.
+    return { home: opponentRosterNames, away: opponentRosterNames };
+  })();
+  const radarRoundsRef = useRef<RadarRoundResult[]>(
+    restoredLive?.roundEvents
+      ? restoredLive.roundEvents.map((entry) => remapRoundPlaceholders(entry, restoredRoundNames))
+      : [],
+  );
   const skippedRef = useRef(false);
   // finish() depends on the whole league state, so hold it in a ref: the round
   // timer must not be rebuilt by the 1s arena clock re-render.
@@ -9662,9 +9743,13 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
     ? remapReportBoard(lastMatchReport.board, {
       ours: squad.map((player) => player.name),
       theirs: (() => {
-        const eco = ecosystem.find((team) => team.name === lastMatchReport.opponent);
+        const reportName = (lastMatchReport.opponent || '').trim();
+        const quick = quickOpponents.find((item) => item.name === reportName || item.ecoName === reportName);
+        const eco = ecosystem.find((team) => team.name === reportName || team.name === quick?.ecoName)
+          ?? ecoTeamsInDivision(ecosystem, league.division).find((team) => team.name === reportName);
         if (eco) return teamRoster(eco).map((player) => player.name);
-        return lastMatchReport.opponent === opponent.name ? opponentRosterNames : [];
+        if (reportName === opponent.name) return opponentRosterNames;
+        return Array.from({ length: 5 }, (_, index) => reportName ? `${reportName} #${index + 1}` : `Stand-in ${index + 1}`);
       })(),
     })
     : null;
@@ -9727,7 +9812,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
     <div className="league-shell">
       <div className="league-summary-card">
         <div className="league-hero"><div className="league-rank-badge"><Crown size={20} /><strong>{league.division + 1}</strong><span>{t('DIVISION')}</span></div><div className="league-hero-copy"><div className="eyebrow orange">{t('DIVISION')} {league.division + 1} / 15 · {t(zoneLabel(zoneIndex)).toUpperCase()} · {t('Season')} {seasonCode}{league.season === 0 ? ` · ${t('Pre-Season')}` : ''} · {t('ENDS IN')} {seasonCountdown(Date.now()).toUpperCase()}</div><h2>{t(division.name)}</h2><p>{humanCount} {t('REAL MANAGERS')} · {ZONE_SIZE - humanCount} {t('BOTS')} · OVR {division.ovrMin}–{division.ovrMax} · Ялалт: +{LEAGUE_WIN_COINS} Зоос{league.division === divisions.length - 1 ? ` · ${t('Top 16 World Elite')}` : ''}</p></div><div className="league-progress"><span>{t('TODAY')}</span><strong>{Math.min(slot, SLOTS_PER_DAY)} / {SLOTS_PER_DAY}</strong><div className="league-progress-bar"><i style={{ width: `${Math.round((Math.min(slot, SLOTS_PER_DAY) / SLOTS_PER_DAY) * 100)}%` }} /></div>{leagueOpponentTeam ? <button type="button" className="league-next-opponent" onClick={() => openNextOpponent()}><small>{`${t('Next:')} ${leagueOpponentTeam.name} · ${leagueOpponentTeam.ovr} OVR`}</small></button> : <small>{t('Next opponent loading')}</small>}</div></div>
-        <div className={`league-season-progress ${ourRank <= promoteCount ? 'in-zone' : ''}`}><div className="season-progress-metrics"><div><small>{t('PROMOTION ZONE')}</small><strong>{t('TOP')} {promoteCount}</strong></div><div><small>{t('YOUR POSITION')}</small><strong>#{ourRank}</strong></div><div><small>{t('SEASON PRIZE')}</small>{seasonPrize > 0 ? <strong><Coins size={12} /> {seasonPrize.toLocaleString()}</strong> : <strong className="season-prize-empty">{t('NO PRIZE')}</strong>}</div></div><div className="league-progress-bar season"><i style={{ width: `${seasonMonthProgress}%` }} /></div></div>
+        <div className={`league-season-progress ${ourRank <= promoteCount ? 'in-zone' : ''}`}><div className="season-progress-metrics"><div><small>{t('PROMOTION ZONE')}</small><strong>{t('TOP')} {promoteCount}</strong></div><div><small>{t('YOUR POSITION')}</small><strong>#{ourRank}</strong></div><div><small>{t('SEASON PRIZE')}</small>{seasonPrize > 0 ? <strong><Coins size={12} /> {seasonPrize.toLocaleString()}</strong> : <strong className="season-prize-empty">{t('NO PRIZE')}</strong>}</div><div><small>{t('PROMOTION REWARD')}</small>{promotionReward > 0 ? <strong><Coins size={12} /> +{promotionReward.toLocaleString()}</strong> : <strong className="season-prize-empty">{t('NO REWARD')}</strong>}</div></div><div className="league-progress-bar season"><i style={{ width: `${seasonMonthProgress}%` }} /></div></div>
       </div>
       <RecentForm entries={recentForm} />
       {lastMatchReport && lastReportBoard && <button type="button" className="last-report-card" onClick={() => setScoreboard(lastReportBoard)} aria-label={`${t('Last match report')} · ${lastMatchReport.opponent}`}>
