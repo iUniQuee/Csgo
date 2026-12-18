@@ -8936,3 +8936,10 @@ html[lang="mn"] .fut-card.master-card.coach-fut-card .card-body .card-stats.coac
   .pack-grid-five > :nth-child(4) { grid-column: 2 / span 2; }
   .pack-grid-five > :nth-child(5) { grid-column: 4 / span 2; }
 }
+
+/* ==== Market cleanup: compact empty live listings row ==== */
+.market-live-empty.market-live-empty { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: .3rem .7rem; margin: .55rem 0 .8rem; padding: .45rem .75rem; border-radius: .65rem; }
+.market-live-empty.market-live-empty > div { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: .25rem .65rem; min-width: 0; }
+.market-live-empty.market-live-empty .eyebrow { margin: 0; }
+.market-live-empty.market-live-empty h3 { margin: 0; font-size: .72rem; line-height: 1.3; }
+.market-live-empty.market-live-empty p { margin: 0; font-size: .65rem; line-height: 1.35; }

@@ -7999,9 +7999,9 @@ function MarketPage({ userId, coins, owned, ownedCoaches, coachCard, squad, save
   const bots = botRotation.listings;
   const [busy, setBusy] = useState(false);
   const [query, setQuery] = useState('');
-  const [roleFilter, setRoleFilter] = useState<'All' | 'AWPer' | 'IGL' | 'Entry' | 'Rifler' | 'Support'>('All');
+  const [roleFilter, setRoleFilter] = useState<'All' | 'AWPer' | 'IGL' | 'Entry' | 'Rifler' | 'Support' | 'COACH'>('All');
   const [rarityFilter, setRarityFilter] = useState<CardTagName | 'All'>('All');
-  const [priceSort, setPriceSort] = useState<'newest' | 'price-low' | 'price-high'>('newest');
+  const [priceSort, setPriceSort] = useState<'newest' | 'price-low' | 'price-high' | 'ovr-high'>('newest');
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [sellTarget, setSellTarget] = useState<OwnedCard | null>(null);
   const [coachSellTarget, setCoachSellTarget] = useState<CoachCard | null>(null);
@@ -8091,17 +8091,25 @@ function MarketPage({ userId, coins, owned, ownedCoaches, coachCard, squad, save
   const botRemaining = Math.max(0, botRotation.at + BOT_MARKET_MS - marketNow);
   const botCountdown = clockCountdown(botRemaining);
   const term = query.trim().toLowerCase();
+  const listingOvr = (listing: MarketListing): number => {
+    const coach = coachFromSnapshot(listing.card);
+    return coach ? coach.ovr : Math.round(Number((listing.card as { ovr?: number }).ovr) || 0);
+  };
   const matchesListing = (listing: MarketListing): boolean => {
     const card = listing.card as { name?: string; team?: string; role?: string; tier?: string };
+    const isCoachListing = Boolean(coachFromSnapshot(listing.card));
     if (term && !`${card.name ?? ''} ${card.team ?? ''} ${listing.sellerClub}`.toLowerCase().includes(term)) return false;
-    if (roleFilter !== 'All') {
+    if (roleFilter === 'COACH') {
+      if (!isCoachListing) return false;
+    } else if (roleFilter !== 'All') {
+      if (isCoachListing) return false;
       const wanted = roleFilter === 'Support' ? 'Lurker' : roleFilter;
       if (String(card.role ?? 'Rifler') !== wanted) return false;
     }
     if (rarityFilter !== 'All' && cardTagForCard({ ovr: Number((card as { ovr?: number }).ovr) || 40, oneOfOne: (card as { oneOfOne?: boolean }).oneOfOne, serial: (card as { serial?: string }).serial }).name !== rarityFilter) return false;
     return true;
   };
-  const sortListings = (a: MarketListing, b: MarketListing): number => priceSort === 'price-low' ? a.price - b.price : priceSort === 'price-high' ? b.price - a.price : b.createdAt - a.createdAt;
+  const sortListings = (a: MarketListing, b: MarketListing): number => priceSort === 'price-low' ? a.price - b.price : priceSort === 'price-high' ? b.price - a.price : priceSort === 'ovr-high' ? (listingOvr(b) - listingOvr(a) || b.createdAt - a.createdAt) : b.createdAt - a.createdAt;
   const liveListings = shop.filter(matchesListing).sort(sortListings);
   // The live board is one shared view: the manager's own open listings sit
   // beside every rival listing, so a card listed a second ago (mine or a
@@ -8203,9 +8211,9 @@ function MarketPage({ userId, coins, owned, ownedCoaches, coachCard, squad, save
           🔍 {t('Filters')} <span>{filtersOpen ? '▲' : '▼'}</span>
         </button>
         <div className={`market-filter-row ${filtersOpen ? 'is-open' : ''}`}>
-          <div className="market-filter-group"><span>{t('ROLE')}</span><div className="pill-row">{(['All', 'AWPer', 'IGL', 'Entry', 'Rifler', 'Support'] as const).map((role) => <button key={role} className={`filter-pill ${roleFilter === role ? 'active' : ''}`} onClick={() => setRoleFilter(role)}>{role === 'All' ? t('All') : t(roleLabel(role))}</button>)}</div></div>
+          <div className="market-filter-group"><span>{t('ROLE')}</span><div className="pill-row">{(['All', 'AWPer', 'IGL', 'Entry', 'Rifler', 'Support', 'COACH'] as const).map((role) => <button key={role} className={`filter-pill ${roleFilter === role ? 'active' : ''}`} onClick={() => setRoleFilter(role)}>{role === 'All' ? t('All') : role === 'COACH' ? t('COACH') : t(roleLabel(role))}</button>)}</div></div>
           <div className="market-filter-group"><span>{t('RARITY')}</span><div className="pill-row"><button className={`filter-pill ${rarityFilter === 'All' ? 'active' : ''}`} onClick={() => setRarityFilter('All')}>{t('All')}</button>{CARD_TAG_FILTER_ORDER.map((tag) => <button key={tag.name} className={`filter-pill is-tag ${rarityFilter === tag.name ? 'active' : ''}`} style={{ '--tag-color': tag.color } as React.CSSProperties} onClick={() => setRarityFilter(tag.name)}>{t(tag.name)}</button>)}</div></div>
-          <div className="market-filter-group"><span>{t('PRICE')}</span><div className="pill-row"><button className={`filter-pill ${priceSort === 'newest' ? 'active' : ''}`} onClick={() => setPriceSort('newest')}>{t('Newest')}</button><button className={`filter-pill ${priceSort === 'price-low' ? 'active' : ''}`} onClick={() => setPriceSort('price-low')}>{t('Price ↑')}</button><button className={`filter-pill ${priceSort === 'price-high' ? 'active' : ''}`} onClick={() => setPriceSort('price-high')}>{t('Price ↓')}</button></div></div>
+          <div className="market-filter-group"><span>{t('PRICE')}</span><div className="pill-row"><button className={`filter-pill ${priceSort === 'newest' ? 'active' : ''}`} onClick={() => setPriceSort('newest')}>{t('Newest')}</button><button className={`filter-pill ${priceSort === 'price-low' ? 'active' : ''}`} onClick={() => setPriceSort('price-low')}>{t('Price ↑')}</button><button className={`filter-pill ${priceSort === 'price-high' ? 'active' : ''}`} onClick={() => setPriceSort('price-high')}>{t('Price ↓')}</button><button className={`filter-pill ${priceSort === 'ovr-high' ? 'active' : ''}`} onClick={() => setPriceSort('ovr-high')}>{t('OVR ↓')}</button></div></div>
           <small className="market-result-count">{listed.length} {t('listings')} · {bots.length} {t('AI managed')}</small>
         </div>
       </div>
@@ -8214,7 +8222,7 @@ function MarketPage({ userId, coins, owned, ownedCoaches, coachCard, squad, save
         <div className="market-grid">{liveBoard.map((listing) => renderListing(listing, listing.sellerId === userId))}</div>
       </section>}
       {userId && liveBoard.length === 0 && <div className="market-live-empty"><div><div className="eyebrow orange">{t('LIVE PLAYER LISTINGS')}</div><h3>{t('No real listings yet')}</h3><p>{t('List a surplus card to appear here for other real managers.')}</p></div></div>}
-      <div className="section-row market-ai-heading"><div><div className="eyebrow">{t('AI FALLBACK LISTINGS')}</div><h3>{t('AI fallback inventory')}</h3></div><small>{botListings.length} {t('AI BOT')}</small></div>
+      <div className="section-row market-ai-heading"><div><div className="eyebrow">{t('AI FALLBACK LISTINGS')}</div><h3>{t('AI fallback inventory')}</h3></div></div>
       {botListings.length ? <div className="market-grid">{botListings.map((listing) => renderListing(listing))}</div> : <div className="empty-club"><Tag size={32} /><h3>{busy ? t('Loading listings...') : t('No cards on the market')}</h3><p>{query || roleFilter !== 'All' || rarityFilter !== 'All' ? t('No listing matches those filters.') : t('Be the first: list a surplus card from the Sell tab.')}</p></div>}
     </> : tab === 'sell' ? <>
       {coachSellTarget ? <div className="market-sell-panel">
