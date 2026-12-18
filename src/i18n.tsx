@@ -322,7 +322,7 @@ const MN_EXTRA: Record<string, string> = {
   'Equip Coach': 'Багт нэмэх',
   'Head coaches fill the sixth squad slot: chemistry and tactical OVR boosts apply to your active five.': 'Ахлах дасгалжуулагч багийн зургаа дахь слотыг эзэлнэ: химийн болон тактикийн OVR нэмэгдэл таны идэвхтэй таван тоглогчид үйлчилнэ.',
   'Wins or coins not met': 'ШААРДЛАГА ХАНГААГҮЙ',
-  'Aggressive mid-round calls': 'РАУНДЫН ДУНДУУРХ ИДЭВХТЭЙ ШИЙДВЭР',
+  'Aggressive mid-round calls': 'ДОВТОЛГООНЫ ТАКТИК УДИРДЛАГА',
   'Wins, coins or fodder not met': 'Хожил, зоос эсвэл материал хүрэлцэхгүй',
   '★5 MAX · fully evolved': '★5 ДЭЭД · бүрэн хөгжсөн',
   'same-tier spare coach': 'ижил зэрэглэлийн илүүдэл дасгалжуулагч',

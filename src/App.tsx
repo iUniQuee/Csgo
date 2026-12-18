@@ -6481,6 +6481,15 @@ function CoachInspectModal({ coach, onClose, action, evolution, save, pull }: { 
   const wins = evolution?.wins ?? 0;
   const ready = Boolean(next) && wins >= (next?.wins ?? 0) && (evolution?.coins ?? 0) >= (next?.coins ?? 0);
   const region = chemistryRegion(coach.country) || coach.country;
+  const lockButton = save ? <button
+    type="button"
+    className={`album-lock-button card-inspect-album ${save.saved ? 'is-locked' : ''}`}
+    disabled={save.disabled}
+    onClick={save.onToggle}
+  >
+    <LockKeyhole size={14} />
+    {save.saved ? <>🔓 {t('Unlock to Inventory')}</> : <>🔒 {t('Lock to Album')}</>}
+  </button> : null;
   return <ModalPortal><div className="league-overlay card-inspect-overlay" onClick={onClose}>
     <div className="card-inspect-modal" role="dialog" aria-modal="true" aria-label={`${coach.name} coach details`} onClick={(event) => event.stopPropagation()}>
       <button className="overlay-close" onClick={onClose} aria-label="Close coach details"><X size={18} /></button>
@@ -6489,7 +6498,9 @@ function CoachInspectModal({ coach, onClose, action, evolution, save, pull }: { 
           cardKey={`${coach.id}-${stars}`}
           front={<CoachCollectibleCard coach={coach} />}
           back={<CardBackFace
-            serial={coach.starter ? t('STARTER') : 'COACH'}
+            serial={t('STANDARD')}
+            plainSerial
+            serialTitle={t('SERIAL')}
             footerLabel={t('COACH OFFICIAL CARD')}
             rarity={CARD_BACK_RARITY_LABELS[coachTierFor(coach.ovr)] ?? coachTierFor(coach.ovr).toUpperCase()}
             accent={CARD_BACK_RARITY_COLORS[coachTierFor(coach.ovr)] ?? forOvr(coach.ovr).color}
@@ -6528,22 +6539,19 @@ function CoachInspectModal({ coach, onClose, action, evolution, save, pull }: { 
           <div><small>{t('REGION')}</small><strong>{region}</strong></div>
           <div><small>{t('COUNTRY')}</small><strong>{coach.country || '—'}</strong></div>
         </div>
-        {save && <button
-          type="button"
-          className={`album-lock-button card-inspect-album ${save.saved ? 'is-locked' : ''}`}
-          disabled={save.disabled}
-          onClick={save.onToggle}
-        >
-          <LockKeyhole size={14} />
-          {save.saved ? <>🔓 {t('Unlock to Inventory')}</> : <>🔒 {t('Lock to Album')}</>}
-        </button>}
-        {evolution && (next
+        {evolution && next
           ? <div className="coach-evolution-card">
             <div className="coach-evolution-progress"><span><Trophy size={12} /> {t('TEAM WINS WITH THIS COACH')}</span><b>{wins.toLocaleString()} / {next.wins.toLocaleString()}</b><i><em style={{ width: `${Math.min(100, Math.round((wins / next.wins) * 100))}%` }} /></i></div>
             <div className="evolution-cost-row"><span className={evolution.coins < next.coins ? 'is-short' : ''}><Coins size={14} /> {next.coins.toLocaleString()} {t('coins')}</span><span>{next.fodder}× {t('same-tier spare coach')}</span></div>
-            <button type="button" className="primary-button coach-evolve-button" disabled={!ready} onClick={() => setEvolveOpen(true)}>{ready ? <><Star size={14} /> {t('Evolve to')} ★{next.star}</> : <><Lock size={13} /> {t('Wins or coins not met')}</>}</button>
+            <div className={`coach-evolution-actions ${save ? 'has-save' : ''}`}>
+              <button type="button" className="primary-button coach-evolve-button" disabled={!ready} onClick={() => setEvolveOpen(true)}>{ready ? <><Star size={14} /> {t('Evolve to')} ★{next.star}</> : <><Lock size={13} /> {t('Wins or coins not met')}</>}</button>
+              {lockButton}
+            </div>
           </div>
-          : <div className="coach-maxed"><Star size={14} /> {t('★5 MAX · fully evolved')}</div>)}
+          : <>
+            {evolution && <div className="coach-maxed"><Star size={14} /> {t('★5 MAX · fully evolved')}</div>}
+            {lockButton}
+          </>}
         {action && <button type="button" className="primary-button card-inspect-action" onClick={action.onClick}>{action.label}</button>}
       </div>
     </div>
@@ -7072,10 +7080,12 @@ const formatCardBackDate = (at?: number): string => {
 /** The official card back. Every rarity, including 1 OF 1, MY PRO and coach
  * cards, uses the carbon-fiber certificate structure; 1 OF 1 keeps the
  * gold/black treatment through `.is-one-of-one-back`. */
-function CardBackFace({ serial, oneOfOne = false, hideSerial = false, footerLabel, rarity = 'COMMON', accent = CARD_BACK_RARITY_COLORS.Common, rows, stats, career }: {
+function CardBackFace({ serial, oneOfOne = false, hideSerial = false, plainSerial = false, serialTitle, footerLabel, rarity = 'COMMON', accent = CARD_BACK_RARITY_COLORS.Common, rows, stats, career }: {
   serial: string;
   oneOfOne?: boolean;
   hideSerial?: boolean;
+  plainSerial?: boolean;
+  serialTitle?: string;
   footerLabel?: string;
   rarity?: string;
   accent?: string;
@@ -7086,11 +7096,13 @@ function CardBackFace({ serial, oneOfOne = false, hideSerial = false, footerLabe
   const { t } = useI18n();
   const trimmedSerial = serial.trim();
   const numbered = /^(\d+)\s*\/\s*(\d+)$/.exec(trimmedSerial);
-  const serialText = numbered
-    ? `№ ${numbered[1]} / ${numbered[2]}`
-    : !trimmedSerial || trimmedSerial.toUpperCase() === 'STANDARD' || trimmedSerial === 'СТАНДАРТ'
-      ? t('BASE CARD')
-      : trimmedSerial;
+  const serialText = plainSerial
+    ? trimmedSerial
+    : numbered
+      ? `№ ${numbered[1]} / ${numbered[2]}`
+      : !trimmedSerial || trimmedSerial.toUpperCase() === 'STANDARD' || trimmedSerial === 'СТАНДАРТ'
+        ? t('BASE CARD')
+        : trimmedSerial;
   const backStyle = {
     '--cb-accent': accent,
     '--cb-accent-soft': `${accent}26`,
@@ -7100,8 +7112,12 @@ function CardBackFace({ serial, oneOfOne = false, hideSerial = false, footerLabe
   return <div className={`card-back cb-back${oneOfOne ? ' is-one-of-one-back' : ''}`} style={backStyle}>
     <div className="cb-top"><span>{t('OFFICIAL CARD BACK')}</span><i>{hideSerial ? 'MY PRO' : 'CS2 UT'}</i></div>
     {!hideSerial && <div className="cb-serial-frame">
-      <span className="cb-serial-kicker">{t('SERIAL')}</span>
-      <strong className="cb-serial-title">{rarity} {t('SERIAL')}</strong>
+      {serialTitle
+        ? <strong className="cb-serial-title">{serialTitle}</strong>
+        : <>
+          <span className="cb-serial-kicker">{t('SERIAL')}</span>
+          <strong className="cb-serial-title">{rarity} {t('SERIAL')}</strong>
+        </>}
       <span className="cb-serial-number">{serialText}</span>
     </div>}
     <div className={`cb-stats ${stats.length === 2 ? 'is-two' : ''}`}>{stats.map((stat) => <span className="cb-stat" key={stat.label}><small>{t(stat.label)}</small><b>{stat.value}</b></span>)}</div>
