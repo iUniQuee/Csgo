@@ -56,7 +56,7 @@ import { tabLedgerKey } from './utils/radarTabLedger';
 import { coinReasonForQuest, type CoinReason } from './utils/coinReason';
 import { broadcastMarketEvent, buyListing, cancelListing, claimSale, createListing, fetchMyListings, fetchOpenListings, fetchSavedListings, makeLocalListing, marketPayout, normalizeSavedListings, subscribeMarket, MARKET_TAX, type MarketEvent, type MarketListing } from './services/marketService';
 import { broadcastMatchEvent, subscribeMatchSync, type MatchSyncEvent } from './services/matchSyncService';
-import { challengeService, fetchClubPreview, type ChallengeManager, type ClubPreview, type ClubPreviewPlayer } from './services/challengeService';
+import { challengeService, fetchClubPreview, type ChallengeManager, type ChallengeRosterSpot, type ClubPreview, type ClubPreviewPlayer } from './services/challengeService';
 import { buildScoreboard, buildScoreboardFromRounds, type MatchScoreboard, type MatchRoundEvent, type ScoreboardRow } from './services/matchStats';
 import { TacticalRadar, type RadarDuelist, type RadarMapId, type RadarRoundResult } from './components/TacticalRadar';
 import { AchievementsPanel } from './components/AchievementsPanel';
@@ -8939,8 +8939,38 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
       ?? ecoTeamsInDivision(ecosystem, 0)[0];
   const opponentSquad = opponentTeam?.squad ?? [];
   // A challenged manager brings their real five cards onto the radar.
+  const [challengeProfileRoster, setChallengeProfileRoster] = useState<{ userId: string; roster: ChallengeRosterSpot[] }>({ userId: '', roster: [] });
+  const challengeProfileId = challengeOpponent?.userId ?? '';
+  useEffect(() => {
+    if (!challengeProfileId) { setChallengeProfileRoster({ userId: '', roster: [] }); return; }
+    setChallengeProfileRoster((current) => current.userId === challengeProfileId ? current : { userId: challengeProfileId, roster: [] });
+    let alive = true;
+    void fetchClubPreview(challengeProfileId).then((preview) => {
+      if (!alive || !preview || preview.roster.length === 0) return;
+      setChallengeProfileRoster({ userId: challengeProfileId, roster: preview.roster });
+      setChallengeOpponent((current) => current && current.userId === challengeProfileId
+        ? { ...current, roster: preview.roster }
+        : current);
+      if (challengeBo3Ref.current?.opponent.userId === challengeProfileId) {
+        challengeBo3Ref.current = { ...challengeBo3Ref.current, opponent: { ...challengeBo3Ref.current.opponent, roster: preview.roster } };
+      }
+    });
+    return () => { alive = false; };
+  }, [challengeProfileId]);
+  const toChallengeDuelist = (spot: ChallengeRosterSpot): RadarDuelist => ({
+    name: spot.name,
+    role: spot.role,
+    ovr: spot.ovr,
+    aim: Number.isFinite(spot.aim) ? spot.aim : spot.ovr,
+    rfl: Number.isFinite(spot.rfl) ? spot.rfl : spot.ovr,
+    sns: Number.isFinite(spot.sns) ? spot.sns : spot.ovr,
+    clt: Number.isFinite(spot.clt) ? spot.clt : spot.ovr,
+  });
+  const challengeRosterSource = challengeProfileRoster.userId === challengeOpponent?.userId && challengeProfileRoster.roster.length > 0
+    ? challengeProfileRoster.roster
+    : challengeOpponent?.roster ?? [];
   const challengeRoster: RadarDuelist[] = challengeMatch && challengeOpponent
-    ? challengeOpponent.roster.slice(0, 5).map((spot) => ({ name: spot.name, role: spot.role, ovr: spot.ovr, aim: Math.min(99, spot.ovr + 2), rfl: Math.min(99, spot.ovr), sns: Math.min(99, spot.ovr + 1), clt: Math.max(50, spot.ovr - 1) }))
+    ? challengeRosterSource.slice(0, 5).map(toChallengeDuelist)
     : [];
   // League rows only carry the rival's userId, so fetch their published active
   // five from profiles/save_data instead of showing generic Stand-in names.
@@ -9031,29 +9061,34 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
   });
   const replayOurs: Duelist[] = replayLocalSide ? replayDuelists(replayLocalSide, squad.map((player) => player.name)) : [];
   const replayTheirs: RadarDuelist[] = replayOtherSide ? replayDuelists(replayOtherSide, opponentRosterNames) : [];
-  const syncedCanonical = Boolean(matchPlan?.canonical && (leagueLive || challengeLive)) && !replayMatchup;
+  // League human fixtures without a stored replay keep the neutral canonical
+  // line; challenges always play the two clubs' real five cards and stats.
+  const canonicalRosterSync = Boolean(matchPlan?.canonical && leagueLive) && !replayMatchup;
+  // Shared challenge/league setup: both clients use the same seeded tactic and
+  // the same 0 chemistry / 0 coach bonus so neither side gets a local edge.
+  const sharedSetupSync = Boolean(matchPlan?.canonical && (leagueLive || challengeLive)) && !replayMatchup;
   const radarLineup: Duelist[] = replayOurs.length
     ? replayOurs
-    : syncedCanonical
+    : canonicalRosterSync
       ? canonicalRadarRoster(squad.map((player) => player.name)).map((player) => ({ ...player, role: player.role as Duelist['role'], slot: player.slot as Duelist['slot'] }))
       : squad;
   const opponentRosterIsReal = opponentRoster.length === 5
     && opponentRoster.every((player) => Boolean(player.name?.trim()) && !isPlaceholderReplayName(player.name));
   const radarOpponentRoster: RadarDuelist[] = replayTheirs.length
     ? replayTheirs
-    : syncedCanonical
+    : canonicalRosterSync
       ? canonicalRadarRoster(opponentRosterIsReal ? opponentRoster.map((player) => player.name) : opponentRosterNames)
       : opponentRoster.length > 0
         ? opponentRoster.map((player, index) => ({ ...player, name: opponentRosterNames[index] ?? player.name }))
         : canonicalRadarRoster(opponentRosterNames);
   const canonicalTactic: Tactic = matchPlan ? TACTICS[(matchPlan.seed >>> 0) % TACTICS.length] : tactic;
   const replayTactic = matchPlan?.replay?.tactic;
-  const radarTactic: Tactic = replayTactic ?? (syncedCanonical ? canonicalTactic : tactic);
-  const radarOpponentTactic: Tactic = replayTactic ?? (syncedCanonical ? canonicalTactic : opponentStance);
-  const radarChemistry = replayLocalSide ? replayLocalSide.chemistry : syncedCanonical ? 0 : chemistry;
-  const radarCoachTactical = replayLocalSide ? replayLocalSide.coachTactical : syncedCanonical ? 0 : coachTactical;
-  const radarOpponentChemistry = replayOtherSide ? replayOtherSide.chemistry : undefined;
-  const radarOpponentCoachTactical = replayOtherSide ? replayOtherSide.coachTactical : undefined;
+  const radarTactic: Tactic = replayTactic ?? (sharedSetupSync ? canonicalTactic : tactic);
+  const radarOpponentTactic: Tactic = replayTactic ?? (sharedSetupSync ? canonicalTactic : opponentStance);
+  const radarChemistry = replayLocalSide ? replayLocalSide.chemistry : sharedSetupSync ? 0 : chemistry;
+  const radarCoachTactical = replayLocalSide ? replayLocalSide.coachTactical : sharedSetupSync ? 0 : coachTactical;
+  const radarOpponentChemistry = replayOtherSide ? replayOtherSide.chemistry : sharedSetupSync ? 0 : undefined;
+  const radarOpponentCoachTactical = replayOtherSide ? replayOtherSide.coachTactical : sharedSetupSync ? 0 : undefined;
   const slot = league.slot ?? 0;
   const liveHour = liveSlotHour(now);
   const liveWindowStart = liveHour === null ? null : slotStartOfDay(dayStartOf(now), liveHour);
@@ -9111,21 +9146,44 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
         ? `${kind}:${league.season}:${league.division}:${kind === 'league' ? `${league.dayKey ?? ''}:${liveSlot}` : `${challenged?.userId ?? ''}${seriesSuffix}`}:${[ourId, rivalId].sort().join(':')}`
         : '';
     const seed = serverReplay ? serverReplay.seed : matchSeed(matchId, league.season, 0, signature);
-    // AI opponents keep their real strength edge. Against a real manager the
-    // plan is strength-neutral so both clients derive byte-identical rounds.
-    const rivalUserId = kind === 'challenge' ? challenged?.userId : leagueOpponentTeam?.userId;
+    // AI opponents keep their real strength edge. League human fixtures stay
+    // strength-neutral so both clients derive byte-identical rounds. Challenges
+    // use the real five-card lineups and their real team rating on both phones.
+    const challengeKind = kind === 'challenge';
+    const rivalUserId = challengeKind ? challenged?.userId : leagueOpponentTeam?.userId;
     const neutral = Boolean(rivalUserId) || Boolean(serverReplay);
-    const homeStrength = neutral ? 70 : (weAreHome ? teamRating : leagueOpponentTeam?.ovr ?? opponent.ovr) || 60;
-    const awayStrength = neutral ? 70 : (weAreHome ? leagueOpponentTeam?.ovr ?? opponent.ovr : teamRating) || 60;
+    const challengeOpponentLineup = challengeKind && challenged
+      ? challenged.roster.slice(0, 5).map(toChallengeDuelist)
+      : [];
+    const lineupOvr = (players: Array<{ ovr: number }>, fallback: number): number => players.length
+      ? Math.round(players.reduce((sum, player) => sum + player.ovr, 0) / players.length)
+      : fallback || 60;
+    const ownChallengeStrength = lineupOvr(squad, teamRating || 60);
+    const opponentChallengeStrength = lineupOvr(challengeOpponentLineup, challenged?.ovr ?? opponent.ovr);
+    const homeStrength = challengeKind
+      ? (weAreHome ? ownChallengeStrength : opponentChallengeStrength)
+      : neutral ? 70 : (weAreHome ? teamRating : leagueOpponentTeam?.ovr ?? opponent.ovr) || 60;
+    const awayStrength = challengeKind
+      ? (weAreHome ? opponentChallengeStrength : ownChallengeStrength)
+      : neutral ? 70 : (weAreHome ? leagueOpponentTeam?.ovr ?? opponent.ovr : teamRating) || 60;
     // AI fixtures use the live stance when the round plan is built. A stance is
     // worth roughly its duel edge per round: Aggressive presses every aim duel,
     // while Defensive's +4% only lands on clutch/support duels (~2 of 5 roles).
-    const planEdge = neutral ? 0 : (tactic === 'Aggressive' ? 0.04 : tactic === 'Defensive' ? 0.016 : 0);
+    const planEdge = challengeKind || neutral ? 0 : (tactic === 'Aggressive' ? 0.04 : tactic === 'Defensive' ? 0.016 : 0);
+    const useChallengeLineups = challengeKind && squad.length === 5 && challengeOpponentLineup.length === 5;
+    const challengeHomeLineup = useChallengeLineups ? (weAreHome ? squad : challengeOpponentLineup) : undefined;
+    const challengeAwayLineup = useChallengeLineups ? (weAreHome ? challengeOpponentLineup : squad) : undefined;
     // A signed-in league fixture is played only from the stored server replay;
     // challenges keep the shared seeded plan, friendlies keep their own plan.
     const plan = serverReplay
       ? localPlanFromReplay(serverReplay, weAreHome)
       : radarRoundPlan({
+        homeLineup: challengeHomeLineup,
+        awayLineup: challengeAwayLineup,
+        homeChemistry: 0,
+        awayChemistry: 0,
+        homeCoachTactical: 0,
+        awayCoachTactical: 0,
         homePower: teamPower(homeStrength),
         awayPower: teamPower(awayStrength),
         seed,
@@ -10116,7 +10174,12 @@ function ClubSquadPreviewModal({ club, userId, onTrade, onClose, onChallenge }: 
     division: preview?.division ?? club.division,
     xp: 0,
     ovr: teamOvr,
-    roster: owned.map((card) => ({ role: card.role, name: card.name, team: card.team, tier: card.tier, ovr: cardPower(card).ovr })),
+    roster: preview?.roster?.length
+      ? preview.roster
+      : owned.map((card) => {
+        const power = cardPower(card);
+        return { role: card.role, name: card.name, team: card.team, tier: card.tier, ovr: power.ovr, aim: power.aim, rfl: power.rfl, sns: power.sns, clt: power.clt };
+      }),
   };
 
   return <div className="league-overlay roster-overlay club-preview-overlay" onClick={onClose}><div className="roster-modal club-preview-modal" onClick={(event) => event.stopPropagation()} role="dialog" aria-modal="true" aria-label={`${club.clubName} ${t('Club squad')}`}>

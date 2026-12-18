@@ -14,6 +14,10 @@ export type ChallengeRosterSpot = {
   team: string;
   tier: string;
   ovr: number;
+  aim: number;
+  rfl: number;
+  sns: number;
+  clt: number;
 };
 
 export type ChallengeManager = {
@@ -55,6 +59,9 @@ type CardLike = {
   mvps?: number;
   wins?: number;
   kills?: number;
+  myProTraits?: unknown;
+  myProClutches?: number;
+  myProPicks?: number;
   xp?: number;
   myProStyle?: string;
   myProCrest?: string;
@@ -68,14 +75,16 @@ type ManagerRow = {
   avatar?: string | null;
   division?: number | null;
   xp?: number | null;
+  level?: number | null;
+  perks?: unknown;
   active_squad?: unknown;
   owned_cards?: unknown;
 };
 
-const MANAGER_COLUMNS = 'id, club_name, manager_name, avatar, division, xp, active_squad, owned_cards';
-const PREVIEW_COLUMNS = 'id, club_name, manager_name, avatar, division, xp, emblem, team_ovr, wins, losses, round_diff, points, active_squad, owned_cards, save_data';
+const MANAGER_COLUMNS = 'id, club_name, manager_name, avatar, division, xp, level, perks, active_squad, owned_cards';
+const PREVIEW_COLUMNS = 'id, club_name, manager_name, avatar, division, xp, level, perks, emblem, team_ovr, wins, losses, round_diff, points, active_squad, owned_cards, save_data';
 /** The snapshot column is optional: older installs still preview the lineup without it. */
-const PREVIEW_COLUMNS_NO_LEADERBOARD = 'id, club_name, manager_name, avatar, division, xp, active_squad, owned_cards, save_data';
+const PREVIEW_COLUMNS_NO_LEADERBOARD = 'id, club_name, manager_name, avatar, division, xp, level, perks, active_squad, owned_cards, save_data';
 const PREVIEW_COLUMNS_LEGACY = MANAGER_COLUMNS;
 const SQUAD_ROLE_ORDER = ['Entry', 'AWPer', 'IGL', 'Rifler', 'Lurker'];
 /** Keys inside a saved layout object that are never a player instance id. */
@@ -131,16 +140,90 @@ export type ClubPreview = {
   roundDiff: number;
   points: number;
   players: ClubPreviewPlayer[];
+  /** The active five with the exact challenge radar stats (level, MY PRO mastery and perks included). */
+  roster: ChallengeRosterSpot[];
   /** Id of the equipped head coach, read from the manager's saved club. */
   coachId: string;
   /** Evolved coach stars (coach id → ★), so the TACTICAL bonus can be resolved. */
   coachStars: Record<string, number>;
 };
 
-/** Mirrors the +1..+5 level bonus used by the club screens, capped at 99. */
-const levelBonus = (level?: number): number => {
-  const lvl = Math.min(5, Math.max(1, Math.floor(level || 1)));
-  return lvl <= 1 ? 0 : lvl === 5 ? 5 : lvl - 1;
+/** Mirrors the club cardPower bonus: ★1 adds 0 and each further star adds +1 (★5 = +4). */
+const levelBonus = (level?: number): number => Math.min(5, Math.max(1, Math.floor(Number(level) || 1))) - 1;
+
+const MY_PRO_TRAIT_BONUS: Record<string, { aim: number; rfl: number; sns: number; clt: number }> = {
+  'Tactical Genius': { aim: 0, rfl: 0, sns: 0, clt: 0 },
+  'Clutch Master': { aim: 0, rfl: 0, sns: 0, clt: 3 },
+  'Entry Demon': { aim: 0, rfl: 3, sns: 0, clt: 0 },
+  Deadeye: { aim: 3, rfl: 0, sns: 0, clt: 0 },
+};
+const myProTraitsFor = (card: CardLike): string[] => {
+  const stored = Array.isArray(card.myProTraits) ? card.myProTraits.filter((trait): trait is string => typeof trait === 'string') : [];
+  const derived: string[] = [];
+  if ((Number(card.wins) || 0) >= 100) derived.push('Tactical Genius');
+  if ((Number(card.myProClutches) || 0) >= 50) derived.push('Clutch Master');
+  if ((Number(card.myProPicks) || 0) >= 250) derived.push('Entry Demon');
+  if ((Number(card.kills) || 0) >= 500) derived.push('Deadeye');
+  return [...new Set([...stored, ...derived])];
+};
+const myProBonuses = (traits: string[]): { aim: number; rfl: number; sns: number; clt: number } => traits.reduce((sum, trait) => {
+  const bonus = MY_PRO_TRAIT_BONUS[trait];
+  if (!bonus) return sum;
+  return { aim: sum.aim + bonus.aim, rfl: sum.rfl + bonus.rfl, sns: sum.sns + bonus.sns, clt: sum.clt + bonus.clt };
+}, { aim: 0, rfl: 0, sns: 0, clt: 0 });
+const perkTier = (level: number, slot: 1 | 2): 1 | 2 | 3 => slot === 1 ? (level >= 30 ? 3 : level >= 15 ? 2 : 1) : (level >= 40 ? 3 : level >= 20 ? 2 : 1);
+const perkScale = (level: number, slot: 1 | 2, values: [number, number, number]): number => values[perkTier(level, slot) - 1];
+const readPerks = (row: ManagerRow, saveData: Record<string, unknown> | null): string[] => {
+  const direct = Array.isArray(row.perks) ? row.perks.filter((perk): perk is string => typeof perk === 'string') : [];
+  if (direct.length) return direct;
+  const profile = saveData && typeof saveData.profile === 'object' && !Array.isArray(saveData.profile)
+    ? saveData.profile as Record<string, unknown>
+    : null;
+  const legacy = [profile?.perk, profile?.perk2].filter((perk): perk is string => typeof perk === 'string');
+  if (legacy.length) return legacy;
+  return Array.isArray(saveData?.perks) ? (saveData.perks as unknown[]).filter((perk): perk is string => typeof perk === 'string') : [];
+};
+const readManagerLevel = (row: ManagerRow, saveData: Record<string, unknown> | null): number => {
+  const profile = saveData && typeof saveData.profile === 'object' && !Array.isArray(saveData.profile)
+    ? saveData.profile as Record<string, unknown>
+    : null;
+  const raw = Number(row.level ?? profile?.level ?? saveData?.level ?? 1);
+  return Number.isFinite(raw) && raw >= 1 ? Math.floor(raw) : 1;
+};
+/** The same five-card stats the owner's squad plays with: cardPower + MY PRO mastery + manager perks. */
+const challengeSpotStats = (card: CardLike, perks: string[], managerLevel: number): { ovr: number; aim: number; rfl: number; sns: number; clt: number } => {
+  const baseOvr = clampOvr(Number(card.ovr) || 50);
+  const bonus = card.myPro ? 0 : levelBonus(Number(card.level));
+  const mastery = card.myPro ? myProBonuses(myProTraitsFor(card)) : { aim: 0, rfl: 0, sns: 0, clt: 0 };
+  const stat = (value: unknown): number => {
+    const raw = Number(value);
+    return Number.isFinite(raw) && raw > 0 ? raw : baseOvr;
+  };
+  const aimPerk = perks.includes('Aim Coach') ? perkScale(managerLevel, 1, [2, 4, 6]) : 0;
+  const clutchPerk = perks.includes('Clutch Master') ? perkScale(managerLevel, 2, [3, 6, 9]) : 0;
+  return {
+    ovr: Math.min(99, baseOvr + bonus),
+    aim: Math.min(99, stat(card.aim) + bonus + mastery.aim + Math.max(0, aimPerk - 2)),
+    rfl: Math.min(99, stat(card.rfl) + bonus + mastery.rfl),
+    sns: Math.min(99, stat(card.sns) + bonus + mastery.sns),
+    clt: Math.min(99, stat(card.clt) + bonus + mastery.clt + clutchPerk),
+  };
+};
+const challengeRosterSpot = (card: CardLike, perks: string[], managerLevel: number): ChallengeRosterSpot => {
+  const stats = challengeSpotStats(card, perks, managerLevel);
+  return {
+    role: typeof card.role === 'string' ? card.role : 'Rifler',
+    name: typeof card.name === 'string' ? card.name.trim() : '',
+    team: typeof card.team === 'string' ? card.team : 'Free agent',
+    tier: cardTagForCard({
+      ovr: stats.ovr,
+      myPro: Boolean(card.myPro),
+      oneOfOne: Boolean(card.oneOfOne) || card.serial === '1 OF 1' || card.rarity === '1 of 1',
+      rarity: card.rarity,
+      serial: card.serial,
+    }).name,
+    ...stats,
+  };
 };
 
 /** Coach id → earned ★ (1–5); other keys are ignored. */
@@ -193,23 +276,14 @@ const toManager = (row: ManagerRow): ChallengeManager => {
   const squad = row.active_squad && typeof row.active_squad === 'object' && !Array.isArray(row.active_squad)
     ? (row.active_squad as Record<string, unknown>)
     : {};
+  const perks = readPerks(row, null);
+  const managerLevel = readManagerLevel(row, null);
   const roster: ChallengeRosterSpot[] = [];
   Object.values(squad).forEach((instanceId) => {
     if (typeof instanceId !== 'string' || !instanceId) return;
     const card = cards.find((item) => item.instanceId === instanceId);
     if (!card || typeof card.name !== 'string') return;
-    roster.push({
-      role: typeof card.role === 'string' ? card.role : 'Rifler',
-      name: card.name,
-      team: typeof card.team === 'string' ? card.team : 'Free agent',
-      tier: cardTagForCard({
-        ovr: Math.min(99, Math.max(1, Math.round(Number(card.ovr) || 50)) + levelBonus(Number(card.level))),
-        oneOfOne: Boolean(card.oneOfOne),
-        rarity: card.rarity,
-        serial: card.serial,
-      }).name,
-      ovr: Math.min(99, Math.max(1, Math.round(Number(card.ovr) || 50)) + levelBonus(Number(card.level))),
-    });
+    roster.push(challengeRosterSpot(card, perks, managerLevel));
   });
   const ovr = roster.length
     ? Math.max(50, Math.round(roster.reduce((sum, spot) => sum + spot.ovr, 0) / roster.length))
@@ -281,6 +355,8 @@ export async function fetchClubPreview(userId: string): Promise<ClubPreview | nu
   if (!row) return null;
 
   const saveData = asRecord(row.save_data);
+  const perks = readPerks(row, saveData);
+  const managerLevel = readManagerLevel(row, saveData);
   // The card list lives either in the `owned_cards` column or inside the full
   // client snapshot, depending on how the row was written. Merge both.
   const columnCards = Array.isArray(row.owned_cards) ? row.owned_cards as CardLike[] : [];
@@ -315,12 +391,14 @@ export async function fetchClubPreview(userId: string): Promise<ClubPreview | nu
   const entries = lineupSources.flatMap((source) => lineupEntries(source));
 
   const players: ClubPreviewPlayer[] = [];
+  const roster: ChallengeRosterSpot[] = [];
   const seen = new Set<string>();
   const pushCard = (card: CardLike | undefined): void => {
     if (!card || typeof card.name !== 'string' || !card.name.trim()) return;
     const instanceId = String(card.instanceId ?? card.id ?? card.name);
     if (seen.has(instanceId)) return;
     seen.add(instanceId);
+    roster.push(challengeRosterSpot(card, perks, managerLevel));
     const ovr = clampOvr(Number(card.ovr) || 50);
     const stat = (value: unknown): number => clampOvr(Number(value) || ovr);
     const oneOfOne = Boolean(card.oneOfOne) || card.serial === '1 OF 1' || card.rarity === '1 of 1';
@@ -411,6 +489,7 @@ export async function fetchClubPreview(userId: string): Promise<ClubPreview | nu
     roundDiff: Math.floor(Number(row.round_diff) || 0),
     points: Math.max(0, Math.floor(Number(row.points) || 0)),
     players,
+    roster,
     coachId: coachCandidate?.trim() ?? '',
     coachStars: sanitizeCoachStars(saveData?.coachStars ?? saveData?.activeCoachStars),
   };
