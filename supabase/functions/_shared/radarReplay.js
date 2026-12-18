@@ -1022,17 +1022,40 @@ var openHoldAngle = (agent, map) => {
   }
   const siteKey = agent.lane === "mid" ? nearestSite(map, here) : agent.lane;
   const sitePoint = map.sites[siteKey];
+  let holdTarget = null;
   if (agent.side === "ct") {
     const approach = map.tRoutes[agent.lane];
     const choke = approach[approach.length - 2] ?? approach[approach.length - 1] ?? sitePoint;
-    if (distance(here, choke) > 0.05) return angleTo(here, choke);
+    if (distance(here, choke) > 0.05) holdTarget = choke;
   } else {
     const target = distance(here, sitePoint) > 0.6 ? sitePoint : backAlongRoute(map.ctRoutes[siteKey], 5);
-    if (distance(here, target) > 0.05) return angleTo(here, target);
-    const choke = map.ctRoutes[siteKey][map.ctRoutes[siteKey].length - 2] ?? sitePoint;
-    if (distance(here, choke) > 0.05) return angleTo(here, choke);
+    if (distance(here, target) > 0.05) holdTarget = target;
+    else {
+      const choke = map.ctRoutes[siteKey][map.ctRoutes[siteKey].length - 2] ?? sitePoint;
+      if (distance(here, choke) > 0.05) holdTarget = choke;
+    }
   }
-  return agent.baseAngle;
+  const fallback = holdTarget ? angleTo(here, holdTarget) : agent.baseAngle;
+  if (!holdTarget || !map.nav || map.nav.nodes.length === 0) return fallback;
+  const lane = navRoute(map, here, holdTarget);
+  if (!lane || lane.length < 2) return fallback;
+  let pathLength = 0;
+  for (let index = 1; index < lane.length; index += 1) pathLength += distance(lane[index - 1], lane[index]);
+  if (pathLength <= distance(here, holdTarget) * 1.5 + 0.5) return fallback;
+  const forward = angleTo(here, holdTarget);
+  let best = null;
+  let bestDistance = Number.POSITIVE_INFINITY;
+  const consider = (point) => {
+    const gap = distance(here, point);
+    if (gap <= 0.6 || gap >= bestDistance) return;
+    if (angleGap(angleTo(here, point), forward) > 90) return;
+    best = point;
+    bestDistance = gap;
+  };
+  const route = agent.side === "ct" ? map.ctRoutes[agent.lane] : map.tRoutes[agent.lane];
+  route?.forEach(consider);
+  if (!best) map.nav?.nodes.forEach(consider);
+  return best ? angleTo(here, best) : fallback;
 };
 var postPlantDefensePlan = (map, site, slot) => {
   const planted = map.sites[site];
