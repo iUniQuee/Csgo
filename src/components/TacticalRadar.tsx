@@ -707,7 +707,7 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
             {state.agents.filter((agent) => agent.alive && state.roundElapsed >= agent.blindUntil).map((agent) => (
               <g key={`cone-${agent.id}`} className="radar-cone-unit" style={{ transform: `translate(${agent.x}px, ${agent.y}px)` }}>
                 <g transform={`rotate(${agent.angle})`}>
-                  <path className={`radar-cone ${agent.side} ${agent.role === 'AWPer' ? 'awp' : ''}`} d={conePath(agent.range, agent.halfAngle)} />
+                  <path className={`radar-cone ${agent.side} ${agent.role === 'AWPer' ? 'awp' : ''}`} d={conePath(Math.min(agent.range, agent.role === 'AWPer' ? 14 : 11), agent.halfAngle)} />
                 </g>
               </g>
             ))}
