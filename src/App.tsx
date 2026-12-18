@@ -10283,15 +10283,12 @@ function ProfilePage({ profile, setProfile, managerXp, trophies, career, myPro, 
         <div className="career-card">
           <div className="career-card-head"><div><div className="eyebrow orange">{t('CAREER STATISTICS')}</div><h3>{t('Manager record')}</h3></div><Trophy size={22} /></div>
           <div className="career-grid">
-            <div><small>{t('TOTAL MATCHES PLAYED')}</small><strong>{totalMatches}</strong><span>{t('played')}</span></div>
+            <div><small>{t('TOTAL MATCHES PLAYED')}</small><strong>{totalMatches}</strong><span>{t('ТОГЛОЛТ')}</span></div>
             <div><small>{t('WIN RATE %')}</small><strong>{winRate}%</strong><span>{totalWins} {t('wins')}</span></div>
             <div><small>{t('FAVORITE MAP')}</small><strong>{favoriteMap}</strong><span>{Number(mapCounts[favoriteMap]) || 0} {t('matches')}</span></div>
             <div><small>{t('TOTAL TROPHIES WON')}</small><strong>{safeTrophies.length}</strong><span>{t('lifted')}</span></div>
+            <div className="career-identity"><span className="career-crest-emblem"><TeamEmblem emblem={profile.emblem} accent={profile.accent} size={30} /></span><small>{t('CLUB CREST')}</small><strong>{t(activeEmblem.label)}</strong><span>{clubLabel(profile.teamName)} · {t('Accent')} <i className="profile-accent-dot" style={{ backgroundColor: profile.accent || DEFAULT_ACCENT }} /></span></div>
           </div>
-        </div>
-        <div className="profile-crest-card">
-          <span className="profile-crest-emblem"><TeamEmblem emblem={profile.emblem} accent={profile.accent} size={46} /></span>
-          <div><div className="eyebrow">{t('CLUB CREST')}</div><strong>{t(activeEmblem.label)}</strong><small>{clubLabel(profile.teamName)} · {t('Accent')} <i className="profile-accent-dot" style={{ backgroundColor: profile.accent || DEFAULT_ACCENT }} /></small></div>
         </div>
         {editing && <div className="profile-edit-panel">
           <div className="settings-block">
