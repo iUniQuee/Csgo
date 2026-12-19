@@ -7421,7 +7421,6 @@ function PackProduct({ pack, price, discountPct, disabled, insufficientCoins, bu
   return <div className={`pack-product ${isDaily ? 'daily-pack' : ''}`} style={{ '--pack-color': accent, '--pack-soft': soft } as React.CSSProperties}>
     <div className="pack-art"><div className="pack-glow" /><img className="pack-image" src={PACK_ART_IMAGE[pack.id]} alt={pack.name} /></div>
     <div className="pack-copy">
-      <h3 className="pack-name">{pack.name}</h3>
       <div className={`pack-buy-row ${onBuyBulk ? 'has-bulk flex flex-col gap-2 w-full' : ''}`}>
         <button className={`buy-button ${onBuyBulk ? 'w-full py-3' : ''}`} disabled={disabled} onClick={onBuy}>{isDaily ? <Gift size={15} /> : <Coins size={15} />}{isDaily ? t('FREE') : price.toLocaleString()}<span>{cooldownLabel ? `${t('READY IN')} ${cooldownLabel}` : isDaily ? t('CLAIM PACK') : t('BUY PACK')}</span></button>
         {onBuyBulk && <button className="buy-button buy-bulk w-full py-2.5" disabled={bulkDisabled} onClick={onBuyBulk} title={`${t('Open 5 packs for')} ${(price * 5).toLocaleString()} ${t('coins')}`}><span>{t('BUY 5×')}</span><b>{(price * 5).toLocaleString()}</b></button>}
