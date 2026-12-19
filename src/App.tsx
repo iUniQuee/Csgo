@@ -7404,51 +7404,13 @@ function StorePage({ coins, level, dailyReadyAt, onBuyPack, rosterSync, streak, 
   </>;
 }
 
-/** Layered foil pack: three fanned card silhouettes behind a crimped foil wrapper. */
-function PackFoil({ pack, icon }: { pack: PackDefinition; icon: ReactNode }) {
-  const { t } = useI18n();
-  const faceId = `foil-face-${pack.id}`;
-  const shineId = `foil-shine-${pack.id}`;
-  const clipId = `foil-clip-${pack.id}`;
-  return <div className="foil-stage">
-    <div className="foil-glow" />
-    <svg className="foil-svg" viewBox="0 0 132 96" aria-hidden="true">
-      <defs>
-        <linearGradient id={faceId} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="var(--pack-color)" stopOpacity=".95" />
-          <stop offset=".48" stopColor="#0b1220" />
-          <stop offset="1" stopColor="var(--pack-color)" stopOpacity=".62" />
-        </linearGradient>
-        <linearGradient id={shineId} x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0" stopColor="#fff" stopOpacity=".02" />
-          <stop offset=".45" stopColor="#fff" stopOpacity=".5" />
-          <stop offset=".62" stopColor="#fff" stopOpacity=".06" />
-          <stop offset="1" stopColor="#fff" stopOpacity="0" />
-        </linearGradient>
-        <clipPath id={clipId}><rect x="44" y="12" width="46" height="72" rx="5" /></clipPath>
-      </defs>
-      <g className="foil-cards">
-        <g transform="rotate(-18 67 52)"><rect className="foil-shot back" x="48" y="16" width="38" height="60" rx="4" /><path className="foil-shot-line" d="M55 30h24M55 38h18M55 62h24" /></g>
-        <g transform="rotate(18 67 52)"><rect className="foil-shot back" x="48" y="16" width="38" height="60" rx="4" /><path className="foil-shot-line" d="M55 30h24M55 38h18M55 62h24" /></g>
-        <g transform="rotate(0 67 52)"><rect className="foil-shot front" x="48" y="14" width="38" height="62" rx="4" /><circle className="foil-shot-dot" cx="67" cy="36" r="6" /><path className="foil-shot-line front" d="M56 50h22M56 57h14M56 66h22" /></g>
-      </g>
-      <g className="foil-body">
-        <rect className="foil-face" x="44" y="12" width="46" height="72" rx="5" fill={`url(#${faceId})`} />
-        <g clipPath={`url(#${clipId})`}>
-          <rect className="foil-sheen" x="44" y="12" width="46" height="72" fill={`url(#${shineId})`} />
-          <path className="foil-streak" d="M50 84L70 12M62 84L82 12" />
-        </g>
-        <rect className="foil-crimp" x="44" y="12" width="46" height="9" rx="3" />
-        <rect className="foil-crimp bottom" x="44" y="75" width="46" height="9" rx="3" />
-        <path className="foil-crimp-line" d="M48 16.5h38M48 79.5h38" />
-        <rect className="foil-frame" x="44" y="12" width="46" height="72" rx="5" />
-        <text className="foil-label" x="67" y="73" textAnchor="middle">{t(pack.art)}</text>
-      </g>
-    </svg>
-    <span className="foil-icon">{icon}</span>
-    <span className="foil-spark one" /><span className="foil-spark two" /><span className="foil-spark three" />
-  </div>;
-}
+const PACK_ART_IMAGE: Record<PackId, string> = {
+  daily: '/packs/daily-free.png',
+  starter: '/packs/starter.png',
+  prime: '/packs/prime.png',
+  wonderkid: '/packs/wonderkid.png',
+  legend: '/packs/legend.png',
+};
 
 function PackProduct({ pack, price, discountPct, disabled, insufficientCoins, bulkDisabled, cooldownLabel, onBuy, onBuyBulk }: { pack: PackDefinition; price: number; discountPct: number; disabled: boolean; insufficientCoins?: boolean; bulkDisabled?: boolean; cooldownLabel?: string; onBuy: () => void; onBuyBulk?: () => void }) {
   const { t } = useI18n();
@@ -7456,16 +7418,10 @@ function PackProduct({ pack, price, discountPct, disabled, insufficientCoins, bu
   const accent = pack.color ?? config.color;
   const soft = pack.soft ?? config.soft;
   const isDaily = pack.id === 'daily';
-  const symbol = isDaily ? <Gift size={36} /> : pack.id === 'starter' ? <Shield size={36} /> : pack.id === 'prime' ? <Trophy size={36} /> : pack.id === 'wonderkid' ? <Sparkles size={36} /> : <Crown size={36} />;
-  const oddsText = t(pack.odds);
-  return <div className={`pack-product ${pack.badge === 'MOST POPULAR' ? 'featured' : ''} ${isDaily ? 'daily-pack' : ''}`} style={{ '--pack-color': accent, '--pack-soft': soft } as React.CSSProperties}>
-    {pack.badge && <div className="featured-label">{t(pack.badge)}</div>}
-    <div className="pack-art"><div className="pack-glow" /><PackFoil pack={pack} icon={symbol} /><strong>{t(pack.art)}</strong><span>{t('PLAYER PACK')} · {pack.count} {t('CARDS')}</span></div>
+  return <div className={`pack-product ${isDaily ? 'daily-pack' : ''}`} style={{ '--pack-color': accent, '--pack-soft': soft } as React.CSSProperties}>
+    <div className="pack-art"><div className="pack-glow" /><img className="pack-image" src={PACK_ART_IMAGE[pack.id]} alt={pack.name} /></div>
     <div className="pack-copy">
-      <div className="pack-title-row"><h3>{t(pack.name)}</h3><span>{t(pack.tagline)}</span></div>
-      <p>{t(pack.description)}</p>
-      <div className="pack-odds"><span>{t('DROP RATES')}</span><strong>{oddsText}</strong></div>
-      <small className="pack-coach-note">+ {t('Coach Drop Chance')}</small>
+      <h3 className="pack-name">{pack.name}</h3>
       <div className={`pack-buy-row ${onBuyBulk ? 'has-bulk flex flex-col gap-2 w-full' : ''}`}>
         <button className={`buy-button ${onBuyBulk ? 'w-full py-3' : ''}`} disabled={disabled} onClick={onBuy}>{isDaily ? <Gift size={15} /> : <Coins size={15} />}{isDaily ? t('FREE') : price.toLocaleString()}<span>{cooldownLabel ? `${t('READY IN')} ${cooldownLabel}` : isDaily ? t('CLAIM PACK') : t('BUY PACK')}</span></button>
         {onBuyBulk && <button className="buy-button buy-bulk w-full py-2.5" disabled={bulkDisabled} onClick={onBuyBulk} title={`${t('Open 5 packs for')} ${(price * 5).toLocaleString()} ${t('coins')}`}><span>{t('BUY 5×')}</span><b>{(price * 5).toLocaleString()}</b></button>}
