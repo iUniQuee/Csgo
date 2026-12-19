@@ -1527,11 +1527,13 @@ export const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelis
   // the closest living T walks over and stands on it to claim it, and only
   // then does that T push the bomb toward a site.
   let carrierAgent = agents.find((agent) => agent.side === 't' && agent.alive && agent.carrier);
+  let bombRescuerId: string | null = null;
   if (!c4 && bombDrop) {
     const drop = bombDrop;
     const aliveT = agents.filter((agent) => agent.side === 't' && agent.alive);
     const rescue = aliveT
       .sort((first, second) => distance(first, drop) - distance(second, drop) || first.id.localeCompare(second.id))[0];
+    bombRescuerId = rescue?.id ?? null;
     if (rescue) {
       if (distance(rescue, drop) <= C4_PICKUP_RADIUS) {
         const planSite = drop.site;
@@ -1774,6 +1776,8 @@ export const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelis
     if (live.length !== 1 || c4) return;
     const hero = live[0];
     if (hero.clt < 70) return;
+    // A lone T carrier (or bomb rescuer) must reach the C4, not hunt the duel.
+    if (side === 't' && (hero.carrier || hero.id === bombRescuerId)) return;
     hero.silent = true;
     if ((hero.awpRetreatUntil ?? 0) > roundElapsed) return;
     const enemies = agents.filter((agent) => agent.side !== side && agent.alive);
@@ -1877,7 +1881,8 @@ export const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelis
     }
 
     // AWPer: after a shot, or with an enemy inside 10m, fall back to cover.
-    if (agent.role === 'AWPer') {
+    // A T carrying the C4, or walking to recover a dropped C4, keeps going.
+    if (agent.role === 'AWPer' && !(agent.side === 't' && !c4 && (agent.carrier || agent.id === bombRescuerId))) {
       const nearestEnemy = agents
         .filter((other) => other.side !== agent.side && other.alive)
         .sort((first, second) => distance(agent, first) - distance(agent, second) || first.id.localeCompare(second.id))[0];
@@ -2024,7 +2029,21 @@ export const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelis
     // position (CT) once the fire clears instead of holding at the retreat point.
     if (agent.retreatPending) {
       const planted = c4 && postPlant === c4.site ? c4 : null;
-      const target = planted ? (agent.side === 't' ? agent.postPlantSpot : agent.retakeSpot) : null;
+      // Before the plant, a T pushed back by a molotov resumes the objective it
+      // was walking to: the standoff / site as carrier, or the execute site /
+      // stage as entry, support, IGL, AWPer or lurker.
+      const prePlantGoal = (): Point | null => {
+        if (agent.carrier) return agent.staged ? agent.stageHold : map.sites[agent.site];
+        if (executeStartedAt !== null) return map.sites[executeSite];
+        if (agent.execRole === 'lurker' || agent.execRole === 'awp' || !agent.execRole) {
+          const route = map.tRoutes[agent.lane];
+          return route[route.length - 1] ?? null;
+        }
+        return stagePoint;
+      };
+      const target = planted
+        ? (agent.side === 't' ? agent.postPlantSpot : agent.retakeSpot)
+        : (agent.side === 't' ? prePlantGoal() : null);
       if (!target) {
         agent.retreatPending = false;
       } else {

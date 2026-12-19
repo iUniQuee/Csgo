@@ -1707,10 +1707,12 @@ var advanceRadar = (state, map, ours, theirs, economy, tactic, swapSides = false
   let defuseReactionActive = false;
   let event = state.event;
   let carrierAgent = agents.find((agent) => agent.side === "t" && agent.alive && agent.carrier);
+  let bombRescuerId = null;
   if (!c4 && bombDrop) {
     const drop = bombDrop;
     const aliveT = agents.filter((agent) => agent.side === "t" && agent.alive);
     const rescue = aliveT.sort((first, second) => distance(first, drop) - distance(second, drop) || first.id.localeCompare(second.id))[0];
+    bombRescuerId = rescue?.id ?? null;
     if (rescue) {
       if (distance(rescue, drop) <= C4_PICKUP_RADIUS) {
         const planSite = drop.site;
@@ -1919,6 +1921,7 @@ var advanceRadar = (state, map, ours, theirs, economy, tactic, swapSides = false
     if (live.length !== 1 || c4) return;
     const hero = live[0];
     if (hero.clt < 70) return;
+    if (side === "t" && (hero.carrier || hero.id === bombRescuerId)) return;
     hero.silent = true;
     if ((hero.awpRetreatUntil ?? 0) > roundElapsed) return;
     const enemies = agents.filter((agent) => agent.side !== side && agent.alive);
@@ -2013,7 +2016,7 @@ var advanceRadar = (state, map, ours, theirs, economy, tactic, swapSides = false
       }
       agent.forcedOutUntil = 0;
     }
-    if (agent.role === "AWPer") {
+    if (agent.role === "AWPer" && !(agent.side === "t" && !c4 && (agent.carrier || agent.id === bombRescuerId))) {
       const nearestEnemy = agents.filter((other) => other.side !== agent.side && other.alive).sort((first, second) => distance(agent, first) - distance(agent, second) || first.id.localeCompare(second.id))[0];
       const closeEnemy = Boolean(nearestEnemy && distance(agent, nearestEnemy) <= AWP_CLOSE_RANGE);
       const retreating = (agent.awpRetreatUntil ?? 0) > roundElapsed;
@@ -2138,7 +2141,16 @@ var advanceRadar = (state, map, ours, theirs, economy, tactic, swapSides = false
     }
     if (agent.retreatPending) {
       const planted = c4 && postPlant === c4.site ? c4 : null;
-      const target = planted ? agent.side === "t" ? agent.postPlantSpot : agent.retakeSpot : null;
+      const prePlantGoal = () => {
+        if (agent.carrier) return agent.staged ? agent.stageHold : map.sites[agent.site];
+        if (executeStartedAt !== null) return map.sites[executeSite];
+        if (agent.execRole === "lurker" || agent.execRole === "awp" || !agent.execRole) {
+          const route = map.tRoutes[agent.lane];
+          return route[route.length - 1] ?? null;
+        }
+        return stagePoint;
+      };
+      const target = planted ? agent.side === "t" ? agent.postPlantSpot : agent.retakeSpot : agent.side === "t" ? prePlantGoal() : null;
       if (!target) {
         agent.retreatPending = false;
       } else {
