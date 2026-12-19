@@ -435,6 +435,10 @@ type Agent = {
   stuckMs: number;
   /** Fixed anchor for the small back-and-forth jiggle peek on a hold. */
   holdAnchor: Point | null;
+  /** True after a molotov pushed this agent off its post-plant route. */
+  retreatPending: boolean;
+  /** Post-plant guard point a CT returns to after a molotov retreat. */
+  retakeSpot: Point | null;
 };
 
 type Marker = { id: string; x: number; y: number; side: Side; name: string };
@@ -822,6 +826,8 @@ const createAgent = (player: RadarDuelist, side: Side, map: RadarMap, index: num
     thinkEvery: THINK_INTERVAL_MS + (index % 2) * THINK_INTERVAL_MS,
     stuckMs: 0,
     holdAnchor: null,
+    retreatPending: false,
+    retakeSpot: null,
   };
 };
 
@@ -1285,6 +1291,7 @@ const assignPostPlantDefender = (agent: Agent, map: RadarMap, site: 'A' | 'B', s
   agent.holdAnchor = null;
   agent.stuckMs = 0;
   agent.silent = false;
+  agent.retreatPending = false;
   let path = navRoute(map, agent, spot) ?? [{ x: agent.x, y: agent.y }, { x: spot.x, y: spot.y }];
   if (path.length < 2) path = [{ x: agent.x, y: agent.y }, { x: spot.x, y: spot.y }];
   agent.path = path;
@@ -1629,7 +1636,8 @@ export const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelis
       const sitePoint = map.sites[executeSite];
       const support = agents.find((agent) => agent.side === 't' && agent.alive && agent.execRole === 'support')
         ?? agents.find((agent) => agent.side === 't' && agent.alive && agent.execRole === 'igl');
-      if (support && !support.utilityThrown) {
+      const tUtilityUsed = agents.some((agent) => agent.side === 't' && agent.utilityThrown);
+      if (support && !tUtilityUsed) {
         const quality = utilityFactor(support.sns);
         const approachRoute = map.tRoutes[executeSite];
         const flashPoint = approachRoute[approachRoute.length - 2] ?? sitePoint;
@@ -1692,9 +1700,16 @@ export const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelis
     const entry = agents.find((agent) => agent.side === 't' && agent.alive && agent.execRole === 'entry');
     const follower = agents.find((agent) => agent.side === 't' && agent.alive && agent.execRole === 'support' && agent.id !== entry?.id)
       ?? agents.find((agent) => agent.side === 't' && agent.alive && agent.execRole === 'igl' && agent.id !== entry?.id);
+    const drop = bombDrop;
+    const rescuer = drop
+      ? agents
+        .filter((agent) => agent.side === 't' && agent.alive)
+        .sort((first, second) => distance(first, drop) - distance(second, drop) || first.id.localeCompare(second.id))[0]
+      : null;
     const dive = (agent: Agent, delay: number): void => {
       if (roundElapsed < executeStartedAt! + delay) return;
-      if (agent.carrier && agent.staged) return; // the carrier follows the site-open rule
+      if (agent.carrier) return; // the carrier follows the site-open / plant rule
+      if (rescuer && agent.id === rescuer.id) return; // the rescuer walks to the dropped C4
       const goal = agent.path[agent.path.length - 1];
       if (goal && distance(goal, sitePoint) <= PLANT_RADIUS + 2) return;
       const lane = navRoute(map, agent, sitePoint) ?? [{ x: agent.x, y: agent.y }, sitePoint];
@@ -1807,6 +1822,7 @@ export const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelis
             agent.holding = false;
             agent.holdAnchor = null;
             agent.moving = true;
+            agent.retreatPending = true;
             agent.angle = angleTo(agent, retreatLane[1]);
             event = `MOLOTOV denies cover — ${agent.name} falls back along the lane.`;
           } else {
@@ -1832,6 +1848,7 @@ export const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelis
             agent.holding = false;
             agent.holdAnchor = null;
             agent.moving = true;
+            agent.retreatPending = true;
             agent.angle = (Math.atan2(dy, dx) * 180) / Math.PI;
             event = `MOLOTOV denies cover — ${agent.name} is burned out of the angle.`;
             return;
@@ -1852,6 +1869,7 @@ export const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelis
         agent.angle = (Math.atan2(dy, dx) * 180) / Math.PI;
         agent.holding = false;
         agent.moving = true;
+        agent.retreatPending = true;
         event = `MOLOTOV denies cover — ${agent.name} is forced out.`;
         return;
       }
@@ -1917,6 +1935,7 @@ export const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelis
         target = back;
         agent.holding = false;
         agent.moving = true;
+        agent.retreatPending = true;
         agent.angle = angleTo(agent, back);
         agent.baseAngle = agent.angle;
         event = `MOLOTOV ahead — ${agent.name} backs off.`;
@@ -1999,6 +2018,38 @@ export const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelis
         });
       }
       return;
+    }
+
+    // After a molotov retreat, go back to the post-plant spot (T) or retake
+    // position (CT) once the fire clears instead of holding at the retreat point.
+    if (agent.retreatPending) {
+      const planted = c4 && postPlant === c4.site ? c4 : null;
+      const target = planted ? (agent.side === 't' ? agent.postPlantSpot : agent.retakeSpot) : null;
+      if (!target) {
+        agent.retreatPending = false;
+      } else {
+        const pathBlocked = fires.some((fire) => distance(target, fire) < fire.radius + 1
+          || pointSegmentDistance(fire, agent, target) < fire.radius * 0.9);
+        if (!pathBlocked) {
+          if (distance(agent, target) <= 1.2) {
+            agent.retreatPending = false;
+          } else {
+            const lane = navRoute(map, agent, target) ?? [{ x: agent.x, y: agent.y }, { x: target.x, y: target.y }];
+            if (lane.length > 1) {
+              agent.path = lane;
+              agent.waypoint = 1;
+              agent.holding = false;
+              agent.holdAnchor = null;
+              agent.moving = true;
+              agent.angle = angleTo(agent, lane[1] ?? target);
+              agent.baseAngle = agent.angle;
+              agent.retreatPending = false;
+              return;
+            }
+            agent.retreatPending = false;
+          }
+        }
+      }
     }
 
     if (!agent.holding) {
@@ -2087,6 +2138,7 @@ export const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelis
       const lane = navRoute(map, agent, planted);
       if (agent.id === ctDefuser?.id) {
         agent.path = lane && lane.length >= 2 ? lane : [{ x: agent.x, y: agent.y }, { x: planted.x, y: planted.y }];
+        agent.retakeSpot = { x: planted.x, y: planted.y };
         agent.baseAngle = distance(agent, planted) > 0.1 ? angleTo(agent, planted) : map.holdAngles[site];
       } else {
         const route = lane && lane.length > 1 ? lane : map.ctRoutes[site];
@@ -2095,6 +2147,7 @@ export const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelis
         agent.path = guardLane && guardLane.length >= 2
           ? guardLane
           : [{ x: agent.x, y: agent.y }, { x: guard.x, y: guard.y }];
+        agent.retakeSpot = { x: guard.x, y: guard.y };
         agent.baseAngle = angleTo(agent, guard);
       }
       agent.lane = site;
@@ -2106,6 +2159,7 @@ export const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelis
       agent.alertUntil = 0;
       agent.holdAnchor = null;
       agent.stuckMs = 0;
+      agent.retreatPending = false;
       agent.angle = angleTo(agent, agent.path[1] ?? planted);
     });
     event = `C4 DOWN at ${site} · all ${aliveTs.length} Ts enter POST_PLANT_DEFEND crossfire, ${ctSlot} CTs sprint the retake.`;
@@ -2150,6 +2204,7 @@ export const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelis
   // anchor. SNS scales every effect and a site never receives a duplicate set.
   if (!c4 && executeStartedAt !== null) {
     (['A', 'B'] as const).forEach((site) => {
+      if (agents.some((agent) => agent.side === 't' && agent.utilityThrown)) return;
       if (smokes.some((smoke) => smoke.id === `t-${site}-smoke`)) return;
       const thrower = agents
         .filter((agent) => agent.side === 't' && agent.alive && !agent.utilityThrown && nearestSite(map, agent) === site && agent.waypoint >= agent.path.length - 2)
@@ -2228,6 +2283,7 @@ export const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelis
       if (!agent.alive || agent.side !== 'ct' || agent.id !== defuser?.id) return;
       if (distance(agent, bomb) < 3.6) return;
       if (agent.forcedOutUntil > roundElapsed) return;
+      if (agent.retreatPending) return;
       const goal = agent.path[agent.path.length - 1];
       if (goal && distance(goal, bomb) <= 0.6 && agent.waypoint < agent.path.length) return;
       const lane = navRoute(map, agent, bomb);
