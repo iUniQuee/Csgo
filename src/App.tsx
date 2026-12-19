@@ -7419,7 +7419,7 @@ function PackProduct({ pack, price, discountPct, disabled, insufficientCoins, bu
   const soft = pack.soft ?? config.soft;
   const isDaily = pack.id === 'daily';
   return <div className={`pack-product ${isDaily ? 'daily-pack' : ''}`} style={{ '--pack-color': accent, '--pack-soft': soft } as React.CSSProperties}>
-    <div className="pack-art"><div className="pack-glow" /><img className="pack-image" src={PACK_ART_IMAGE[pack.id]} alt={pack.name} /></div>
+    <div className="pack-art"><div className="pack-glow" /><div className="pack-wrapper"><img className="pack-image" src={PACK_ART_IMAGE[pack.id]} alt={pack.name} /></div></div>
     <div className="pack-copy">
       <div className={`pack-buy-row ${onBuyBulk ? 'has-bulk flex flex-col gap-2 w-full' : ''}`}>
         <button className={`buy-button ${onBuyBulk ? 'w-full py-3' : ''}`} disabled={disabled} onClick={onBuy}>{isDaily ? <Gift size={15} /> : <Coins size={15} />}{isDaily ? t('FREE') : price.toLocaleString()}<span>{cooldownLabel ? `${t('READY IN')} ${cooldownLabel}` : isDaily ? t('CLAIM PACK') : t('BUY PACK')}</span></button>
