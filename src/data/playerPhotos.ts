@@ -408,7 +408,7 @@ export const PRO_PORTRAITS: Record<string, string> = {
   Alv: photo('https://csdb.gg/images/players/alv.webp'),
   AMSALEM: photo('https://csdb.gg/images/players/amsalem.webp'),
   amster: photo('https://csdb.gg/images/players/amster.webp'),
-  ANa: photo('https://csdb.gg/images/players/ana.webp'),
+  ANa: photo('/portraits/ana.jpg'),
   andr1x: photo('https://csdb.gg/images/players/andr1x.webp'),
   aNdu: photo('https://csdb.gg/images/players/andu.webp'),
   ANeraX: photo('https://csdb.gg/images/players/anerax.webp'),
@@ -452,7 +452,7 @@ export const PRO_PORTRAITS: Record<string, string> = {
   kelieN: photo('https://csdailygame.com/images/players/kelien.png'),
   // Wave 9 — Tier-2, Academy and ESL Impact portraits.
   vilga: photo('https://csdb.gg/images/players/vilga.webp'),
-  twenty3: photo('https://csdb.gg/images/players/twenty3.webp'),
+  twenty3: photo('/portraits/twenty3.jpg'),
   zAAz: photo('https://csdb.gg/images/players/zaaz.webp'),
   ramz1kBO$$: photo('https://csdb.gg/images/players/ramz1k.webp'),
   lollipop21k: photo('https://csdb.gg/images/players/lollipop21k.webp'),
@@ -471,7 +471,7 @@ export const PRO_PORTRAITS: Record<string, string> = {
   cooper: photo('https://csdb.gg/images/players/cooper.webp'),
   freakazoid: photo('https://csdb.gg/images/players/freakazoid.webp'),
   brax: photo('https://csdb.gg/images/players/brax.webp'),
-  tory: photo('https://assets.blast.tv/images/players/e53bbdf2-2c72-4ccd-bc8a-17fcf7564e36?height=512&format=auto'),
+  tory: photo('/portraits/tory.jpg'),
   Kat: photo('https://assets.blast.tv/images/players/b2359a96-0aa8-406d-9dcf-122ed6829993?height=512&format=auto'),
   Vicu: photo('/portraits/liquipedia/vicu-at-esl-impact-league-s6.jpg'),
   juliano: photo('/portraits/liquipedia/juliano-at-esl-impact-league-s6.jpg'),
@@ -1490,7 +1490,7 @@ export const CHAMPION_PORTRAITS: Record<string, string> = {
   olofmeister: photo('/portraits/champion-olofmeister.webp'),
   GeT_RiGhT: photo('/portraits/champion-get-right.webp'),
   markeloff: photo('/portraits/champion-markeloff.webp'),
-  ANa: photo('/portraits/champion-ana.webp'),
+  ANa: photo('/portraits/ana.jpg'),
   ASTRA: photo('/portraits/champion-astra.webp'),
 };
 const CHAMPION_PORTRAIT_BY_LOWER = new Map(Object.entries(CHAMPION_PORTRAITS).map(([name, url]) => [name.toLowerCase(), url]));
