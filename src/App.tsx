@@ -6633,7 +6633,6 @@ function CoachInspectModal({ coach, onClose, action, evolution, save, pull }: { 
             career={[
               { label: 'STARS', value: `★${stars}` },
               { label: 'WINS', value: wins },
-              { label: 'CHEM', value: `+${coach.chemBonus}` },
             ]}
             rows={[
               { label: 'FIRST PULLED BY', value: coach.starter ? t('STARTER') : (pullRecord?.by || t('Unknown manager')) },
@@ -6648,10 +6647,6 @@ function CoachInspectModal({ coach, onClose, action, evolution, save, pull }: { 
         <h2>{coach.name}</h2>
         <div className="card-inspect-meta"><span><Shield size={12} /> {coach.team}</span><span><Globe size={12} /> {region}</span>{coach.starter && <span className="serial-stamp">{t('STARTER')}</span>}</div>
         <div className={`card-edition-perk ${coachTierClass(coach)}`}>{t(coach.specialty)}</div>
-        <div className="card-inspect-stats coach-inspect-stats">
-          <span><small>{t('CHEMISTRY')}</small><b>+{coach.chemBonus}</b></span>
-          <span><small>{t('TACTICAL')}</small><b>+{coach.tacticalBonus}</b></span>
-        </div>
         <div className="coach-star-progress">
           <div className="coach-star-track" aria-label={`${stars} / ${COACH_MAX_STARS} ${t('stars')}`}><b>{'★'.repeat(stars)}</b><em>{'★'.repeat(COACH_MAX_STARS - stars)}</em></div>
           <small>{t('Each star adds')} <b>+1 OVR · +1 CHEM · +1 TACT</b></small>
@@ -6664,9 +6659,9 @@ function CoachInspectModal({ coach, onClose, action, evolution, save, pull }: { 
         {evolution && next
           ? <div className="coach-evolution-card">
             <div className="coach-evolution-progress"><span><Trophy size={12} /> {t('TEAM WINS WITH THIS COACH')}</span><b>{wins.toLocaleString()} / {next.wins.toLocaleString()}</b><i><em style={{ width: `${Math.min(100, Math.round((wins / next.wins) * 100))}%` }} /></i></div>
-            <div className="evolution-cost-row"><span className={evolution.coins < next.coins ? 'is-short' : ''}><Coins size={14} /> {next.coins.toLocaleString()} {t('coins')}</span><span>{next.fodder}× {t('same-tier spare coach')}</span></div>
+            <div className="evolution-cost-row"><span className={evolution.coins < next.coins ? 'is-short' : ''}><Coins size={14} /> {next.coins.toLocaleString()} {t('coins')}</span><span>{next.fodder}X {t('SAME-TIER SPARE COACH')}</span></div>
             <div className={`coach-evolution-actions ${save ? 'has-save' : ''}`}>
-              <button type="button" className="primary-button coach-evolve-button" disabled={!ready} onClick={() => setEvolveOpen(true)}>{ready ? <><Star size={14} /> {t('Evolve to')} ★{next.star}</> : <><Lock size={13} /> {t('Wins or coins not met')}</>}</button>
+              <button type="button" className="primary-button coach-evolve-button" disabled={!ready} onClick={() => setEvolveOpen(true)}>{ready ? <><Star size={14} /> {t('Evolve to')} ★{next.star}</> : <><Lock size={13} /> {t('REQUIREMENTS NOT MET')}</>}</button>
               {lockButton}
             </div>
           </div>
@@ -6715,7 +6710,7 @@ function CoachEvolutionModal({ coach, stars, wins, coins, coaches, onClose, onCo
       </div>
       <div className="evolution-cost-row">
         <span className={coins < next.coins ? 'is-short' : ''}><Coins size={14} /> {next.coins.toLocaleString()} {t('coins')}</span>
-        <span>{next.fodder}× {t('same-tier spare coach')}</span>
+        <span>{next.fodder}X {t('SAME-TIER SPARE COACH')}</span>
       </div>
       <div className="evolution-fodder-head"><strong>{t('SELECT SPARE COACHES')}</strong><span>{selectedCoaches.length} / {next.fodder} {t('selected')}</span></div>
       {eligible.length ? <div className="evolution-fodder-list">{eligible.map((item) => {
@@ -6727,7 +6722,7 @@ function CoachEvolutionModal({ coach, stars, wins, coins, coaches, onClose, onCo
         </button>;
       })}</div> : <div className="evolution-empty">{t('No same-tier spare coach available. Open packs or use the market for another')} {coachTierFor(coach.ovr)} {t('coach.')}</div>}
       <button className="primary-button evolution-confirm" disabled={!ready} onClick={() => onConfirm(selectedCoaches)}>
-        {ready ? <><Star size={15} /> {t('Evolve to')} ★{next.star}</> : <><Lock size={14} /> {t('Wins, coins or fodder not met')}</>}
+        {ready ? <><Star size={15} /> {t('Evolve to')} ★{next.star}</> : <><Lock size={14} /> {t('REQUIREMENTS NOT MET')}</>}
       </button>
     </div>
   </div></ModalPortal>;
