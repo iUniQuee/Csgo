@@ -56,6 +56,10 @@ const KILLFEED_ICONS: Partial<Record<Weapon, string>> = {
   AWP: '/killfeed/awp.png',
   'AK-47': '/killfeed/ak47.png',
   'Desert Eagle': '/killfeed/deagle.png',
+  'M4A1-S': '/killfeed/m4a1s.png',
+  'USP-S': '/killfeed/usps.png',
+  'Glock-18': '/killfeed/glock18.png',
+  Knife: '/killfeed/knife.png',
 };
 
 function WeaponGlyph({ weapon }: { weapon: Weapon }) {
