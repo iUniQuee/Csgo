@@ -798,7 +798,7 @@ const normalizeMatchReport = (value?: Partial<SavedMatchReport> | null): SavedMa
   };
 };
 
-type SaveData = { profile: Profile; coins: number; owned: OwnedCard[]; squad: Record<Role, string>; albumLocks?: AlbumLocks; albumBonusClubs?: string[]; albumCoachBonusClubs?: string[]; albumMilestoneClaims?: number[]; freePacks?: PackId[]; coachCard?: string; /** Equipped coach id, for older clients and the remote club preview. */ coachId?: string; /** One entry per owned coach copy; old saves hold plain coach ids. */ ownedCoaches?: Array<string | OwnedCoach>; coachStars?: Record<string, number>; coachWins?: Record<string, number>; /** League round keys that already counted as coach wins. */ coachWinLeagueKeys?: string[]; tactic?: Tactic; page: Page; newCardIds: string[]; managerXp: number; league?: LeagueState; dailyClaimAt?: number; rewardedLevel?: number; lastActiveAt?: number; quests?: QuestState; dailyQuiz?: QuizState; claimedClubs?: string[]; career?: CareerStats; myProCard?: OwnedCard | null; seasonZero?: boolean; /** 1 once the save belongs to Season 1 (the launch wipe already ran). */ seasonEpoch?: number;   /** 1 once the club's one-time Season 1 pull restore has run. */
+type SaveData = { profile: Profile; coins: number; owned: OwnedCard[]; squad: Record<Role, string>; albumLocks?: AlbumLocks; albumBonusClubs?: string[]; albumCoachBonusClubs?: string[]; albumMilestoneClaims?: number[]; freePacks?: PackId[]; coachCard?: string; /** Equipped coach id, for older clients and the remote club preview. */ coachId?: string; /** One entry per owned coach copy; old saves hold plain coach ids. */ ownedCoaches?: Array<string | OwnedCoach>; coachStars?: Record<string, number>; coachWins?: Record<string, number>; /** League round keys that already counted as coach wins. */ coachWinLeagueKeys?: string[]; /** League round keys that already counted for card matches/wins/kills. */ cardLeagueKeys?: string[]; tactic?: Tactic; page: Page; newCardIds: string[]; managerXp: number; league?: LeagueState; dailyClaimAt?: number; rewardedLevel?: number; lastActiveAt?: number; quests?: QuestState; dailyQuiz?: QuizState; claimedClubs?: string[]; career?: CareerStats; myProCard?: OwnedCard | null; seasonZero?: boolean; /** 1 once the save belongs to Season 1 (the launch wipe already ran). */ seasonEpoch?: number;   /** 1 once the club's one-time Season 1 pull restore has run. */
   pullsRestored?: boolean;
   /** 1 once the club's one-time LV 15 / MY PRO / coach restore has run. */
   progressRestored?: boolean; streak?: StreakState; achievements?: AchievementState; marketListings?: MarketListing[]; /** Last completed league/challenge report, replayed verbatim on other devices. */   lastMatchReport?: SavedMatchReport | null; /** Newest 20 finished matches, for the Profile history. */ matchHistory?: SavedMatchReport[];   /** Who obtained each coach and when, for the coach card back. */ coachPulls?: Record<string, { by: string; at: number }>; /** Coaches kept safe: hidden from quick sell and coach evolution fodder. */ savedCoaches?: string[]; savedAt?: number };
@@ -3152,6 +3152,7 @@ const seasonOneSave = (source: Partial<SaveData>): SaveData => {
     coachStars: {},
     coachWins: {},
     coachWinLeagueKeys: [],
+    cardLeagueKeys: [],
     tactic: 'Balanced',
     page: 'squad',
     newCardIds: [],
@@ -3485,6 +3486,7 @@ function App() {
   const [coachStars, setCoachStars] = useState<Record<string, number>>({});
   const [coachWins, setCoachWins] = useState<Record<string, number>>({});
   const [coachWinLeagueKeys, setCoachWinLeagueKeys] = useState<string[]>([]);
+  const [cardLeagueKeys, setCardLeagueKeys] = useState<string[]>([]);
   const [tactic, setTactic] = useState<Tactic>('Balanced');
   const [page, setPage] = useState<Page>('squad');
   const [showCreation, setShowCreation] = useState(false);
@@ -3774,6 +3776,7 @@ function App() {
     setCoachStars(coachSave.stars);
     setCoachWins(normalizeCoachCounter(data.coachWins));
     setCoachWinLeagueKeys(normalizeCoachWinKeys(data.coachWinLeagueKeys));
+    setCardLeagueKeys(normalizeCoachWinKeys(data.cardLeagueKeys));
     setCoachCard(readEquippedCoach(data.coachCard, coachSave.coaches, coachLocks, progressRestore ? RESTORE_COACH_ID : undefined));
     setTactic(isTactic(data.tactic) ? data.tactic : 'Balanced');
     setQuiz(restoreQuizState(data.dailyQuiz, today));
@@ -3812,9 +3815,9 @@ function App() {
 
   useEffect(() => {
     if (!hydrated || showCreation || !session) return;
-    const data: SaveData = { profile, coins, owned, squad, albumLocks, albumBonusClubs, albumCoachBonusClubs, albumMilestoneClaims, freePacks, coachCard, ownedCoaches, savedCoaches, coachPulls, coachStars: coachStarSave(ownedCoaches, coachStars), coachId: equippedCoachId, coachWins, coachWinLeagueKeys, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, lastActiveAt, quests, dailyQuiz: quiz, claimedClubs, career, myProCard: owned.find((card) => card.myPro) ?? null, seasonZero: true, seasonEpoch, pullsRestored, progressRestored, streak, achievements, marketListings: savedMarketListings, lastMatchReport, matchHistory, savedAt: Date.now() };
+    const data: SaveData = { profile, coins, owned, squad, albumLocks, albumBonusClubs, albumCoachBonusClubs, albumMilestoneClaims, freePacks, coachCard, ownedCoaches, savedCoaches, coachPulls, coachStars: coachStarSave(ownedCoaches, coachStars), coachId: equippedCoachId, coachWins, coachWinLeagueKeys, cardLeagueKeys, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, lastActiveAt, quests, dailyQuiz: quiz, claimedClubs, career, myProCard: owned.find((card) => card.myPro) ?? null, seasonZero: true, seasonEpoch, pullsRestored, progressRestored, streak, achievements, marketListings: savedMarketListings, lastMatchReport, matchHistory, savedAt: Date.now() };
     localStorage.setItem(`${SAVE_KEY}:${session.userId}`, JSON.stringify(data));
-  }, [hydrated, showCreation, session?.userId, profile, coins, owned, squad, albumLocks, albumBonusClubs, albumCoachBonusClubs, albumMilestoneClaims, freePacks, coachCard, ownedCoaches, savedCoaches, coachPulls, coachStars, coachWins, coachWinLeagueKeys, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, quests, quiz, claimedClubs, career, streak, achievements, savedMarketListings, lastMatchReport, matchHistory, seasonEpoch, pullsRestored, progressRestored]);
+  }, [hydrated, showCreation, session?.userId, profile, coins, owned, squad, albumLocks, albumBonusClubs, albumCoachBonusClubs, albumMilestoneClaims, freePacks, coachCard, ownedCoaches, savedCoaches, coachPulls, coachStars, coachWins, coachWinLeagueKeys, cardLeagueKeys, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, quests, quiz, claimedClubs, career, streak, achievements, savedMarketListings, lastMatchReport, matchHistory, seasonEpoch, pullsRestored, progressRestored]);
 
   // The orange NEW ribbon is a short-lived cue: it disappears after 60 seconds
   // instead of covering card badges and MY PRO stamps indefinitely.
@@ -4063,6 +4066,7 @@ function App() {
         setCoachStars(coachSave.stars);
         setCoachWins(normalizeCoachCounter(snapshot.coachWins));
         setCoachWinLeagueKeys(normalizeCoachWinKeys(snapshot.coachWinLeagueKeys));
+        setCardLeagueKeys(normalizeCoachWinKeys(snapshot.cardLeagueKeys));
         setCoachCard(readEquippedCoach(snapshot.coachCard, coachSave.coaches, coachLocks, progressRestore ? RESTORE_COACH_ID : undefined));
         setTactic(isTactic(snapshot.tactic) ? snapshot.tactic : 'Balanced');
         setQuiz(restoreQuizState(snapshot.dailyQuiz, today));
@@ -4141,6 +4145,7 @@ function App() {
       setCoachStars(restoredCoachList.stars);
       setCoachWins({});
       setCoachWinLeagueKeys([]);
+      setCardLeagueKeys([]);
       setCoachCard(readEquippedCoach(undefined, restoredCoachList.coaches, [], progressRestore ? RESTORE_COACH_ID : undefined));
       setTactic('Balanced');
       setQuiz(createQuizState(today));
@@ -5028,6 +5033,51 @@ function App() {
     setCoachWinLeagueKeys((current) => [...new Set([...current, ...additions])]);
     if (fresh.length) setCoachWins((current) => ({ ...current, [equippedCoach.id]: (current[equippedCoach.id] ?? 0) + fresh.length }));
   }, [hydrated, showCreation, cloudUserId, cloudReadyFor, leagueAutoHistory, coachWinLeagueKeys, matchHistory, equippedCoach.id]);
+  // Offline league rounds also write the card back of the five starters:
+  // matches +1, a win on a won round, and kills by the match length.
+  useEffect(() => {
+    if (!hydrated || showCreation) return;
+    if (cloudUserId && cloudReadyFor !== cloudUserId) return;
+    const counted = new Set(cardLeagueKeys);
+    // A round played live online is already counted by recordCareerMatch, so
+    // its key is only marked as seen here and never adds another match.
+    const liveKeys = new Set<string>();
+    matchHistory.forEach((report) => {
+      if (report.kind !== 'league') return;
+      const round = liveLeagueRound(report);
+      if (!round) return;
+      const key = leagueRoundKey(round.dayKey, round.slot);
+      if (!counted.has(key)) liveKeys.add(key);
+    });
+    const fresh = leagueAutoHistory.filter((match) => !counted.has(match.id) && !liveKeys.has(match.id));
+    const additions = [...liveKeys, ...fresh.map((match) => match.id)];
+    if (!additions.length) return;
+    setCardLeagueKeys((current) => [...new Set([...current, ...additions])]);
+    if (!fresh.length) return;
+    const freshWins = fresh.filter((match) => match.won).length;
+    const freshKills = fresh.reduce((total, match) => total + Math.max(1, Math.round((Math.max(0, match.score.us) + Math.max(0, match.score.them)) * 1.15)), 0);
+    const starterIds = new Set(Object.values(squadRef.current).filter(Boolean));
+    setOwned((current) => {
+      let nextMyPro: OwnedCard | null = null;
+      const next = current.map((card) => {
+        if (!starterIds.has(card.instanceId)) return card;
+        const advanced = {
+          ...card,
+          matches: Math.max(cardWins(card.wins), Math.floor(Number(card.matches) || 0)) + fresh.length,
+          wins: cardWins(card.wins) + freshWins,
+          kills: cardKills(card.kills) + freshKills,
+        };
+        if (advanced.myPro) {
+          advanced.wins = myProTraitCap('wins', advanced.wins);
+          advanced.kills = myProTraitCap('kills', advanced.kills);
+          nextMyPro = advanced;
+        }
+        return advanced;
+      });
+      if (nextMyPro) myProRef.current = nextMyPro;
+      return next;
+    });
+  }, [hydrated, showCreation, cloudUserId, cloudReadyFor, leagueAutoHistory, cardLeagueKeys, matchHistory, squad]);
   const ownedCoachCards = useMemo(
     () => ownedCoaches.map((coach) => coachWithStars(coach, coachStars[coach.instanceId])),
     [ownedCoaches, coachStars],
@@ -5081,7 +5131,7 @@ function App() {
     const record = seat
       ? { wins: seat.wins, losses: seat.losses + seat.draws, roundDiff: seat.roundDiff, points: seat.points }
       : { wins: localWins, losses: localLosses, roundDiff: userRow?.roundDiff ?? 0, points: userRow?.points ?? 0 };
-    const saveData: SaveData = { profile, coins, owned, squad, albumLocks, albumBonusClubs, albumCoachBonusClubs, albumMilestoneClaims, freePacks, coachCard, ownedCoaches, savedCoaches, coachPulls, coachStars: coachStarSave(ownedCoaches, coachStars), coachId: equippedCoachId, coachWins, coachWinLeagueKeys, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, lastActiveAt, quests, dailyQuiz: quiz, claimedClubs, career, myProCard: owned.find((card) => card.myPro) ?? null, seasonZero: true, seasonEpoch, pullsRestored, progressRestored,
+    const saveData: SaveData = { profile, coins, owned, squad, albumLocks, albumBonusClubs, albumCoachBonusClubs, albumMilestoneClaims, freePacks, coachCard, ownedCoaches, savedCoaches, coachPulls, coachStars: coachStarSave(ownedCoaches, coachStars), coachId: equippedCoachId, coachWins, coachWinLeagueKeys, cardLeagueKeys, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, lastActiveAt, quests, dailyQuiz: quiz, claimedClubs, career, myProCard: owned.find((card) => card.myPro) ?? null, seasonZero: true, seasonEpoch, pullsRestored, progressRestored,
 streak, achievements, marketListings: savedMarketListings, lastMatchReport, matchHistory, savedAt: Date.now() };
     const snapshot = {
       clubName: clubLabel(profile.teamName),
@@ -5165,7 +5215,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
       })();
     }, 1000);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [hydrated, showCreation, cloudUserId, cloudReadyFor, packBusy, canonicalSeat, profile, managerXp, perks, coins, level, teamRating, league, page, newCardIds, dailyClaimAt, rewardedLevel, iconPity, owned, squad, albumLocks, albumBonusClubs, albumCoachBonusClubs, albumMilestoneClaims, freePacks, coachCard, ownedCoaches, savedCoaches, coachPulls, coachStars, coachWins, coachWinLeagueKeys, tactic, quests, quiz, claimedClubs, career, streak, achievements, savedMarketListings, lastMatchReport, matchHistory, pullsRestored, progressRestored]);
+  }, [hydrated, showCreation, cloudUserId, cloudReadyFor, packBusy, canonicalSeat, profile, managerXp, perks, coins, level, teamRating, league, page, newCardIds, dailyClaimAt, rewardedLevel, iconPity, owned, squad, albumLocks, albumBonusClubs, albumCoachBonusClubs, albumMilestoneClaims, freePacks, coachCard, ownedCoaches, savedCoaches, coachPulls, coachStars, coachWins, coachWinLeagueKeys, cardLeagueKeys, tactic, quests, quiz, claimedClubs, career, streak, achievements, savedMarketListings, lastMatchReport, matchHistory, pullsRestored, progressRestored]);
 
   // Live division: every real manager registered in this division shares one
   // 16-seat table (PLAYER rows) and only the remaining seats are AI clubs.
@@ -5255,7 +5305,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     const freshLeague = seasonOneIsLive() ? createSeasonOneLeague() : createSeason(0, 0, []);
     leagueRef.current = freshLeague;
     const startCoins = startingCoins();
-    setLeague(freshLeague); setCoins(startCoins, 'other'); setProfile(nextProfile); setOwned(starters); setAlbumLocks({}); setAlbumBonusClubs([]); setAlbumCoachBonusClubs([]); setAlbumMilestoneClaims([]); setFreePacks([]); setSquad(nextSquad);     const freshCoaches = [starterCoachCopy()]; setCoachCard(freshCoaches[0].instanceId); setOwnedCoaches(freshCoaches); setSavedCoaches([]); setCoachStars({ [freshCoaches[0].instanceId]: 1 }); setCoachWins({}); setCoachWinLeagueKeys([]); setTactic('Balanced');     setShowCreation(false); setCareer(createCareer()); setAchievements(createAchievements()); setStreak(createStreak()); setSeasonEpoch(seasonOneIsLive() ? SEASON_1 : 0); setToast(`${t('Club created. Starter Coach equipped · Division 1 · Zone A with')} ${startCoins.toLocaleString()} ${t('coins')}.`);
+    setLeague(freshLeague); setCoins(startCoins, 'other'); setProfile(nextProfile); setOwned(starters); setAlbumLocks({}); setAlbumBonusClubs([]); setAlbumCoachBonusClubs([]); setAlbumMilestoneClaims([]); setFreePacks([]); setSquad(nextSquad);     const freshCoaches = [starterCoachCopy()]; setCoachCard(freshCoaches[0].instanceId); setOwnedCoaches(freshCoaches); setSavedCoaches([]); setCoachStars({ [freshCoaches[0].instanceId]: 1 }); setCoachWins({}); setCoachWinLeagueKeys([]); setCardLeagueKeys([]); setTactic('Balanced');     setShowCreation(false); setCareer(createCareer()); setAchievements(createAchievements()); setStreak(createStreak()); setSeasonEpoch(seasonOneIsLive() ? SEASON_1 : 0); setToast(`${t('Club created. Starter Coach equipped · Division 1 · Zone A with')} ${startCoins.toLocaleString()} ${t('coins')}.`);
   };
   /** Clears the loaded club between accounts; world state (ecosystem, pity) stays global. */
   function resetClub(): void {
@@ -5263,7 +5313,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     const freshQuests = createQuestState();
     leagueRef.current = freshLeague;
     questsRef.current = freshQuests;
-    setProfile(createProfile()); setClaimedClubs([]); setSeasonEpoch(0); setPullsRestored(false); setProgressRestored(false); setCoins(startingCoins(), 'other'); setStreak(createStreak()); setAchievements(createAchievements()); setSavedMarketListings([]); setOwned([]); setAlbumLocks({}); setAlbumBonusClubs([]); setAlbumCoachBonusClubs([]); setAlbumMilestoneClaims([]); setFreePacks([]); setSquad(emptySquad); const freshCoaches = [starterCoachCopy()]; setCoachCard(freshCoaches[0].instanceId); setOwnedCoaches(freshCoaches); setSavedCoaches([]); setCoachStars({ [freshCoaches[0].instanceId]: 1 }); setCoachWins({}); setCoachWinLeagueKeys([]); setTactic('Balanced'); setPage('squad'); setShowCreation(false); setNewCardIds([]); setManagerXp(0); setRewardedLevel(managerLevel(0)); setDailyClaimAt(0); setLevelUp(null); setLeague(freshLeague); setQuests(freshQuests); setQuiz(createQuizState(dayKeyOf(Date.now()))); setQuizOpen(false); setPack(null); setPackCoaches([]); setRecap(null); setSeasonNotice(null); setCareer(createCareer()); setLastActiveAt(Date.now());
+    setProfile(createProfile()); setClaimedClubs([]); setSeasonEpoch(0); setPullsRestored(false); setProgressRestored(false); setCoins(startingCoins(), 'other'); setStreak(createStreak()); setAchievements(createAchievements()); setSavedMarketListings([]); setOwned([]); setAlbumLocks({}); setAlbumBonusClubs([]); setAlbumCoachBonusClubs([]); setAlbumMilestoneClaims([]); setFreePacks([]); setSquad(emptySquad); const freshCoaches = [starterCoachCopy()]; setCoachCard(freshCoaches[0].instanceId); setOwnedCoaches(freshCoaches); setSavedCoaches([]); setCoachStars({ [freshCoaches[0].instanceId]: 1 }); setCoachWins({}); setCoachWinLeagueKeys([]); setCardLeagueKeys([]); setTactic('Balanced'); setPage('squad'); setShowCreation(false); setNewCardIds([]); setManagerXp(0); setRewardedLevel(managerLevel(0)); setDailyClaimAt(0); setLevelUp(null); setLeague(freshLeague); setQuests(freshQuests); setQuiz(createQuizState(dayKeyOf(Date.now()))); setQuizOpen(false); setPack(null); setPackCoaches([]); setRecap(null); setSeasonNotice(null); setCareer(createCareer()); setLastActiveAt(Date.now());
   }
   const handleLogout = (): void => {
     setSession(null);
