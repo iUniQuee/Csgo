@@ -826,6 +826,21 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
           <span><i className="legend-c4" /> C4</span>
         </div>
         <div className="radar-event">{state.event}</div>
+        <a
+          href="https://setpos.gg"
+          target="_blank"
+          rel="noopener noreferrer"
+          style={{
+            flexShrink: 0,
+            fontSize: '.48rem',
+            fontWeight: 700,
+            letterSpacing: '.08em',
+            color: '#64748b',
+            textDecoration: 'none',
+            borderBottom: '1px dotted rgba(148, 163, 184, .35)',
+            whiteSpace: 'nowrap',
+          }}
+        >Minimaps by setpos.gg</a>
       </div>
       <div className="radar-tab-board" aria-label="Live scoreboard">
         {tabTeams.map((team) => (
