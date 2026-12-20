@@ -253,7 +253,7 @@ export function runLeagueReplay(input: LeagueReplayInput, matchup?: ReplayMatchu
     const rng = radarRngFor(seed, round);
     // The T side's head coach drives its execute selection; the home side is T after half-time.
     const tCoachTactical = homeSide === 't' ? homeSnap.coachTactical : awaySnap.coachTactical;
-    let state = createRadarRound(map, home, away, swapSides, round, { memory, ctAdaptation, coachTactical: tCoachTactical });
+    let state = createRadarRound(map, home, away, swapSides, round, { memory, ctAdaptation, coachTactical: tCoachTactical, economy });
     let now = 0;
     for (let step = 0; step < 6000 && state.respawnAt === null; step += 1) {
       state = advanceRadar(state, map, home, away, economy, tactic, swapSides, 250, rng, powerContext, now);

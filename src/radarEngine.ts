@@ -60,6 +60,43 @@ export type RadarDuelist = {
 
 export type RadarEconomy = { ours: string; theirs: string };
 export type RadarTactic = 'Aggressive' | 'Balanced' | 'Defensive';
+export type RadarHudGrenade = 'Flash' | 'Smoke' | 'HE';
+/** Display-only side HUD values. Never read by any simulation or duel branch. */
+export type RadarHudLoadout = {
+  money: number;
+  weapon: Weapon;
+  armor: boolean;
+  helmet: boolean;
+  grenades: RadarHudGrenade[];
+};
+const radarHudTier = (label: string): 'Pistol' | 'Eco' | 'Force Buy' | 'Full Buy' => {
+  const text = String(label || '').toLowerCase();
+  if (text.includes('pistol')) return 'Pistol';
+  if (text.includes('eco')) return 'Eco';
+  if (text.includes('force')) return 'Force Buy';
+  return 'Full Buy';
+};
+/** Pure, deterministic HUD loadout from side, role and the round economy label. */
+export const radarHudLoadout = (side: Side, role: string, economyLabel: string, index: number): RadarHudLoadout => {
+  const tier = radarHudTier(economyLabel);
+  const slot = Math.max(0, Math.floor(Number(index) || 0)) % 5;
+  const pistol = tier === 'Pistol' || tier === 'Eco';
+  const awp = !pistol && role === 'AWPer';
+  const weapon: Weapon = pistol
+    ? (side === 't' ? 'Glock-18' : 'USP-S')
+    : awp ? 'AWP' : (side === 't' ? 'AK-47' : 'M4A1-S');
+  const money = tier === 'Pistol' ? 800
+    : tier === 'Eco' ? 150 + slot * 150
+      : tier === 'Force Buy' ? 1600 + slot * 180
+        : 3050 + slot * 150;
+  const armor = !pistol;
+  const helmet = tier === 'Full Buy';
+  const support = role === 'IGL' || role === 'Lurker' || role === 'Support';
+  const grenades: RadarHudGrenade[] = tier === 'Full Buy'
+    ? (support ? ['Flash', 'Smoke'] : role === 'Rifler' ? ['HE'] : ['Flash'])
+    : tier === 'Force Buy' && support ? ['Flash'] : [];
+  return { money, weapon, armor, helmet, grenades };
+};
 
 /** The four T-side calls chosen from match memory, coach TACT and IGL SNS. */
 export type RadarExecuteTactic = 'Default & Probe' | 'Fake Execute' | 'Split Attack' | 'Fast Execute';
@@ -86,6 +123,8 @@ export type RadarRoundOptions = {
   memory?: RadarMatchMemory;
   ctAdaptation?: RadarCtAdaptation;
   coachTactical?: number;
+  /** Display-only economy source for the side HUD loadouts. */
+  economy?: RadarEconomy;
 };
 
 const stanceBeats = (mine: RadarTactic, theirs: RadarTactic): boolean => (mine === 'Aggressive' && theirs === 'Balanced')
@@ -379,6 +418,13 @@ type Agent = {
   moving: boolean;
   holding: boolean;
   alive: boolean;
+  /** Display-only HUD values: HP, money, weapon, armor and grenades. */
+  hp: number;
+  money: number;
+  weapon: Weapon;
+  armor: boolean;
+  helmet: boolean;
+  grenades: RadarHudGrenade[];
   sweep: number;
   alert: Point | null;
   alertUntil: number;
@@ -794,6 +840,12 @@ const createAgent = (player: RadarDuelist, side: Side, map: RadarMap, index: num
     moving: true,
     holding: false,
     alive: true,
+    hp: 100,
+    money: 800,
+    weapon: side === 't' ? 'Glock-18' : 'USP-S',
+    armor: false,
+    helmet: false,
+    grenades: [],
     sweep: index * 1.9,
     alert: null,
     alertUntil: 0,
@@ -1025,6 +1077,12 @@ const createRadarRound = (map: RadarMap, ours: RadarDuelist[], theirs: RadarDuel
     ...padRoster(ours).map((player, index) => createAgent(player, ourSide, map, index, slotKey('us', index))),
     ...padRoster(theirs).map((player, index) => createAgent(player, theirSide, map, index, slotKey('them', index))),
   ].sort((first, second) => first.side === second.side ? first.id.localeCompare(second.id) : first.side === 'ct' ? -1 : 1);
+  // Display-only HUD loadout per agent from the round economy, side and role.
+  agents.forEach((agent, index) => {
+    const label = agent.side === ourSide ? (options.economy?.ours ?? 'Full Buy') : (options.economy?.theirs ?? 'Full Buy');
+    const row = Number.parseInt(agent.id.split('-')[1] ?? '', 10);
+    Object.assign(agent, radarHudLoadout(agent.side, agent.role, label, Number.isFinite(row) ? row : index));
+  });
 
   // ---- T-side Execute Group: ENTRY + SUPPORT + IGL hit one site together ----
   const tAgents = agents.filter((agent) => agent.side === 't');
@@ -2565,6 +2623,7 @@ export const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelis
       }
 
       loser.alive = false;
+      loser.hp = 0;
       markers.push({ id: `${now}-${loser.id}`, x: loser.x, y: loser.y, side: loser.side, name: loser.name });
       const assist = utilityAssist(agents, winner, loser, fires, roundElapsed);
       const tradeKill = tradeActive(winner, loser);
@@ -2709,7 +2768,7 @@ export const runRadarHeadless = ({
   coachTactical,
 }: RadarHeadlessOptions): RadarState => {
   const rng = radarRngFor(seed, round);
-  let state = createRadarRound(map, ours, theirs, swapSides, round, { memory, ctAdaptation, coachTactical });
+  let state = createRadarRound(map, ours, theirs, swapSides, round, { memory, ctAdaptation, coachTactical, economy });
   let now = startNow;
   for (let step = 0; step < maxSteps && state.respawnAt === null; step += 1) {
     state = advanceRadar(state, map, ours, theirs, economy, tactic, swapSides, stepMs, rng, powerContext, now);

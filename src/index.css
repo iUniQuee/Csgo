@@ -9140,3 +9140,139 @@ html[lang="mn"] .fut-card.master-card.coach-fut-card .card-body .card-stats.coac
   .league-summary-card .league-season-progress .season-progress-metrics small { font-size: .46rem; }
   .league-summary-card .league-season-progress .season-progress-metrics strong { font-size: .66rem; }
 }
+
+/* ── Side HUD panels on the live radar (CT left, T right) ───────────── */
+.radar-stage {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: 270px minmax(0, 1fr) 270px;
+  align-items: start;
+  gap: .6rem;
+  padding: .45rem .55rem 0;
+}
+.radar-center { min-width: 0; }
+.radar-hud {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: .4rem;
+}
+.radar-hud-head {
+  display: flex;
+  align-items: center;
+  gap: .35rem;
+  padding: .05rem .2rem;
+  font-size: .5rem;
+  font-weight: 900;
+  letter-spacing: .14em;
+  color: #94a3b8;
+}
+.radar-hud-t .radar-hud-head { justify-content: flex-end; }
+.radar-hud-card {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: .3rem;
+  border: 1px solid rgba(148, 163, 184, .16);
+  border-radius: 10px;
+  background: #13171e;
+  padding: .42rem .55rem .38rem;
+  box-shadow: inset 0 1px 0 rgba(148, 163, 184, .05);
+  transition: opacity .25s ease;
+}
+.radar-hud-card.ct { border-left: 2px solid rgba(96, 165, 250, .8); }
+.radar-hud-card.t { border-right: 2px solid rgba(251, 146, 60, .85); }
+.radar-hud-card.is-dead { opacity: .5; }
+.radar-hud-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .4rem;
+  min-width: 0;
+}
+.radar-hud-name {
+  min-width: 0;
+  overflow: hidden;
+  color: #fff;
+  font-size: .62rem;
+  font-weight: 800;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.radar-hud-vitals {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: .4rem;
+  font-variant-numeric: tabular-nums;
+}
+.radar-hud-hp { color: #e2e8f0; font-size: .68rem; font-weight: 900; }
+.radar-hud-money { color: #4ade80; font-size: .54rem; font-weight: 800; }
+.radar-hud-bar {
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, .18);
+}
+.radar-hud-bar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: #3b82f6;
+  transition: width .2s ease;
+}
+.radar-hud-card.t .radar-hud-bar i { background: #f59e0b; }
+.radar-hud-card.is-dead .radar-hud-bar i { width: 0 !important; }
+.radar-hud-bottom {
+  display: flex;
+  min-height: 15px;
+  align-items: center;
+  justify-content: space-between;
+  gap: .35rem;
+  color: #e2e8f0;
+}
+.radar-hud-card.ct .radar-hud-bottom { justify-content: flex-start; }
+.radar-hud-card.t .radar-hud-bottom { justify-content: flex-end; }
+.radar-hud-weapon-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #e2e8f0;
+}
+.radar-hud-weapon-icon img { display: block; width: auto; height: 11px; }
+.radar-hud-weapon-icon svg {
+  width: 22px;
+  height: 11px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.35;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.radar-hud-gear { display: inline-flex; align-items: center; gap: .28rem; }
+.radar-hud-gear > span { display: inline-flex; align-items: center; }
+.radar-hud-icon { width: 11px; height: 11px; color: #e2e8f0; }
+.radar-hud-eliminated {
+  color: #64748b;
+  font-size: .5rem;
+  font-weight: 800;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+}
+@media (max-width: 980px) {
+  .radar-stage {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: .45rem;
+  }
+  .radar-center { grid-column: 1 / -1; grid-row: 1; }
+  .radar-hud-ct { grid-column: 1; grid-row: 2; }
+  .radar-hud-t { grid-column: 2; grid-row: 2; }
+}
+@media (max-width: 720px) {
+  .radar-stage { padding: .35rem .3rem 0; }
+  .radar-hud-card { padding: .35rem .4rem .32rem; }
+  .radar-hud-name { font-size: .54rem; }
+  .radar-hud-hp { font-size: .6rem; }
+  .radar-hud-money { font-size: .48rem; }
+}

@@ -744,6 +744,26 @@ var ANUBIS_T_MID = [
 ];
 
 // src/radarEngine.ts
+var radarHudTier = (label) => {
+  const text = String(label || "").toLowerCase();
+  if (text.includes("pistol")) return "Pistol";
+  if (text.includes("eco")) return "Eco";
+  if (text.includes("force")) return "Force Buy";
+  return "Full Buy";
+};
+var radarHudLoadout = (side, role, economyLabel, index) => {
+  const tier = radarHudTier(economyLabel);
+  const slot = Math.max(0, Math.floor(Number(index) || 0)) % 5;
+  const pistol = tier === "Pistol" || tier === "Eco";
+  const awp = !pistol && role === "AWPer";
+  const weapon = pistol ? side === "t" ? "Glock-18" : "USP-S" : awp ? "AWP" : side === "t" ? "AK-47" : "M4A1-S";
+  const money = tier === "Pistol" ? 800 : tier === "Eco" ? 150 + slot * 150 : tier === "Force Buy" ? 1600 + slot * 180 : 3050 + slot * 150;
+  const armor = !pistol;
+  const helmet = tier === "Full Buy";
+  const support = role === "IGL" || role === "Lurker" || role === "Support";
+  const grenades = tier === "Full Buy" ? support ? ["Flash", "Smoke"] : role === "Rifler" ? ["HE"] : ["Flash"] : tier === "Force Buy" && support ? ["Flash"] : [];
+  return { money, weapon, armor, helmet, grenades };
+};
 var p = (x, y) => ({ x, y });
 var toRoute = (points) => points.map(([x, y]) => p(x, y));
 var buildNavGraph = (...routes) => {
@@ -1126,6 +1146,12 @@ var createAgent = (player, side, map, index, slotId) => {
     moving: true,
     holding: false,
     alive: true,
+    hp: 100,
+    money: 800,
+    weapon: side === "t" ? "Glock-18" : "USP-S",
+    armor: false,
+    helmet: false,
+    grenades: [],
     sweep: index * 1.9,
     alert: null,
     alertUntil: 0,
@@ -1310,6 +1336,11 @@ var createRadarRound = (map, ours, theirs, swapSides, round, options = {}) => {
     ...padRoster(ours).map((player, index) => createAgent(player, ourSide, map, index, slotKey("us", index))),
     ...padRoster(theirs).map((player, index) => createAgent(player, theirSide, map, index, slotKey("them", index)))
   ].sort((first, second) => first.side === second.side ? first.id.localeCompare(second.id) : first.side === "ct" ? -1 : 1);
+  agents.forEach((agent, index) => {
+    const label = agent.side === ourSide ? options.economy?.ours ?? "Full Buy" : options.economy?.theirs ?? "Full Buy";
+    const row = Number.parseInt(agent.id.split("-")[1] ?? "", 10);
+    Object.assign(agent, radarHudLoadout(agent.side, agent.role, label, Number.isFinite(row) ? row : index));
+  });
   const tAgents = agents.filter((agent) => agent.side === "t");
   const defaultSite = executeSiteFor(agents, map);
   const executeSite = chooseExecuteSite(memory, defaultSite);
@@ -2560,6 +2591,7 @@ var advanceRadar = (state, map, ours, theirs, economy, tactic, swapSides = false
         event = behind ? `${winner.name} catches ${loser.name} from behind \xB7 FLANK.` : `${winner.name} punishes ${loser.name} outside their cone.`;
       }
       loser.alive = false;
+      loser.hp = 0;
       markers.push({ id: `${now}-${loser.id}`, x: loser.x, y: loser.y, side: loser.side, name: loser.name });
       const assist = utilityAssist(agents, winner, loser, fires, roundElapsed);
       const tradeKill = tradeActive(winner, loser);
@@ -3526,7 +3558,7 @@ function runLeagueReplay(input, matchup) {
     };
     const rng = radarRngFor(seed, round);
     const tCoachTactical = homeSide === "t" ? homeSnap.coachTactical : awaySnap.coachTactical;
-    let state = createRadarRound(map, home, away, swapSides, round, { memory, ctAdaptation, coachTactical: tCoachTactical });
+    let state = createRadarRound(map, home, away, swapSides, round, { memory, ctAdaptation, coachTactical: tCoachTactical, economy });
     let now = 0;
     for (let step = 0; step < 6e3 && state.respawnAt === null; step += 1) {
       state = advanceRadar(state, map, home, away, economy, tactic, swapSides, 250, rng, powerContext, now);

@@ -33,13 +33,16 @@ import {
   formatClock,
   MAX_KILLS,
   padRoster,
+  radarHudLoadout,
   radarMapById,
   radarRngFor,
   ROUND_MS,
   slotKey,
   stanceBeats,
+  type Agent,
   type RadarDuelist,
   type RadarEconomy,
+  type RadarHudGrenade,
   type RadarMapId,
   type RadarPowerContext,
   type RadarRoundResult,
@@ -68,6 +71,32 @@ function WeaponGlyph({ weapon }: { weapon: Weapon }) {
   if (weapon === 'Desert Eagle' || weapon === 'USP-S' || weapon === 'Glock-18') return <svg viewBox="0 0 24 12" aria-hidden="true"><path d="M3 4h11v3H9l-2 4H4z" /><path d="M14 5h4" /></svg>;
   return <svg viewBox="0 0 24 12" aria-hidden="true"><path d="M2 4h14l3 2-2 3h-5l-2 2H7L6 8H2z" /><path d="M8 8v3" /><path d="M18 6h4" /></svg>;
 }
+
+const ArmorGlyph = () => (
+  <svg className="radar-hud-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l8 3v6c0 5-3.4 9-8 11-4.6-2-8-6-8-11V5z" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" /></svg>
+);
+const HelmetGlyph = () => (
+  <svg className="radar-hud-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14a8 8 0 0 1 16 0v3H4z" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" /><path d="M4 14h16" fill="none" stroke="currentColor" strokeWidth="2" /></svg>
+);
+const GrenadeGlyph = ({ kind }: { kind: RadarHudGrenade }) => {
+  if (kind === 'Flash') return <svg className="radar-hud-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="6" fill="none" stroke="currentColor" strokeWidth="2" /><path d="M12 7V3M7 8L5 6M17 8l2-2M4 13H2M22 13h-2" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>;
+  if (kind === 'Smoke') return <svg className="radar-hud-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18a4 4 0 0 1 0-8 5 5 0 0 1 9.5-1.5A3.5 3.5 0 0 1 18 18z" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" /></svg>;
+  return <svg className="radar-hud-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="14" r="6" fill="none" stroke="currentColor" strokeWidth="2" /><path d="M15 7l3-3M14 4h4v4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>;
+};
+function HudWeapon({ weapon }: { weapon: Weapon }) {
+  const src = KILLFEED_ICONS[weapon];
+  return <span className="radar-hud-weapon-icon" title={weapon}>{src ? <img src={src} alt={weapon} draggable={false} /> : <WeaponGlyph weapon={weapon} />}</span>;
+}
+type RadarHudRow = {
+  agent: Agent;
+  hp: number;
+  money: number;
+  weapon: Weapon;
+  armor: boolean;
+  helmet: boolean;
+  grenades: RadarHudGrenade[];
+};
+const HUD_WEAPONS: Weapon[] = ['AWP', 'AK-47', 'M4A1-S', 'Desert Eagle', 'USP-S', 'Glock-18', 'Knife'];
 
 
 const conePath = (range = 18, halfAngle = 33): string => {
@@ -298,7 +327,7 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
     const totals = ledgerTotals(ledger);
     const restoredTab = totals.size ? totals : savedTab;
     initial.current = {
-      state: saved ? syncRadarNames(saved.state, ourRoster, theirRoster) : createRadarRound(map, ourRoster, theirRoster, swapSides, round),
+      state: saved ? syncRadarNames(saved.state, ourRoster, theirRoster) : createRadarRound(map, ourRoster, theirRoster, swapSides, round, { economy: economyRef.current }),
       tab: restoredTab && restoredTab.size ? restoredTab : null,
       ledger,
     };
@@ -337,7 +366,7 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
     const carry = previous && previousKey.startsWith(`${mapId}|`) && (previous.round < round || sameRound)
       ? { memory: previous.memory, ctAdaptation: previous.ctAdaptation, coachTactical: tCoachRef.current }
       : { coachTactical: tCoachRef.current };
-    const fresh = createRadarRound(radarMapById(mapId), rosterRef.current.ours, rosterRef.current.theirs, swapSides, round, carry);
+    const fresh = createRadarRound(radarMapById(mapId), rosterRef.current.ours, rosterRef.current.theirs, swapSides, round, { ...carry, economy: economyRef.current });
     stateRef.current = fresh;
     setState(fresh);
   }, [mapId, round, seed, swapSides, rosterKey]);
@@ -625,6 +654,59 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
     { key: 'them', label: opponentName, side: (swapSides ? 'ct' : 't') as Side, rows: tabRows(theirRoster, swapSides ? 'ct' : 't') },
   ];
 
+  // Display-only side HUD rows: HP, money, weapon, armor and grenades.
+  const hudRows = (side: Side): RadarHudRow[] => state.agents
+    .filter((agent) => agent.side === side)
+    .sort((first, second) => String(first.slotId ?? first.id).localeCompare(String(second.slotId ?? second.id)))
+    .map((agent, index) => {
+      const fallback = radarHudLoadout(side, agent.role, side === ourSide ? economy.ours : economy.theirs, index);
+      const alive = Boolean(agent.alive);
+      const savedWeapon = agent.weapon as Weapon | undefined;
+      const savedGrenades = agent.grenades as RadarHudGrenade[] | undefined;
+      return {
+        agent,
+        hp: alive ? (Number.isFinite(Number(agent.hp)) ? Math.max(0, Math.min(100, Math.round(Number(agent.hp)))) : 100) : 0,
+        money: Number.isFinite(Number(agent.money)) ? Math.max(0, Math.round(Number(agent.money))) : fallback.money,
+        weapon: savedWeapon && HUD_WEAPONS.includes(savedWeapon) ? savedWeapon : fallback.weapon,
+        armor: typeof agent.armor === 'boolean' ? agent.armor : fallback.armor,
+        helmet: typeof agent.helmet === 'boolean' ? agent.helmet : fallback.helmet,
+        grenades: Array.isArray(savedGrenades) ? savedGrenades : fallback.grenades,
+      };
+    });
+  const hudCard = (row: RadarHudRow, side: Side) => {
+    const alive = Boolean(row.agent.alive);
+    const name = row.agent.name;
+    return (
+      <div key={row.agent.id} className={`radar-hud-card ${side}${alive ? '' : ' is-dead'}`}>
+        <div className="radar-hud-top">
+          {side === 'ct' ? <>
+            <span className="radar-hud-name" title={name}>{name}</span>
+            <span className="radar-hud-vitals"><b className="radar-hud-hp">{row.hp}</b><span className="radar-hud-money">${row.money}</span></span>
+          </> : <>
+            <span className="radar-hud-vitals"><span className="radar-hud-money">${row.money}</span><b className="radar-hud-hp">{row.hp}</b></span>
+            <span className="radar-hud-name" title={name}>{name}</span>
+          </>}
+        </div>
+        <div className="radar-hud-bar" aria-hidden="true"><i style={{ width: `${row.hp}%` }} /></div>
+        <div className="radar-hud-bottom">
+          {!alive ? <span className="radar-hud-eliminated">eliminated</span> : side === 'ct' ? <>
+            <HudWeapon weapon={row.weapon} />
+            <span className="radar-hud-gear">
+              {row.armor && <span title="Kevlar"><ArmorGlyph /></span>}
+              {row.helmet && <span title="Helmet"><HelmetGlyph /></span>}
+            </span>
+          </> : <>
+            <span className="radar-hud-gear">
+              {row.armor && <span title="Kevlar"><ArmorGlyph /></span>}
+              {row.helmet && <span title="Helmet"><HelmetGlyph /></span>}
+              {row.grenades.map((grenade, grenadeIndex) => <span key={`${grenade}-${grenadeIndex}`} title={grenade}><GrenadeGlyph kind={grenade} /></span>)}
+            </span>
+            <HudWeapon weapon={row.weapon} />
+          </>}
+        </div>
+      </div>
+    );
+  };
   const now = Date.now();
   const roundRemaining = Math.max(0, ROUND_MS - state.roundElapsed);
   const c4Remaining = state.c4 ? Math.max(0, C4_FUSE_MS - (state.roundElapsed - state.c4.plantedElapsed)) : 0;
@@ -638,6 +720,12 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
         <span className="radar-round">ROUND {Math.min(round, 24)}</span>
         <button className="sound-toggle radar-sound-toggle" onClick={toggleRadarMute} title={muted ? 'Radar sound off – click to unmute' : 'Radar sound on – click to mute'} aria-label={muted ? 'Unmute radar sound' : 'Mute radar sound'} aria-pressed={muted}>{muted ? <VolumeX size={13} /> : <Volume2 size={13} />}</button>
       </div>
+      <div className="radar-stage">
+        <aside className="radar-hud radar-hud-ct" aria-label="Counter-Terrorist players">
+          <div className="radar-hud-head"><i className="legend-dot ct" /> CT</div>
+          {hudRows('ct').map((row) => hudCard(row, 'ct'))}
+        </aside>
+        <div className="radar-center">
       <div className="radar-map-wrap">
         <div className={`radar-clock ${state.c4 ? 'is-c4' : ''}`} role="timer" aria-live="off">
           {state.c4
@@ -813,6 +901,12 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
             <text textAnchor="middle" y="5.4">N</text>
           </g>
         </svg>
+      </div>
+        </div>
+        <aside className="radar-hud radar-hud-t" aria-label="Terrorist players">
+          <div className="radar-hud-head">T <i className="legend-dot t" /></div>
+          {hudRows('t').map((row) => hudCard(row, 't'))}
+        </aside>
       </div>
       <div className="radar-foot">
         <div className="radar-legend">
