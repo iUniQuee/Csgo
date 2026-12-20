@@ -52,6 +52,12 @@ import {
 export type { RadarDuelist, RadarEconomy, RadarMapId, RadarRoundResult, RadarTactic } from '../radarEngine';
 
 
+const KILLFEED_ICONS: Partial<Record<Weapon, string>> = {
+  AWP: '/killfeed/awp.png',
+  'AK-47': '/killfeed/ak47.png',
+  'Desert Eagle': '/killfeed/deagle.png',
+};
+
 function WeaponGlyph({ weapon }: { weapon: Weapon }) {
   if (weapon === 'Knife') return <svg viewBox="0 0 24 12" aria-hidden="true"><path d="M3 9l12-6 5 1-8 5z" /><path d="M3 9l3 2" /></svg>;
   if (weapon === 'AWP') return <svg viewBox="0 0 24 12" aria-hidden="true"><path d="M2 6h15" /><path d="M13 3v6" /><path d="M18 6h4" /><path d="M7 6v3" /></svg>;
@@ -637,9 +643,13 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
         <div className="radar-kill-feed" aria-live="polite">
           {state.kills.slice(0, MAX_KILLS).map((kill) => (
             <div className={`radar-feed-kill from-${kill.killerSide}`} key={kill.id}>
-              <b>{kill.killer}</b>
-              <span className={`radar-feed-weapon ${kill.weapon === 'AWP' ? 'is-awp' : ''}`} title={kill.weapon}><WeaponGlyph weapon={kill.weapon} /></span>
-              <b className="victim">{kill.victim}</b>
+              <span className={`radar-feed-player killer ${kill.killerSide}`} title={kill.killer}>{kill.killer}</span>
+              <span className={`radar-feed-weapon ${kill.weapon === 'AWP' ? 'is-awp' : ''}`} title={kill.weapon}>
+                {KILLFEED_ICONS[kill.weapon]
+                  ? <img src={KILLFEED_ICONS[kill.weapon]} alt={kill.weapon} draggable={false} />
+                  : <WeaponGlyph weapon={kill.weapon} />}
+              </span>
+              <span className={`radar-feed-player victim ${kill.victimSide}`} title={kill.victim}>{kill.victim}</span>
             </div>
           ))}
         </div>

@@ -3079,45 +3079,65 @@ body { -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
   display: flex;
   width: min(42%, 255px);
   flex-direction: column;
-  gap: .2rem;
+  align-items: flex-end;
+  gap: 6px;
   pointer-events: none;
 }
 .radar-feed-kill {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: .34rem;
+  gap: 2px;
+  max-width: 100%;
+  min-width: 0;
   overflow: hidden;
-  border-radius: .3rem;
-  background: linear-gradient(90deg, rgba(2, 6, 23, .12), rgba(2, 6, 23, .8));
-  padding: .16rem .35rem;
+  border: 2px solid rgba(117, 117, 117, .15);
+  border-radius: 4px;
+  background: rgba(117, 117, 117, .1);
+  padding: 3px 6px;
+  line-height: 18px;
+  font-size: 15px;
+  font-weight: normal;
+  text-align: right;
   animation: radarFeedIn .22s ease-out;
 }
-.radar-feed-kill b {
+.radar-feed-kill:nth-child(n+4) { opacity: .58; }
+.radar-feed-kill:nth-child(n+6) { display: none; }
+.radar-feed-player {
+  min-width: 0;
   max-width: 42%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: .54rem;
-  font-weight: 800;
-  color: #bfdbfe;
+  font-family: 'Rajdhani', sans-serif;
+  font-size: .62rem;
+  font-weight: 700;
+  margin: 0 2px;
+  vertical-align: middle;
 }
-.radar-feed-kill.from-t b { color: #fdba74; }
-.radar-feed-kill b.victim { color: #cbd5e1; }
-.radar-feed-kill:nth-child(n+4) { opacity: .58; }
-.radar-feed-kill:nth-child(n+6) { display: none; }
+.radar-feed-player.ct { color: #ff2c2c; }
+.radar-feed-player.t { color: #5871ff; }
+.radar-feed-player.killer.ct { padding-left: 2px; }
+.radar-feed-player.killer.t { padding-right: 4px; }
 .radar-feed-weapon {
   display: inline-flex;
-  height: 13px;
-  width: 22px;
   flex: none;
   align-items: center;
   justify-content: center;
+  margin: 0 3px;
   color: #cbd5e1;
+  vertical-align: middle;
+}
+.radar-feed-weapon img {
+  display: block;
+  height: 12px;
+  width: auto;
+  border: none;
+  outline: none;
 }
 .radar-feed-weapon svg {
-  height: 9px;
-  width: 18px;
+  height: 10px;
+  width: 20px;
   fill: none;
   stroke: currentColor;
   stroke-width: 1.35;
@@ -3178,7 +3198,8 @@ body { -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
 @media (max-width: 720px) {
   .radar-map-wrap { padding-top: 2.2rem; }
   .radar-kill-feed { width: 46%; }
-  .radar-feed-kill b { font-size: .48rem; }
+  .radar-feed-player { font-size: .52rem; }
+  .radar-feed-weapon img { height: 10px; }
   .radar-clock b { font-size: .78rem; }
   .arena-round-history-label { display: none; }
 }
