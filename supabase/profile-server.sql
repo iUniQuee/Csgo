@@ -134,6 +134,8 @@ declare
   v_daily_claim_at bigint;
   v_icon_pity integer;
   v_rewarded_level integer;
+  v_server_saved_at text;
+  v_client_saved_at text;
 begin
   if v_uid is null then
     raise exception using errcode = 'P0001', message = 'UNAUTHORIZED';
@@ -158,6 +160,34 @@ begin
   end if;
 
   v_save := case when jsonb_typeof(v_client -> 'saveData') = 'object' then v_client -> 'saveData' else '{}'::jsonb end;
+
+  -- A stale tab (older savedAt) must never overwrite a newer cloud save.
+  v_server_saved_at := v_profile.save_data ->> 'savedAt';
+  v_client_saved_at := v_save ->> 'savedAt';
+  if coalesce(v_server_saved_at, '') ~ '^[0-9]+$'
+     and coalesce(v_client_saved_at, '') ~ '^[0-9]+$'
+     and (v_client_saved_at)::bigint < (v_server_saved_at)::bigint - 2000 then
+    insert into public.profile_security_flags (user_id, kind, detail)
+    values (
+      v_uid,
+      'stale_save',
+      jsonb_build_object(
+        'clientSavedAt', (v_client_saved_at)::bigint,
+        'serverSavedAt', (v_server_saved_at)::bigint
+      )
+    );
+    return jsonb_build_object(
+      'ok', true,
+      'stale', true,
+      'coins', greatest(0, coalesce(v_profile.coins, 0)),
+      'flagged', false,
+      'freePacks', case when jsonb_typeof(v_profile.free_packs) = 'array' then v_profile.free_packs else '[]'::jsonb end,
+      'dailyClaimAt', greatest(0, coalesce(v_profile.daily_claim_at, 0)),
+      'iconPity', greatest(0, least(30, coalesce(v_profile.icon_pity, 0))),
+      'rewardedLevel', greatest(1, coalesce(v_profile.rewarded_level, 1))
+    );
+  end if;
+
   v_cards := case
     when jsonb_typeof(v_client -> 'ownedCards') = 'array' then v_client -> 'ownedCards'
     when jsonb_typeof(v_save -> 'owned') = 'array' then v_save -> 'owned'
@@ -255,6 +285,7 @@ begin
 
   return jsonb_build_object(
     'ok', true,
+    'stale', false,
     'coins', v_coins,
     'flagged', v_flagged,
     'freePacks', v_free_packs,
@@ -2222,10 +2253,10 @@ begin
 
   v_base_price := case p_pack_id
     when 'daily' then 0
-    when 'starter' then 1000
-    when 'prime' then 1800
-    when 'wonderkid' then 3800
-    when 'legend' then 22000
+    when 'starter' then 1500
+    when 'prime' then 4000
+    when 'wonderkid' then 7500
+    when 'legend' then 25000
     else null
   end;
   if v_base_price is null then

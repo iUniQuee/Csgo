@@ -3426,6 +3426,8 @@ function App() {
   const coinReasonRef = useRef<{ reason: CoinReason; ref: string | null } | null>(null);
   const coinReasonStampRef = useRef(0);
   const saveErrorToastRef = useRef(false);
+  const forceCloudRestoreRef = useRef(false);
+  const [cloudRestoreNonce, setCloudRestoreNonce] = useState(0);
   const levelRewardClaimRef = useRef(false);
   /** Every balance change names its ledger reason before the save reads it. */
   const setCoins = useCallback((next: number | ((current: number) => number), reason: CoinReason = 'other', ref?: string): void => {
@@ -3931,13 +3933,16 @@ function App() {
     if (!hydrated || !cloudUserId) return;
     const userId = cloudUserId;
     let active = true;
+    // A stale save rejection forces a clean reload of the server club.
+    const forceRestore = forceCloudRestoreRef.current;
+    forceCloudRestoreRef.current = false;
     void loadCloudProfile(userId).then(async (remote) => {
       if (!active) return;
       if (!remote) { setCloudReadyFor(userId); return; }
       // If this device was offline and has newer changes, keep them and let the
       // autosave below push them back up instead of clobbering the local club.
       const localSavedAt = localSaveAtRef.current;
-      if (localSavedAt > 0 && localSavedAt >= remote.updatedAt) {
+      if (!forceRestore && localSavedAt > 0 && localSavedAt >= remote.updatedAt) {
         setCloudSync('synced');
         setCloudReadyFor(userId);
         return;
@@ -4141,7 +4146,7 @@ function App() {
       setToast(t('Cloud save loaded from Supabase.'));
     });
     return () => { active = false; };
-  }, [hydrated, cloudUserId]);
+  }, [hydrated, cloudUserId, cloudRestoreNonce]);
 
   // One instanceId is one saved card: keep the first row and drop accidental
   // copies, so the collection and drop history cannot show the same card twice.
@@ -5071,6 +5076,18 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
       if (packBusyRef.current) return;
       void (async () => {
         const saved = await saveCloudProfile(userId, snapshot);
+        // A stale tab must not overwrite a newer cloud save: reload the server club.
+        if (saved.ok && saved.stale) {
+          if (!cancelled) {
+            setToast(t('This tab was out of date. The newest cloud save was loaded.'));
+            forceCloudRestoreRef.current = true;
+            localSaveAtRef.current = 0;
+            setCloudSync('synced');
+            setCloudReadyFor(null);
+            setCloudRestoreNonce((value) => value + 1);
+          }
+          return;
+        }
         // The trigger already cleared these columns; drop the local copy only
         // when no newer coin change arrived while the save was in flight.
         if (saved.ok && coinReasonStampRef.current === coinStamp) coinReasonRef.current = null;

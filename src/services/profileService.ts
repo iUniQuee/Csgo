@@ -162,7 +162,7 @@ export async function loadCloudProfile(userId: string): Promise<CloudProfile | n
 }
 
 export type CloudProfileSaveResult =
-  | { ok: true; coins: number; flagged: boolean; freePacks: string[]; dailyClaimAt: number; iconPity: number; rewardedLevel: number }
+  | { ok: true; stale: boolean; coins: number; flagged: boolean; freePacks: string[]; dailyClaimAt: number; iconPity: number; rewardedLevel: number }
   | { ok: false; code: string; message: string };
 
 /**
@@ -211,7 +211,7 @@ export async function saveCloudProfile(userId: string, snapshot: CloudProfileSav
       report('[profiles] Could not save to the cloud. Did you run supabase/profile-server.sql?', error);
       return result;
     }
-    const row = data && typeof data === 'object' ? data as { ok?: unknown; coins?: unknown; flagged?: unknown; freePacks?: unknown; dailyClaimAt?: unknown; iconPity?: unknown; rewardedLevel?: unknown } : null;
+    const row = data && typeof data === 'object' ? data as { ok?: unknown; stale?: unknown; coins?: unknown; flagged?: unknown; freePacks?: unknown; dailyClaimAt?: unknown; iconPity?: unknown; rewardedLevel?: unknown } : null;
     const coins = Number(row?.coins);
     if (!row || row.ok !== true || !Number.isFinite(coins)) {
       report('[profiles] The save RPC returned an invalid result.', data);
@@ -219,6 +219,7 @@ export async function saveCloudProfile(userId: string, snapshot: CloudProfileSav
     }
     return {
       ok: true,
+      stale: row.stale === true,
       coins: Math.max(0, Math.floor(coins)),
       flagged: Boolean(row.flagged),
       freePacks: Array.isArray(row.freePacks) ? row.freePacks.filter((entry): entry is string => typeof entry === 'string') : [],
