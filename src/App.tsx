@@ -486,17 +486,22 @@ const cardPower = (card: { ovr: number; aim: number; rfl: number; sns: number; c
   // saves whose counters already hit the cap unlock the bonus on first render.
   const traits = card.myPro ? [...new Set([...(card.myProTraits ?? []), ...myProTraitsFor(card)])] : [];
   const mastery = card.myPro ? myProTraitBonuses(traits) : { aim: 0, rfl: 0, sns: 0, clt: 0 };
+  const aim = Math.min(99, card.aim + bonus + mastery.aim);
+  const rfl = Math.min(99, card.rfl + bonus + mastery.rfl);
+  const sns = Math.min(99, card.sns + bonus + mastery.sns);
+  const clt = Math.min(99, card.clt + bonus + mastery.clt);
   return {
-    ovr: Math.min(99, card.ovr + bonus),
-    aim: Math.min(99, card.aim + bonus + mastery.aim),
-    rfl: Math.min(99, card.rfl + bonus + mastery.rfl),
-    sns: Math.min(99, card.sns + bonus + mastery.sns),
-    clt: Math.min(99, card.clt + bonus + mastery.clt),
+    // A MY PRO card's OVR is the average of its four displayed stats.
+    ovr: card.myPro ? Math.min(99, Math.round((aim + rfl + sns + clt) / 4)) : Math.min(99, card.ovr + bonus),
+    aim,
+    rfl,
+    sns,
+    clt,
   };
 };
 /** The tag an owned card shows, read from the rating on its face. */
 const ownedCardTag = (card: OwnedCard): CardTag =>
-  cardTagForCard({ ovr: card.myPro ? card.ovr : cardPower(card).ovr, myPro: card.myPro, oneOfOne: card.oneOfOne, rarity: card.rarity, serial: card.serial });
+  cardTagForCard({ ovr: cardPower(card).ovr, myPro: card.myPro, oneOfOne: card.oneOfOne, rarity: card.rarity, serial: card.serial });
 const MY_PRO_MIN_LEVEL = 5;
 const MARKET_MIN_LEVEL = 6;
 const MY_PRO_MAX_RANK = 49;
@@ -2815,7 +2820,7 @@ const refreshOwnedCard = (card: OwnedCard): OwnedCard => {
  */
 const LEGACY_PULL_SOURCE = 'Legacy club pull';
 /** MY PRO cards are club-made, so their certificate never claims a pack pull. */
-const MY_PRO_PACK_SOURCE = 'MY PRO · LV 5 Үүсгэсэн';
+const MY_PRO_PACK_SOURCE = 'MY PRO - CREATED AT LV 5';
 const withCardOrigin = (card: OwnedCard, puller: string, packSource: string, pulledAt = Date.now()): OwnedCard => ({
   ...card,
   pulledBy: card.pulledBy || puller || 'Manager',
@@ -6625,10 +6630,6 @@ function CoachInspectModal({ coach, onClose, action, evolution, save, pull }: { 
             footerLabel={t('COACH OFFICIAL CARD')}
             rarity={CARD_BACK_RARITY_LABELS[coachTierFor(coach.ovr)] ?? coachTierFor(coach.ovr).toUpperCase()}
             accent={CARD_BACK_RARITY_COLORS[coachTierFor(coach.ovr)] ?? forOvr(coach.ovr).color}
-            stats={[
-              { label: t('CHEM'), value: `+${coach.chemBonus}` },
-              { label: t('TACTICAL'), value: `+${coach.tacticalBonus}` },
-            ]}
             career={[
               { label: 'STARS', value: `★${stars}` },
               { label: 'WINS', value: wins },
@@ -6892,8 +6893,8 @@ function MyProPhotoButton({ photo, onChange, className = '' }: { photo?: string;
   };
   return <div className={`mypro-photo-actions ${className}`}>
     <input ref={inputRef} className="mypro-photo-input" type="file" accept="image/*" onChange={(event) => void pick(event)} />
-    <button type="button" className="outline-button mypro-photo-button" disabled={busy} onClick={() => inputRef.current?.click()}>📷 {busy ? t('Processing photo...') : photo ? t('Change Photo') : t('Upload Photo')}</button>
-    {photo && !busy && <button type="button" className="league-ghost mypro-photo-remove" onClick={() => onChange(null)}>{t('Remove photo')}</button>}
+    <button type="button" className="outline-button mypro-photo-button" disabled={busy} onClick={() => inputRef.current?.click()}>📷 {busy ? t('PROCESSING PHOTO...') : photo ? t('CHANGE PHOTO') : t('UPLOAD PHOTO')}</button>
+    {photo && !busy && <button type="button" className="league-ghost mypro-photo-remove" onClick={() => onChange(null)}>{t('REMOVE PHOTO')}</button>}
     {error && <small className="mypro-photo-error">{error}</small>}
   </div>;
 }
@@ -6914,7 +6915,7 @@ function MyProPanel({ card, managerLevel, onCreate, onInspect, onAbsorb, onPhoto
     <div className="mypro-panel-copy">
       <div className="eyebrow orange">{t('MY PRO')}</div>
       {card ? <>
-        <h3>{card.name} <span>OVR {card.ovr}</span></h3>
+        <h3>{card.name} <span>OVR {power?.ovr ?? card.ovr}</span></h3>
         <p>{t('Permanent · Non-tradable')} · {t('RANK')} {rank + 1}/50 · {t('MY PRO progression')}</p>
         <div className="mypro-stat-strip"><span>AIM <b>{power?.aim}</b></span><span>RFL <b>{power?.rfl}</b></span><span>SNS <b>{power?.sns}</b></span><span>CLT <b>{power?.clt}</b></span></div>
         <div className="mypro-progress"><div><i style={{ width: `${progress}%` }} /></div><small>{rank >= MY_PRO_MAX_RANK ? t('MAX OVR') : `${t('Next rank')} +${(need - inRank).toLocaleString()} XP`} · {Math.max(0, Math.floor(Number(card.myProXp) || 0)).toLocaleString()} XP</small></div>
@@ -6932,12 +6933,12 @@ function MyProPanel({ card, managerLevel, onCreate, onInspect, onAbsorb, onPhoto
           return <span key={rule.id} className={`${active ? 'active' : ''} ${maxed ? 'maxed' : ''}`} title={`${t(rule.id)} · ${value}/${rule.target}`}><i>{maxed ? '✅' : active ? '★' : '○'}</i>{t(rule.id)}<b>{maxed ? t('MAX') : `${value}/${rule.target}`}</b></span>;
         })}</div>
         {onPhotoChange && <MyProPhotoButton photo={card.myProPhoto} onChange={onPhotoChange} />}
-        <div className="mypro-actions"><button type="button" className="primary-button mypro-action" onClick={onInspect}>{t('View My Pro')}</button>{onAbsorb && <button type="button" className="outline-button mypro-absorb" onClick={onAbsorb}>{t('Absorb Fodder')}</button>}</div>
+        <div className="mypro-actions"><button type="button" className="primary-button mypro-action" onClick={onInspect}>{t('VIEW MY PRO')}</button>{onAbsorb && <button type="button" className="outline-button mypro-absorb" onClick={onAbsorb}>{t('ABSORB FODDER')}</button>}</div>
       </> : <>
-        <h3>{unlocked ? t('Create My Pro') : t('MY PRO')}</h3>
+        <h3>{unlocked ? t('CREATE MY PRO') : t('MY PRO')}</h3>
         <p>{unlocked ? t('Create one permanent card of yourself, stamped with your club name and crest.') : t('Your own permanent card unlocks at Manager Level 5.')}</p>
         {!unlocked && <div className="mypro-level-lock">🔒 {t('LV 5 шаардлагатай')} · {managerLevel}/5</div>}
-        <button type="button" className="primary-button mypro-action" disabled={!unlocked} onClick={onCreate}>{unlocked ? t('✨ Create My Pro') : t('🔒 MY PRO (Unlocks at Manager LV 5)')}</button>
+        <button type="button" className="primary-button mypro-action" disabled={!unlocked} onClick={onCreate}>{unlocked ? t('✨ CREATE MY PRO') : t('🔒 MY PRO (Unlocks at Manager LV 5)')}</button>
       </>}
     </div>
   </section>;
@@ -6958,10 +6959,10 @@ function MyProCreationModal({ profile, managerLevel, onCreate, onClose }: { prof
   };
   const unlocked = managerLevel >= MY_PRO_MIN_LEVEL;
   return <ModalPortal><div className="league-overlay mypro-create-overlay" onClick={onClose}>
-    <div className="mypro-create-modal" role="dialog" aria-modal="true" aria-label={t('Create My Pro')} onClick={(event) => event.stopPropagation()}>
+    <div className="mypro-create-modal" role="dialog" aria-modal="true" aria-label={t('CREATE MY PRO')} onClick={(event) => event.stopPropagation()}>
       <button className="overlay-close" onClick={onClose} aria-label={t('Close')}><X size={18} /></button>
       <div className="eyebrow orange">{t('MY PRO · ONE PER ACCOUNT')}</div>
-      <h2>{t('Create My Pro')}</h2>
+      <h2>{t('CREATE MY PRO')}</h2>
       <p className="mypro-create-lead">{t('One permanent, non-tradable card. Choose your identity and role — your club crest is stamped on it forever.')}</p>
       <div className="mypro-create-layout">
         <div className="mypro-create-form">
@@ -6979,7 +6980,7 @@ function MyProCreationModal({ profile, managerLevel, onCreate, onClose }: { prof
       </div>
       <div className="confirm-actions">
         <button type="button" className="league-ghost" onClick={onClose}>{t('Cancel')}</button>
-        <button type="button" className="primary-button" disabled={!unlocked || !nickname.trim()} onClick={() => onCreate({ nickname, country, role, style })}>{t('Create card')}</button>
+        <button type="button" className="primary-button" disabled={!unlocked || !nickname.trim()} onClick={() => onCreate({ nickname, country, role, style })}>{t('CREATE CARD')}</button>
       </div>
       {!unlocked && <small className="mypro-lock-warning">🔒 {t('LV 5 шаардлагатай')} · {managerLevel}/5</small>}
     </div>
@@ -6997,10 +6998,10 @@ function MyProAbsorbModal({ owned, squad, onAbsorb, onClose }: { owned: OwnedCar
   const totalXp = selectedCards.reduce((sum, card) => sum + myProFodderXp(card.ovr), 0);
   const toggle = (id: string): void => setSelected((current) => current.includes(id) ? current.filter((entry) => entry !== id) : [...current, id]);
   return <ModalPortal><div className="league-overlay mypro-absorb-overlay" onClick={onClose}>
-    <div className="mypro-absorb-modal" role="dialog" aria-modal="true" aria-label={t('Absorb Fodder')} onClick={(event) => event.stopPropagation()}>
+    <div className="mypro-absorb-modal" role="dialog" aria-modal="true" aria-label={t('ABSORB FODDER')} onClick={(event) => event.stopPropagation()}>
       <button className="overlay-close" onClick={onClose} aria-label={t('Close')}><X size={18} /></button>
       <div className="eyebrow orange">{t('MY PRO · CARD SACRIFICE')}</div>
-      <h2>{t('Absorb Fodder')}</h2>
+      <h2>{t('ABSORB FODDER')}</h2>
       <p className="mypro-absorb-lead">{t('Sacrifice spare 40–67 OVR cards outside your squad for permanent MY PRO XP.')}</p>
       {eligible.length ? <>
         <div className="mypro-absorb-toolbar"><button type="button" className="outline-button" onClick={() => setSelected(eligible.map((card) => card.instanceId))}>{t('Select all')}</button><button type="button" className="league-ghost" onClick={() => setSelected([])}>{t('Clear')}</button><span>{eligible.length} {t('eligible cards')}</span></div>
@@ -7013,7 +7014,7 @@ function MyProAbsorbModal({ owned, squad, onAbsorb, onClose }: { owned: OwnedCar
           </button>;
         })}</div>
       </> : <div className="mypro-absorb-empty">♻ {t('No spare 40–67 OVR cards right now.')}</div>}
-      <div className="mypro-absorb-footer"><div><small>{t('Selected')}</small><strong>{selectedCards.length} {t('cards')} · +{totalXp.toLocaleString()} XP</strong></div><button type="button" className="primary-button" disabled={!selectedCards.length} onClick={() => onAbsorb(selectedCards)}>{t('Absorb into MY PRO')}</button></div>
+      <div className="mypro-absorb-footer"><div><small>{t('Selected')}</small><strong>{selectedCards.length} {t('cards')} · +{totalXp.toLocaleString()} XP</strong></div><button type="button" className="primary-button" disabled={!selectedCards.length} onClick={() => onAbsorb(selectedCards)}>{t('ABSORB INTO MY PRO')}</button></div>
     </div>
   </div></ModalPortal>;
 }
@@ -7193,15 +7194,14 @@ const formatCardBackDate = (at?: number): string => {
   if (!at || !Number.isFinite(at) || at <= 0) return '';
   const date = new Date(at);
   if (Number.isNaN(date.getTime())) return '';
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${month}/${day}/${date.getFullYear()}`;
+  const months = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+  return `${months[date.getMonth()]} ${date.getDate()}, ${date.getFullYear()}`;
 };
 
 /** The official card back. Every rarity, including 1 OF 1, MY PRO and coach
  * cards, uses the carbon-fiber certificate structure; 1 OF 1 keeps the
  * gold/black treatment through `.is-one-of-one-back`. */
-function CardBackFace({ serial, oneOfOne = false, topTag = 'CS2 UT', footerLabel, accent = CARD_BACK_RARITY_COLORS.Common, rows, stats, career }: {
+function CardBackFace({ serial, oneOfOne = false, topTag = 'CS2 UT', footerLabel, accent = CARD_BACK_RARITY_COLORS.Common, rows, career }: {
   serial: string;
   oneOfOne?: boolean;
   plainSerial?: boolean;
@@ -7211,7 +7211,6 @@ function CardBackFace({ serial, oneOfOne = false, topTag = 'CS2 UT', footerLabel
   rarity?: string;
   accent?: string;
   rows: Array<{ label: string; value: string | number }>;
-  stats: Array<{ label: string; value: string | number }>;
   career: Array<{ label: string; value: string | number }>;
 }) {
   const { t } = useI18n();
@@ -7234,7 +7233,6 @@ function CardBackFace({ serial, oneOfOne = false, topTag = 'CS2 UT', footerLabel
       <strong className="cb-serial-title">{t('SERIAL')}</strong>
       <span className="cb-serial-number">{serialText}</span>
     </div>
-    <div className={`cb-stats ${stats.length === 2 ? 'is-two' : ''}`}>{stats.map((stat) => <span className="cb-stat" key={stat.label}><small>{t(stat.label)}</small><b>{stat.value}</b></span>)}</div>
     <div className="cb-section cb-owner">
       <h4 className="cb-heading">{t('OWNER INFORMATION')}</h4>
       <div className="cb-rows">{rows.map((row) => <div className="cb-row" key={row.label}><small>{t(row.label)}</small><b>{row.value}</b></div>)}</div>
@@ -7259,14 +7257,14 @@ function CardFlipView({ cardKey, front, back }: { cardKey: string; front: ReactN
   const [flipped, setFlipped] = useState(false);
   useEffect(() => { setFlipped(false); }, [cardKey]);
   return <div className="card-flip-column">
-    <div className={`card-flip-stage ${flipped ? 'is-flipped' : ''}`} title={t('Flip Card')} onClick={() => setFlipped((value) => !value)}>
+    <div className={`card-flip-stage ${flipped ? 'is-flipped' : ''}`} title={t('SHOW CARD BACK')} onClick={() => setFlipped((value) => !value)}>
       <div className="card-flip-inner">
         <div className="card-flip-face is-front" aria-hidden={flipped}>{front}</div>
         <div className="card-flip-face is-back" aria-hidden={!flipped}>{back}</div>
       </div>
     </div>
     <button type="button" className="card-flip-toggle" aria-pressed={flipped} onClick={() => setFlipped((value) => !value)}>
-      <RotateCcw size={12} /> {flipped ? t('Show card front') : t('Flip Card')}
+      <RotateCcw size={12} /> {flipped ? t('SHOW CARD FRONT') : t('SHOW CARD BACK')}
     </button>
   </div>;
 }
@@ -7305,12 +7303,6 @@ function CardInspectModal({ card, slot, onClose, action, album, inspectOnly = fa
   const matchesPlayed = Math.max(cardWins(card.wins), Math.floor(Number(card.matches) || 0));
   const mvpCount = Math.max(0, Math.floor(Number(card.mvps) || 0));
   const editionNote = '';
-  const stats = [
-    { key: 'aim', label: 'AIM', value: power.aim },
-    { key: 'rfl', label: 'RFL', value: power.rfl },
-    { key: 'sns', label: 'SNS', value: power.sns },
-    { key: 'clt', label: 'CLT', value: power.clt },
-  ];
   return <ModalPortal><div className="league-overlay card-inspect-overlay" onClick={onClose}>
     <div className="card-inspect-modal" role="dialog" aria-modal="true" aria-label={`${card.name} card details`} onClick={(event) => event.stopPropagation()}>
       <button className="overlay-close" onClick={onClose} aria-label="Close card details"><X size={18} /></button>
@@ -7326,7 +7318,6 @@ function CardInspectModal({ card, slot, onClose, action, album, inspectOnly = fa
             topTag={isMyPro ? 'MY PRO' : 'CS2 UT'}
             rarity={CARD_BACK_RARITY_LABELS[backTag.name] ?? backTag.name.toUpperCase()}
             accent={isMyPro ? backTag.color : (CARD_BACK_RARITY_COLORS[backTag.name] ?? backTag.color)}
-            stats={stats.map((stat) => ({ label: stat.label, value: stat.value }))}
             career={[
               { label: 'MATCHES', value: matchesPlayed.toLocaleString() },
               { label: 'WINS', value: wins.toLocaleString() },
@@ -7351,7 +7342,6 @@ function CardInspectModal({ card, slot, onClose, action, album, inspectOnly = fa
         {!isMyPro && card.serial && <div className="card-inspect-serial"><span className={card.oneOfOne ? 'serial-stamp one-of-one' : 'serial-stamp'}>{card.serial}</span></div>}
         {!inspectOnly && isMyPro && onPhotoChange && <MyProPhotoButton photo={photo} onChange={(next) => { setPhoto(next ?? undefined); onPhotoChange(next); }} className="card-inspect-photo" />}
         {editionNote && <div className={`card-edition-perk grade-${cardTagForCard({ ...card, ovr: power.ovr }).slug}`}>{editionNote}</div>}
-        <div className="card-inspect-stats">{stats.map((stat) => <span key={stat.key}><small>{stat.label}</small><b>{stat.value}</b></span>)}</div>
         {!inspectOnly && (isMyPro ? <div className="card-inspect-level mypro-inspect-level">
           <div><span>{t('MY PRO progression')} · {t('RANK')} {proRank + 1}/50 <button type="button" className="xp-guide-toggle mypro-xp-toggle" aria-expanded={proXpOpen} aria-label={t('XP breakdown')} title={t('XP breakdown')} onClick={() => setProXpOpen((open) => !open)}>?</button></span><b>{proRank >= MY_PRO_MAX_RANK ? t('MAX OVR') : `${t('Next rank')} ${proInRank}/${proNeed} XP`}</b></div>
           <div className="mypro-progress"><div><i style={{ width: `${proRank >= MY_PRO_MAX_RANK ? 100 : Math.round((proInRank / proNeed) * 100)}%` }} /></div></div>
