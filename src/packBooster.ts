@@ -45,8 +45,8 @@ const storeRoots = new WeakMap<Element, Root>();
 
 /** Replace the old pack artwork in every Store card with FoilPack. */
 function syncStorePacks(): void {
-  document.querySelectorAll('.pack-art .foil-stage').forEach((stage) => {
-    const art = stage.parentElement;
+  document.querySelectorAll('.pack-art .pack-wrapper').forEach((wrapper) => {
+    const art = wrapper.parentElement;
     if (!art) return;
     const product = art.closest('.pack-product');
     const color = product instanceof HTMLElement ? window.getComputedStyle(product).getPropertyValue('--pack-color') : '';
@@ -56,7 +56,7 @@ function syncStorePacks(): void {
     const root = createRoot(mount);
     storeRoots.set(mount, root);
     root.render(createElement(FoilPack, { type }));
-    stage.replaceWith(mount);
+    wrapper.replaceWith(mount);
   });
 }
 
