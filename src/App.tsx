@@ -615,11 +615,9 @@ const myProTraitRules: Array<{ id: MyProTrait; field: 'wins' | 'myProClutches' |
   { id: 'Entry Demon', field: 'myProPicks', target: 250 },
   { id: 'Deadeye', field: 'kills', target: 500 },
 ];
-/** Mastery counters freeze at their cap; the perk bonus is already permanent. */
-const myProTraitCap = (field: 'wins' | 'myProClutches' | 'kills' | 'myProPicks', value: number): number => {
-  const rule = myProTraitRules.find((entry) => entry.field === field);
-  return Math.max(0, Math.min(rule?.target ?? Number.MAX_SAFE_INTEGER, Math.floor(Number(value) || 0)));
-};
+/** Mastery counters keep counting with no upper limit; a trait unlocks once its target is reached. */
+const myProTraitCap = (_field: 'wins' | 'myProClutches' | 'kills' | 'myProPicks', value: number): number =>
+  Math.max(0, Math.floor(Number(value) || 0));
 const myProTraitsFor = (card: Pick<OwnedCard, 'wins' | 'kills' | 'myProClutches' | 'myProPicks'>): MyProTrait[] => myProTraitRules
   .filter((rule) => Math.max(0, Math.floor(Number(card[rule.field]) || 0)) >= rule.target)
   .map((rule) => rule.id);
