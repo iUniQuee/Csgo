@@ -1498,6 +1498,25 @@ export const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelis
   // screen.
   if (state.respawnAt !== null) return state;
 
+  // Elimination rule for every entry state (restored saves included): when no
+  // CT is left the round goes to the T side at once, so no plant or defuse can
+  // continue after all defenders are down.
+  const standingCts = state.agents.filter((agent) => agent.side === 'ct' && agent.alive);
+  const standingTs = state.agents.filter((agent) => agent.side === 't' && agent.alive);
+  if (!standingCts.length || (!standingTs.length && !state.c4)) {
+    const ctWon = standingCts.length > 0;
+    const settled: RadarState = {
+      ...state,
+      winner: ctWon ? 'ct' : 't',
+      defuse: null,
+      respawnAt: now + 1500,
+      event: ctWon
+        ? 'Round secured · all attackers eliminated.'
+        : (state.c4 ? `ALL CTs DOWN · ${state.c4.site} site lost · the C4 is still live.` : 'Round lost · defenders eliminated.'),
+    };
+    return recordRoundOutcome(settled, settled.winner ?? 't');
+  }
+
   const agents = state.agents.map((agent) => ({ ...agent, alert: agent.alert ? { ...agent.alert } : null }));
   const tick = state.tick + 1;
   const roundElapsed = state.roundElapsed + Math.max(0, elapsedMs);
@@ -1560,16 +1579,23 @@ export const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelis
       }
     }
   }
+  // The T who carries the C4, or is walking to recover a dropped C4, must keep
+  // his objective: an AWP shot or the lone-clutch block may not strand him.
+  const lockObjective = (agent: Agent): boolean => agent.side === 't' && !c4 && (agent.carrier || agent.id === bombRescuerId);
   // Rule 3: the carrier does not lead the execute. He holds at the standoff
   // until an entry — or any other living T — has actually opened the site. If
   // he is the last T alive there is nobody left to open it, so he plants.
   if (!c4 && carrierAgent && carrierAgent.staged) {
     const stagedCarrier = carrierAgent;
     const sitePoint = map.sites[stagedCarrier.site];
-    const livingTs = agents.filter((agent) => agent.side === 't' && agent.alive).length;
+    const livingTs = agents.filter((agent) => agent.side === 't' && agent.alive);
+    // Only the entry group opens the site: an AWPer or lurker left alone with
+    // the carrier never walks in, so the carrier plants instead of waiting.
+    const openers = livingTs.filter((agent) => agent.id !== stagedCarrier.id
+      && (agent.execRole === 'entry' || agent.execRole === 'support' || agent.execRole === 'igl'));
     // A teammate who reached the site opens it even if he traded on the spot:
     // his body on the site proves the entry got in, so the bomb may follow.
-    const opened = livingTs <= 1 || agents.some((agent) => agent.side === 't'
+    const opened = livingTs.length <= 1 || openers.length === 0 || agents.some((agent) => agent.side === 't'
       && agent.id !== stagedCarrier.id
       && distance(agent, sitePoint) <= SITE_BREACH_RADIUS);
     if (opened) {
@@ -1713,6 +1739,7 @@ export const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelis
       if (agent.carrier) return; // the carrier follows the site-open / plant rule
       if (rescuer && agent.id === rescuer.id) return; // the rescuer walks to the dropped C4
       const goal = agent.path[agent.path.length - 1];
+      if (drop && goal && distance(goal, drop) <= 1.5) return; // already on the way to the dropped C4
       if (goal && distance(goal, sitePoint) <= PLANT_RADIUS + 2) return;
       const lane = navRoute(map, agent, sitePoint) ?? [{ x: agent.x, y: agent.y }, sitePoint];
       agent.path = lane;
@@ -1777,7 +1804,7 @@ export const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelis
     const hero = live[0];
     if (hero.clt < 70) return;
     // A lone T carrier (or bomb rescuer) must reach the C4, not hunt the duel.
-    if (side === 't' && (hero.carrier || hero.id === bombRescuerId)) return;
+    if (lockObjective(hero)) return;
     hero.silent = true;
     if ((hero.awpRetreatUntil ?? 0) > roundElapsed) return;
     const enemies = agents.filter((agent) => agent.side !== side && agent.alive);
@@ -1882,7 +1909,7 @@ export const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelis
 
     // AWPer: after a shot, or with an enemy inside 10m, fall back to cover.
     // A T carrying the C4, or walking to recover a dropped C4, keeps going.
-    if (agent.role === 'AWPer' && !(agent.side === 't' && !c4 && (agent.carrier || agent.id === bombRescuerId))) {
+    if (agent.role === 'AWPer' && !lockObjective(agent)) {
       const nearestEnemy = agents
         .filter((other) => other.side !== agent.side && other.alive)
         .sort((first, second) => distance(agent, first) - distance(agent, second) || first.id.localeCompare(second.id))[0];
@@ -2484,7 +2511,7 @@ export const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelis
           pair.ct.path = [{ x: pair.ct.x, y: pair.ct.y }];
           pair.ct.waypoint = 1;
         }
-        if (pair.t.role === 'AWPer') {
+        if (pair.t.role === 'AWPer' && !lockObjective(pair.t)) {
           pair.t.awpRetreatUntil = roundElapsed + AWP_RETREAT_MS;
           pair.t.path = [{ x: pair.t.x, y: pair.t.y }];
           pair.t.waypoint = 1;
@@ -2511,7 +2538,7 @@ export const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelis
           // The shot misses: the victim hears it, turns toward the attacker and
           // can only fight back once the attacker is inside its cone.
           attacker.nextShotAt = shotClock + attacker.rechamberMs;
-          if (attacker.role === 'AWPer') {
+          if (attacker.role === 'AWPer' && !lockObjective(attacker)) {
             attacker.awpRetreatUntil = roundElapsed + AWP_RETREAT_MS;
             attacker.path = [{ x: attacker.x, y: attacker.y }];
             attacker.waypoint = 1;
@@ -2526,7 +2553,7 @@ export const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelis
         loser = attackerWins ? victim : attacker;
         weapon = weaponFor(winner, type, rng);
         attacker.nextShotAt = shotClock + attacker.rechamberMs;
-        if (attacker.role === 'AWPer') {
+        if (attacker.role === 'AWPer' && !lockObjective(attacker)) {
           attacker.awpRetreatUntil = roundElapsed + AWP_RETREAT_MS;
           attacker.path = [{ x: attacker.x, y: attacker.y }];
           attacker.waypoint = 1;
