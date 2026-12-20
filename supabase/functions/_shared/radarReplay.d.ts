@@ -45,7 +45,7 @@ export function leagueReplaySeed(input: LeagueReplayInput): number;
 export function replayMapFor(seed: number): LeagueReplayResult['map'];
 export function replayTacticFor(seed: number): LeagueReplayResult['tactic'];
 export function neutralReplaySide(prefix: 'H' | 'A'): ReplaySideSnapshot;
-export function botReplaySide(ovr: number, prefix: 'H' | 'A'): ReplaySideSnapshot | null;
+export function botReplaySide(ovr: number, prefix: 'H' | 'A', clubName?: string | null): ReplaySideSnapshot | null;
 export function profileReplaySide(row: LeagueProfileRow, prefix: 'H' | 'A'): ReplaySideSnapshot | null;
 export function resolveReplaySide(standing: LeagueSideStanding, prefix: 'H' | 'A', getProfile?: (userId: string) => Promise<LeagueProfileRow | null>): Promise<ReplaySideSnapshot>;
 export function resolveReplayMatchup(home: LeagueSideStanding, away: LeagueSideStanding, getProfile?: (userId: string) => Promise<LeagueProfileRow | null>): Promise<ReplayMatchup>;

@@ -19,6 +19,8 @@ export type AutoStandingRow = {
   userId: string | null;
   kind: string | null;
   ovr: number;
+  /** Club name from `league_standings`; bot sides read their real roster by it. */
+  clubName?: string | null;
 };
 
 export type AutoFixtureRow = {

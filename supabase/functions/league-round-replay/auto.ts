@@ -234,8 +234,8 @@ export async function handleLeagueRoundAuto(
             const awayRow = teams.find((team) => team.clubId === pair.awayId);
             const matchup = homeRow && awayRow
               ? await resolveReplayMatchup(
-                { clubId: homeRow.clubId, userId: homeRow.userId, kind: homeRow.kind, ovr: homeRow.ovr },
-                { clubId: awayRow.clubId, userId: awayRow.userId, kind: awayRow.kind, ovr: awayRow.ovr },
+                { clubId: homeRow.clubId, userId: homeRow.userId, kind: homeRow.kind, ovr: homeRow.ovr, clubName: homeRow.clubName ?? null },
+                { clubId: awayRow.clubId, userId: awayRow.userId, kind: awayRow.kind, ovr: awayRow.ovr, clubName: awayRow.clubName ?? null },
                 deps.getClubProfile,
               )
               : undefined;

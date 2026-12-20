@@ -13,6 +13,7 @@
  */
 import { cardTagForCard } from '../data/cardTags';
 import { roleSubStats } from './cardStats';
+import { teamRoster } from '../../supabase/functions/_shared/ecoRosters.js';
 import type { RadarDuelist } from '../radarEngine';
 
 export const LEAGUE_ROLES = ['Entry', 'AWPer', 'IGL', 'Rifler', 'Lurker'] as const;
@@ -49,6 +50,8 @@ export type LeagueSideStanding = {
   userId?: string | null;
   kind?: string | null;
   ovr?: number | null;
+  /** Club name from `league_standings`; bot sides read their real roster by it. */
+  clubName?: string | null;
 };
 
 type CardLike = {
@@ -293,10 +296,31 @@ export const neutralReplaySide = (prefix: 'H' | 'A'): ReplaySideSnapshot => ({
 });
 
 /** The role-shaped five a bot club fields at its published league OVR. */
-export const botReplaySide = (ovr: number, prefix: 'H' | 'A'): ReplaySideSnapshot | null => {
+export const botReplaySide = (ovr: number | null | undefined, prefix: 'H' | 'A', clubName?: string | null): ReplaySideSnapshot | null => {
   const value = finite(ovr);
   if (value === null || value < 40) return null;
   const rating = clamp(Math.round(value), 40, 99);
+  const coachTactical = Math.min(6, Math.max(1, Math.round((rating - 50) / 8)));
+  // A real club plays its real five, with the same names and stats the client
+  // ecosystem derives: `teamRoster` is the exact shared copy of that maths.
+  const name = typeof clubName === 'string' ? clubName.trim() : '';
+  const roster = name ? teamRoster({ name, ovr: rating }) : [];
+  if (roster.length === 5) {
+    const slotFor = (role: string): string => role === 'Support' ? 'Lurker' : role;
+    const pool = [...roster];
+    const players: RadarDuelist[] = LEAGUE_ROLES.map((slot) => {
+      let at = pool.findIndex((player) => slotFor(player.role) === slot);
+      if (at < 0) at = 0;
+      const [player] = pool.splice(at, 1);
+      return { name: player.name, role: player.role, slot, ovr: player.ovr, aim: player.aim, rfl: player.rfl, sns: player.sns, clt: player.clt };
+    });
+    return {
+      source: 'bot',
+      players,
+      chemistry: 60,
+      coachTactical,
+    };
+  }
   const players: RadarDuelist[] = LEAGUE_ROLES.map((role, index) => {
     const line = roleSubStats(rating, role, `${prefix}:bot:${role}:${index}`);
     return { name: `${prefix}${index + 1}`, role, slot: role, ovr: rating, aim: line.aim, rfl: line.rfl, sns: line.sns, clt: line.clt };
@@ -305,7 +329,7 @@ export const botReplaySide = (ovr: number, prefix: 'H' | 'A'): ReplaySideSnapsho
     source: 'bot',
     players,
     chemistry: 60,
-    coachTactical: Math.min(6, Math.max(1, Math.round((rating - 50) / 8))),
+    coachTactical,
   };
 };
 
@@ -391,7 +415,7 @@ export const resolveReplaySide = async (
     }
     return neutralReplaySide(prefix);
   }
-  return botReplaySide(Number(standing.ovr), prefix) ?? neutralReplaySide(prefix);
+  return botReplaySide(standing.ovr ?? null, prefix, standing.clubName ?? null) ?? neutralReplaySide(prefix);
 };
 
 /** Resolves both sides of one fixture for `runLeagueReplay`. */

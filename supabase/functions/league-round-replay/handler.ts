@@ -26,6 +26,7 @@ export type ReplayStanding = {
   user_id: string | null;
   kind: string | null;
   ovr?: number | null;
+  club_name?: string | null;
 };
 
 export type ReplayInput = {
@@ -198,8 +199,8 @@ export async function handleLeagueRoundReplay(
     if (stored) return { status: 200, body: replayFromRow(stored, false) as unknown as Record<string, unknown> };
 
     const matchup = await resolveReplayMatchup(
-      { clubId: homeStanding.club_id, userId: homeStanding.user_id, kind: homeStanding.kind, ovr: homeStanding.ovr },
-      { clubId: awayStanding.club_id, userId: awayStanding.user_id, kind: awayStanding.kind, ovr: awayStanding.ovr },
+      { clubId: homeStanding.club_id, userId: homeStanding.user_id, kind: homeStanding.kind, ovr: homeStanding.ovr, clubName: homeStanding.club_name },
+      { clubId: awayStanding.club_id, userId: awayStanding.user_id, kind: awayStanding.kind, ovr: awayStanding.ovr, clubName: awayStanding.club_name },
       deps.getClubProfile,
     );
     const replay = runLeagueReplay(input, matchup);

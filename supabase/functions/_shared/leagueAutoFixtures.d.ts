@@ -7,6 +7,7 @@ export type AutoStandingRow = {
   userId: string | null;
   kind: string | null;
   ovr: number;
+  clubName?: string | null;
 };
 export type AutoFixtureRow = {
   division: number;

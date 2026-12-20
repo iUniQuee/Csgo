@@ -181,7 +181,7 @@ Deno.serve(async (req: Request) => {
         const rows = await fetchAllPages(async (from, to) => {
           const { data, error } = await admin
             .from('league_standings')
-            .select('division, club_id, user_id, kind, ovr')
+            .select('division, club_id, club_name, user_id, kind, ovr')
             .eq('season', season)
             .eq('day_key', dayKey)
             .order('division', { ascending: true })
@@ -196,6 +196,7 @@ Deno.serve(async (req: Request) => {
           return [{
             division: Math.max(0, Math.min(14, Math.trunc(toNumber(row.division)))),
             clubId,
+            clubName: toText(row.club_name) || null,
             userId: toText(row.user_id) || null,
             kind: toText(row.kind) || null,
             ovr: Math.max(1, Math.min(99, Math.round(toNumber(row.ovr, 50)) || 50)),
@@ -284,7 +285,7 @@ Deno.serve(async (req: Request) => {
     async getStanding(input: ReplayInput, clubId: string): Promise<ReplayStanding | null> {
       const { data, error } = await admin
         .from('league_standings')
-        .select('season, day_key, division, club_id, user_id, kind, ovr')
+        .select('season, day_key, division, club_id, club_name, user_id, kind, ovr')
         .eq('season', input.season)
         .eq('day_key', input.dayKey)
         .eq('division', input.division)
