@@ -897,21 +897,21 @@ const monthsBetween = (from: string, to: string): number => { const diff = month
 const seasonCountdown = (now: number): string => { const remaining = Math.max(0, monthEndAt(now) - now); const days = Math.floor(remaining / 86400000); const hours = Math.floor((remaining % 86400000) / 3600000); return document.documentElement.lang === 'mn' ? `${days}ө ${hours}ц` : `${days}d ${hours}h`; };
 
 const divisionMeta: { name: string; reward: number }[] = [
-  { name: 'Bronze', reward: 1500 },
-  { name: 'Silver', reward: 2500 },
-  { name: 'Gold Nova', reward: 3500 },
-  { name: 'Master Guardian', reward: 5000 },
-  { name: 'Guardian Elite', reward: 7000 },
-  { name: 'Vanguard', reward: 9500 },
-  { name: 'Legendary Eagle', reward: 12000 },
-  { name: 'Supreme Legend', reward: 15000 },
-  { name: 'World Class', reward: 19000 },
-  { name: 'Pro Series', reward: 24000 },
-  { name: 'Eagle Elite', reward: 30000 },
-  { name: 'Prime Division', reward: 38000 },
-  { name: 'Major Elite', reward: 48000 },
-  { name: 'Supreme Elite', reward: 60000 },
-  { name: 'Global Elite', reward: 100000 },
+  { name: 'Silver IV', reward: 1500 },
+  { name: 'Silver Elite', reward: 2500 },
+  { name: 'Silver Elite Master', reward: 3500 },
+  { name: 'Gold Nova I', reward: 5000 },
+  { name: 'Gold Nova II', reward: 7000 },
+  { name: 'Gold Nova III', reward: 9500 },
+  { name: 'Gold Nova Master', reward: 12000 },
+  { name: 'Master Guardian I', reward: 15000 },
+  { name: 'Master Guardian II', reward: 19000 },
+  { name: 'Master Guardian Elite', reward: 24000 },
+  { name: 'Distinguished Master Guardian', reward: 30000 },
+  { name: 'Legendary Eagle', reward: 38000 },
+  { name: 'Legendary Eagle Master', reward: 48000 },
+  { name: 'Supreme Master First Class', reward: 60000 },
+  { name: 'The Global Elite', reward: 100000 },
 ];
 
 // OVR bands mirror the real 1,195-player database, so every division's clubs
