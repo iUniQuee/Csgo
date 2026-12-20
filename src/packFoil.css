@@ -264,6 +264,35 @@
   display: flex;
   justify-content: center;
 }
+/* Custom pack artwork used in the tear step. */
+.pack-tear-pack {
+  position: relative;
+  width: min(16rem, 68vw);
+  flex: 0 0 auto;
+  user-select: none;
+  -webkit-user-select: none;
+  filter: drop-shadow(0 14px 18px rgba(0, 0, 0, .55));
+  transition: transform .22s ease-out;
+}
+.pack-tear-image {
+  display: block;
+  width: 100%;
+  height: auto;
+  pointer-events: none;
+}
+.pack-tear-strip {
+  background-color: transparent;
+  background-repeat: no-repeat;
+  background-position: top left;
+  background-size: 100% auto;
+  border: 0;
+  border-radius: .35rem .35rem 0 0;
+}
+.pack-tear-pack.is-torn .fb-top {
+  transform: translate(9rem, -7rem) rotate(35deg);
+  opacity: 0;
+}
+.pack-tear-pack.is-torn .fb-torn-edge { opacity: .85; }
 .pack-tear-zone {
   position: absolute;
   left: -.5rem;

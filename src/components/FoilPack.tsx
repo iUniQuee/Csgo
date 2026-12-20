@@ -52,6 +52,17 @@ export const packStyleMap: Record<string, FoilPackType> = {
   legendary: 'legendary',
 };
 
+/** Custom pack artwork shown in the tear step, keyed by pack type or id. */
+const PACK_ART_IMAGE: Record<string, string> = {
+  free: '/packs/daily-free.png',
+  daily: '/packs/daily-free.png',
+  starter: '/packs/starter.png',
+  prime: '/packs/prime.png',
+  wonderkid: '/packs/wonderkid.png',
+  legendary: '/packs/legend.png',
+  legend: '/packs/legend.png',
+};
+
 /** Гялгар уут урагдах дуу (Web Audio API). */
 const playTearSound = (): void => {
   try {
@@ -193,11 +204,26 @@ export function PackTearModal({ packType, onTearComplete, onClose }: {
     try { e.currentTarget.releasePointerCapture(e.pointerId); } catch { /* already released */ }
   };
 
+  const image = PACK_ART_IMAGE[packType] ?? PACK_ART_IMAGE.starter;
+  const topStyle: CSSProperties = {
+    transform: isTorn
+      ? 'translate(9rem, -7rem) rotate(35deg)'
+      : `translate(${tearProgress * 0.15}px, ${-tearProgress * 0.12}px) rotate(${tearProgress * 0.08}deg)`,
+    opacity: isTorn ? 0 : 1,
+  };
+
   return (
     <div className="pack-tear-stage">
       <p className="pack-tear-hint">✂ Дээд зураасан дээгүүр зүүнээс баруун тийш чирж урна уу →</p>
       <div className="pack-tear-wrap">
-        <FoilPack type={packType} isModal tearProgress={tearProgress} isTorn={isTorn} />
+        <div className={`pack-tear-pack ${isTorn ? 'is-torn' : ''}`}>
+          <img className="pack-tear-image" src={image} alt="" draggable={false} />
+          <div className="fb-top pack-tear-strip" style={{ ...topStyle, backgroundImage: `url(${image})` }}>
+            <div className="fb-zip"><span>✂</span><span>TEAR HERE</span></div>
+          </div>
+          <div className="fb-tear"><i style={{ width: `${tearProgress}%` }} /></div>
+          <div className="fb-torn-edge" />
+        </div>
         {!isTorn && (
           <div
             ref={tearZoneRef}

@@ -1,14 +1,14 @@
 /**
  * Store foil booster packs and swipe-to-tear opening.
  *
- * The site keeps its own pack catalogue, prices, card logic and reveal flow.
- * This module only swaps the pack artwork for the metallic FoilPack and adds
- * the tear step in front of the existing pack overlay: the cards stay hidden
- * behind the foil until the player drags across the tear line (65%).
+ * The site keeps its own pack catalogue, artwork, prices, card logic and reveal
+ * flow. This module only adds the tear step in front of the existing pack
+ * overlay: the cards stay hidden behind the pack until the player drags across
+ * the tear line (65%).
  */
 import { createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { FoilPack, PackTearModal, type FoilPackType } from './components/FoilPack';
+import { PackTearModal, type FoilPackType } from './components/FoilPack';
 import { playSound } from './utils/sound';
 
 const TYPE_BY_COLOR: Array<[string, FoilPackType]> = [
@@ -41,24 +41,6 @@ const typeFromColor = (raw: string): FoilPackType => {
 };
 
 let lastPackType: FoilPackType = 'starter';
-const storeRoots = new WeakMap<Element, Root>();
-
-/** Replace the old pack artwork in every Store card with FoilPack. */
-function syncStorePacks(): void {
-  document.querySelectorAll('.pack-art .pack-wrapper').forEach((wrapper) => {
-    const art = wrapper.parentElement;
-    if (!art) return;
-    const product = art.closest('.pack-product');
-    const color = product instanceof HTMLElement ? window.getComputedStyle(product).getPropertyValue('--pack-color') : '';
-    const type = typeFromColor(color || '');
-    const mount = document.createElement('div');
-    mount.className = 'pack-foil-mount';
-    const root = createRoot(mount);
-    storeRoots.set(mount, root);
-    root.render(createElement(FoilPack, { type }));
-    wrapper.replaceWith(mount);
-  });
-}
 
 function completeTear(modal: HTMLElement, mount: HTMLElement, root: Root, type: FoilPackType): void {
   modal.dataset.fbTear = 'done';
@@ -109,7 +91,6 @@ const schedule = (): void => {
   scheduled = true;
   window.requestAnimationFrame(() => {
     scheduled = false;
-    syncStorePacks();
     syncPackOverlays();
   });
 };
