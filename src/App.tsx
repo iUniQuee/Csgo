@@ -8533,12 +8533,18 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
   const ourSide: 'ct' | 't' = matchPlan && (leagueLive || challengeLive)
     ? (matchPlan.weAreHome === firstHalfCt ? 'ct' : 't')
     : (firstHalfCt ? 'ct' : 't');
+  // Friendly opponents play their real eco roster (against `ecoName`), so the
+  // OVR badge comes from that club's actual five-man average.
+  const quickOpponentOvr = (ecoName: string): number => {
+    const team = ecosystem.find((entry) => entry.name === ecoName);
+    return team ? teamAvgOvr(team) : 0;
+  };
   const quickOpponents = [
-    { id: 'tier2', name: 'Tier 2 Mix', ovr: 72, reward: 500, color: 'bronze', ecoName: 'MIBR' },
-    { id: 'g2', name: 'G2', ovr: 80, reward: 750, color: 'gold', ecoName: 'G2 Esports' },
-    { id: 'faze', name: 'FaZe', ovr: 82, reward: 1000, color: 'gold', ecoName: 'FaZe Clan' },
-    { id: 'vitality', name: 'Vitality', ovr: 87, reward: 1600, color: 'star', ecoName: 'Team Vitality' },
-    { id: 'spirit', name: 'Spirit', ovr: 88, reward: 2000, color: 'star', ecoName: 'Team Spirit' },
+    { id: 'tier2', name: 'Tier 2 Mix', ovr: quickOpponentOvr('MIBR'), reward: 500, color: 'bronze', ecoName: 'MIBR' },
+    { id: 'g2', name: 'G2', ovr: quickOpponentOvr('G2 Esports'), reward: 750, color: 'gold', ecoName: 'G2 Esports' },
+    { id: 'faze', name: 'FaZe', ovr: quickOpponentOvr('FaZe Clan'), reward: 1000, color: 'gold', ecoName: 'FaZe Clan' },
+    { id: 'vitality', name: 'Vitality', ovr: quickOpponentOvr('Team Vitality'), reward: 1600, color: 'star', ecoName: 'Team Vitality' },
+    { id: 'spirit', name: 'Spirit', ovr: quickOpponentOvr('Team Spirit'), reward: 2000, color: 'star', ecoName: 'Team Spirit' },
   ];
   const division = divisions[league.division];
   // Canonical shared standings: every manager reads the same rows the standings
