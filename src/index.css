@@ -3115,8 +3115,8 @@ body { -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
   margin: 0 2px;
   vertical-align: middle;
 }
-.radar-feed-player.ct { color: #ff2c2c; }
-.radar-feed-player.t { color: #5871ff; }
+.radar-feed-player.ct { color: #60a5fa; }
+.radar-feed-player.t { color: #ff2c2c; }
 .radar-feed-player.killer.ct { padding-left: 2px; }
 .radar-feed-player.killer.t { padding-right: 4px; }
 .radar-feed-weapon {
