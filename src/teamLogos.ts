@@ -4,7 +4,7 @@
  *
  * The card components are shared by Squad, Collection, packs, Market and the
  * inspect window; this small DOM pass keeps that one rendering path untouched
- * and adds the logo under the serial stamp whenever a card's team has a stored
+ * and adds the logo above the serial stamp whenever a card's team has a stored
  * logo. Cards without a logo keep the existing flag + team name layout.
  */
 const TEAM_LOGOS: Record<string, string> = {
@@ -46,18 +46,17 @@ const STYLE = `
 .card-team-logo {
   position: absolute;
   right: 5.913%;
-  top: 16.2cqw;
+  top: 4.139%;
   z-index: 12;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 18cqw;
   height: 10.3cqw;
-  padding: 1cqw 1.8cqw;
-  border-radius: 2.7cqw;
-  border: 1px solid rgba(226,232,240,.55);
-  background: rgba(248,250,252,.92);
-  box-shadow: 0 2px 7px rgba(2,6,23,.4);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
   pointer-events: none;
 }
 .card-team-logo img {
@@ -68,10 +67,10 @@ const STYLE = `
   height: auto;
   object-fit: contain;
 }
-.card-team-logo img.is-mono { filter: brightness(0); opacity: .82; }
+.card-team-logo img.is-mono { filter: drop-shadow(0 0 1px rgba(2,6,23,.9)) drop-shadow(0 1px 1px rgba(2,6,23,.65)); }
 `;
 
-/** Juknum logos drawn in near-white only, darkened so they read on the light logo box. */
+/** Juknum logos drawn in near-white only; a thin dark halo keeps them readable on light card faces. */
 const MONO_LOGOS = new Set([
   '/teams/big.svg',
   '/teams/col.svg',

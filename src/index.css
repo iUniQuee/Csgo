@@ -5784,9 +5784,10 @@ html[lang="mn"] .coach-fut-card .card-stats.coach-fut-stats { font-size: 6px; le
 /* No compact size table: a narrow card is the same card scaled by its width. */
 .fut-card.master-card > .card-serial {
   /* Same inset on every surface. Percent keeps the badge inside the frame
-     even if cqw units are unavailable or resolve late. top 6.087cqw of a .68
-     card equals 4.139% of its height; right is 5.913% of its width. */
-  top: 4.139%;
+     even if cqw units are unavailable or resolve late. The team logo sits
+     above the serial in the top-right corner (top 4.139%, height 7.004% of a
+     .68 card), so the serial starts just below it; right is 5.913% of width. */
+  top: 11.9%;
   right: 5.913%;
   max-width: 42%;
   overflow: hidden;
