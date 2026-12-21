@@ -256,12 +256,14 @@ const syncRadarNames = (state: RadarState, ours: RadarDuelist[], theirs: RadarDu
   return { ...state, agents, kills, markers, clutch, event };
 };
 
-export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused, speed, broadcast, economy, tactic, opponentTactic = 'Balanced',   coachTactical = 0, chemistry = 0, opponentChemistry, opponentCoachTactical, swapSides = false, seed, storageKey, onRoundEnd }: {
+export function TacticalRadar({ mapId, ours, theirs, opponentName, round, score, paused, speed, broadcast, economy, tactic, opponentTactic = 'Balanced',   coachTactical = 0, chemistry = 0, opponentChemistry, opponentCoachTactical, swapSides = false, seed, storageKey, onRoundEnd }: {
   mapId: RadarMapId;
   ours: RadarDuelist[];
   theirs: RadarDuelist[];
   opponentName: string;
   round: number;
+  /** Live match score from our side, shown beside the round on the map. */
+  score?: { us: number; them: number };
   paused: boolean;
   speed: number;
   broadcast?: boolean;
@@ -731,7 +733,6 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
         <strong className="radar-map-name"><img className="radar-map-icon" src={RADAR_MAP_ICONS[mapId]} alt="" draggable={false} />{map.name.toUpperCase()}</strong>
         <span className={`radar-economy ${economy.ours.toLowerCase().replace(/\s+/g, '-')}`}>{economy.ours} · {economy.theirs}</span>
         <span className="radar-tactic radar-stance"><span className="stance-tag">{tactic}</span><span className="stance-tag foe">{foeStance}</span>{ourCounter ? <span className="stance-counter">+3% COUNTER</span> : theirCounter ? <span className="stance-counter foe">−3%</span> : null}</span>
-        <span className="radar-round">ROUND {Math.min(round, 24)}</span>
         <button className="sound-toggle radar-sound-toggle" onClick={toggleRadarMute} title={muted ? 'Radar sound off – click to unmute' : 'Radar sound on – click to mute'} aria-label={muted ? 'Unmute radar sound' : 'Mute radar sound'} aria-pressed={muted}>{muted ? <VolumeX size={13} /> : <Volume2 size={13} />}</button>
       </div>
       <div className="radar-stage">
@@ -741,6 +742,10 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
         </aside>
         <div className="radar-center">
       <div className="radar-map-wrap">
+        <div className="radar-map-hud" aria-live="off">
+          <span>ROUND {Math.min(round, 24)}</span>
+          {score && <b>{score.us} : {score.them}</b>}
+        </div>
         <div className={`radar-clock ${state.c4 ? 'is-c4' : ''}`} role="timer" aria-live="off">
           {state.c4
             ? <b>💣 C4 · {formatClock(c4Remaining)}</b>

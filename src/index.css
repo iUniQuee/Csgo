@@ -1333,13 +1333,6 @@
   box-shadow: 0 0 8px rgba(248, 113, 113, .9);
   animation: radarBlink 1.1s ease-in-out infinite;
 }
-.radar-round {
-  margin-left: auto;
-  font-size: .55rem;
-  font-weight: 800;
-  letter-spacing: .12em;
-  color: #64748b;
-}
 .radar-map-wrap {
   position: relative;
   z-index: 1;
@@ -2211,7 +2204,7 @@
 .fut-card.tier-legacy-7 .card-watermark { opacity: .18; }
 
 /* Compact mute toggle in the radar header */
-.radar-topline .radar-sound-toggle { width: 26px; height: 26px; border-radius: 7px; margin-left: .1rem; }
+.radar-topline .radar-sound-toggle { width: 26px; height: 26px; border-radius: 7px; margin-left: auto; }
 .radar-topline .radar-sound-toggle svg { width: 13px; height: 13px; }
 
 /* ==== Compact app shell (< 1050px) ==== */
@@ -3033,6 +3026,40 @@ body { -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
 /* ── CS2 radar clock, kill feed and compact round history ───────────── */
 .arena-live-grid { grid-template-columns: minmax(0, 1fr); }
 .radar-map-wrap { padding-top: 1.9rem; }
+.radar-map-hud {
+  position: absolute;
+  top: .45rem;
+  left: .5rem;
+  z-index: 5;
+  display: flex;
+  min-width: 3.1rem;
+  flex-direction: column;
+  align-items: center;
+  gap: .05rem;
+  border: 1px solid rgba(148, 163, 184, .32);
+  border-radius: .45rem;
+  background: rgba(2, 6, 23, .82);
+  padding: .22rem .55rem;
+  box-shadow: 0 6px 18px rgba(2, 6, 23, .55);
+  backdrop-filter: blur(5px);
+  pointer-events: none;
+}
+.radar-map-hud span {
+  font-size: .46rem;
+  font-weight: 900;
+  letter-spacing: .16em;
+  color: #94a3b8;
+  white-space: nowrap;
+}
+.radar-map-hud b {
+  font-family: 'Rajdhani', 'Inter', sans-serif;
+  font-size: .92rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 900;
+  letter-spacing: .05em;
+  line-height: 1;
+  color: #e2e8f0;
+}
 .radar-clock {
   position: absolute;
   top: .45rem;
@@ -3201,6 +3228,9 @@ body { -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
 
 @media (max-width: 720px) {
   .radar-map-wrap { padding-top: 2.2rem; }
+  .radar-map-hud { top: .4rem; left: .4rem; min-width: 2.6rem; padding: .18rem .42rem; }
+  .radar-map-hud span { font-size: .4rem; }
+  .radar-map-hud b { font-size: .78rem; }
   .radar-kill-feed { width: 46%; }
   .radar-feed-player { font-size: .52rem; }
   .radar-feed-weapon img { height: 10px; }
