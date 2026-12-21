@@ -60,6 +60,41 @@ var mulberry32 = (seed) => {
 };
 var matchSeed = (matchId, season, round, lineups = "") => hashString(`${matchId}|s${season}|r${round}|${lineups}`);
 
+// src/radarWeapons.ts
+var WEAPONS = {
+  glock: { id: "glock", name: "Glock-18", price: 0, damage: 22, fireRate: 400, killReward: 300, icon: "/killfeed/glock18.png", slot: "pistol" },
+  usp: { id: "usp", name: "USP-S", price: 0, damage: 28, fireRate: 450, killReward: 300, icon: "/killfeed/usps.png", slot: "pistol" },
+  deagle: { id: "deagle", name: "Desert Eagle", price: 700, damage: 55, fireRate: 700, killReward: 300, icon: "/killfeed/deagle.png", slot: "pistol" },
+  mac10: { id: "mac10", name: "MAC-10", price: 1050, damage: 24, fireRate: 220, killReward: 600, icon: "/killfeed/mac10.svg", slot: "smg" },
+  mp9: { id: "mp9", name: "MP9", price: 1250, damage: 23, fireRate: 200, killReward: 600, icon: "/killfeed/mp9.svg", slot: "smg" },
+  galil: { id: "galil", name: "Galil AR", price: 1800, damage: 30, fireRate: 280, killReward: 300, icon: "/killfeed/galil.svg", slot: "rifle" },
+  famas: { id: "famas", name: "FAMAS", price: 2050, damage: 29, fireRate: 280, killReward: 300, icon: "/killfeed/famas.svg", slot: "rifle" },
+  ak47: { id: "ak47", name: "AK-47", price: 2700, damage: 36, fireRate: 260, killReward: 300, icon: "/killfeed/ak47.png", slot: "rifle" },
+  m4a1s: { id: "m4a1s", name: "M4A1-S", price: 2900, damage: 33, fireRate: 260, killReward: 300, icon: "/killfeed/m4a1s.png", slot: "rifle" },
+  awp: { id: "awp", name: "AWP", price: 4750, damage: 115, fireRate: 1500, killReward: 100, icon: "/killfeed/awp.png", slot: "sniper" }
+};
+var weaponDamage = (name) => {
+  const entry = Object.values(WEAPONS).find((weapon) => weapon.name === name);
+  return entry?.damage ?? 30;
+};
+var weaponFireRate = (name) => {
+  const entry = Object.values(WEAPONS).find((weapon) => weapon.name === name);
+  return entry?.fireRate ?? 400;
+};
+var weaponKillReward = (name) => {
+  const entry = Object.values(WEAPONS).find((weapon) => weapon.name === name);
+  return entry?.killReward ?? 300;
+};
+var START_MONEY = 800;
+var MAX_MONEY = 16e3;
+var WIN_REWARD = 3250;
+var BOMB_WIN_REWARD = 3500;
+var BOMB_PLANT_BONUS = 800;
+var ARMOR_PRICE = 1e3;
+var LOSS_REWARDS = [1400, 1900, 2400, 2900, 3400];
+var HEADSHOT_CHANCE = 0.25;
+var HEADSHOT_MULTIPLIER = 2.5;
+
 // src/data/radarFloor.ts
 var RADAR_FLOORS = {
   Mirage: {
@@ -751,19 +786,6 @@ var radarHudTier = (label) => {
   if (text.includes("force")) return "Force Buy";
   return "Full Buy";
 };
-var radarHudLoadout = (side, role, economyLabel, index) => {
-  const tier = radarHudTier(economyLabel);
-  const slot = Math.max(0, Math.floor(Number(index) || 0)) % 5;
-  const pistol = tier === "Pistol" || tier === "Eco";
-  const awp = !pistol && role === "AWPer";
-  const weapon = pistol ? side === "t" ? "Glock-18" : "USP-S" : awp ? "AWP" : side === "t" ? "AK-47" : "M4A1-S";
-  const money = tier === "Pistol" ? 800 : tier === "Eco" ? 150 + slot * 150 : tier === "Force Buy" ? 1600 + slot * 180 : 3050 + slot * 150;
-  const armor = !pistol;
-  const helmet = tier === "Full Buy";
-  const support = role === "IGL" || role === "Lurker" || role === "Support";
-  const grenades = tier === "Full Buy" ? support ? ["Flash", "Smoke"] : role === "Rifler" ? ["HE"] : ["Flash"] : tier === "Force Buy" && support ? ["Flash"] : [];
-  return { money, weapon, armor, helmet, grenades };
-};
 var p = (x, y) => ({ x, y });
 var toRoute = (points) => points.map(([x, y]) => p(x, y));
 var buildNavGraph = (...routes) => {
@@ -1067,11 +1089,58 @@ var executeSiteFor = (agents, map) => {
   });
   return a >= b ? "A" : "B";
 };
-var weaponFor = (agent, type, rng = Math.random) => {
-  if (agent.role === "AWPer" && rng() < 0.86) return "AWP";
-  if (type === "flank" && rng() < 0.12) return "Knife";
-  if (agent.side === "t") return rng() < 0.84 ? "AK-47" : "Glock-18";
-  return rng() < 0.82 ? "M4A1-S" : "USP-S";
+var radarBuyWeapons = (agents, round, options, ourSide) => {
+  const wallet = options.wallet;
+  const pistolRound = round === 1 || round === 13;
+  agents.forEach((agent, index) => {
+    const row = Number.parseInt(agent.id.split("-")[1] ?? "", 10);
+    const slotIndex = Number.isFinite(row) ? row : index;
+    const slot = agent.slotId ?? agent.id;
+    let money = pistolRound ? START_MONEY : wallet?.money?.[slot] ?? START_MONEY;
+    const label = agent.side === ourSide ? options.economy?.ours ?? "Full Buy" : options.economy?.theirs ?? "Full Buy";
+    const tier = radarHudTier(label);
+    const support = agent.role === "IGL" || agent.role === "Lurker" || agent.role === "Support";
+    let weaponId = agent.side === "t" ? "glock" : "usp";
+    let armor = false;
+    if (!pistolRound) {
+      const rifleId = agent.side === "t" ? "ak47" : "m4a1s";
+      const cheapId = agent.side === "t" ? "galil" : "famas";
+      const smgId = agent.side === "t" ? "mac10" : "mp9";
+      if (agent.role === "AWPer" && money >= WEAPONS.awp.price) {
+        weaponId = "awp";
+        money -= WEAPONS.awp.price;
+        if (money >= ARMOR_PRICE) {
+          armor = true;
+          money -= ARMOR_PRICE;
+        }
+      } else if (money - ARMOR_PRICE >= WEAPONS[smgId].price) {
+        armor = true;
+        money -= ARMOR_PRICE;
+        if (money >= WEAPONS[rifleId].price) {
+          weaponId = rifleId;
+          money -= WEAPONS[rifleId].price;
+        } else if (money >= WEAPONS[cheapId].price) {
+          weaponId = cheapId;
+          money -= WEAPONS[cheapId].price;
+        } else if (money >= WEAPONS[smgId].price) {
+          weaponId = smgId;
+          money -= WEAPONS[smgId].price;
+        }
+      } else if (money >= 1800 && money >= WEAPONS.deagle.price) {
+        const roll = mulberry32(round * 7919 + slotIndex * 131 + (agent.side === "t" ? 17 : 29) >>> 0)();
+        if (roll < 0.5) {
+          weaponId = "deagle";
+          money -= WEAPONS.deagle.price;
+        }
+      }
+    }
+    agent.weaponId = weaponId;
+    agent.weapon = WEAPONS[weaponId].name;
+    agent.armor = armor;
+    agent.helmet = false;
+    agent.money = Math.max(0, Math.round(money));
+    agent.grenades = tier === "Full Buy" ? support ? ["Flash", "Smoke"] : agent.role === "Rifler" ? ["HE"] : ["Flash"] : [];
+  });
 };
 var laneForRole = (role, mapName, side) => {
   const midLong = mapName === "Mirage";
@@ -1149,6 +1218,7 @@ var createAgent = (player, side, map, index, slotId) => {
     hp: 100,
     money: 800,
     weapon: side === "t" ? "Glock-18" : "USP-S",
+    weaponId: side === "t" ? "glock" : "usp",
     armor: false,
     helmet: false,
     grenades: [],
@@ -1276,7 +1346,40 @@ var recordRoundOutcome = (state, roundWinner) => {
   const advancedCalls = recent.some((entry) => entry.tactic === "Fake Execute" || entry.tactic === "Split Attack");
   const totalAttempts = memory.attempts.A + memory.attempts.B;
   ctAdaptation.infoPush = ctAdaptation.infoPush || advancedCalls || totalAttempts >= 3 || ctAdaptation.pressure[other] >= 1;
-  return { ...state, memory, ctAdaptation };
+  return { ...state, memory, ctAdaptation, wallet: settleRoundWallet(state, roundWinner) };
+};
+var settleRoundWallet = (state, roundWinner) => {
+  const previous = state.wallet ?? { money: {}, lossStreak: { us: 0, them: 0 }, settled: [] };
+  if (previous.settled.includes(state.round)) return previous;
+  const teamOf = (agent) => (agent.slotId ?? "").split("#")[0] === "them" ? "them" : "us";
+  const winnerAgent = state.agents.find((agent) => agent.side === roundWinner);
+  const winnerTeam = winnerAgent ? teamOf(winnerAgent) : "us";
+  const loserTeam = winnerTeam === "us" ? "them" : "us";
+  const lossStreak = { ...previous.lossStreak };
+  lossStreak[loserTeam] = Math.min(5, (lossStreak[loserTeam] ?? 0) + 1);
+  lossStreak[winnerTeam] = 0;
+  const lossReward = LOSS_REWARDS[Math.min(LOSS_REWARDS.length - 1, lossStreak[loserTeam] - 1)];
+  const bombPlanted = Boolean(state.c4 || state.postPlant || state.bombDrop || state.defuse);
+  const winReward = bombPlanted ? BOMB_WIN_REWARD : WIN_REWARD;
+  const killBonus = {};
+  state.kills.forEach((kill) => {
+    if (!kill.killerSlot) return;
+    killBonus[kill.killerSlot] = (killBonus[kill.killerSlot] ?? 0) + weaponKillReward(kill.weapon);
+  });
+  const money = { ...previous.money };
+  state.agents.forEach((agent) => {
+    const slot = agent.slotId ?? agent.id;
+    const team = teamOf(agent);
+    let next = Number.isFinite(agent.money) ? agent.money : 0;
+    next += killBonus[slot] ?? 0;
+    if (team === winnerTeam) next += winReward;
+    else {
+      next += lossReward;
+      if (agent.side === "t" && bombPlanted) next += BOMB_PLANT_BONUS;
+    }
+    money[slot] = Math.max(0, Math.min(MAX_MONEY, Math.round(next)));
+  });
+  return { money, lossStreak, settled: [...previous.settled, state.round] };
 };
 var stagePathFor = (map, site) => {
   const route = map.tRoutes[site];
@@ -1336,11 +1439,7 @@ var createRadarRound = (map, ours, theirs, swapSides, round, options = {}) => {
     ...padRoster(ours).map((player, index) => createAgent(player, ourSide, map, index, slotKey("us", index))),
     ...padRoster(theirs).map((player, index) => createAgent(player, theirSide, map, index, slotKey("them", index)))
   ].sort((first, second) => first.side === second.side ? first.id.localeCompare(second.id) : first.side === "ct" ? -1 : 1);
-  agents.forEach((agent, index) => {
-    const label = agent.side === ourSide ? options.economy?.ours ?? "Full Buy" : options.economy?.theirs ?? "Full Buy";
-    const row = Number.parseInt(agent.id.split("-")[1] ?? "", 10);
-    Object.assign(agent, radarHudLoadout(agent.side, agent.role, label, Number.isFinite(row) ? row : index));
-  });
+  radarBuyWeapons(agents, round, options, ourSide);
   const tAgents = agents.filter((agent) => agent.side === "t");
   const defaultSite = executeSiteFor(agents, map);
   const executeSite = chooseExecuteSite(memory, defaultSite);
@@ -1461,6 +1560,7 @@ var createRadarRound = (map, ours, theirs, swapSides, round, options = {}) => {
     executeTactic,
     executeSite,
     executeStartedAt: null,
+    wallet: options.wallet ? { money: { ...options.wallet.money }, lossStreak: { ...options.wallet.lossStreak }, settled: [...options.wallet.settled ?? []] } : { money: {}, lossStreak: { us: 0, them: 0 }, settled: [] },
     memory,
     ctAdaptation
   };
@@ -1836,6 +1936,7 @@ var advanceRadar = (state, map, ours, theirs, economy, tactic, swapSides = false
     executeStartedAt,
     memory,
     ctAdaptation,
+    wallet: state.wallet,
     ...extra
   });
   const finalize = (result) => result.respawnAt === null ? result : recordRoundOutcome(result, result.winner ?? "ct");
@@ -2521,7 +2622,20 @@ var advanceRadar = (state, map, ours, theirs, economy, tactic, swapSides = false
       let winner;
       let loser;
       let type;
-      let weapon;
+      let weapon = ctSees ? pair.ct.weapon : pair.t.weapon;
+      let headshot = false;
+      const landShot = (shooter, target) => {
+        weapon = shooter.weapon;
+        headshot = rng() < HEADSHOT_CHANCE;
+        const damage = Math.round(weaponDamage(weapon) * (headshot ? HEADSHOT_MULTIPLIER : 1));
+        target.hp = Math.max(0, target.hp - damage);
+      };
+      const awpRetreat = (agent) => {
+        if (agent.role !== "AWPer" || lockObjective(agent)) return;
+        agent.awpRetreatUntil = roundElapsed + AWP_RETREAT_MS;
+        agent.path = [{ x: agent.x, y: agent.y }];
+        agent.waypoint = 1;
+      };
       if (ctSees && tSees) {
         const antiEco = sideAwarePower ? (ourSideNow === "ct" ? tactic : powerContext?.opponentTactic ?? "Balanced") === "Defensive" && (ourSideNow === "ct" ? economy.theirs : economy.ours) === "Eco" ? 7 : 0 : tactic === "Defensive" && economy.theirs === "Eco" ? 7 : 0;
         const liveCt = agents.filter((agent) => agent.side === "ct" && agent.alive).length;
@@ -2534,24 +2648,19 @@ var advanceRadar = (state, map, ours, theirs, economy, tactic, swapSides = false
           0.88
         );
         const ctWins = rng() < ctChance;
-        winner = ctWins ? pair.ct : pair.t;
-        loser = ctWins ? pair.t : pair.ct;
+        const shooter = ctWins ? pair.ct : pair.t;
+        const target = ctWins ? pair.t : pair.ct;
         type = "front";
-        weapon = weaponFor(winner, type, rng);
-        pair.ct.nextShotAt = shotClock + pair.ct.rechamberMs;
-        pair.t.nextShotAt = shotClock + pair.t.rechamberMs;
-        if (pair.ct.role === "AWPer") {
-          pair.ct.awpRetreatUntil = roundElapsed + AWP_RETREAT_MS;
-          pair.ct.path = [{ x: pair.ct.x, y: pair.ct.y }];
-          pair.ct.waypoint = 1;
-        }
-        if (pair.t.role === "AWPer" && !lockObjective(pair.t)) {
-          pair.t.awpRetreatUntil = roundElapsed + AWP_RETREAT_MS;
-          pair.t.path = [{ x: pair.t.x, y: pair.t.y }];
-          pair.t.waypoint = 1;
-        }
-        tracers.push({ id: `${now}-win-${winner.id}`, from: { x: winner.x, y: winner.y }, to: { x: loser.x, y: loser.y }, side: winner.side, type, weapon, at: now });
-        tracers.push({ id: `${now}-miss-${loser.id}`, from: { x: loser.x, y: loser.y }, to: { x: winner.x, y: winner.y }, side: loser.side, type, miss: true, at: now });
+        landShot(shooter, target);
+        pair.ct.nextShotAt = shotClock + weaponFireRate(pair.ct.weapon) + pair.ct.rechamberMs;
+        pair.t.nextShotAt = shotClock + weaponFireRate(pair.t.weapon) + pair.t.rechamberMs;
+        awpRetreat(pair.ct);
+        awpRetreat(pair.t);
+        tracers.push({ id: `${now}-win-${shooter.id}`, from: { x: shooter.x, y: shooter.y }, to: { x: target.x, y: target.y }, side: shooter.side, type, weapon, at: now });
+        tracers.push({ id: `${now}-miss-${target.id}`, from: { x: target.x, y: target.y }, to: { x: shooter.x, y: shooter.y }, side: target.side, type, miss: true, at: now });
+        if (target.hp > 0) continue;
+        winner = shooter;
+        loser = target;
       } else {
         const attacker = ctSees ? pair.ct : pair.t;
         if (!ready(attacker)) continue;
@@ -2565,30 +2674,41 @@ var advanceRadar = (state, map, ours, theirs, economy, tactic, swapSides = false
         const attackerWins = rng() < attackerEdge;
         const victimFacing = angleGap(victim.angle, angleTo(victim, attacker)) <= victim.halfAngle + 10;
         type = behind ? "flank" : "angle";
-        if (!attackerWins && !victimFacing) {
-          attacker.nextShotAt = shotClock + attacker.rechamberMs;
-          if (attacker.role === "AWPer" && !lockObjective(attacker)) {
-            attacker.awpRetreatUntil = roundElapsed + AWP_RETREAT_MS;
-            attacker.path = [{ x: attacker.x, y: attacker.y }];
-            attacker.waypoint = 1;
-          }
+        attacker.nextShotAt = shotClock + weaponFireRate(attacker.weapon) + attacker.rechamberMs;
+        if (!attackerWins) {
+          awpRetreat(attacker);
           tracers.push({ id: `${now}-miss-${attacker.id}`, from: { x: attacker.x, y: attacker.y }, to: { x: victim.x, y: victim.y }, side: attacker.side, type, miss: true, at: now });
-          victim.alert = { x: attacker.x, y: attacker.y };
-          victim.alertUntil = roundElapsed + 1200;
-          victim.angle = turnToward(victim.angle, angleTo(victim, attacker), 120);
-          continue;
+          if (!victimFacing) {
+            victim.alert = { x: attacker.x, y: attacker.y };
+            victim.alertUntil = roundElapsed + 1200;
+            victim.angle = turnToward(victim.angle, angleTo(victim, attacker), 120);
+            continue;
+          }
+          landShot(victim, attacker);
+          victim.nextShotAt = shotClock + weaponFireRate(victim.weapon) + victim.rechamberMs;
+          tracers.push({ id: `${now}-${victim.id}`, from: { x: victim.x, y: victim.y }, to: { x: attacker.x, y: attacker.y }, side: victim.side, type, weapon, at: now });
+          if (attacker.hp > 0) {
+            event = `${victim.name} returns fire on ${attacker.name} outside the cone.`;
+            continue;
+          }
+          winner = victim;
+          loser = attacker;
+          event = behind ? `${winner.name} catches ${loser.name} from behind \xB7 FLANK.` : `${winner.name} punishes ${loser.name} outside their cone.`;
+        } else {
+          landShot(attacker, victim);
+          awpRetreat(attacker);
+          tracers.push({ id: `${now}-${attacker.id}`, from: { x: attacker.x, y: attacker.y }, to: { x: victim.x, y: victim.y }, side: attacker.side, type, weapon, at: now });
+          if (victim.hp > 0) {
+            victim.alert = { x: attacker.x, y: attacker.y };
+            victim.alertUntil = roundElapsed + 1200;
+            victim.angle = turnToward(victim.angle, angleTo(victim, attacker), 120);
+            event = behind ? `${attacker.name} shoots ${victim.name} from behind \xB7 FLANK.` : `${attacker.name} wounds ${victim.name} outside their cone.`;
+            continue;
+          }
+          winner = attacker;
+          loser = victim;
+          event = behind ? `${winner.name} catches ${loser.name} from behind \xB7 FLANK.` : `${winner.name} punishes ${loser.name} outside their cone.`;
         }
-        winner = attackerWins ? attacker : victim;
-        loser = attackerWins ? victim : attacker;
-        weapon = weaponFor(winner, type, rng);
-        attacker.nextShotAt = shotClock + attacker.rechamberMs;
-        if (attacker.role === "AWPer" && !lockObjective(attacker)) {
-          attacker.awpRetreatUntil = roundElapsed + AWP_RETREAT_MS;
-          attacker.path = [{ x: attacker.x, y: attacker.y }];
-          attacker.waypoint = 1;
-        }
-        tracers.push({ id: `${now}-${winner.id}`, from: { x: winner.x, y: winner.y }, to: { x: loser.x, y: loser.y }, side: winner.side, type, weapon, at: now });
-        event = behind ? `${winner.name} catches ${loser.name} from behind \xB7 FLANK.` : `${winner.name} punishes ${loser.name} outside their cone.`;
       }
       loser.alive = false;
       loser.hp = 0;
@@ -2605,6 +2725,7 @@ var advanceRadar = (state, map, ours, theirs, economy, tactic, swapSides = false
         victimSlot: loser.slotId,
         weapon,
         at: now,
+        headshot: headshot || void 0,
         assist,
         trade: tradeKill || void 0
       }, ...kills];
@@ -3545,6 +3666,7 @@ function runLeagueReplay(input, matchup) {
   let memory;
   let ctAdaptation;
   let round = 1;
+  let wallet = void 0;
   while (!decided(homeScore, awayScore) && round <= 80) {
     const homeSide = round <= 12 ? "ct" : "t";
     const swapSides = homeSide === "t";
@@ -3561,7 +3683,7 @@ function runLeagueReplay(input, matchup) {
     };
     const rng = radarRngFor(seed, round);
     const tCoachTactical = homeSide === "t" ? homeSnap.coachTactical : awaySnap.coachTactical;
-    let state = createRadarRound(map, home, away, swapSides, round, { memory, ctAdaptation, coachTactical: tCoachTactical, economy });
+    let state = createRadarRound(map, home, away, swapSides, round, { memory, ctAdaptation, coachTactical: tCoachTactical, economy, wallet });
     let now = 0;
     for (let step = 0; step < 6e3 && state.respawnAt === null; step += 1) {
       state = advanceRadar(state, map, home, away, economy, tactic, swapSides, 250, rng, powerContext, now);
@@ -3570,6 +3692,7 @@ function runLeagueReplay(input, matchup) {
     if (state.respawnAt === null) throw new Error(`Replay round ${round} did not settle.`);
     memory = state.memory;
     ctAdaptation = state.ctAdaptation;
+    wallet = state.wallet;
     const winnerSide = state.winner ?? (state.agents.some((agent) => agent.side === "ct" && agent.alive) ? "ct" : "t");
     const homeWon = winnerSide === homeSide;
     const homeAlive = state.agents.filter((agent) => agent.side === homeSide && agent.alive).length;
@@ -3610,6 +3733,7 @@ function runLeagueReplay(input, matchup) {
         victimSide: kill.victimSide,
         weapon: kill.weapon,
         at: kill.at,
+        ...kill.headshot ? { headshot: true } : {},
         ...typeof kill.trade === "boolean" ? { trade: kill.trade } : {},
         ...assist ? { assist } : {}
       };

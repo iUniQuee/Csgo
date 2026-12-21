@@ -58,8 +58,12 @@ export type { RadarDuelist, RadarEconomy, RadarMapId, RadarRoundResult, RadarTac
 const KILLFEED_ICONS: Partial<Record<Weapon, string>> = {
   AWP: '/killfeed/awp.png',
   'AK-47': '/killfeed/ak47.png',
-  'Desert Eagle': '/killfeed/deagle.png',
   'M4A1-S': '/killfeed/m4a1s.png',
+  'Galil AR': '/killfeed/galil.svg',
+  FAMAS: '/killfeed/famas.svg',
+  'MAC-10': '/killfeed/mac10.svg',
+  MP9: '/killfeed/mp9.svg',
+  'Desert Eagle': '/killfeed/deagle.png',
   'USP-S': '/killfeed/usps.png',
   'Glock-18': '/killfeed/glock18.png',
   Knife: '/killfeed/knife.png',
@@ -96,7 +100,7 @@ type RadarHudRow = {
   helmet: boolean;
   grenades: RadarHudGrenade[];
 };
-const HUD_WEAPONS: Weapon[] = ['AWP', 'AK-47', 'M4A1-S', 'Desert Eagle', 'USP-S', 'Glock-18', 'Knife'];
+const HUD_WEAPONS: Weapon[] = ['AWP', 'AK-47', 'M4A1-S', 'Galil AR', 'FAMAS', 'MAC-10', 'MP9', 'Desert Eagle', 'USP-S', 'Glock-18', 'Knife'];
 
 
 const conePath = (range = 18, halfAngle = 33): string => {
@@ -364,7 +368,7 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
     // map, so the next round remembers the previous two executes and adapts.
     // A saved state restored at tick 0 is the same round, so it keeps them too.
     const carry = previous && previousKey.startsWith(`${mapId}|`) && (previous.round < round || sameRound)
-      ? { memory: previous.memory, ctAdaptation: previous.ctAdaptation, coachTactical: tCoachRef.current }
+      ? { memory: previous.memory, ctAdaptation: previous.ctAdaptation, wallet: previous.wallet, coachTactical: tCoachRef.current }
       : { coachTactical: tCoachRef.current };
     const fresh = createRadarRound(radarMapById(mapId), rosterRef.current.ours, rosterRef.current.theirs, swapSides, round, { ...carry, economy: economyRef.current });
     stateRef.current = fresh;
@@ -740,6 +744,7 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
                 {KILLFEED_ICONS[kill.weapon]
                   ? <img src={KILLFEED_ICONS[kill.weapon]} alt={kill.weapon} draggable={false} />
                   : <WeaponGlyph weapon={kill.weapon} />}
+                {kill.headshot ? <i className="radar-feed-hs" title="Headshot">HS</i> : null}
               </span>
               <span className={`radar-feed-player victim ${kill.victimSide}`} title={kill.victim}>{kill.victim}</span>
             </div>

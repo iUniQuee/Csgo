@@ -3146,6 +3146,7 @@ body { -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
   stroke-linejoin: round;
 }
 .radar-feed-weapon.is-awp { color: #67e8f9; filter: drop-shadow(0 0 4px rgba(34, 211, 238, .65)); }
+.radar-feed-hs { font-style: normal; font-size: 8px; font-weight: 800; letter-spacing: .03em; margin-left: 2px; color: #fbbf24; vertical-align: middle; }
 @keyframes radarFeedIn { from { transform: translateX(18px); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
 
 .arena-round-history {

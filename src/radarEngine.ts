@@ -7,6 +7,22 @@
  * `advanceRadar` step, so both resolve the same round identically.
  */
 import { mulberry32, type Rng } from './matchEngine';
+import {
+  ARMOR_PRICE,
+  BOMB_PLANT_BONUS,
+  BOMB_WIN_REWARD,
+  HEADSHOT_CHANCE,
+  HEADSHOT_MULTIPLIER,
+  LOSS_REWARDS,
+  MAX_MONEY,
+  START_MONEY,
+  WEAPONS,
+  WIN_REWARD,
+  weaponDamage,
+  weaponFireRate,
+  weaponKillReward,
+  type WeaponId,
+} from './radarWeapons';
 import { isWalkable } from './data/radarFloor';
 import {
   chanceFromPower,
@@ -119,12 +135,26 @@ export type RadarCtAdaptation = {
   stackedSite: 'A' | 'B' | null;
   infoPush: boolean;
 };
+/**
+ * CS2 match economy carried from round to round: every player's wallet (keyed
+ * by stable team slot) and each team's current loss streak. `settled` lists the
+ * rounds whose money has already been paid out, so a restored state can never
+ * pay a round twice.
+ */
+export type RadarWallet = {
+  money: Record<string, number>;
+  lossStreak: { us: number; them: number };
+  settled: number[];
+};
+
 export type RadarRoundOptions = {
   memory?: RadarMatchMemory;
   ctAdaptation?: RadarCtAdaptation;
   coachTactical?: number;
   /** Display-only economy source for the side HUD loadouts. */
   economy?: RadarEconomy;
+  /** Wallet and loss streaks carried from the previous settled round. */
+  wallet?: RadarWallet;
 };
 
 const stanceBeats = (mine: RadarTactic, theirs: RadarTactic): boolean => (mine === 'Aggressive' && theirs === 'Balanced')
@@ -422,6 +452,8 @@ type Agent = {
   hp: number;
   money: number;
   weapon: Weapon;
+  /** Weapon table id of the gun this agent currently holds. */
+  weaponId: WeaponId;
   armor: boolean;
   helmet: boolean;
   grenades: RadarHudGrenade[];
@@ -489,7 +521,7 @@ type Agent = {
 
 type Marker = { id: string; x: number; y: number; side: Side; name: string };
 type Ring = { id: string; x: number; y: number; at: number; side: Side };
-type Weapon = 'AWP' | 'AK-47' | 'M4A1-S' | 'Desert Eagle' | 'USP-S' | 'Glock-18' | 'Knife';
+type Weapon = 'AWP' | 'AK-47' | 'M4A1-S' | 'Galil AR' | 'FAMAS' | 'MAC-10' | 'MP9' | 'Desert Eagle' | 'USP-S' | 'Glock-18' | 'Knife';
 type Tracer = { id: string; from: Point; to: Point; side: Side; type: 'front' | 'flank' | 'angle'; miss?: boolean; at: number; weapon?: Weapon };
 type Kill = {
   id: string;
@@ -502,6 +534,8 @@ type Kill = {
   victimSlot?: string;
   weapon: Weapon;
   at: number;
+  /** True when the killing shot was a headshot (2.5x damage). */
+  headshot?: boolean;
   /** The teammate whose flash/molly set up this kill, read from the round state. */
   assist?: { name: string; side: Side; slot?: string };
   /** True when the kill was an entry trade inside the bonus window. */
@@ -556,6 +590,8 @@ type RadarState = {
   executeSite: 'A' | 'B';
   /** Game clock when the Execute Group started its dive; null while gathering. */
   executeStartedAt: number | null;
+  /** CS2 wallet and loss streaks carried across rounds. */
+  wallet: RadarWallet;
   /** Match Memory carried across rounds (JSON-safe, deterministic). */
   memory: RadarMatchMemory;
   /** CT adaptation carried across rounds (JSON-safe, deterministic). */
@@ -737,11 +773,70 @@ const executeSiteFor = (agents: Agent[], map: RadarMap): 'A' | 'B' => {
 };
 
 /** Weapon flavour for the kill feed; the AWP is the only loud sniper crack. */
-const weaponFor = (agent: Agent, type: Tracer['type'], rng: Rng = Math.random): Weapon => {
-  if (agent.role === 'AWPer' && rng() < 0.86) return 'AWP';
-  if (type === 'flank' && rng() < 0.12) return 'Knife';
-  if (agent.side === 't') return rng() < 0.84 ? 'AK-47' : 'Glock-18';
-  return rng() < 0.82 ? 'M4A1-S' : 'USP-S';
+/**
+ * CS2 buy phase: every agent spends their own wallet on armor first, then the
+ * best gun the remaining money allows. Round 1 and 13 (pistol rounds) keep the
+ * $800 and only the starting pistol. Purchases are deducted from the wallet;
+ * the money the agent keeps carries to the next round.
+ */
+const radarBuyWeapons = (agents: Agent[], round: number, options: RadarRoundOptions, ourSide: Side): void => {
+  const wallet = options.wallet;
+  const pistolRound = round === 1 || round === 13;
+  agents.forEach((agent, index) => {
+    const row = Number.parseInt(agent.id.split('-')[1] ?? '', 10);
+    const slotIndex = Number.isFinite(row) ? row : index;
+    const slot = agent.slotId ?? agent.id;
+    let money = pistolRound ? START_MONEY : (wallet?.money?.[slot] ?? START_MONEY);
+    const label = agent.side === ourSide ? (options.economy?.ours ?? 'Full Buy') : (options.economy?.theirs ?? 'Full Buy');
+    const tier = radarHudTier(label);
+    const support = agent.role === 'IGL' || agent.role === 'Lurker' || agent.role === 'Support';
+    let weaponId: WeaponId = agent.side === 't' ? 'glock' : 'usp';
+    let armor = false;
+    if (!pistolRound) {
+      const rifleId: WeaponId = agent.side === 't' ? 'ak47' : 'm4a1s';
+      const cheapId: WeaponId = agent.side === 't' ? 'galil' : 'famas';
+      const smgId: WeaponId = agent.side === 't' ? 'mac10' : 'mp9';
+      // The team's AWPer buys the AWP first; armor comes out of what is left.
+      if (agent.role === 'AWPer' && money >= WEAPONS.awp.price) {
+        weaponId = 'awp';
+        money -= WEAPONS.awp.price;
+        if (money >= ARMOR_PRICE) {
+          armor = true;
+          money -= ARMOR_PRICE;
+        }
+      } else if (money - ARMOR_PRICE >= WEAPONS[smgId].price) {
+        // Armor first, but only when a gun is still affordable afterwards so an
+        // eco round never burns the whole wallet on Kevlar.
+        armor = true;
+        money -= ARMOR_PRICE;
+        if (money >= WEAPONS[rifleId].price) {
+          weaponId = rifleId;
+          money -= WEAPONS[rifleId].price;
+        } else if (money >= WEAPONS[cheapId].price) {
+          weaponId = cheapId;
+          money -= WEAPONS[cheapId].price;
+        } else if (money >= WEAPONS[smgId].price) {
+          weaponId = smgId;
+          money -= WEAPONS[smgId].price;
+        }
+      } else if (money >= 1800 && money >= WEAPONS.deagle.price) {
+        // A full buy is out of reach: half the time the player gambles on a Deagle.
+        const roll = mulberry32((round * 7919 + slotIndex * 131 + (agent.side === 't' ? 17 : 29)) >>> 0)();
+        if (roll < 0.5) {
+          weaponId = 'deagle';
+          money -= WEAPONS.deagle.price;
+        }
+      }
+    }
+    agent.weaponId = weaponId;
+    agent.weapon = WEAPONS[weaponId].name as Weapon;
+    agent.armor = armor;
+    agent.helmet = false;
+    agent.money = Math.max(0, Math.round(money));
+    agent.grenades = tier === 'Full Buy'
+      ? (support ? ['Flash', 'Smoke'] : agent.role === 'Rifler' ? ['HE'] : ['Flash'])
+      : [];
+  });
 };
 
 
@@ -843,6 +938,7 @@ const createAgent = (player: RadarDuelist, side: Side, map: RadarMap, index: num
     hp: 100,
     money: 800,
     weapon: side === 't' ? 'Glock-18' : 'USP-S',
+    weaponId: side === 't' ? 'glock' : 'usp',
     armor: false,
     helmet: false,
     grenades: [],
@@ -1007,7 +1103,48 @@ const recordRoundOutcome = (state: RadarState, roundWinner: Side): RadarState =>
   const advancedCalls = recent.some((entry) => entry.tactic === 'Fake Execute' || entry.tactic === 'Split Attack');
   const totalAttempts = memory.attempts.A + memory.attempts.B;
   ctAdaptation.infoPush = ctAdaptation.infoPush || advancedCalls || totalAttempts >= 3 || ctAdaptation.pressure[other] >= 1;
-  return { ...state, memory, ctAdaptation };
+  return { ...state, memory, ctAdaptation, wallet: settleRoundWallet(state, roundWinner) };
+};
+
+/**
+ * CS2 round money: every killer earns their weapon's kill reward, the winning
+ * team gets the round bonus (+ the bomb bonus when the C4 decided it), the
+ * losing team gets the loss bonus that grows with their losing streak, and a
+ * losing T side that still planted the bomb keeps +$800. The wallet is capped
+ * at $16,000 and each round is paid exactly once.
+ */
+const settleRoundWallet = (state: RadarState, roundWinner: Side): RadarWallet => {
+  const previous = state.wallet ?? { money: {}, lossStreak: { us: 0, them: 0 }, settled: [] };
+  if (previous.settled.includes(state.round)) return previous;
+  const teamOf = (agent: Agent): 'us' | 'them' => ((agent.slotId ?? '').split('#')[0] === 'them' ? 'them' : 'us');
+  const winnerAgent = state.agents.find((agent) => agent.side === roundWinner);
+  const winnerTeam = winnerAgent ? teamOf(winnerAgent) : 'us';
+  const loserTeam: 'us' | 'them' = winnerTeam === 'us' ? 'them' : 'us';
+  const lossStreak = { ...previous.lossStreak };
+  lossStreak[loserTeam] = Math.min(5, (lossStreak[loserTeam] ?? 0) + 1);
+  lossStreak[winnerTeam] = 0;
+  const lossReward = LOSS_REWARDS[Math.min(LOSS_REWARDS.length - 1, lossStreak[loserTeam] - 1)];
+  const bombPlanted = Boolean(state.c4 || state.postPlant || state.bombDrop || state.defuse);
+  const winReward = bombPlanted ? BOMB_WIN_REWARD : WIN_REWARD;
+  const killBonus: Record<string, number> = {};
+  state.kills.forEach((kill) => {
+    if (!kill.killerSlot) return;
+    killBonus[kill.killerSlot] = (killBonus[kill.killerSlot] ?? 0) + weaponKillReward(kill.weapon);
+  });
+  const money: Record<string, number> = { ...previous.money };
+  state.agents.forEach((agent) => {
+    const slot = agent.slotId ?? agent.id;
+    const team = teamOf(agent);
+    let next = Number.isFinite(agent.money) ? agent.money : 0;
+    next += killBonus[slot] ?? 0;
+    if (team === winnerTeam) next += winReward;
+    else {
+      next += lossReward;
+      if (agent.side === 't' && bombPlanted) next += BOMB_PLANT_BONUS;
+    }
+    money[slot] = Math.max(0, Math.min(MAX_MONEY, Math.round(next)));
+  });
+  return { money, lossStreak, settled: [...previous.settled, state.round] };
 };
 
 const stagePathFor = (map: RadarMap, site: 'A' | 'B'): Point[] => {
@@ -1077,12 +1214,8 @@ const createRadarRound = (map: RadarMap, ours: RadarDuelist[], theirs: RadarDuel
     ...padRoster(ours).map((player, index) => createAgent(player, ourSide, map, index, slotKey('us', index))),
     ...padRoster(theirs).map((player, index) => createAgent(player, theirSide, map, index, slotKey('them', index))),
   ].sort((first, second) => first.side === second.side ? first.id.localeCompare(second.id) : first.side === 'ct' ? -1 : 1);
-  // Display-only HUD loadout per agent from the round economy, side and role.
-  agents.forEach((agent, index) => {
-    const label = agent.side === ourSide ? (options.economy?.ours ?? 'Full Buy') : (options.economy?.theirs ?? 'Full Buy');
-    const row = Number.parseInt(agent.id.split('-')[1] ?? '', 10);
-    Object.assign(agent, radarHudLoadout(agent.side, agent.role, label, Number.isFinite(row) ? row : index));
-  });
+  // CS2 buy phase: armor first, then the best weapon the wallet allows.
+  radarBuyWeapons(agents, round, options, ourSide);
 
   // ---- T-side Execute Group: ENTRY + SUPPORT + IGL hit one site together ----
   const tAgents = agents.filter((agent) => agent.side === 't');
@@ -1219,6 +1352,9 @@ const createRadarRound = (map: RadarMap, ours: RadarDuelist[], theirs: RadarDuel
     executeTactic,
     executeSite,
     executeStartedAt: null,
+    wallet: options.wallet
+      ? { money: { ...options.wallet.money }, lossStreak: { ...options.wallet.lossStreak }, settled: [...(options.wallet.settled ?? [])] }
+      : { money: {}, lossStreak: { us: 0, them: 0 }, settled: [] },
     memory,
     ctAdaptation,
   };
@@ -1704,6 +1840,7 @@ export const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelis
     executeStartedAt,
     memory,
     ctAdaptation,
+    wallet: state.wallet,
     ...extra,
   });
   const finalize = (result: RadarState): RadarState => (
@@ -2536,7 +2673,22 @@ export const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelis
       let winner: Agent;
       let loser: Agent;
       let type: Tracer['type'];
-      let weapon: Weapon;
+      let weapon: Weapon = (ctSees ? pair.ct.weapon : pair.t.weapon);
+      let headshot = false;
+      /** One landed shot: the shooter's weapon damage, 25% headshot for 2.5x. */
+      const landShot = (shooter: Agent, target: Agent): void => {
+        weapon = shooter.weapon;
+        headshot = rng() < HEADSHOT_CHANCE;
+        const damage = Math.round(weaponDamage(weapon) * (headshot ? HEADSHOT_MULTIPLIER : 1));
+        target.hp = Math.max(0, target.hp - damage);
+      };
+      /** The AWP repositions after every shot, hit or miss. */
+      const awpRetreat = (agent: Agent): void => {
+        if (agent.role !== 'AWPer' || lockObjective(agent)) return;
+        agent.awpRetreatUntil = roundElapsed + AWP_RETREAT_MS;
+        agent.path = [{ x: agent.x, y: agent.y }];
+        agent.waypoint = 1;
+      };
 
       if (ctSees && tSees) {
         const antiEco = sideAwarePower
@@ -2557,25 +2709,20 @@ export const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelis
           0.88,
         );
         const ctWins = rng() < ctChance;
-        winner = ctWins ? pair.ct : pair.t;
-        loser = ctWins ? pair.t : pair.ct;
+        const shooter = ctWins ? pair.ct : pair.t;
+        const target = ctWins ? pair.t : pair.ct;
         type = 'front';
-        weapon = weaponFor(winner, type, rng);
-        pair.ct.nextShotAt = shotClock + pair.ct.rechamberMs;
-        pair.t.nextShotAt = shotClock + pair.t.rechamberMs;
-        // The AWP repositions after every shot, hit or miss.
-        if (pair.ct.role === 'AWPer') {
-          pair.ct.awpRetreatUntil = roundElapsed + AWP_RETREAT_MS;
-          pair.ct.path = [{ x: pair.ct.x, y: pair.ct.y }];
-          pair.ct.waypoint = 1;
-        }
-        if (pair.t.role === 'AWPer' && !lockObjective(pair.t)) {
-          pair.t.awpRetreatUntil = roundElapsed + AWP_RETREAT_MS;
-          pair.t.path = [{ x: pair.t.x, y: pair.t.y }];
-          pair.t.waypoint = 1;
-        }
-        tracers.push({ id: `${now}-win-${winner.id}`, from: { x: winner.x, y: winner.y }, to: { x: loser.x, y: loser.y }, side: winner.side, type, weapon, at: now });
-        tracers.push({ id: `${now}-miss-${loser.id}`, from: { x: loser.x, y: loser.y }, to: { x: winner.x, y: winner.y }, side: loser.side, type, miss: true, at: now });
+        landShot(shooter, target);
+        pair.ct.nextShotAt = shotClock + weaponFireRate(pair.ct.weapon) + pair.ct.rechamberMs;
+        pair.t.nextShotAt = shotClock + weaponFireRate(pair.t.weapon) + pair.t.rechamberMs;
+        awpRetreat(pair.ct);
+        awpRetreat(pair.t);
+        tracers.push({ id: `${now}-win-${shooter.id}`, from: { x: shooter.x, y: shooter.y }, to: { x: target.x, y: target.y }, side: shooter.side, type, weapon, at: now });
+        tracers.push({ id: `${now}-miss-${target.id}`, from: { x: target.x, y: target.y }, to: { x: shooter.x, y: shooter.y }, side: target.side, type, miss: true, at: now });
+        // Wounded, not dead: the fight goes on and the HP bar shows the loss.
+        if (target.hp > 0) continue;
+        winner = shooter;
+        loser = target;
       } else {
         const attacker = ctSees ? pair.ct : pair.t;
         if (!ready(attacker)) continue;
@@ -2592,34 +2739,51 @@ export const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelis
         const attackerWins = rng() < attackerEdge;
         const victimFacing = angleGap(victim.angle, angleTo(victim, attacker)) <= victim.halfAngle + 10;
         type = behind ? 'flank' : 'angle';
-        if (!attackerWins && !victimFacing) {
-          // The shot misses: the victim hears it, turns toward the attacker and
-          // can only fight back once the attacker is inside its cone.
-          attacker.nextShotAt = shotClock + attacker.rechamberMs;
-          if (attacker.role === 'AWPer' && !lockObjective(attacker)) {
-            attacker.awpRetreatUntil = roundElapsed + AWP_RETREAT_MS;
-            attacker.path = [{ x: attacker.x, y: attacker.y }];
-            attacker.waypoint = 1;
-          }
+        attacker.nextShotAt = shotClock + weaponFireRate(attacker.weapon) + attacker.rechamberMs;
+        if (!attackerWins) {
+          // The attacker's shot misses.
+          awpRetreat(attacker);
           tracers.push({ id: `${now}-miss-${attacker.id}`, from: { x: attacker.x, y: attacker.y }, to: { x: victim.x, y: victim.y }, side: attacker.side, type, miss: true, at: now });
-          victim.alert = { x: attacker.x, y: attacker.y };
-          victim.alertUntil = roundElapsed + 1200;
-          victim.angle = turnToward(victim.angle, angleTo(victim, attacker), 120);
-          continue;
+          if (!victimFacing) {
+            // The victim hears it, turns toward the attacker and can only fight
+            // back once the attacker is inside its cone.
+            victim.alert = { x: attacker.x, y: attacker.y };
+            victim.alertUntil = roundElapsed + 1200;
+            victim.angle = turnToward(victim.angle, angleTo(victim, attacker), 120);
+            continue;
+          }
+          // The victim was already looking: they answer the missed shot.
+          landShot(victim, attacker);
+          victim.nextShotAt = shotClock + weaponFireRate(victim.weapon) + victim.rechamberMs;
+          tracers.push({ id: `${now}-${victim.id}`, from: { x: victim.x, y: victim.y }, to: { x: attacker.x, y: attacker.y }, side: victim.side, type, weapon, at: now });
+          if (attacker.hp > 0) {
+            event = `${victim.name} returns fire on ${attacker.name} outside the cone.`;
+            continue;
+          }
+          winner = victim;
+          loser = attacker;
+          event = behind
+            ? `${winner.name} catches ${loser.name} from behind · FLANK.`
+            : `${winner.name} punishes ${loser.name} outside their cone.`;
+        } else {
+          landShot(attacker, victim);
+          awpRetreat(attacker);
+          tracers.push({ id: `${now}-${attacker.id}`, from: { x: attacker.x, y: attacker.y }, to: { x: victim.x, y: victim.y }, side: attacker.side, type, weapon, at: now });
+          if (victim.hp > 0) {
+            victim.alert = { x: attacker.x, y: attacker.y };
+            victim.alertUntil = roundElapsed + 1200;
+            victim.angle = turnToward(victim.angle, angleTo(victim, attacker), 120);
+            event = behind
+              ? `${attacker.name} shoots ${victim.name} from behind · FLANK.`
+              : `${attacker.name} wounds ${victim.name} outside their cone.`;
+            continue;
+          }
+          winner = attacker;
+          loser = victim;
+          event = behind
+            ? `${winner.name} catches ${loser.name} from behind · FLANK.`
+            : `${winner.name} punishes ${loser.name} outside their cone.`;
         }
-        winner = attackerWins ? attacker : victim;
-        loser = attackerWins ? victim : attacker;
-        weapon = weaponFor(winner, type, rng);
-        attacker.nextShotAt = shotClock + attacker.rechamberMs;
-        if (attacker.role === 'AWPer' && !lockObjective(attacker)) {
-          attacker.awpRetreatUntil = roundElapsed + AWP_RETREAT_MS;
-          attacker.path = [{ x: attacker.x, y: attacker.y }];
-          attacker.waypoint = 1;
-        }
-        tracers.push({ id: `${now}-${winner.id}`, from: { x: winner.x, y: winner.y }, to: { x: loser.x, y: loser.y }, side: winner.side, type, weapon, at: now });
-        event = behind
-          ? `${winner.name} catches ${loser.name} from behind · FLANK.`
-          : `${winner.name} punishes ${loser.name} outside their cone.`;
       }
 
       loser.alive = false;
@@ -2637,6 +2801,7 @@ export const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelis
         victimSlot: loser.slotId,
         weapon,
         at: now,
+        headshot: headshot || undefined,
         assist,
         trade: tradeKill || undefined,
       }, ...kills];

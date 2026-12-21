@@ -58,6 +58,7 @@ export type ReplayKill = {
   victimSide: Side;
   weapon: string;
   at: number;
+  headshot?: boolean;
   trade?: boolean;
   assist?: { name: string; team: 'home' | 'away'; index: number; slot: string; side: Side };
 };
@@ -235,6 +236,7 @@ export function runLeagueReplay(input: LeagueReplayInput, matchup?: ReplayMatchu
   let ctAdaptation: RadarState['ctAdaptation'] | undefined;
   let round = 1;
 
+  let wallet = undefined as import('../radarEngine').RadarWallet | undefined;
   while (!decided(homeScore, awayScore) && round <= 80) {
     // Home owns CT in rounds 1-12 and T from round 13 (same halftime rule as App).
     const homeSide: Side = round <= 12 ? 'ct' : 't';
@@ -253,7 +255,7 @@ export function runLeagueReplay(input: LeagueReplayInput, matchup?: ReplayMatchu
     const rng = radarRngFor(seed, round);
     // The T side's head coach drives its execute selection; the home side is T after half-time.
     const tCoachTactical = homeSide === 't' ? homeSnap.coachTactical : awaySnap.coachTactical;
-    let state = createRadarRound(map, home, away, swapSides, round, { memory, ctAdaptation, coachTactical: tCoachTactical, economy });
+    let state = createRadarRound(map, home, away, swapSides, round, { memory, ctAdaptation, coachTactical: tCoachTactical, economy, wallet });
     let now = 0;
     for (let step = 0; step < 6000 && state.respawnAt === null; step += 1) {
       state = advanceRadar(state, map, home, away, economy, tactic, swapSides, 250, rng, powerContext, now);
@@ -262,6 +264,7 @@ export function runLeagueReplay(input: LeagueReplayInput, matchup?: ReplayMatchu
     if (state.respawnAt === null) throw new Error(`Replay round ${round} did not settle.`);
     memory = state.memory;
     ctAdaptation = state.ctAdaptation;
+    wallet = state.wallet;
 
     const winnerSide: Side = state.winner
       ?? (state.agents.some((agent) => agent.side === 'ct' && agent.alive) ? 'ct' : 't');
@@ -306,6 +309,7 @@ export function runLeagueReplay(input: LeagueReplayInput, matchup?: ReplayMatchu
         victimSide: kill.victimSide,
         weapon: kill.weapon,
         at: kill.at,
+        ...(kill.headshot ? { headshot: true } : {}),
         ...(typeof kill.trade === 'boolean' ? { trade: kill.trade } : {}),
         ...(assist ? { assist } : {}),
       };
