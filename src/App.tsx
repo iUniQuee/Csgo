@@ -58,7 +58,7 @@ import { coinReasonForQuest, type CoinReason } from './utils/coinReason';
 import { broadcastMarketEvent, buyListing, cancelListing, claimSale, createListing, fetchMyListings, fetchOpenListings, fetchSavedListings, makeLocalListing, marketPayout, normalizeSavedListings, subscribeMarket, MARKET_TAX, type MarketEvent, type MarketListing } from './services/marketService';
 import { broadcastMatchEvent, subscribeMatchSync, type MatchSyncEvent } from './services/matchSyncService';
 import { challengeService, fetchClubPreview, type ChallengeManager, type ChallengeRosterSpot, type ClubPreview, type ClubPreviewPlayer } from './services/challengeService';
-import { buildScoreboard, buildScoreboardFromRounds, type MatchScoreboard, type MatchRoundEvent, type ScoreboardRow } from './services/matchStats';
+import { buildScoreboard, buildScoreboardFromRounds, MVP_BONUS, type MatchScoreboard, type MatchRoundEvent, type ScoreboardRow } from './services/matchStats';
 import { TacticalRadar, type RadarDuelist, type RadarMapId, type RadarRoundResult } from './components/TacticalRadar';
 import { AchievementsPanel } from './components/AchievementsPanel';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -5395,15 +5395,16 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     setToast(`${t('Quest claimed:')} ${t(definition.title)} · +${reward} ${t('coins')}`);
   };
   const awardMvpBonus = async (amount: number): Promise<void> => {
+    const bonus = amount > 0 ? amount : MVP_BONUS;
     if (cloudUserId) {
-      const result = await claimRewardOnServer('mvp', '', amount);
+      const result = await claimRewardOnServer('mvp', '', bonus);
       if (!result.ok) { setToast(result.message); return; }
       applyServerCoins(result.coins);
       setToast(`${t('Match MVP bonus')} · +${result.amount} ${t('coins')}`);
       return;
     }
-    setCoins((value) => value + amount, 'other', 'mvp');
-    setToast(`${t('Match MVP bonus')} · +${amount} ${t('coins')}`);
+    setCoins((value) => value + bonus, 'other', 'mvp');
+    setToast(`${t('Match MVP bonus')} · +${bonus} ${t('coins')}`);
   };
   const recordCareerMatch = useCallback((won: boolean, map: RadarMapId, score: { us: number; them: number }, opponent: string, board?: MatchScoreboard, asScrim = false, draw = false): void => {
     // Coach star wins accrue to whoever was equipped for this match.
@@ -9585,7 +9586,11 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
     }
     if (!practiceChallenge && !bo3) onCareerMatch(won, radarMap, finalScore, opponent.name, board, scrimLive, drew);
     setScoreboard(board);
-    if (board.mvp.team === 'us' && !(scrimLive && !won)) onMvpBonus(board.bonus);
+    // Match MVP pays only when our team owns the award, never on a practice
+    // challenge (daily scrim limit reached) and never on a lost scrim. A drawn
+    // scrim still pays our MVP; the losing side never owns the award anyway.
+    const mvpBonusEligible = board.mvp.team === 'us' && !practiceChallenge && !(scrimLive && !won && !drew);
+    if (mvpBonusEligible) onMvpBonus(board.bonus || MVP_BONUS);
     let finalNote = '';
     if (leagueLive) {
       // A reload during the map restores the slot start from the snapshot, and

@@ -1,5 +1,8 @@
 import type { Duelist, SimRole } from '../matchEngine';
 
+/** Fixed coin bonus for a Match MVP on our team. */
+export const MVP_BONUS = 50;
+
 export type ScoreboardSide = 'us' | 'them';
 
 export type ScoreboardPlayer = { name: string; role?: SimRole; ovr?: number };
@@ -222,7 +225,7 @@ export function buildScoreboard(
   mvp.mvp = true;
   rows.sort((a, b) => (a.team === b.team ? b.rating - a.rating : a.team === 'us' ? -1 : 1));
 
-  return { opponentName: opponent.name, rows, mvp, rounds, score, bonus: mvp.team === 'us' ? 50 : 0 };
+  return { opponentName: opponent.name, rows, mvp, rounds, score, bonus: mvp.team === 'us' ? MVP_BONUS : 0 };
 }
 
 export type RoundKillEvent = {
@@ -358,7 +361,7 @@ export function buildScoreboardFromRounds(
   const mvp = [...(winningRows.length ? winningRows : rows)].sort((a, b) => b.rating - a.rating || b.kills - a.kills || a.deaths - b.deaths)[0];
   mvp.mvp = true;
   rows.sort((a, b) => (a.team === b.team ? b.rating - a.rating : a.team === 'us' ? -1 : 1));
-  return { opponentName: opponent.name, rows, mvp, rounds, score, bonus: mvp.team === 'us' ? 50 : 0 };
+  return { opponentName: opponent.name, rows, mvp, rounds, score, bonus: mvp.team === 'us' ? MVP_BONUS : 0 };
 }
 
 /** One player's radar power, as the scoreboard ranks it. */
