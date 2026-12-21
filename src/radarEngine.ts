@@ -145,6 +145,8 @@ export type RadarWallet = {
   money: Record<string, number>;
   lossStreak: { us: number; them: number };
   settled: number[];
+  /** Weapon and armor carried out of the last round by each survivor. */
+  equipment: Record<string, { weaponId: WeaponId; armor: boolean }>;
 };
 
 export type RadarRoundOptions = {
@@ -774,71 +776,127 @@ const executeSiteFor = (agents: Agent[], map: RadarMap): 'A' | 'B' => {
 
 /** Weapon flavour for the kill feed; the AWP is the only loud sniper crack. */
 /**
- * CS2 buy phase: every agent spends their own wallet on armor first, then the
- * best gun the remaining money allows. Round 1 and 13 (pistol rounds) keep the
- * $800 and only the starting pistol. Purchases are deducted from the wallet;
- * the money the agent keeps carries to the next round.
+ * CS2 buy phase with team economy.
+ *
+ * 1. Carry-over: a survivor keeps the gun and armor he finished the last round
+ *    with, free of charge. Only a pistol, SMG or cheap rifle is upgraded when
+ *    the wallet now reaches a main rifle (or the AWPer reaches the AWP).
+ * 2. Team buy vs eco: a team fields a full buy only when at least 3 of its 5
+ *    can hold a main rifle plus armor. Otherwise the whole team saves; only a
+ *    player sitting on a big surplus ($4750+) may gamble on a Deagle.
+ * 3. Weapon drop: in a full buy, a teammate still on a pistol receives a rifle
+ *    paid for by the richest teammate who can spare it.
+ * Round 1 and 13 (pistol rounds) keep the $800 and only the starting pistol.
  */
+const isMainWeapon = (id: WeaponId | undefined): boolean => id === 'ak47' || id === 'm4a1s' || id === 'awp';
+
 const radarBuyWeapons = (agents: Agent[], round: number, options: RadarRoundOptions, ourSide: Side): void => {
   const wallet = options.wallet;
   const pistolRound = round === 1 || round === 13;
-  agents.forEach((agent, index) => {
-    const row = Number.parseInt(agent.id.split('-')[1] ?? '', 10);
-    const slotIndex = Number.isFinite(row) ? row : index;
+  const equipment = pistolRound ? {} : (wallet?.equipment ?? {});
+  agents.forEach((agent) => {
     const slot = agent.slotId ?? agent.id;
-    let money = pistolRound ? START_MONEY : (wallet?.money?.[slot] ?? START_MONEY);
-    const label = agent.side === ourSide ? (options.economy?.ours ?? 'Full Buy') : (options.economy?.theirs ?? 'Full Buy');
-    const tier = radarHudTier(label);
-    const support = agent.role === 'IGL' || agent.role === 'Lurker' || agent.role === 'Support';
-    let weaponId: WeaponId = agent.side === 't' ? 'glock' : 'usp';
-    let armor = false;
-    if (!pistolRound) {
-      const rifleId: WeaponId = agent.side === 't' ? 'ak47' : 'm4a1s';
-      const cheapId: WeaponId = agent.side === 't' ? 'galil' : 'famas';
-      const smgId: WeaponId = agent.side === 't' ? 'mac10' : 'mp9';
-      // The team's AWPer buys the AWP first; armor comes out of what is left.
-      if (agent.role === 'AWPer' && money >= WEAPONS.awp.price) {
-        weaponId = 'awp';
-        money -= WEAPONS.awp.price;
-        if (money >= ARMOR_PRICE) {
-          armor = true;
-          money -= ARMOR_PRICE;
-        }
-      } else if (money - ARMOR_PRICE >= WEAPONS[smgId].price) {
-        // Armor first, but only when a gun is still affordable afterwards so an
-        // eco round never burns the whole wallet on Kevlar.
-        armor = true;
-        money -= ARMOR_PRICE;
-        if (money >= WEAPONS[rifleId].price) {
-          weaponId = rifleId;
-          money -= WEAPONS[rifleId].price;
-        } else if (money >= WEAPONS[cheapId].price) {
-          weaponId = cheapId;
-          money -= WEAPONS[cheapId].price;
-        } else if (money >= WEAPONS[smgId].price) {
-          weaponId = smgId;
-          money -= WEAPONS[smgId].price;
-        }
-      } else if (money >= 1800 && money >= WEAPONS.deagle.price) {
-        // A full buy is out of reach: half the time the player gambles on a Deagle.
-        const roll = mulberry32((round * 7919 + slotIndex * 131 + (agent.side === 't' ? 17 : 29)) >>> 0)();
-        if (roll < 0.5) {
-          weaponId = 'deagle';
-          money -= WEAPONS.deagle.price;
-        }
-      }
-    }
-    agent.weaponId = weaponId;
-    agent.weapon = WEAPONS[weaponId].name as Weapon;
-    agent.armor = armor;
+    const money = pistolRound ? START_MONEY : (wallet?.money?.[slot] ?? START_MONEY);
+    const carried = equipment[slot];
+    agent.money = money;
+    agent.weaponId = carried?.weaponId ?? (agent.side === 't' ? 'glock' : 'usp');
+    agent.weapon = WEAPONS[agent.weaponId].name as Weapon;
+    agent.armor = Boolean(carried?.armor);
     agent.helmet = false;
-    agent.money = Math.max(0, Math.round(money));
-    agent.grenades = tier === 'Full Buy'
-      ? (support ? ['Flash', 'Smoke'] : agent.role === 'Rifler' ? ['HE'] : ['Flash'])
-      : [];
+    agent.grenades = [];
+  });
+  if (pistolRound) return;
+
+  (['us', 'them'] as const).forEach((teamKey) => {
+    const team = agents.filter((agent) => ((agent.slotId ?? '').split('#')[0] === 'them' ? 'them' : 'us') === teamKey);
+    if (!team.length) return;
+    const side = team[0].side;
+    const rifleId: WeaponId = side === 't' ? 'ak47' : 'm4a1s';
+    const cheapId: WeaponId = side === 't' ? 'galil' : 'famas';
+    const rifleCost = WEAPONS[rifleId].price;
+    const cheapCost = WEAPONS[cheapId].price;
+    // How many of the five can hold a main rifle (plus armor when they lack it).
+    const canField = team.filter((agent) => {
+      if (isMainWeapon(agent.weaponId)) return true;
+      const armorCost = agent.armor ? 0 : ARMOR_PRICE;
+      return agent.money >= rifleCost + armorCost;
+    }).length;
+    const fullBuy = canField >= 3;
+
+    if (!fullBuy) {
+      // ECO: save the money; only a rich player gambles on a Deagle.
+      team.forEach((agent) => {
+        if ((agent.weaponId === 'glock' || agent.weaponId === 'usp') && agent.money >= 4750) {
+          agent.money -= WEAPONS.deagle.price;
+          agent.weaponId = 'deagle';
+          agent.weapon = WEAPONS.deagle.name as Weapon;
+        }
+      });
+    } else {
+      team.forEach((agent) => {
+        if (isMainWeapon(agent.weaponId)) {
+          // Carry-over: the survivor keeps his gun; only missing armor is bought.
+          if (!agent.armor && agent.money >= ARMOR_PRICE) {
+            agent.armor = true;
+            agent.money -= ARMOR_PRICE;
+          }
+          return;
+        }
+        if (agent.role === 'AWPer' && agent.money >= WEAPONS.awp.price) {
+          agent.money -= WEAPONS.awp.price;
+          agent.weaponId = 'awp';
+          agent.weapon = WEAPONS.awp.name as Weapon;
+          if (!agent.armor && agent.money >= ARMOR_PRICE) {
+            agent.armor = true;
+            agent.money -= ARMOR_PRICE;
+          }
+          return;
+        }
+        const armorCost = agent.armor ? 0 : ARMOR_PRICE;
+        if (agent.money - armorCost >= rifleCost) {
+          if (armorCost) { agent.armor = true; agent.money -= armorCost; }
+          agent.money -= rifleCost;
+          agent.weaponId = rifleId;
+          agent.weapon = WEAPONS[rifleId].name as Weapon;
+        } else if (agent.money - armorCost >= cheapCost) {
+          if (armorCost) { agent.armor = true; agent.money -= armorCost; }
+          agent.money -= cheapCost;
+          agent.weaponId = cheapId;
+          agent.weapon = WEAPONS[cheapId].name as Weapon;
+        } else if (agent.money >= 1800 && agent.money - armorCost >= WEAPONS.deagle.price) {
+          if (armorCost) { agent.armor = true; agent.money -= armorCost; }
+          agent.money -= WEAPONS.deagle.price;
+          agent.weaponId = 'deagle';
+          agent.weapon = WEAPONS.deagle.name as Weapon;
+        }
+      });
+      // Weapon drop: a teammate still on a pistol gets a gun from the richest teammate.
+      const needsGun = team.filter((agent) => agent.weaponId === 'glock' || agent.weaponId === 'usp');
+      needsGun.forEach((receiver) => {
+        const donors = team
+          .filter((agent) => agent !== receiver)
+          .sort((first, second) => second.money - first.money);
+        const donor = donors.find((agent) => agent.money >= rifleCost) ?? donors.find((agent) => agent.money >= cheapCost);
+        if (!donor) return;
+        const giftId: WeaponId = donor.money >= rifleCost ? rifleId : cheapId;
+        donor.money -= WEAPONS[giftId].price;
+        receiver.weaponId = giftId;
+        receiver.weapon = WEAPONS[giftId].name as Weapon;
+      });
+    }
+
+    team.forEach((agent) => {
+      const label = agent.side === ourSide ? (options.economy?.ours ?? 'Full Buy') : (options.economy?.theirs ?? 'Full Buy');
+      const tier = radarHudTier(label);
+      const support = agent.role === 'IGL' || agent.role === 'Lurker' || agent.role === 'Support';
+      agent.grenades = tier === 'Full Buy' && fullBuy
+        ? (support ? ['Flash', 'Smoke'] : agent.role === 'Rifler' ? ['HE'] : ['Flash'])
+        : [];
+      agent.helmet = false;
+      agent.money = Math.max(0, Math.round(agent.money));
+    });
   });
 };
-
 
 /**
  * Role positioning per map and side. Both teams move at the same time:
@@ -1114,7 +1172,7 @@ const recordRoundOutcome = (state: RadarState, roundWinner: Side): RadarState =>
  * at $16,000 and each round is paid exactly once.
  */
 const settleRoundWallet = (state: RadarState, roundWinner: Side): RadarWallet => {
-  const previous = state.wallet ?? { money: {}, lossStreak: { us: 0, them: 0 }, settled: [] };
+  const previous = state.wallet ?? { money: {}, lossStreak: { us: 0, them: 0 }, settled: [], equipment: {} };
   if (previous.settled.includes(state.round)) return previous;
   const teamOf = (agent: Agent): 'us' | 'them' => ((agent.slotId ?? '').split('#')[0] === 'them' ? 'them' : 'us');
   const winnerAgent = state.agents.find((agent) => agent.side === roundWinner);
@@ -1144,7 +1202,13 @@ const settleRoundWallet = (state: RadarState, roundWinner: Side): RadarWallet =>
     }
     money[slot] = Math.max(0, Math.min(MAX_MONEY, Math.round(next)));
   });
-  return { money, lossStreak, settled: [...previous.settled, state.round] };
+  // Carry-over: only the agents still alive keep their gun and armor next round.
+  const equipment: RadarWallet['equipment'] = {};
+  state.agents.forEach((agent) => {
+    if (!agent.alive) return;
+    equipment[agent.slotId ?? agent.id] = { weaponId: agent.weaponId, armor: agent.armor };
+  });
+  return { money, lossStreak, settled: [...previous.settled, state.round], equipment };
 };
 
 const stagePathFor = (map: RadarMap, site: 'A' | 'B'): Point[] => {
@@ -1353,8 +1417,8 @@ const createRadarRound = (map: RadarMap, ours: RadarDuelist[], theirs: RadarDuel
     executeSite,
     executeStartedAt: null,
     wallet: options.wallet
-      ? { money: { ...options.wallet.money }, lossStreak: { ...options.wallet.lossStreak }, settled: [...(options.wallet.settled ?? [])] }
-      : { money: {}, lossStreak: { us: 0, them: 0 }, settled: [] },
+      ? { money: { ...options.wallet.money }, lossStreak: { ...options.wallet.lossStreak }, settled: [...(options.wallet.settled ?? [])], equipment: { ...(options.wallet.equipment ?? {}) } }
+      : { money: {}, lossStreak: { us: 0, them: 0 }, settled: [], equipment: {} },
     memory,
     ctAdaptation,
   };

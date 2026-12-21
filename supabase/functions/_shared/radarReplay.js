@@ -1089,57 +1089,110 @@ var executeSiteFor = (agents, map) => {
   });
   return a >= b ? "A" : "B";
 };
+var isMainWeapon = (id) => id === "ak47" || id === "m4a1s" || id === "awp";
 var radarBuyWeapons = (agents, round, options, ourSide) => {
   const wallet = options.wallet;
   const pistolRound = round === 1 || round === 13;
-  agents.forEach((agent, index) => {
-    const row = Number.parseInt(agent.id.split("-")[1] ?? "", 10);
-    const slotIndex = Number.isFinite(row) ? row : index;
+  const equipment = pistolRound ? {} : wallet?.equipment ?? {};
+  agents.forEach((agent) => {
     const slot = agent.slotId ?? agent.id;
-    let money = pistolRound ? START_MONEY : wallet?.money?.[slot] ?? START_MONEY;
-    const label = agent.side === ourSide ? options.economy?.ours ?? "Full Buy" : options.economy?.theirs ?? "Full Buy";
-    const tier = radarHudTier(label);
-    const support = agent.role === "IGL" || agent.role === "Lurker" || agent.role === "Support";
-    let weaponId = agent.side === "t" ? "glock" : "usp";
-    let armor = false;
-    if (!pistolRound) {
-      const rifleId = agent.side === "t" ? "ak47" : "m4a1s";
-      const cheapId = agent.side === "t" ? "galil" : "famas";
-      const smgId = agent.side === "t" ? "mac10" : "mp9";
-      if (agent.role === "AWPer" && money >= WEAPONS.awp.price) {
-        weaponId = "awp";
-        money -= WEAPONS.awp.price;
-        if (money >= ARMOR_PRICE) {
-          armor = true;
-          money -= ARMOR_PRICE;
-        }
-      } else if (money - ARMOR_PRICE >= WEAPONS[smgId].price) {
-        armor = true;
-        money -= ARMOR_PRICE;
-        if (money >= WEAPONS[rifleId].price) {
-          weaponId = rifleId;
-          money -= WEAPONS[rifleId].price;
-        } else if (money >= WEAPONS[cheapId].price) {
-          weaponId = cheapId;
-          money -= WEAPONS[cheapId].price;
-        } else if (money >= WEAPONS[smgId].price) {
-          weaponId = smgId;
-          money -= WEAPONS[smgId].price;
-        }
-      } else if (money >= 1800 && money >= WEAPONS.deagle.price) {
-        const roll = mulberry32(round * 7919 + slotIndex * 131 + (agent.side === "t" ? 17 : 29) >>> 0)();
-        if (roll < 0.5) {
-          weaponId = "deagle";
-          money -= WEAPONS.deagle.price;
-        }
-      }
-    }
-    agent.weaponId = weaponId;
-    agent.weapon = WEAPONS[weaponId].name;
-    agent.armor = armor;
+    const money = pistolRound ? START_MONEY : wallet?.money?.[slot] ?? START_MONEY;
+    const carried = equipment[slot];
+    agent.money = money;
+    agent.weaponId = carried?.weaponId ?? (agent.side === "t" ? "glock" : "usp");
+    agent.weapon = WEAPONS[agent.weaponId].name;
+    agent.armor = Boolean(carried?.armor);
     agent.helmet = false;
-    agent.money = Math.max(0, Math.round(money));
-    agent.grenades = tier === "Full Buy" ? support ? ["Flash", "Smoke"] : agent.role === "Rifler" ? ["HE"] : ["Flash"] : [];
+    agent.grenades = [];
+  });
+  if (pistolRound) return;
+  ["us", "them"].forEach((teamKey) => {
+    const team = agents.filter((agent) => ((agent.slotId ?? "").split("#")[0] === "them" ? "them" : "us") === teamKey);
+    if (!team.length) return;
+    const side = team[0].side;
+    const rifleId = side === "t" ? "ak47" : "m4a1s";
+    const cheapId = side === "t" ? "galil" : "famas";
+    const rifleCost = WEAPONS[rifleId].price;
+    const cheapCost = WEAPONS[cheapId].price;
+    const canField = team.filter((agent) => {
+      if (isMainWeapon(agent.weaponId)) return true;
+      const armorCost = agent.armor ? 0 : ARMOR_PRICE;
+      return agent.money >= rifleCost + armorCost;
+    }).length;
+    const fullBuy = canField >= 3;
+    if (!fullBuy) {
+      team.forEach((agent) => {
+        if ((agent.weaponId === "glock" || agent.weaponId === "usp") && agent.money >= 4750) {
+          agent.money -= WEAPONS.deagle.price;
+          agent.weaponId = "deagle";
+          agent.weapon = WEAPONS.deagle.name;
+        }
+      });
+    } else {
+      team.forEach((agent) => {
+        if (isMainWeapon(agent.weaponId)) {
+          if (!agent.armor && agent.money >= ARMOR_PRICE) {
+            agent.armor = true;
+            agent.money -= ARMOR_PRICE;
+          }
+          return;
+        }
+        if (agent.role === "AWPer" && agent.money >= WEAPONS.awp.price) {
+          agent.money -= WEAPONS.awp.price;
+          agent.weaponId = "awp";
+          agent.weapon = WEAPONS.awp.name;
+          if (!agent.armor && agent.money >= ARMOR_PRICE) {
+            agent.armor = true;
+            agent.money -= ARMOR_PRICE;
+          }
+          return;
+        }
+        const armorCost = agent.armor ? 0 : ARMOR_PRICE;
+        if (agent.money - armorCost >= rifleCost) {
+          if (armorCost) {
+            agent.armor = true;
+            agent.money -= armorCost;
+          }
+          agent.money -= rifleCost;
+          agent.weaponId = rifleId;
+          agent.weapon = WEAPONS[rifleId].name;
+        } else if (agent.money - armorCost >= cheapCost) {
+          if (armorCost) {
+            agent.armor = true;
+            agent.money -= armorCost;
+          }
+          agent.money -= cheapCost;
+          agent.weaponId = cheapId;
+          agent.weapon = WEAPONS[cheapId].name;
+        } else if (agent.money >= 1800 && agent.money - armorCost >= WEAPONS.deagle.price) {
+          if (armorCost) {
+            agent.armor = true;
+            agent.money -= armorCost;
+          }
+          agent.money -= WEAPONS.deagle.price;
+          agent.weaponId = "deagle";
+          agent.weapon = WEAPONS.deagle.name;
+        }
+      });
+      const needsGun = team.filter((agent) => agent.weaponId === "glock" || agent.weaponId === "usp");
+      needsGun.forEach((receiver) => {
+        const donors = team.filter((agent) => agent !== receiver).sort((first, second) => second.money - first.money);
+        const donor = donors.find((agent) => agent.money >= rifleCost) ?? donors.find((agent) => agent.money >= cheapCost);
+        if (!donor) return;
+        const giftId = donor.money >= rifleCost ? rifleId : cheapId;
+        donor.money -= WEAPONS[giftId].price;
+        receiver.weaponId = giftId;
+        receiver.weapon = WEAPONS[giftId].name;
+      });
+    }
+    team.forEach((agent) => {
+      const label = agent.side === ourSide ? options.economy?.ours ?? "Full Buy" : options.economy?.theirs ?? "Full Buy";
+      const tier = radarHudTier(label);
+      const support = agent.role === "IGL" || agent.role === "Lurker" || agent.role === "Support";
+      agent.grenades = tier === "Full Buy" && fullBuy ? support ? ["Flash", "Smoke"] : agent.role === "Rifler" ? ["HE"] : ["Flash"] : [];
+      agent.helmet = false;
+      agent.money = Math.max(0, Math.round(agent.money));
+    });
   });
 };
 var laneForRole = (role, mapName, side) => {
@@ -1349,7 +1402,7 @@ var recordRoundOutcome = (state, roundWinner) => {
   return { ...state, memory, ctAdaptation, wallet: settleRoundWallet(state, roundWinner) };
 };
 var settleRoundWallet = (state, roundWinner) => {
-  const previous = state.wallet ?? { money: {}, lossStreak: { us: 0, them: 0 }, settled: [] };
+  const previous = state.wallet ?? { money: {}, lossStreak: { us: 0, them: 0 }, settled: [], equipment: {} };
   if (previous.settled.includes(state.round)) return previous;
   const teamOf = (agent) => (agent.slotId ?? "").split("#")[0] === "them" ? "them" : "us";
   const winnerAgent = state.agents.find((agent) => agent.side === roundWinner);
@@ -1379,7 +1432,12 @@ var settleRoundWallet = (state, roundWinner) => {
     }
     money[slot] = Math.max(0, Math.min(MAX_MONEY, Math.round(next)));
   });
-  return { money, lossStreak, settled: [...previous.settled, state.round] };
+  const equipment = {};
+  state.agents.forEach((agent) => {
+    if (!agent.alive) return;
+    equipment[agent.slotId ?? agent.id] = { weaponId: agent.weaponId, armor: agent.armor };
+  });
+  return { money, lossStreak, settled: [...previous.settled, state.round], equipment };
 };
 var stagePathFor = (map, site) => {
   const route = map.tRoutes[site];
@@ -1560,7 +1618,7 @@ var createRadarRound = (map, ours, theirs, swapSides, round, options = {}) => {
     executeTactic,
     executeSite,
     executeStartedAt: null,
-    wallet: options.wallet ? { money: { ...options.wallet.money }, lossStreak: { ...options.wallet.lossStreak }, settled: [...options.wallet.settled ?? []] } : { money: {}, lossStreak: { us: 0, them: 0 }, settled: [] },
+    wallet: options.wallet ? { money: { ...options.wallet.money }, lossStreak: { ...options.wallet.lossStreak }, settled: [...options.wallet.settled ?? []], equipment: { ...options.wallet.equipment ?? {} } } : { money: {}, lossStreak: { us: 0, them: 0 }, settled: [], equipment: {} },
     memory,
     ctAdaptation
   };
