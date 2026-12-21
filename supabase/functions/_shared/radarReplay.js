@@ -2223,7 +2223,7 @@ var advanceRadar = (state, map, ours, theirs, economy, tactic, swapSides = false
       }
       agent.forcedOutUntil = 0;
     }
-    if (agent.role === "AWPer" && !lockObjective(agent)) {
+    if (agent.role === "AWPer" && !lockObjective(agent) && !c4) {
       const nearestEnemy = agents.filter((other) => other.side !== agent.side && other.alive).sort((first, second) => distance(agent, first) - distance(agent, second) || first.id.localeCompare(second.id))[0];
       const closeEnemy = Boolean(nearestEnemy && distance(agent, nearestEnemy) <= AWP_CLOSE_RANGE);
       const retreating = (agent.awpRetreatUntil ?? 0) > roundElapsed;
@@ -2469,6 +2469,7 @@ var advanceRadar = (state, map, ours, theirs, economy, tactic, swapSides = false
       agent.holdAnchor = null;
       agent.stuckMs = 0;
       agent.retreatPending = false;
+      agent.awpRetreatUntil = 0;
       agent.angle = angleTo(agent, agent.path[1] ?? planted);
     });
     event = `C4 DOWN at ${site} \xB7 all ${aliveTs.length} Ts enter POST_PLANT_DEFEND crossfire, ${ctSlot} CTs sprint the retake.`;

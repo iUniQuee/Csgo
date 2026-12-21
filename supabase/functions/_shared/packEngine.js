@@ -161,7 +161,7 @@ var ECO_TEAMS_PER_DIVISION = 16;
 var WORLD_DB = {
   FURIA: [["KSCERATO", "Support", 92, "BR"], ["molodoy", "AWPer", 93, "KZ"], ["FalleN", "IGL", 86, "BR"], ["yuurih", "Rifler", 87, "BR"], ["YEKINDAR", "Entry", 91, "LV"]],
   MOUZ: [["torzsi", "AWPer", 90, "HU"], ["xertioN", "Support", 91, "IL"], ["Spinx", "Rifler", 92, "IL"], ["xelex", "Entry", 88, "KZ"], ["PR", "IGL", 86, "PL"]],
-  "Team Vitality": [["ZywOo", "AWPer", 96, "FR"], ["ropz", "Rifler", 94, "EE"], ["flameZ", "Entry", 93, "IL"], ["mezii", "IGL", 92, "GB"], ["jL", "Support", 87, "LT"]],
+  "Team Vitality": [["ZywOo", "AWPer", 96, "FR"], ["ropz", "Rifler", 94, "EE"], ["flameZ", "Entry", 93, "IL"], ["mezii", "Support", 92, "GB"], ["jL", "Support", 87, "LT"]],
   "Team Spirit": [["donk", "Entry", 95, "RU"], ["sh1ro", "AWPer", 94, "RU"], ["zont1x", "Rifler", 87, "UA"], ["magixx", "Support", 87, "RU"], ["tN1R", "IGL", 86, "BY"]],
   "Team Falcons": [["m0NESY", "AWPer", 94, "RU"], ["NiKo", "Rifler", 90, "BA"], ["kyousuke", "Entry", 87, "RU"], ["TeSeS", "Support", 86, "DK"], ["karrigan", "IGL", 85, "DK"]],
   Aurora: [["XANTARES", "Entry", 91, "TR"], ["woxic", "AWPer", 87, "TR"], ["Wicadia", "Rifler", 86, "TR"], ["Jimpphat", "Support", 86, "FI"], ["kyxsan", "IGL", 85, "MK"]],
