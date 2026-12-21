@@ -65,10 +65,10 @@ var WEAPONS = {
   glock: { id: "glock", name: "Glock-18", price: 0, damage: 22, fireRate: 400, killReward: 300, icon: "/killfeed/glock18.png", slot: "pistol" },
   usp: { id: "usp", name: "USP-S", price: 0, damage: 28, fireRate: 450, killReward: 300, icon: "/killfeed/usps.png", slot: "pistol" },
   deagle: { id: "deagle", name: "Desert Eagle", price: 700, damage: 55, fireRate: 700, killReward: 300, icon: "/killfeed/deagle.png", slot: "pistol" },
-  mac10: { id: "mac10", name: "MAC-10", price: 1050, damage: 24, fireRate: 220, killReward: 600, icon: "/killfeed/mac10.svg", slot: "smg" },
-  mp9: { id: "mp9", name: "MP9", price: 1250, damage: 23, fireRate: 200, killReward: 600, icon: "/killfeed/mp9.svg", slot: "smg" },
-  galil: { id: "galil", name: "Galil AR", price: 1800, damage: 30, fireRate: 280, killReward: 300, icon: "/killfeed/galil.svg", slot: "rifle" },
-  famas: { id: "famas", name: "FAMAS", price: 2050, damage: 29, fireRate: 280, killReward: 300, icon: "/killfeed/famas.svg", slot: "rifle" },
+  mac10: { id: "mac10", name: "MAC-10", price: 1050, damage: 24, fireRate: 220, killReward: 600, icon: "/killfeed/mac10.png", slot: "smg" },
+  mp9: { id: "mp9", name: "MP9", price: 1250, damage: 23, fireRate: 200, killReward: 600, icon: "/killfeed/mp9.png", slot: "smg" },
+  galil: { id: "galil", name: "Galil AR", price: 1800, damage: 30, fireRate: 280, killReward: 300, icon: "/killfeed/galil.png", slot: "rifle" },
+  famas: { id: "famas", name: "FAMAS", price: 2050, damage: 29, fireRate: 280, killReward: 300, icon: "/killfeed/famas.png", slot: "rifle" },
   ak47: { id: "ak47", name: "AK-47", price: 2700, damage: 36, fireRate: 260, killReward: 300, icon: "/killfeed/ak47.png", slot: "rifle" },
   m4a1s: { id: "m4a1s", name: "M4A1-S", price: 2900, damage: 33, fireRate: 260, killReward: 300, icon: "/killfeed/m4a1s.png", slot: "rifle" },
   awp: { id: "awp", name: "AWP", price: 4750, damage: 115, fireRate: 1500, killReward: 100, icon: "/killfeed/awp.png", slot: "sniper" }
@@ -1286,6 +1286,7 @@ var createAgent = (player, side, map, index, slotId) => {
     forcedOutUntil: 0,
     blindUntil: 0,
     blindedBy: "",
+    damageBy: {},
     utilityThrown: false,
     carrier: false,
     execRole: void 0,
@@ -1887,7 +1888,7 @@ var advanceRadar = (state, map, ours, theirs, economy, tactic, swapSides = false
     };
     return recordRoundOutcome(settled, settled.winner ?? "t");
   }
-  const agents = state.agents.map((agent) => ({ ...agent, alert: agent.alert ? { ...agent.alert } : null }));
+  const agents = state.agents.map((agent) => ({ ...agent, alert: agent.alert ? { ...agent.alert } : null, damageBy: { ...agent.damageBy ?? {} } }));
   const tick = state.tick + 1;
   const roundElapsed = state.roundElapsed + Math.max(0, elapsedMs);
   const memory = cloneMemory(state.memory);
@@ -2687,6 +2688,7 @@ var advanceRadar = (state, map, ours, theirs, economy, tactic, swapSides = false
         headshot = rng() < HEADSHOT_CHANCE;
         const damage = Math.round(weaponDamage(weapon) * (headshot ? HEADSHOT_MULTIPLIER : 1));
         target.hp = Math.max(0, target.hp - damage);
+        target.damageBy = { ...target.damageBy ?? {}, [shooter.id]: (target.damageBy?.[shooter.id] ?? 0) + damage };
       };
       const awpRetreat = (agent) => {
         if (agent.role !== "AWPer" || lockObjective(agent)) return;
@@ -2771,7 +2773,11 @@ var advanceRadar = (state, map, ours, theirs, economy, tactic, swapSides = false
       loser.alive = false;
       loser.hp = 0;
       markers.push({ id: `${now}-${loser.id}`, x: loser.x, y: loser.y, side: loser.side, name: loser.name });
-      const assist = utilityAssist(agents, winner, loser, fires, roundElapsed);
+      const damageAssist = () => {
+        const helper = agents.filter((agent) => agent.alive && agent.side === winner.side && agent.id !== winner.id).map((agent) => ({ agent, damage: loser.damageBy?.[agent.id] ?? 0 })).filter((entry) => entry.damage >= 40).sort((first, second) => second.damage - first.damage || first.agent.id.localeCompare(second.agent.id))[0];
+        return helper ? { name: helper.agent.name, side: helper.agent.side, slot: helper.agent.slotId } : void 0;
+      };
+      const assist = utilityAssist(agents, winner, loser, fires, roundElapsed) ?? damageAssist();
       const tradeKill = tradeActive(winner, loser);
       kills = [{
         id: `${now}-${loser.id}-feed`,

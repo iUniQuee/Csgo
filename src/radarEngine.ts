@@ -471,6 +471,8 @@ type Agent = {
   blindUntil: number;
   /** Agent id of the enemy whose flash blinded this agent (for the assist). */
   blindedBy: string;
+  /** Damage this round dealt to this agent, keyed by the shooter's agent id. */
+  damageBy: Record<string, number>;
   utilityThrown: boolean;
   /** The T carrying the bomb; only this agent can plant. */
   carrier: boolean;
@@ -1011,6 +1013,7 @@ const createAgent = (player: RadarDuelist, side: Side, map: RadarMap, index: num
     forcedOutUntil: 0,
     blindUntil: 0,
     blindedBy: '',
+    damageBy: {},
     utilityThrown: false,
     carrier: false,
     execRole: undefined,
@@ -1775,7 +1778,7 @@ export const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelis
     return recordRoundOutcome(settled, settled.winner ?? 't');
   }
 
-  const agents = state.agents.map((agent) => ({ ...agent, alert: agent.alert ? { ...agent.alert } : null }));
+  const agents = state.agents.map((agent) => ({ ...agent, alert: agent.alert ? { ...agent.alert } : null, damageBy: { ...(agent.damageBy ?? {}) } }));
   const tick = state.tick + 1;
   const roundElapsed = state.roundElapsed + Math.max(0, elapsedMs);
   // Match Memory and CT adaptation live inside the round state, so a reload
@@ -2745,6 +2748,7 @@ export const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelis
         headshot = rng() < HEADSHOT_CHANCE;
         const damage = Math.round(weaponDamage(weapon) * (headshot ? HEADSHOT_MULTIPLIER : 1));
         target.hp = Math.max(0, target.hp - damage);
+        target.damageBy = { ...(target.damageBy ?? {}), [shooter.id]: (target.damageBy?.[shooter.id] ?? 0) + damage };
       };
       /** The AWP repositions after every shot, hit or miss. */
       const awpRetreat = (agent: Agent): void => {
@@ -2853,7 +2857,17 @@ export const advanceRadar = (state: RadarState, map: RadarMap, ours: RadarDuelis
       loser.alive = false;
       loser.hp = 0;
       markers.push({ id: `${now}-${loser.id}`, x: loser.x, y: loser.y, side: loser.side, name: loser.name });
-      const assist = utilityAssist(agents, winner, loser, fires, roundElapsed);
+      const damageAssist = (): { name: string; side: Side; slot?: string } | undefined => {
+        const helper = agents
+          .filter((agent) => agent.alive && agent.side === winner.side && agent.id !== winner.id)
+          .map((agent) => ({ agent, damage: loser.damageBy?.[agent.id] ?? 0 }))
+          .filter((entry) => entry.damage >= 40)
+          .sort((first, second) => second.damage - first.damage || first.agent.id.localeCompare(second.agent.id))[0];
+        return helper
+          ? { name: helper.agent.name, side: helper.agent.side, slot: helper.agent.slotId }
+          : undefined;
+      };
+      const assist = utilityAssist(agents, winner, loser, fires, roundElapsed) ?? damageAssist();
       const tradeKill = tradeActive(winner, loser);
       kills = [{
         id: `${now}-${loser.id}-feed`,
