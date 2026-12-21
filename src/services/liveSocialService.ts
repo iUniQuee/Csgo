@@ -413,6 +413,9 @@ export async function publishLiveDrop(input: LiveDropInput): Promise<boolean> {
       rarity: input.rarity,
       serial,
       portrait_url: portraitOf(input.card),
+      puller: input.puller,
+      club_name: input.clubName,
+      card_snapshot: input.card,
     };
     // Older installs created by a previous live-drops.sql still require
     // card_name and carry the richer snapshot columns.
