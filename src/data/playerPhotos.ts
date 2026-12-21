@@ -1716,7 +1716,7 @@ export const rarityForOvr = (ovr: number): RarityName => forOvr(ovr).name;
 /**
  * Deterministic serial helper kept for legacy callers: 85–89 /149, 90–92 /99,
  * 93–94 /75, 95–96 /25. Fresh pack drops use the chance-based roll in cardTags
- * (Epic 25%, Mythic 20%, Wonderkid 15%, OTW 10%), otherwise Standard.
+ * (Legendary 25%, Mythic 20%, Wonderkid 15%, OTW 10%), otherwise Standard.
  */
 export const serialFor = (ovr: number, seed: number): string | undefined => serialForOvr(ovr, seed);
 
@@ -1748,15 +1748,15 @@ export const isTier1Star = (name: string): boolean => {
   return Boolean(alias && TIER1_BY_LOWER.has(alias.toLowerCase()));
 };
 
-/** The highest OVR a boosted pull of a regional / Tier-2 player may reach (Epic 83–85). */
+/** The highest OVR a boosted pull of a regional / Tier-2 player may reach (Epic 83–84, Legendary 85). */
 export const REGIONAL_PULL_CEILING = 85;
 
-/** Caps a boosted pack OVR: Tier-1 stars keep their roll, everyone else lands in Epic. */
+/** Caps a boosted pack OVR: Tier-1 stars keep their roll, everyone else lands in Epic or low Legendary. */
 export const capPullOvr = (name: string, ovr: number): number => {
   const value = Math.max(40, Math.min(99, Math.round(ovr)));
   return isTier1Star(name) ? value : Math.min(REGIONAL_PULL_CEILING, value);
 };
 
-/** Rolls an Epic-band OVR (83–85) used for boosted regional / Tier-2 pulls. */
+/** Rolls a boosted regional / Tier-2 OVR (83–85: Epic and low Legendary). */
 export const regionalPullOvr = (): number => 83 + Math.floor(Math.random() * 3);
 

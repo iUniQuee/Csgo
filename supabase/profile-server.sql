@@ -385,8 +385,8 @@ begin
       when 'Common' then 50
       when 'Uncommon' then 62
       when 'Rare' then 75
-      when 'Legendary' then 82
-      when 'Epic' then 87
+      when 'Legendary' then 87
+      when 'Epic' then 82
       when 'Mythic' then 91
       when 'Wonderkid' then 93
       when 'OTW' then 95
@@ -759,8 +759,8 @@ as $$
     when p_ovr >= 95 then 'OTW'
     when p_ovr >= 93 then 'Wonderkid'
     when p_ovr >= 90 then 'Mythic'
-    when p_ovr >= 85 then 'Epic'
-    when p_ovr >= 80 then 'Legendary'
+    when p_ovr >= 85 then 'Legendary'
+    when p_ovr >= 80 then 'Epic'
     when p_ovr >= 70 then 'Rare'
     when p_ovr >= 55 then 'Uncommon'
     else 'Common'
@@ -1873,7 +1873,7 @@ begin
  then (v_import ->> 'ovr')::integer else null end;
     if v_ovr is null then
       v_tier := coalesce(v_import ->> 'tier', 'Common');
-      v_ovr := case v_tier when 'Common' then 50 when 'Uncommon' then 62 when 'Rare' then 75 when 'Legendary' then 82 when 'Epic' then 87 when 'Mythic' then 91 when 'Wonderkid' then 93 when 'OTW' then 95 when '1 of 1' then 99 else 50 end;
+      v_ovr := case v_tier when 'Common' then 50 when 'Uncommon' then 62 when 'Rare' then 75 when 'Legendary' then 87 when 'Epic' then 82 when 'Mythic' then 91 when 'Wonderkid' then 93 when 'OTW' then 95 when '1 of 1' then 99 else 50 end;
     end if;
     if coalesce(v_import ->> 'instanceId', '') = '' or coalesce(v_import ->> 'name', '') = '' then
       raise exception using errcode = 'P0001', message = 'INVALID_IMPORT';

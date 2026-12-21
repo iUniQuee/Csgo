@@ -428,8 +428,8 @@ export const teamTier = (ovr: number): 'Common' | 'Uncommon' | 'Rare' | 'Legenda
   if (ovr >= 95) return 'OTW';
   if (ovr >= 93) return 'Wonderkid';
   if (ovr >= 90) return 'Mythic';
-  if (ovr >= 85) return 'Epic';
-  if (ovr >= 80) return 'Legendary';
+  if (ovr >= 85) return 'Legendary';
+  if (ovr >= 80) return 'Epic';
   if (ovr >= 70) return 'Rare';
   if (ovr >= 55) return 'Uncommon';
   return 'Common';

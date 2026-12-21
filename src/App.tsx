@@ -1790,8 +1790,8 @@ const ECONOMY_BANDS = {
   ovr65: { rarity: 'Uncommon', quickSell: 286, min: 350, max: 900 },
   ovr70: { rarity: 'Rare', quickSell: 605, min: 750, max: 2_000 },
   ovr75: { rarity: 'Rare', quickSell: 990, min: 1_200, max: 3_600 },
-  ovr80: { rarity: 'Legendary', quickSell: 2_420, min: 3_000, max: 9_000 },
-  ovr85: { rarity: 'Epic', quickSell: 5_280, min: 6_500, max: 21_000 },
+  ovr80: { rarity: 'Epic', quickSell: 2_420, min: 3_000, max: 9_000 },
+  ovr85: { rarity: 'Legendary', quickSell: 5_280, min: 6_500, max: 21_000 },
   ovr90: { rarity: 'Mythic', quickSell: 12_100, min: 15_000, max: 50_000 },
   oneOfOne: { rarity: '1 of 1', quickSell: 121_000, min: 150_000, max: 550_000 },
 } satisfies Record<string, EconomyBand>;
@@ -1808,7 +1808,7 @@ const economyBandForOvr = (ovr: number): EconomyBand =>
                     : ovr >= 50 ? ECONOMY_BANDS.ovr50
                       : ECONOMY_BANDS.ovr40;
 /** Cards without an OVR (coach-style listings) use their tier's mid-band value. */
-const TIER_SAMPLE_OVR: Record<Tier, number> = { Common: 50, Uncommon: 62, Rare: 75, Legendary: 82, Epic: 87, Mythic: 91, Wonderkid: 93, OTW: 95, '1 of 1': 99 };
+const TIER_SAMPLE_OVR: Record<Tier, number> = { Common: 50, Uncommon: 62, Rare: 75, Epic: 82, Legendary: 87, Mythic: 91, Wonderkid: 93, OTW: 95, '1 of 1': 99 };
 const cardEconomyOvr = (card: PriceableCard): number =>
   card.ovr ?? (card.oneOfOne ? 99 : TIER_SAMPLE_OVR[card.tier]);
 /** 1 OF 1 uses its own band; all other cards follow their OVR slice. */
@@ -3277,11 +3277,11 @@ const PACK_DESCRIPTIONS: Record<PackId, { description: string; odds: string }> =
   },
   wonderkid: {
     description: 'Player cards. A lucky pull is numbered from that player\'s unused numbers.',
-    odds: '65.0% Uncommon (60–69 OVR) · 28.0% Rare (70–79 OVR) · 6.0% Legendary (80–84 OVR) · 0.7% Epic (85–89 OVR) · 0.3% Mythic (90–92 OVR) · Serial chance: Epic 25%, Mythic 20% (Standard unnumbered base)',
+    odds: '65.0% Uncommon (60–69 OVR) · 28.0% Rare (70–79 OVR) · 6.0% Epic (80–84 OVR) · 0.7% Legendary (85–89 OVR) · 0.3% Mythic (90–92 OVR) · Serial chance: Legendary 25%, Mythic 20% (Standard unnumbered base)',
   },
   legend: {
     description: 'Elite player cards. Lucky pulls are numbered, Major MVP (5 copies each) or 1 of 1 (one copy per champion).',
-    odds: '51.8% Legendary (80–84 OVR) · 45.0% Epic (85–89 OVR) · 2.1% Mythic (90–92 OVR) · 0.5% Wonderkid (93–94 OVR) · 0.3% OTW (95–96 OVR) · 0.2% Major MVP (98 OVR · 25 cards · 5 copies each) · 0.1% 1 of 1 (99 OVR · 9 official champions) · Serial chance: Epic 25%, Mythic 20%, Wonderkid 15%, OTW 10% (Standard unnumbered base; 1 of 1 one copy per champion)',
+    odds: '51.8% Epic (80–84 OVR) · 45.0% Legendary (85–89 OVR) · 2.1% Mythic (90–92 OVR) · 0.5% Wonderkid (93–94 OVR) · 0.3% OTW (95–96 OVR) · 0.2% Major MVP (98 OVR · 25 cards · 5 copies each) · 0.1% 1 of 1 (99 OVR · 9 official champions) · Serial chance: Legendary 25%, Mythic 20%, Wonderkid 15%, OTW 10% (Standard unnumbered base; 1 of 1 one copy per champion)',
   },
 
 };
@@ -3298,7 +3298,7 @@ const packCatalog: PackDefinition[] = [...packDefinitions].sort((left, right) =>
 const pickCard = (pool: PlayerCard[]): PlayerCard => pool[Math.floor(Math.random() * pool.length)];
 /**
  * Every fresh card starts Standard (unnumbered). 85–96 cards take a serial
- * only on a lucky roll: Epic 25%, Mythic 20%, Wonderkid 15%, OTW 10%.
+ * only on a lucky roll: Legendary 25%, Mythic 20%, Wonderkid 15%, OTW 10%.
  * Print runs: 85–89 /149, 90–92 /99, 93–94 /75, 95–96 /25. 1 OF 1 always
  * prints 1 OF 1 and has no unnumbered form.
  */
@@ -7320,14 +7320,15 @@ const toInspectCard = (value: unknown): InspectCard | null => {
   };
 };
 
-/** Rarity colors used by the redesigned card back. Epic is neon pink here even
- * though the front face keeps its ruby tag. */
+/** Rarity colors used by the redesigned card back. Legendary (85–89) is neon
+ * pink here even though the front face keeps its ruby tag; Epic (80–84) keeps
+ * the gold color. */
 const CARD_BACK_RARITY_COLORS: Record<string, string> = {
   Common: '#b5703a',
   Uncommon: '#c3cbd9',
   Rare: '#4ade80',
-  Legendary: '#f5c451',
-  Epic: '#ec4899',
+  Legendary: '#ec4899',
+  Epic: '#f5c451',
   Mythic: '#a855f7',
   Wonderkid: '#3b82f6',
   OTW: '#ef4444',
@@ -10917,7 +10918,7 @@ function PackOverlay({ pack, coaches, onClose, onReveal, onContinue, onAgain, on
       <div className="walkout-effects" aria-hidden="true">{Array.from({ length: 8 }, (_, index) => <i key={index} style={{ '--spark-index': index } as React.CSSProperties} />)}</div>
       <div className="walkout-tier">{t(walkoutGrade.name).toUpperCase()} {t('WALKOUT')}</div>
       {step === 0 && <div className="walkout-flag"><CountryFlag code={walkoutCard.country} /></div>}
-      {step === 1 && <div className="walkout-role"><span className={`tier-emblem grade-${walkoutGrade.slug}`}>{walkoutGrade.name === 'Legendary' ? <Crown size={40} /> : walkoutGrade.name === 'Rare' || walkoutGrade.name === 'Uncommon' ? <Star size={40} /> : <Trophy size={40} />}</span>{t(roleLabel(walkoutCard.role))}</div>}
+      {step === 1 && <div className="walkout-role"><span className={`tier-emblem grade-${walkoutGrade.slug}`}>{walkoutGrade.name === 'Epic' ? <Crown size={40} /> : walkoutGrade.name === 'Rare' || walkoutGrade.name === 'Uncommon' ? <Star size={40} /> : <Trophy size={40} />}</span>{t(roleLabel(walkoutCard.role))}</div>}
       {step === 2 && <div className="walkout-team">{walkoutCard.team}</div>}
       {step === 3 && <div className="walkout-card"><FutCard card={walkoutCard} isNew /></div>}
       <div className="walkout-progress">{[0, 1, 2, 3].map((index) => <i key={index} className={index <= step ? 'on' : ''} />)}</div>

@@ -2683,12 +2683,15 @@ function roundMvp(kills, winnerSide, roster) {
 var isLiveMatchDecided = (score) => score.us + score.them <= 24 ? score.us >= 13 || score.them >= 13 : Math.max(score.us, score.them) >= 16 && Math.abs(score.us - score.them) >= 2;
 
 // src/data/cardTags.ts
-var tag = (name, color, min, max, gem, serialTotal, accent) => ({
+var tag = (name, color, min, max, gem, serialTotal, accent, slug) => ({
   name,
   color,
   ...accent ? { accent } : {},
   soft: `${color}26`,
-  slug: name.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
+  // The slug is the CSS look of the OVR band, not the display name. The
+  // 80–84 gold look stays `legendary` and the 85–89 ruby look stays `epic`
+  // after the two names swapped, so every existing frame rule keeps its band.
+  slug: slug ?? name.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
   min,
   max,
   gem,
@@ -2698,8 +2701,8 @@ var CARD_TAGS = [
   tag("Common", "#b5703a", 40, 54, "Bronze"),
   tag("Uncommon", "#c3cbd9", 55, 69, "Silver"),
   tag("Rare", "#4ade80", 70, 79, "Emerald"),
-  tag("Legendary", "#f5c451", 80, 84, "Gold"),
-  tag("Epic", "#b91c1c", 85, 89, "Ruby", 149),
+  tag("Epic", "#f5c451", 80, 84, "Gold", void 0, void 0, "legendary"),
+  tag("Legendary", "#b91c1c", 85, 89, "Ruby", 149, void 0, "epic"),
   tag("Mythic", "#a855f7", 90, 92, "Amethyst", 99),
   tag("Wonderkid", "#3b82f6", 93, 94, "Diamond", 75),
   tag("OTW", "#ef4444", 95, 96, "Pink Diamond", 25),
@@ -2714,8 +2717,8 @@ var cardTagFor = (ovr) => {
   if (rating >= 95) return tagNamed("OTW");
   if (rating >= 93) return tagNamed("Wonderkid");
   if (rating >= 90) return tagNamed("Mythic");
-  if (rating >= 85) return tagNamed("Epic");
-  if (rating >= 80) return tagNamed("Legendary");
+  if (rating >= 85) return tagNamed("Legendary");
+  if (rating >= 80) return tagNamed("Epic");
   if (rating >= 70) return tagNamed("Rare");
   if (rating >= 55) return tagNamed("Uncommon");
   return tagNamed("Common");

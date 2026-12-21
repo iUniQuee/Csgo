@@ -3,9 +3,9 @@
  *
  * Nine tiers, nine colors. 97–98 are deliberately empty: no card is printed
  * there, and 99 is the exclusive 1 OF 1 edition (seven official champions).
- * Epic–OTW cards drop Standard (unnumbered) by default; a lucky pull is
+ * Legendary–OTW cards drop Standard (unnumbered) by default; a lucky pull is
  * numbered in its tier's print run: 85–89 /149, 90–92 /99, 93–94 /75, 95–96 /25.
- * The serial chance is Epic 25%, Mythic 20%, Wonderkid 15%, OTW 10%.
+ * The serial chance is Legendary 25%, Mythic 20%, Wonderkid 15%, OTW 10%.
  * 1 OF 1 always prints "1 OF 1" — one copy per champion, never unnumbered.
  * Everything below 85 is unnumbered.
  */
@@ -45,12 +45,16 @@ const tag = (
   gem: string,
   serialTotal?: number,
   accent?: string,
+  slug?: string,
 ): CardTag => ({
   name,
   color,
   ...(accent ? { accent } : {}),
   soft: `${color}26`,
-  slug: name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+  // The slug is the CSS look of the OVR band, not the display name. The
+  // 80–84 gold look stays `legendary` and the 85–89 ruby look stays `epic`
+  // after the two names swapped, so every existing frame rule keeps its band.
+  slug: slug ?? name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
   min,
   max,
   gem,
@@ -62,8 +66,8 @@ export const CARD_TAGS: readonly CardTag[] = [
   tag('Common', '#b5703a', 40, 54, 'Bronze'),
   tag('Uncommon', '#c3cbd9', 55, 69, 'Silver'),
   tag('Rare', '#4ade80', 70, 79, 'Emerald'),
-  tag('Legendary', '#f5c451', 80, 84, 'Gold'),
-  tag('Epic', '#b91c1c', 85, 89, 'Ruby', 149),
+  tag('Epic', '#f5c451', 80, 84, 'Gold', undefined, undefined, 'legendary'),
+  tag('Legendary', '#b91c1c', 85, 89, 'Ruby', 149, undefined, 'epic'),
   tag('Mythic', '#a855f7', 90, 92, 'Amethyst', 99),
   tag('Wonderkid', '#3b82f6', 93, 94, 'Diamond', 75),
   tag('OTW', '#ef4444', 95, 96, 'Pink Diamond', 25),
@@ -88,8 +92,8 @@ export const cardTagFor = (ovr: number): CardTag => {
   if (rating >= 95) return tagNamed('OTW');
   if (rating >= 93) return tagNamed('Wonderkid');
   if (rating >= 90) return tagNamed('Mythic');
-  if (rating >= 85) return tagNamed('Epic');
-  if (rating >= 80) return tagNamed('Legendary');
+  if (rating >= 85) return tagNamed('Legendary');
+  if (rating >= 80) return tagNamed('Epic');
   if (rating >= 70) return tagNamed('Rare');
   if (rating >= 55) return tagNamed('Uncommon');
   return tagNamed('Common');
@@ -175,15 +179,15 @@ const hash32 = (value: string): number => {
   return hash >>> 0;
 };
 
-/** Chance that a fresh Epic–OTW card is numbered instead of Standard. */
+/** Chance that a fresh Legendary–OTW card is numbered instead of Standard. */
 export const SERIAL_CHANCE: Readonly<Partial<Record<CardTagName, number>>> = {
-  Epic: 0.25,
+  Legendary: 0.25,
   Mythic: 0.20,
   Wonderkid: 0.15,
   OTW: 0.10,
 };
 
-/** Serial chance for an OVR: Epic 25%, Mythic 20%, Wonderkid 15%, OTW 10%. */
+/** Serial chance for an OVR: Legendary 25%, Mythic 20%, Wonderkid 15%, OTW 10%. */
 export const serialChanceForOvr = (ovr: number): number => {
   const rating = Number.isFinite(ovr) ? Math.round(ovr) : 0;
   if (rating >= 99) return 1;
@@ -191,7 +195,7 @@ export const serialChanceForOvr = (ovr: number): number => {
 };
 
 /**
- * A fresh pack serial roll: most Epic–OTW cards are Standard (undefined).
+ * A fresh pack serial roll: most Legendary–OTW cards are Standard (undefined).
  * 1 OF 1 always returns `1 OF 1`. The value is uniform across the tier's run.
  */
 export const rollSerialForOvr = (ovr: number, roll = Math.random(), pick = Math.random()): string | undefined => {

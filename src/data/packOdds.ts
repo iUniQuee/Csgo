@@ -48,8 +48,8 @@ export const PACK_ODDS: Record<PackId, PackOdds> = {
       { min: 76, max: 79, chance: 0.01 },
     ],
   },
-  // 65.0% Uncommon 60–69 · 28.0% Rare 70–79 · 6.0% Legendary 80–84 ·
-  // 0.7% Epic 85–89 · 0.3% Mythic 90–92 · Wonderkid 93+, OTW, 1 OF 1 never.
+  // 65.0% Uncommon 60–69 · 28.0% Rare 70–79 · 6.0% Epic 80–84 ·
+  // 0.7% Legendary 85–89 · 0.3% Mythic 90–92 · Wonderkid 93+, OTW, 1 OF 1 never.
   wonderkid: {
     minOvr: 60,
     maxOvr: 92,
@@ -61,7 +61,7 @@ export const PACK_ODDS: Record<PackId, PackOdds> = {
       { min: 90, max: 92, chance: 0.003 },
     ],
   },
-  // 51.8% Legendary 80–84 · 45.0% Epic 85–89 · 2.1% Mythic 90–92 ·
+  // 51.8% Epic 80–84 · 45.0% Legendary 85–89 · 2.1% Mythic 90–92 ·
   // 0.5% Wonderkid 93–94 · 0.3% OTW 95–96 · 0.2% Major MVP 98 ·
   // 0.1% 1 of 1 99 · below 80 never.
   legend: {
