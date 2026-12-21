@@ -11,7 +11,7 @@
  * The table is optional. Without Supabase the app still works: local/offline
  * numbered pulls keep their local serial.
  */
-import { formatSerial, pickUnusedSerial, serialTotalForOvr } from '../data/cardTags';
+import { formatSerial, pickUnusedSerial, serialTotalForCard, serialTotalForOvr } from '../data/cardTags';
 import { getSupabase } from './supabase';
 
 export type SerialClaimResult = 'claimed' | 'taken' | 'unavailable';
@@ -20,15 +20,15 @@ export const ONE_OF_ONE_SERIAL = '1 OF 1';
 
 let reported = false;
 
-/** True when the serial is in the new NN/total format and matches the OVR run. */
-export const isCardSerial = (serial?: string, ovr?: number): boolean => {
+/** True when the serial is in the new NN/total format and matches the card's print run. */
+export const isCardSerial = (serial?: string, ovr?: number, totalOverride?: number): boolean => {
   const match = /^(\d{2,3})\/(\d{2,3})$/.exec(String(serial ?? '').trim());
   if (!match) return false;
   const value = Number(match[1]);
   const total = Number(match[2]);
   if (!Number.isFinite(value) || !Number.isFinite(total) || value < 1 || value > total) return false;
-  const expected = ovr === undefined ? undefined : serialTotalForOvr(ovr);
-  return expected === undefined ? [149, 99, 75, 25].includes(total) : expected === total;
+  const expected = totalOverride ?? (ovr === undefined ? undefined : serialTotalForOvr(ovr));
+  return expected === undefined ? [149, 99, 75, 25, 5].includes(total) : expected === total;
 };
 
 /** `01/149` … for the OVR's print run. */
@@ -117,9 +117,16 @@ export async function claimNumberedSerial(input: {
   card: Record<string, unknown>;
   ovr: number;
   preferred?: string;
+  /** Explicit print run, used by the 5-copy Major MVP collection. */
+  total?: number;
 }): Promise<string | undefined | null> {
   if (input.card && (input.card as { myPro?: boolean }).myPro) return null;
-  const total = serialTotalForOvr(input.ovr);
+  const cardTotal = serialTotalForCard({
+    ovr: input.ovr,
+    majorMvp: Boolean((input.card as { majorMvp?: boolean }).majorMvp),
+    maxSupply: (input.card as { maxSupply?: number }).maxSupply,
+  });
+  const total = Math.floor(Number(input.total ?? cardTotal) || 0);
   if (!total) return undefined;
   const client = getSupabase();
   if (!client) return null;
@@ -169,6 +176,8 @@ export type SerialCardLike = {
   myPro?: boolean;
   oneOfOne?: boolean;
   rarity?: string;
+  majorMvp?: boolean;
+  maxSupply?: number;
 };
 
 /** A normal numbered serial on this card, or undefined for unnumbered cards. */
@@ -176,7 +185,8 @@ const numberedSerialOf = (card: SerialCardLike): string | undefined => {
   if (card.myPro) return undefined;
   if (card.oneOfOne || card.rarity === '1 of 1' || card.serial === ONE_OF_ONE_SERIAL) return undefined;
   const serial = card.serial?.trim();
-  if (!serial || !isCardSerial(serial, card.ovr)) return undefined;
+  const total = serialTotalForCard(card);
+  if (!serial || !isCardSerial(serial, card.ovr, total)) return undefined;
   return serial;
 };
 

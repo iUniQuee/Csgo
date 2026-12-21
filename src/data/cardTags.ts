@@ -133,11 +133,26 @@ export const serialTotalForOvr = (ovr: number): number | undefined => {
   return undefined;
 };
 
+/**
+ * Print run of a whole card. A Major MVP card carries its own maxSupply (5),
+ * independent of the 85–96 OVR print runs; everything else uses its OVR tier.
+ */
+export const serialTotalForCard = (card: { ovr?: number; majorMvp?: boolean; maxSupply?: number }): number | undefined => {
+  if (card.majorMvp) {
+    const supply = Math.floor(Number(card.maxSupply));
+    if (Number.isFinite(supply) && supply > 0) return supply;
+    return 5;
+  }
+  return card.ovr === undefined ? undefined : serialTotalForOvr(Number(card.ovr));
+};
+
 /** `01/149`, `07/99`, `12/75`, `03/25`: two digits, slash, print run total. */
 export const formatSerial = (value: number, total: number): string => {
   const safeTotal = Math.max(1, Math.floor(total));
   const safeValue = Math.max(1, Math.min(safeTotal, Math.floor(value) || 1));
-  return `${String(safeValue).padStart(2, '0')}/${safeTotal}`;
+  // Both parts print two digits (`01/05`, `01/25`, `01/149`) so every serial,
+  // including the 5-copy Major MVP run, keeps the NN/NN format the server validates.
+  return `${String(safeValue).padStart(2, '0')}/${String(safeTotal).padStart(2, '0')}`;
 };
 
 /** Pulls the copy number out of an old or new serial (`#07/50`, `07/99`, …). */

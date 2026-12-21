@@ -61,17 +61,19 @@ export const PACK_ODDS: Record<PackId, PackOdds> = {
       { min: 90, max: 92, chance: 0.003 },
     ],
   },
-  // 52.0% Legendary 80–84 · 45.0% Epic 85–89 · 2.1% Mythic 90–92 ·
-  // 0.5% Wonderkid 93–94 · 0.3% OTW 95–96 · 0.1% 1 of 1 99 · below 80 never.
+  // 51.8% Legendary 80–84 · 45.0% Epic 85–89 · 2.1% Mythic 90–92 ·
+  // 0.5% Wonderkid 93–94 · 0.3% OTW 95–96 · 0.2% Major MVP 98 ·
+  // 0.1% 1 of 1 99 · below 80 never.
   legend: {
     minOvr: 80,
     maxOvr: 99,
     bands: [
-      { min: 80, max: 84, chance: 0.52 },
+      { min: 80, max: 84, chance: 0.518 },
       { min: 85, max: 89, chance: 0.45 },
       { min: 90, max: 92, chance: 0.021 },
       { min: 93, max: 94, chance: 0.005 },
       { min: 95, max: 96, chance: 0.003 },
+      { min: 98, max: 98, chance: 0.002 },
       { min: 99, max: 99, chance: 0.001 },
     ],
   },

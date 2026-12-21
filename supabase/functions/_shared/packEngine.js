@@ -43,17 +43,19 @@ var PACK_ODDS = {
       { min: 90, max: 92, chance: 3e-3 }
     ]
   },
-  // 52.0% Legendary 80–84 · 45.0% Epic 85–89 · 2.1% Mythic 90–92 ·
-  // 0.5% Wonderkid 93–94 · 0.3% OTW 95–96 · 0.1% 1 of 1 99 · below 80 never.
+  // 51.8% Legendary 80–84 · 45.0% Epic 85–89 · 2.1% Mythic 90–92 ·
+  // 0.5% Wonderkid 93–94 · 0.3% OTW 95–96 · 0.2% Major MVP 98 ·
+  // 0.1% 1 of 1 99 · below 80 never.
   legend: {
     minOvr: 80,
     maxOvr: 99,
     bands: [
-      { min: 80, max: 84, chance: 0.52 },
+      { min: 80, max: 84, chance: 0.518 },
       { min: 85, max: 89, chance: 0.45 },
       { min: 90, max: 92, chance: 0.021 },
       { min: 93, max: 94, chance: 5e-3 },
       { min: 95, max: 96, chance: 3e-3 },
+      { min: 98, max: 98, chance: 2e-3 },
       { min: 99, max: 99, chance: 1e-3 }
     ]
   }
@@ -106,11 +108,11 @@ var cardTagFor = (ovr) => {
   if (rating >= 55) return tagNamed("Uncommon");
   return tagNamed("Common");
 };
-var isOneOfOneCard = (card) => Boolean(card.oneOfOne) || card.rarity === "1 of 1" || String(card.serial ?? "").toUpperCase() === "1 OF 1";
-var cardTagForCard = (card) => {
-  const rating = Number.isFinite(card.ovr) ? Math.round(card.ovr) : 40;
-  if (card.myPro) return cardTagFor(Math.min(96, rating));
-  if (isOneOfOneCard(card)) return tagNamed("1 of 1");
+var isOneOfOneCard = (card2) => Boolean(card2.oneOfOne) || card2.rarity === "1 of 1" || String(card2.serial ?? "").toUpperCase() === "1 OF 1";
+var cardTagForCard = (card2) => {
+  const rating = Number.isFinite(card2.ovr) ? Math.round(card2.ovr) : 40;
+  if (card2.myPro) return cardTagFor(Math.min(96, rating));
+  if (isOneOfOneCard(card2)) return tagNamed("1 of 1");
   if (rating >= 97) return tagNamed("OTW");
   return cardTagFor(rating);
 };
@@ -125,7 +127,7 @@ var serialTotalForOvr = (ovr) => {
 var formatSerial = (value, total) => {
   const safeTotal = Math.max(1, Math.floor(total));
   const safeValue = Math.max(1, Math.min(safeTotal, Math.floor(value) || 1));
-  return `${String(safeValue).padStart(2, "0")}/${safeTotal}`;
+  return `${String(safeValue).padStart(2, "0")}/${String(safeTotal).padStart(2, "0")}`;
 };
 var SERIAL_CHANCE = {
   Epic: 0.25,
@@ -812,7 +814,7 @@ var PRO_PORTRAITS = {
   Alv: photo("https://csdb.gg/images/players/alv.webp"),
   AMSALEM: photo("https://csdb.gg/images/players/amsalem.webp"),
   amster: photo("https://csdb.gg/images/players/amster.webp"),
-  ANa: photo("https://csdb.gg/images/players/ana.webp"),
+  ANa: photo("/portraits/ana.jpg"),
   andr1x: photo("https://csdb.gg/images/players/andr1x.webp"),
   aNdu: photo("https://csdb.gg/images/players/andu.webp"),
   ANeraX: photo("https://csdb.gg/images/players/anerax.webp"),
@@ -856,7 +858,7 @@ var PRO_PORTRAITS = {
   kelieN: photo("https://csdailygame.com/images/players/kelien.png"),
   // Wave 9 — Tier-2, Academy and ESL Impact portraits.
   vilga: photo("https://csdb.gg/images/players/vilga.webp"),
-  twenty3: photo("https://csdb.gg/images/players/twenty3.webp"),
+  twenty3: photo("/portraits/twenty3.jpg"),
   zAAz: photo("https://csdb.gg/images/players/zaaz.webp"),
   ramz1kBO$$: photo("https://csdb.gg/images/players/ramz1k.webp"),
   lollipop21k: photo("https://csdb.gg/images/players/lollipop21k.webp"),
@@ -875,7 +877,7 @@ var PRO_PORTRAITS = {
   cooper: photo("https://csdb.gg/images/players/cooper.webp"),
   freakazoid: photo("https://csdb.gg/images/players/freakazoid.webp"),
   brax: photo("https://csdb.gg/images/players/brax.webp"),
-  tory: photo("https://assets.blast.tv/images/players/e53bbdf2-2c72-4ccd-bc8a-17fcf7564e36?height=512&format=auto"),
+  tory: photo("/portraits/tory.jpg"),
   Kat: photo("https://assets.blast.tv/images/players/b2359a96-0aa8-406d-9dcf-122ed6829993?height=512&format=auto"),
   Vicu: photo("/portraits/liquipedia/vicu-at-esl-impact-league-s6.jpg"),
   juliano: photo("/portraits/liquipedia/juliano-at-esl-impact-league-s6.jpg"),
@@ -1883,7 +1885,7 @@ var CHAMPION_PORTRAITS = {
   olofmeister: photo("/portraits/champion-olofmeister.webp"),
   GeT_RiGhT: photo("/portraits/champion-get-right.webp"),
   markeloff: photo("/portraits/champion-markeloff.webp"),
-  ANa: photo("/portraits/champion-ana.webp"),
+  ANa: photo("/portraits/ana.jpg"),
   ASTRA: photo("/portraits/champion-astra.webp")
 };
 var CHAMPION_PORTRAIT_BY_LOWER = new Map(Object.entries(CHAMPION_PORTRAITS).map(([name, url]) => [name.toLowerCase(), url]));
@@ -2436,6 +2438,82 @@ var roleSubStats = (ovr, role, seed) => {
   return { aim: values[0], rfl: values[1], sns: values[2], clt: values[3] };
 };
 
+// src/data/majorMvp.ts
+var MAJOR_MVP_MAX_SUPPLY = 5;
+var card = (id, player, team, country, role, tournament, rating, kd, adr) => ({
+  id,
+  player,
+  team,
+  country,
+  role,
+  tournament,
+  ovr: 98,
+  maxSupply: 5,
+  stats: { aim: 98, rfl: 98, sns: 98, clt: 98 },
+  majorStats: { rating, kd, adr }
+});
+var MAJOR_MVP_CARDS = [
+  card("mvp_singapore_2026", "molodoy", "FURIA", "KZ", "AWPER", "Singapore 2026", "1.44", "1.58", "91.2"),
+  card("mvp_cologne_2026", "m0NESY", "Falcons", "RU", "AWPER", "Cologne 2026", "1.25", "1.49", "82.4"),
+  card("mvp_budapest_2025", "ZywOo", "Team Vitality", "FR", "AWPER", "Budapest 2025", "1.38", "1.52", "90.8"),
+  card("mvp_austin_2025", "ZywOo", "Team Vitality", "FR", "AWPER", "Austin 2025", "1.42", "1.56", "93.1"),
+  card("mvp_shanghai_2024", "donk", "Team Spirit", "RU", "ENTRY", "Shanghai 2024", "1.49", "1.64", "97.5"),
+  card("mvp_copenhagen_2024", "jL", "Natus Vincere", "LT", "RIFLER", "Copenhagen 2024", "1.22", "1.26", "84.0"),
+  card("mvp_paris_2023", "ZywOo", "Team Vitality", "FR", "AWPER", "Paris 2023", "1.39", "1.55", "91.6"),
+  card("mvp_rio_2022", "Jame", "Outsiders", "RU", "IGL", "Rio 2022", "1.30", "1.62", "79.8"),
+  card("mvp_antwerp_2022", "rain", "FaZe Clan", "NO", "ENTRY", "Antwerp 2022", "1.24", "1.25", "88.3"),
+  card("mvp_stockholm_2021", "s1mple", "Natus Vincere", "UA", "AWPER", "Stockholm 2021", "1.47", "1.65", "95.2"),
+  card("mvp_berlin_2019", "device", "Astralis", "DK", "AWPER", "Berlin 2019", "1.26", "1.38", "83.5"),
+  card("mvp_katowice_2019", "Magisk", "Astralis", "DK", "RIFLER", "Katowice 2019", "1.28", "1.34", "86.1"),
+  card("mvp_faceit_2018", "device", "Astralis", "DK", "AWPER", "FACEIT 2018", "1.34", "1.48", "87.9"),
+  card("mvp_eleague_2018", "tarik", "Cloud9", "US", "IGL", "ELEAGUE 2018", "1.22", "1.24", "85.4"),
+  card("mvp_krakow_2017", "AdreN", "Gambit", "KZ", "RIFLER", "Krakow 2017", "1.26", "1.31", "86.8"),
+  card("mvp_eleague_2017", "Kjaerbye", "Astralis", "DK", "ENTRY", "ELEAGUE 2017", "1.19", "1.21", "84.2"),
+  card("mvp_cologne_2016", "coldzera", "SK Gaming", "BR", "RIFLER", "Cologne 2016", "1.37", "1.52", "89.4"),
+  card("mvp_columbus_2016", "coldzera", "Luminosity", "BR", "RIFLER", "Columbus 2016", "1.36", "1.48", "88.9"),
+  card("mvp_cluj_2015", "kennyS", "EnVyUs", "FR", "AWPER", "Cluj-Napoca 2015", "1.23", "1.35", "81.7"),
+  card("mvp_cologne_2015", "flusha", "Fnatic", "SE", "RIFLER", "Cologne 2015", "1.24", "1.33", "83.6"),
+  card("mvp_katowice_2015", "olofmeister", "Fnatic", "SE", "ENTRY", "Katowice 2015", "1.31", "1.38", "89.0"),
+  card("mvp_dreamhack_2014", "Happy", "LDLC", "FR", "IGL", "DreamHack 2014", "1.25", "1.32", "84.5"),
+  card("mvp_cologne_2014", "friberg", "NiP", "SE", "ENTRY", "Cologne 2014", "1.17", "1.18", "82.1"),
+  card("mvp_katowice_2014", "pashaBiceps", "Virtus.pro", "PL", "AWPER", "Katowice 2014", "1.38", "1.46", "91.4"),
+  card("mvp_dreamhack_2013", "JW", "Fnatic", "SE", "AWPER", "DreamHack 2013", "1.23", "1.31", "83.0")
+];
+var MAJOR_MVP_BY_ID = new Map(MAJOR_MVP_CARDS.map((entry) => [entry.id, entry]));
+var MAJOR_MVP_BY_NAME = new Map(MAJOR_MVP_CARDS.map((entry) => [entry.player.trim().toLowerCase(), entry]));
+var majorMvpRoleFor = (role) => {
+  if (role === "AWPER") return "AWPer";
+  if (role === "ENTRY") return "Entry";
+  if (role === "IGL") return "IGL";
+  if (role === "SUPPORT") return "Lurker";
+  return "Rifler";
+};
+var majorMvpBaseCard = (entry) => ({
+  id: entry.id,
+  name: entry.player,
+  team: entry.team,
+  country: entry.country,
+  role: majorMvpRoleFor(entry.role),
+  ovr: entry.ovr,
+  aim: entry.stats.aim,
+  rfl: entry.stats.rfl,
+  sns: entry.stats.sns,
+  clt: entry.stats.clt,
+  tier: "OTW",
+  rarity: "OTW",
+  category: "male",
+  portrait: proPortraitFor(entry.player),
+  serial: void 0,
+  oneOfOne: false,
+  majorMvp: true,
+  tournament: entry.tournament,
+  majorStats: { ...entry.majorStats },
+  majorMvpRole: entry.role,
+  maxSupply: entry.maxSupply
+});
+var MAJOR_MVP_BASE_CARDS = MAJOR_MVP_CARDS.map(majorMvpBaseCard);
+var rollMajorMvpSerial = (roll = Math.random()) => formatSerial(Math.min(MAJOR_MVP_MAX_SUPPLY, Math.max(1, Math.floor(roll * MAJOR_MVP_MAX_SUPPLY) + 1)), MAJOR_MVP_MAX_SUPPLY);
+
 // src/services/packEngine.ts
 var PACK_NAMES = {
   daily: "Daily Free Pack",
@@ -2494,7 +2572,7 @@ var patchRealRoster = () => {
 patchRealRoster();
 var RETIRED_NIGMA_NAMES = /* @__PURE__ */ new Set(["ana", "vilga"]);
 var isRetiredNigmaName = (name) => RETIRED_NIGMA_NAMES.has(name.trim().toLowerCase());
-var isRetiredNigmaCard = (card) => REPLACED_FEMALE_TEAM_NAMES.has(card.team) || isRetiredNigmaName(card.name);
+var isRetiredNigmaCard = (card2) => REPLACED_FEMALE_TEAM_NAMES.has(card2.team) || isRetiredNigmaName(card2.name);
 var seededDatabase = WORLD_PLAYERS.filter((player) => !REPLACED_FEMALE_TEAM_NAMES.has(player.team) && !isRetiredNigmaName(player.name)).map((player, index) => {
   const role = roleFromEco(player.role);
   const ovr = player.ovr;
@@ -2510,7 +2588,7 @@ var seededDatabase = WORLD_PLAYERS.filter((player) => !REPLACED_FEMALE_TEAM_NAME
     ...roleSubStats(ovr, role, player.name)
   };
 });
-var seededNames = new Set(seededDatabase.map((card) => card.name.trim().toLowerCase()));
+var seededNames = new Set(seededDatabase.map((card2) => card2.name.trim().toLowerCase()));
 var extraPros = PRO_PLAYERS_2026.filter((player) => !seededNames.has(player.name.trim().toLowerCase()) && !isRetiredNigmaName(player.name)).map((player, index) => {
   const role = roleFromEco(player.role);
   return {
@@ -2526,45 +2604,45 @@ var extraPros = PRO_PLAYERS_2026.filter((player) => !seededNames.has(player.name
   };
 });
 var bestSeedByName = /* @__PURE__ */ new Map();
-[...seededDatabase, ...extraPros].forEach((card) => {
-  const key = card.name.trim().toLowerCase();
+[...seededDatabase, ...extraPros].forEach((card2) => {
+  const key = card2.name.trim().toLowerCase();
   const current = bestSeedByName.get(key);
-  if (!current || card.ovr > current.ovr) bestSeedByName.set(key, card);
+  if (!current || card2.ovr > current.ovr) bestSeedByName.set(key, card2);
 });
 var PLAYER_NAME_ALIASES = { techno: "techno4k", madss: "madsscs", elainekey: "elainekeycs" };
 var playerNameKey = (name) => {
   const key = name.trim().toLowerCase();
   return PLAYER_NAME_ALIASES[key] ?? key;
 };
-var rosterSeedIds = new Set(seededDatabase.map((card) => card.id));
-var seedCards = [...seededDatabase, ...extraPros].filter((card) => !isRetiredNigmaCard(card)).map((card) => {
-  const override = proOverrideFor(card.name);
-  const isLeadCard = bestSeedByName.get(card.name.trim().toLowerCase())?.id === card.id;
-  const rosterOvr = isLeadCard && rosterSeedIds.has(card.id) && card.ovr >= 90 && card.ovr <= 96 ? card.ovr : void 0;
-  const legacyOvr = override && isLeadCard ? override.ovr : FEMALE_TEAM_NAMES.has(card.team) ? card.ovr : scaleLegacyOvr(card.ovr);
+var rosterSeedIds = new Set(seededDatabase.map((card2) => card2.id));
+var seedCards = [...seededDatabase, ...extraPros].filter((card2) => !isRetiredNigmaCard(card2)).map((card2) => {
+  const override = proOverrideFor(card2.name);
+  const isLeadCard = bestSeedByName.get(card2.name.trim().toLowerCase())?.id === card2.id;
+  const rosterOvr = isLeadCard && rosterSeedIds.has(card2.id) && card2.ovr >= 90 && card2.ovr <= 96 ? card2.ovr : void 0;
+  const legacyOvr = override && isLeadCard ? override.ovr : FEMALE_TEAM_NAMES.has(card2.team) ? card2.ovr : scaleLegacyOvr(card2.ovr);
   const ovr = rosterOvr ?? Math.min(legacyOvr, 89);
   const tier = tierFromOvr(ovr);
-  const role = override && isLeadCard ? roleFromEco(override.role) : card.role;
-  const team = card.name.trim().toLowerCase() === "malbsmd" ? "G2 Esports" : override && isLeadCard ? override.team : card.team;
+  const role = override && isLeadCard ? roleFromEco(override.role) : card2.role;
+  const team = card2.name.trim().toLowerCase() === "malbsmd" ? "G2 Esports" : override && isLeadCard ? override.team : card2.team;
   return {
-    ...card,
+    ...card2,
     team,
-    country: override && isLeadCard ? override.country : card.country,
+    country: override && isLeadCard ? override.country : card2.country,
     role,
     ovr,
     tier,
-    ...roleSubStats(ovr, role, card.name),
-    portrait: proPortraitFor(card.name),
+    ...roleSubStats(ovr, role, card2.name),
+    portrait: proPortraitFor(card2.name),
     rarity: rarityForOvr(ovr),
     oneOfOne: false,
     serial: void 0
   };
 });
 var leadCardByName = /* @__PURE__ */ new Map();
-seedCards.forEach((card) => {
-  const key = playerNameKey(card.name);
+seedCards.forEach((card2) => {
+  const key = playerNameKey(card2.name);
   const current = leadCardByName.get(key);
-  if (!current || card.ovr > current.ovr) leadCardByName.set(key, card);
+  if (!current || card2.ovr > current.ovr) leadCardByName.set(key, card2);
 });
 var femaleEngineCards = FEMALE_PLAYERS.filter((player) => !isRetiredNigmaCard(player)).map((player, index) => ({
   id: `female-${index + 1}`,
@@ -2585,17 +2663,17 @@ var femaleEngineCards = FEMALE_PLAYERS.filter((player) => !isRetiredNigmaCard(pl
   serial: void 0
 }));
 var PACK_CARD_DATABASE = [
-  ...seedCards.filter((card) => leadCardByName.get(playerNameKey(card.name)) === card),
+  ...seedCards.filter((card2) => leadCardByName.get(playerNameKey(card2.name)) === card2),
   ...femaleEngineCards
-].filter((card) => !isRetiredNigmaCard(card));
+].filter((card2) => !isRetiredNigmaCard(card2));
 var PRO_2026_NAMES = new Set(PRO_PLAYERS_2026.map((player) => player.name.trim().toLowerCase()));
 var ACADEMY_DB_NAMES = new Set([
   ...Object.values(BRONZE_DB).flat(),
   ...Object.values(SILVER_DB).flat()
 ].map(([name]) => name.trim().toLowerCase()));
-var FREE_STARTER_POOL = PACK_CARD_DATABASE.filter((card) => {
-  const name = card.name.trim().toLowerCase();
-  return (ACADEMY_DB_NAMES.has(name) || card.category === "female") && !PRO_2026_NAMES.has(name) && !isTier1Star(card.name) && !isRetiredNigmaCard(card) && !card.oneOfOne && card.ovr <= 79;
+var FREE_STARTER_POOL = PACK_CARD_DATABASE.filter((card2) => {
+  const name = card2.name.trim().toLowerCase();
+  return (ACADEMY_DB_NAMES.has(name) || card2.category === "female") && !PRO_2026_NAMES.has(name) && !isTier1Star(card2.name) && !isRetiredNigmaCard(card2) && !card2.oneOfOne && card2.ovr <= 79;
 });
 var coachBonusesFor = (ovr) => ovr <= 54 ? { chemBonus: 1, tacticalBonus: 0 } : ovr <= 64 ? { chemBonus: 2, tacticalBonus: 0 } : ovr <= 79 ? { chemBonus: 3, tacticalBonus: 1 } : ovr <= 87 ? { chemBonus: 4, tacticalBonus: 1 } : { chemBonus: 5, tacticalBonus: 2 };
 var ENGINE_COACHES = COACH_SEEDS.map((coach) => ({
@@ -2622,18 +2700,18 @@ var defaultDeps = (now, managerName, clubName) => ({
   clubName
 });
 var pickCard = (pool, rng) => pool[Math.floor(rng() * pool.length)];
-var toPackCard = (card, deps) => {
-  const instanceId = `${deps.nextInstanceId()}-${card.id}`;
-  const oneOfOne = Boolean(card.oneOfOne);
-  const tag2 = oneOfOne ? cardTagFor(99) : cardTagFor(card.ovr);
+var toPackCard = (card2, deps) => {
+  const instanceId = `${deps.nextInstanceId()}-${card2.id}`;
+  const oneOfOne = Boolean(card2.oneOfOne);
+  const tag2 = oneOfOne ? cardTagFor(99) : cardTagFor(card2.ovr);
   return {
-    ...card,
+    ...card2,
     instanceId,
     level: 1,
     tier: tag2.name,
     rarity: tag2.name,
     oneOfOne,
-    serial: oneOfOne ? "1 OF 1" : rollSerialForOvr(card.ovr, deps.rng(), deps.rng()),
+    serial: oneOfOne ? "1 OF 1" : card2.majorMvp ? rollMajorMvpSerial(deps.rng()) : rollSerialForOvr(card2.ovr, deps.rng(), deps.rng()),
     pulledBy: deps.managerName || "Manager",
     pulledAt: deps.now,
     packSource: "",
@@ -2674,13 +2752,17 @@ var championCard = (deps) => {
     careerSummary: champion.summary
   }, deps);
 };
-var bandPool = (min, max) => PACK_CARD_DATABASE.filter((card) => card.ovr >= min && card.ovr <= max && !card.oneOfOne && !isRetiredNigmaCard(card));
+var majorMvpCard = (deps) => {
+  const entry = MAJOR_MVP_CARDS[Math.floor(deps.rng() * MAJOR_MVP_CARDS.length)];
+  return toPackCard(majorMvpBaseCard(entry), deps);
+};
+var bandPool = (min, max) => PACK_CARD_DATABASE.filter((card2) => card2.ovr >= min && card2.ovr <= max && !card2.oneOfOne && !isRetiredNigmaCard(card2));
 var pullFromPool = (pool, min, max, deps) => {
-  const inBand = pool.filter((card) => card.ovr >= min && card.ovr <= max);
+  const inBand = pool.filter((card2) => card2.ovr >= min && card2.ovr <= max);
   if (inBand.length) return toPackCard(pickCard(inBand, deps.rng), deps);
-  const reachable = pool.filter((card) => card.ovr >= min);
+  const reachable = pool.filter((card2) => card2.ovr >= min);
   if (!reachable.length) {
-    const base2 = pool.reduce((best, card) => card.ovr > best.ovr ? card : best, pool[0]);
+    const base2 = pool.reduce((best, card2) => card2.ovr > best.ovr ? card2 : best, pool[0]);
     const ovr2 = Math.min(max, Math.max(min, base2.ovr));
     return toPackCard({ ...base2, ovr: ovr2, ...roleSubStats(ovr2, base2.role, base2.name) }, deps);
   }
@@ -2702,6 +2784,7 @@ var generatePack = (id, forceIcon, deps) => {
     const band = rollPackBand(id, deps.rng());
     if (id === "daily" || id === "starter") return pullAcademy(band.min, band.max, deps);
     if (id === "legend" && band.min === 99 && band.max === 99) return championCard(deps);
+    if (id === "legend" && band.min === 98 && band.max === 98) return majorMvpCard(deps);
     const maxOvr = Math.min(band.max, PACK_ODDS[id].maxOvr);
     return pullBand(band.min, maxOvr, deps);
   };
@@ -2730,10 +2813,10 @@ var rollCoachDrop = (packId, ownedIds, deps) => {
     pulledAt: deps.now
   };
 };
-var withOrigin = (card, packName) => ({
-  ...card,
-  packSource: card.packSource || packName,
-  ...card.fallbackCard ? { fallbackCard: withOrigin(card.fallbackCard, packName) } : {}
+var withOrigin = (card2, packName) => ({
+  ...card2,
+  packSource: card2.packSource || packName,
+  ...card2.fallbackCard ? { fallbackCard: withOrigin(card2.fallbackCard, packName) } : {}
 });
 var fail = (request, code, message) => ({
   ok: false,
@@ -2788,9 +2871,14 @@ var planPackOpen = (profile, request, options = {}) => {
   for (let index = 0; index < quantity; index += 1) {
     const guarantee = id !== "daily" && id !== "starter" && pity >= PACK_PITY_LIMIT;
     const cards = generatePack(id, guarantee, deps);
-    for (const card of cards) {
-      let stored = card;
+    for (const card2 of cards) {
+      let stored = card2;
       if (stored.oneOfOne) {
+        const fallback = pullBand(95, 96, deps);
+        fallback.instanceId = stored.instanceId;
+        stored = { ...stored, fallbackCard: fallback };
+      }
+      if (stored.majorMvp) {
         const fallback = pullBand(95, 96, deps);
         fallback.instanceId = stored.instanceId;
         stored = { ...stored, fallbackCard: fallback };
@@ -2804,7 +2892,7 @@ var planPackOpen = (profile, request, options = {}) => {
     }
     if (id !== "daily") {
       if (guarantee) pityHit = true;
-      const rolledMythic = cards.some((card) => RARITY_RANK[cardTagForCard(card).name] >= RARITY_RANK.Mythic);
+      const rolledMythic = cards.some((card2) => RARITY_RANK[cardTagForCard(card2).name] >= RARITY_RANK.Mythic);
       pity = rolledMythic ? 0 : Math.min(PACK_PITY_LIMIT, pity + 1);
     }
   }

@@ -2218,6 +2218,7 @@ declare
   v_attempt integer;
   v_found boolean;
   v_replaced boolean := false;
+  v_major_replaced boolean := false;
   v_reason text;
   v_ref text;
   v_result jsonb;
@@ -2397,7 +2398,7 @@ begin
             v_found := false;
             for v_attempt in 1 .. v_total loop
               v_num := 1 + floor(random() * v_total)::integer;
-              v_candidate := lpad(v_num::text, 2, '0') || '/' || v_total;
+              v_candidate := lpad(v_num::text, 2, '0') || '/' || case when v_total < 10 then '0' || v_total::text else v_total::text end;
               v_claim_id := null;
               insert into public.card_serial_claims (season, card_key, card_name, serial, user_id, puller, club_name, card_snapshot)
               values (v_season, v_card_key, v_card_name, v_candidate, p_user_id, v_puller, v_club, v_card - 'fallbackCard')
@@ -2410,7 +2411,16 @@ begin
               end if;
             end loop;
             if not v_found then
-              v_card := v_card - 'serial';
+              -- All copies of this print run are claimed: a Major MVP card
+              -- falls back to its OTW 95–96 card, other cards stay Standard.
+              if v_card ? 'fallbackCard' and jsonb_typeof(v_card -> 'fallbackCard') = 'object' then
+                v_card := (v_card -> 'fallbackCard') - 'serial';
+                v_card_key := coalesce(nullif(v_card ->> 'id', ''), nullif(v_card ->> 'name', ''), 'unknown');
+                v_card_name := coalesce(nullif(v_card ->> 'name', ''), 'Unknown player');
+                v_major_replaced := true;
+              else
+                v_card := v_card - 'serial';
+              end if;
             end if;
           end if;
         end if;
@@ -2503,6 +2513,7 @@ begin
     'pity', v_new_pity,
     'pityHit', v_pity_hit,
     'oneOfOneReplaced', v_replaced,
+    'majorMvpReplaced', v_major_replaced,
     'dailyClaimAt', v_daily_claim_at,
     'cards', v_cards,
     'coaches', v_coaches,

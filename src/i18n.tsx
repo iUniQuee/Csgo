@@ -1351,6 +1351,15 @@ const MN_EXTRA: Record<string, string> = {
   'Next map': 'ДАРААГИЙН КАРТ',
   'Series': 'ЦУВРАЛ',
   'Prize is paid only after the season ends. Only the Top 3 earn a prize: 1st 100%, 2nd 65%, 3rd 40%.': 'Шагнал нь улирал дууссаны дараа л олгогдоно. Зөвхөн Топ 3-т шагналтай: 1-р 100%, 2-р 65%, 3-р 40%.',
+  // Major MVP collection
+  'ORIGIN': 'ГАРАЛ ҮҮСЭЛ',
+  'Major MVP Collection': 'MAJOR MVP цуглуулга',
+  'copies': 'хувь',
+  '25 Major champion MVP cards · 98 OVR · 5 numbered copies each · Legend Pack 0.2%': '25 Major MVP аваргын карт · 98 OVR · тус бүр 5 дугаартай хувь · Legend багцаас 0.2%',
+  'The Major MVP collection: 25 champion cards, 5 numbered copies each.': 'Major MVP цуглуулга: 25 аваргын карт, тус бүр 5 дугаартай хувь.',
+  'All 5 Major MVP copies are claimed — replaced with an OTW card.': 'Major MVP картын 5 хувь бүгд эзэмшигдсэн — OTW картаар солигдлоо.',
+  'Elite player cards. Lucky pulls are numbered, Major MVP (5 copies each) or 1 of 1 (one copy per champion).': 'Шилдэг тоглогчийн карт. Аз таарвал серийн дугаартай, Major MVP (тус бүр 5 хувь) эсвэл 1 of 1 (аварга бүрд цорын ганц хувь) карт унана.',
+  '51.8% Legendary (80–84 OVR) · 45.0% Epic (85–89 OVR) · 2.1% Mythic (90–92 OVR) · 0.5% Wonderkid (93–94 OVR) · 0.3% OTW (95–96 OVR) · 0.2% Major MVP (98 OVR · 25 cards · 5 copies each) · 0.1% 1 of 1 (99 OVR · 9 official champions) · Serial chance: Epic 25%, Mythic 20%, Wonderkid 15%, OTW 10% (Standard unnumbered base; 1 of 1 one copy per champion)': '51.8% Legendary (80–84 OVR) · 45.0% Epic (85–89 OVR) · 2.1% Mythic (90–92 OVR) · 0.5% Wonderkid (93–94 OVR) · 0.3% OTW (95–96 OVR) · 0.2% Major MVP (98 OVR · 25 карт · тус бүр 5 хувь) · 0.1% 1 of 1 (99 OVR · 9 албан ёсны аварга) · Серийн дугаартай гарах магадлал: Epic 25%, Mythic 20%, Wonderkid 15%, OTW 10% (Үндсэн карт дугааргүй Standard; 1 of 1 нь аварга бүрд цорын ганц хувь байна)',
 };
 
 /** UI copy uses middle dots rather than hyphen separators. */

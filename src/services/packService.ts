@@ -43,6 +43,7 @@ export type OpenPackResult = {
   pity: number;
   pityHit: boolean;
   oneOfOneReplaced: boolean;
+  majorMvpReplaced?: boolean;
   dailyClaimAt: number;
   cards: ServerPackCard[];
   coaches: ServerPackCoach[];

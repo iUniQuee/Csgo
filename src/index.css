@@ -9276,3 +9276,303 @@ html[lang="mn"] .fut-card.master-card.coach-fut-card .card-body .card-stats.coac
   .radar-hud-hp { font-size: .6rem; }
   .radar-hud-money { font-size: .48rem; }
 }
+
+/* ==== MAJOR MVP collection: gold-on-dark card face, tournament pill, back ====
+   Only the 25 Major champion MVP cards (is-major-mvp) match these rules.
+   OTW, 1 OF 1, MY PRO, coach and every other card stay untouched. Sizes,
+   layout, names and numbers keep the shared master-card template. */
+.fut-card.master-card.is-major-mvp.has-pill .card-body {
+  grid-template-rows: auto minmax(0, 1fr) auto auto auto auto;
+}
+.fut-card.master-card.is-major-mvp {
+  --frame-metal:
+    linear-gradient(135deg,
+      #fff2c2 0%, #e8c25c 12%, #9c6d17 24%, #f7de96 38%, #d3a338 52%,
+      #6b490d 64%, #e6c05c 78%, #fff7d4 90%, #a4761c 100%);
+  --frame-edge: #f7e4a4;
+  --frame-line: #f0cf76;
+  --frame-line-2: rgba(20, 14, 4, .9);
+  --frame-glow: rgba(226, 178, 70, .55);
+  --frame-glow-strong: rgba(255, 220, 120, .85);
+  background: var(--frame-metal) !important;
+  background-size: 200% 200% !important;
+  box-shadow:
+    0 0 0 1px #f9e7a6,
+    0 0 0 2px rgba(31, 20, 3, .9),
+    0 0 22px rgba(226, 178, 70, .5),
+    0 0 48px rgba(226, 178, 70, .22),
+    0 14px 26px rgba(2, 6, 23, .55) !important;
+}
+.fut-card.master-card.is-major-mvp:hover {
+  box-shadow:
+    0 0 0 1px #f9e7a6,
+    0 0 0 2px rgba(31, 20, 3, .9),
+    0 0 28px rgba(245, 200, 96, .7),
+    0 0 58px rgba(226, 178, 70, .32),
+    0 18px 30px rgba(2, 6, 23, .58) !important;
+}
+.fut-card.master-card.is-major-mvp > .card-border.outer { border-color: rgba(255, 236, 168, .96) !important; }
+.fut-card.master-card.is-major-mvp > .card-border.middle {
+  border: 2px solid rgba(255, 243, 196, .88) !important;
+  background: transparent !important;
+  -webkit-mask: none !important;
+  mask: none !important;
+  animation: none !important;
+  box-shadow: none !important;
+}
+.fut-card.master-card.is-major-mvp > .card-border.inner { border-color: rgba(52, 34, 6, .92) !important; }
+.fut-card.master-card.is-major-mvp::after { display: none !important; }
+/* Dark bronze-gold arena face replaces the OTW obsidian/red skin. */
+.fut-card.master-card.is-major-mvp > .card-shield {
+  background:
+    linear-gradient(118deg, transparent 24%, rgba(240, 207, 118, .18) 24.4%, transparent 25.2%),
+    linear-gradient(64deg, transparent 56%, rgba(240, 207, 118, .12) 56.4%, transparent 57.2%),
+    repeating-linear-gradient(135deg, rgba(255, 255, 255, .03) 0 1px, transparent 1px 4px),
+    radial-gradient(120% 70% at 50% -6%, rgba(226, 178, 70, .38), transparent 62%),
+    radial-gradient(80% 48% at 50% 112%, rgba(206, 160, 62, .28), transparent 72%),
+    linear-gradient(170deg, #33260a 0%, #1a1305 48%, #2b1f08 100%) !important;
+  box-shadow: inset 0 0 0 1px rgba(255, 226, 150, .35), inset 0 0 26px rgba(0, 0, 0, .6) !important;
+}
+.fut-card.master-card.is-major-mvp > .card-shield::before { display: none !important; }
+.fut-card.master-card.is-major-mvp .card-body > .card-portrait {
+  border-color: #f0cf76 !important;
+  background:
+    radial-gradient(58% 44% at 50% 42%, rgba(245, 200, 96, .42), transparent 72%),
+    radial-gradient(72% 46% at 50% 104%, rgba(206, 160, 62, .34), transparent 72%),
+    linear-gradient(180deg, #2a1e08 0%, #3c2a0c 46%, #1b1305 100%) !important;
+  box-shadow:
+    inset 0 0 0 1px rgba(0, 0, 0, .68),
+    inset 0 0 20px rgba(230, 186, 80, .42) !important;
+}
+.fut-card.master-card.is-major-mvp .card-portrait::before,
+.fut-card.master-card.is-major-mvp .card-portrait::after { display: none !important; }
+.fut-card.master-card.is-major-mvp .card-portrait .card-pro-photo {
+  filter: saturate(1.04) contrast(1.04) drop-shadow(0 5px 8px rgba(20, 12, 2, .5)) !important;
+}
+/* Gold "MAJOR MVP" ribbon. */
+.fut-card.master-card.is-major-mvp > .card-plaque.is-tag {
+  border: 1px solid #fff2c2 !important;
+  background:
+    linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, .5) 48%, transparent 64%),
+    linear-gradient(180deg, #fff3c4 0%, #f1cf72 30%, #c9942c 62%, #8a5f12 100%) !important;
+  color: #241603 !important;
+  letter-spacing: .16em !important;
+  text-shadow: 0 1px 0 rgba(255, 246, 211, .55) !important;
+  box-shadow:
+    0 0 10px rgba(226, 178, 70, .6),
+    inset 0 1px 0 rgba(255, 255, 255, .75),
+    inset 0 -1px 0 rgba(60, 38, 4, .5) !important;
+}
+/* Gold OVR, role pill, serial and type, matching the 1 OF 1 gold serial badge
+   (one shared gold color — never one color per copy number). */
+.fut-card.master-card.is-major-mvp .card-body { color: #f3dfa6 !important; }
+.fut-card.master-card.is-major-mvp .card-ovr-block .card-ovr {
+  background: linear-gradient(180deg, #fffbe8 0%, #ffe08a 34%, #e3b24a 64%, #a8751b 100%) !important;
+  -webkit-background-clip: text !important;
+  background-clip: text !important;
+  -webkit-text-fill-color: transparent !important;
+  color: #ffe08a !important;
+  text-shadow: none !important;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, .9)) drop-shadow(0 0 10px rgba(226, 178, 70, .55)) !important;
+}
+.fut-card.master-card.is-major-mvp .card-ovr-block i {
+  color: #e9c878 !important;
+  opacity: 1 !important;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .85), 0 0 8px rgba(226, 178, 70, .45) !important;
+}
+.fut-card.master-card.is-major-mvp .card-body .card-role {
+  border-color: #f8e7a6 !important;
+  background:
+    linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, .5) 48%, transparent 64%),
+    linear-gradient(180deg, #fff3c4 0%, #f1cf72 30%, #c9942c 62%, #8a5f12 100%) !important;
+  color: #241603 !important;
+  text-shadow: 0 1px 0 rgba(255, 246, 211, .6) !important;
+  box-shadow:
+    0 0 10px rgba(226, 178, 70, .55),
+    inset 0 1px 0 rgba(255, 255, 255, .75),
+    inset 0 -1px 0 rgba(60, 38, 4, .5) !important;
+}
+.fut-card.master-card.is-major-mvp > .card-serial.major-mvp-serial {
+  border: none !important;
+  background:
+    linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, .55) 48%, transparent 64%),
+    linear-gradient(180deg, #fff2bd 0%, #f0cd6c 32%, #c8952b 64%, #8e6214 100%) !important;
+  color: #231503 !important;
+  letter-spacing: .08em !important;
+  text-shadow: 0 1px 0 rgba(255, 248, 214, .55) !important;
+  box-shadow:
+    inset 0 0 0 1px #f8e7a4,
+    inset 0 1px 0 rgba(255, 255, 255, .8),
+    inset 0 -1px 0 rgba(74, 48, 6, .45),
+    0 2px 8px rgba(0, 0, 0, .55),
+    0 0 12px rgba(226, 178, 70, .6) !important;
+}
+.fut-card.master-card.is-major-mvp .card-body .card-name {
+  background: linear-gradient(180deg, #fffbe8 0%, #ffe9a8 38%, #e2b24c 68%, #a8751b 100%) !important;
+  -webkit-background-clip: text !important;
+  background-clip: text !important;
+  -webkit-text-fill-color: transparent !important;
+  color: #ffe9a8 !important;
+  text-shadow: none !important;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .9)) drop-shadow(0 0 8px rgba(226, 178, 70, .45)) !important;
+  letter-spacing: .04em !important;
+}
+.fut-card.master-card.is-major-mvp .card-body .card-team {
+  color: #f2d586 !important;
+  opacity: 1 !important;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .85), 0 0 8px rgba(226, 178, 70, .35) !important;
+}
+.fut-card.master-card.is-major-mvp .card-team .country-flag-svg {
+  border-color: rgba(246, 227, 161, .8) !important;
+  box-shadow: 0 0 6px rgba(226, 178, 70, .35) !important;
+}
+.fut-card.master-card.is-major-mvp .card-major-mvp-pill {
+  position: relative;
+  z-index: 10;
+  justify-self: center;
+  align-self: center;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  padding: .75cqw 3.2cqw;
+  border: 1px solid rgba(246, 227, 161, .85);
+  border-radius: 999px;
+  background: linear-gradient(180deg, #3a2a0c 0%, #1b1305 100%);
+  color: #ffe6a0;
+  font-size: 3.1cqw;
+  font-weight: 900;
+  letter-spacing: .08em;
+  line-height: 1.2;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  box-shadow: 0 0 10px rgba(226, 178, 70, .3), inset 0 0 8px rgba(226, 178, 70, .18);
+}
+.fut-card.master-card.is-major-mvp .card-body .card-stats {
+  border-top-color: rgba(232, 193, 102, .65) !important;
+  color: #e9cf8b !important;
+}
+.fut-card.master-card.is-major-mvp .card-stats > span + span {
+  border-left-color: rgba(232, 193, 102, .45) !important;
+}
+.fut-card.master-card.is-major-mvp .card-stats b {
+  background: linear-gradient(180deg, #fffbe8 0%, #ffe6a0 40%, #d9a63c 78%, #9c6d17 100%) !important;
+  -webkit-background-clip: text !important;
+  background-clip: text !important;
+  -webkit-text-fill-color: transparent !important;
+  color: #ffe6a0 !important;
+  text-shadow: none !important;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .95)) drop-shadow(0 0 6px rgba(226, 178, 70, .45)) !important;
+}
+
+/* MAJOR MVP collection grid */
+.major-mvp-collection .catalog-note {
+  border-color: rgba(226, 178, 70, .4);
+  background: rgba(226, 178, 70, .08);
+  color: #f3dfa6;
+}
+
+/* MAJOR MVP card back: dark gold certificate. Short labels stay readable on
+   the shared .cb-back structure; only the Major MVP back uses these rules. */
+.card-flip-face.is-back > .card-back.cb-back.major-mvp-back {
+  border-color: #e2bd5a;
+  background:
+    linear-gradient(118deg, transparent 26%, rgba(240, 207, 118, .13) 26.4%, transparent 27.2%),
+    repeating-linear-gradient(135deg, rgba(255, 255, 255, .03) 0 1px, transparent 1px 3px),
+    radial-gradient(120% 80% at 50% 0%, rgba(226, 178, 70, .24), transparent 62%),
+    linear-gradient(165deg, #241a08 0%, #120c03 52%, #1d1405 100%);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 226, 150, .4),
+    inset 0 0 26px rgba(226, 178, 70, .12),
+    0 0 10px rgba(226, 178, 70, .4),
+    0 12px 24px rgba(0, 0, 0, .5);
+  color: #f3dfa6;
+}
+.card-back.cb-back.major-mvp-back::before {
+  border-color: rgba(246, 227, 161, .55);
+  box-shadow: inset 0 0 10px rgba(226, 178, 70, .2);
+}
+.card-back.cb-back.major-mvp-back .cb-top {
+  border-bottom-color: rgba(226, 178, 70, .45);
+  color: #e8c56a;
+}
+.card-back.cb-back.major-mvp-back .cb-top i { color: #ffe08a; }
+.card-back.cb-back.major-mvp-back .cb-major-banner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 5px 4px;
+  border: 1px solid rgba(246, 227, 161, .85);
+  border-radius: 7px;
+  background: linear-gradient(180deg, rgba(255, 240, 190, .16), rgba(138, 100, 24, .22));
+  box-shadow: 0 0 12px rgba(226, 178, 70, .35), inset 0 0 12px rgba(226, 178, 70, .18);
+  text-align: center;
+  min-width: 0;
+}
+.card-back.cb-back.major-mvp-back .cb-major-banner strong {
+  font-size: 16px;
+  font-weight: 900;
+  letter-spacing: .08em;
+  line-height: 1;
+  background: linear-gradient(180deg, #fffbe8 0%, #ffe08a 42%, #c9962e 82%, #9c6d17 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 0 8px rgba(226, 178, 70, .5));
+  white-space: nowrap;
+}
+.card-back.cb-back.major-mvp-back .cb-major-banner span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 6.5px;
+  font-weight: 800;
+  letter-spacing: .08em;
+  color: #e8c56a;
+  white-space: nowrap;
+}
+.card-back.cb-back.major-mvp-back .cb-major-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  min-width: 0;
+}
+.card-back.cb-back.major-mvp-back .cb-major-stats span {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 4px 2px;
+  border: 1px solid rgba(226, 178, 70, .45);
+  border-radius: 6px;
+  background: linear-gradient(180deg, rgba(255, 240, 190, .06), rgba(255, 255, 255, .015));
+  min-width: 0;
+}
+.card-back.cb-back.major-mvp-back .cb-major-stats small {
+  font-size: 5.5px;
+  font-weight: 900;
+  letter-spacing: .1em;
+  color: #d9b86a;
+}
+.card-back.cb-back.major-mvp-back .cb-major-stats b {
+  font-size: 10.5px;
+  font-weight: 900;
+  line-height: 1;
+  color: #ffe6a0;
+  text-shadow: 0 0 8px rgba(226, 178, 70, .35);
+}
+.card-back.cb-back.major-mvp-back .cb-heading { color: #f3dfa6; }
+.card-back.cb-back.major-mvp-back .cb-heading::before { background: #e8c56a; box-shadow: 0 0 5px rgba(226, 178, 70, .55); }
+.card-back.cb-back.major-mvp-back .cb-row small { color: #b99a58; }
+.card-back.cb-back.major-mvp-back .cb-row small::before { background: #e8c56a; box-shadow: 0 0 4px rgba(226, 178, 70, .5); }
+.card-back.cb-back.major-mvp-back .cb-row b { color: #f7ead0; }
+.card-back.cb-back.major-mvp-back .cb-career-item {
+  border-color: rgba(226, 178, 70, .45);
+  background: linear-gradient(180deg, rgba(255, 240, 190, .06), rgba(255, 255, 255, .015));
+}
+.card-back.cb-back.major-mvp-back .cb-career-item small { color: #d9b86a; }
+.card-back.cb-back.major-mvp-back .cb-career-item b { color: #ffe6a0; }
+.card-back.cb-back.major-mvp-back .cb-foot { border-top-color: rgba(226, 178, 70, .35); }
+.card-back.cb-back.major-mvp-back .cb-emblem { color: #f2d586; }
+.card-back.cb-back.major-mvp-back .cb-champion { color: #e8c56a; }
+.card-back.cb-back.major-mvp-back .cb-certified { color: #b08a3a; text-shadow: 0 0 5px rgba(226, 178, 70, .35); }

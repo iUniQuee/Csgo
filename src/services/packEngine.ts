@@ -30,6 +30,7 @@ import {
 import { COACH_SEEDS } from '../data/coachSeeds';
 import { FEMALE_PLAYERS, FEMALE_TEAM_NAMES, REPLACED_FEMALE_TEAM_NAMES } from '../data/femalePlayers';
 import { roleSubStats } from '../utils/cardStats';
+import { MAJOR_MVP_CARDS, majorMvpBaseCard, rollMajorMvpSerial, type MajorMvpStats } from '../data/majorMvp';
 
 export type PackRole = 'AWPer' | 'Entry' | 'IGL' | 'Rifler' | 'Lurker';
 export type PackTier = CardTagName;
@@ -62,6 +63,12 @@ export type EnginePlayerCard = {
   hltvTop20?: number;
   hltvMvps?: number;
   careerSummary?: string;
+  /** Major MVP collection card (98 OVR, 5-copy serial run). */
+  majorMvp?: boolean;
+  tournament?: string;
+  majorStats?: MajorMvpStats;
+  majorMvpRole?: string;
+  maxSupply?: number;
 };
 
 export type EngineOwnedCard = EnginePlayerCard & {
@@ -354,7 +361,7 @@ const toPackCard = (card: EnginePlayerCard, deps: RollDeps): EngineOwnedCard => 
     tier: tag.name,
     rarity: tag.name,
     oneOfOne,
-    serial: oneOfOne ? '1 OF 1' : rollSerialForOvr(card.ovr, deps.rng(), deps.rng()),
+    serial: oneOfOne ? '1 OF 1' : card.majorMvp ? rollMajorMvpSerial(deps.rng()) : rollSerialForOvr(card.ovr, deps.rng(), deps.rng()),
     pulledBy: deps.managerName || 'Manager',
     pulledAt: deps.now,
     packSource: '',
@@ -397,6 +404,12 @@ const championCard = (deps: RollDeps): EngineOwnedCard => {
   }, deps);
 };
 
+/** A Major MVP card is minted only by the Legend pack's 98 band. */
+const majorMvpCard = (deps: RollDeps): EngineOwnedCard => {
+  const entry = MAJOR_MVP_CARDS[Math.floor(deps.rng() * MAJOR_MVP_CARDS.length)];
+  return toPackCard(majorMvpBaseCard(entry) as EnginePlayerCard, deps);
+};
+
 const bandPool = (min: number, max: number): EnginePlayerCard[] =>
   PACK_CARD_DATABASE.filter((card) => card.ovr >= min && card.ovr <= max && !card.oneOfOne && !isRetiredNigmaCard(card));
 
@@ -429,6 +442,8 @@ const generatePack = (id: PackId, forceIcon: boolean, deps: RollDeps): EngineOwn
     if (id === 'daily' || id === 'starter') return pullAcademy(band.min, band.max, deps);
     // A 1 OF 1 champion is minted only by the Legend pack's 99 band.
     if (id === 'legend' && band.min === 99 && band.max === 99) return championCard(deps);
+    // A Major MVP card is minted only by the Legend pack's 98 band.
+    if (id === 'legend' && band.min === 98 && band.max === 98) return majorMvpCard(deps);
     const maxOvr = Math.min(band.max, PACK_ODDS[id].maxOvr);
     return pullBand(band.min, maxOvr, deps);
   };
@@ -600,6 +615,12 @@ export const planPackOpen = (
       let stored = card;
       if (stored.oneOfOne) {
         // A taken 1 OF 1 falls back to an OTW 95–96 card with the same instance id.
+        const fallback = pullBand(95, 96, deps);
+        fallback.instanceId = stored.instanceId;
+        stored = { ...stored, fallbackCard: fallback };
+      }
+      if (stored.majorMvp) {
+        // A Major MVP card whose 5 copies are all claimed falls back to an OTW 95–96 card.
         const fallback = pullBand(95, 96, deps);
         fallback.instanceId = stored.instanceId;
         stored = { ...stored, fallbackCard: fallback };
