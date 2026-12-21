@@ -1310,6 +1310,8 @@
   letter-spacing: .16em;
   color: #f8fafc;
 }
+.radar-map-name { display: inline-flex; align-items: center; gap: .4rem; }
+.radar-map-icon { width: 16px; height: 16px; object-fit: contain; }
 .radar-live-tag {
   display: inline-flex;
   align-items: center;
@@ -9253,7 +9255,7 @@ html[lang="mn"] .fut-card.master-card.coach-fut-card .card-body .card-stats.coac
 }
 .radar-hud-gear { display: inline-flex; align-items: center; gap: .28rem; }
 .radar-hud-gear > span { display: inline-flex; align-items: center; }
-.radar-hud-icon { width: 11px; height: 11px; color: #e2e8f0; }
+.radar-hud-icon { width: 11px; height: 11px; object-fit: contain; color: #e2e8f0; }
 .radar-hud-eliminated {
   color: #64748b;
   font-size: .5rem;

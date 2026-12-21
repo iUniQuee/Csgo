@@ -21,6 +21,25 @@ const TEAM_LOGOS: Record<string, string> = {
   'nip': '/teams/nip.webp',
   'imperial fe': '/teams/imperial-fe.webp',
   'big equipa': '/teams/big-equipa.webp',
+  'mibr': '/teams/mibr.svg',
+  'faze': '/teams/faze.svg',
+  'faze clan': '/teams/faze.svg',
+  'g2 esports': '/teams/g2.svg',
+  'team liquid': '/teams/liq.svg',
+  'furia': '/teams/furia.svg',
+  'virtus.pro': '/teams/vp.svg',
+  'big': '/teams/big.svg',
+  'complexity': '/teams/col.svg',
+  'ence': '/teams/ence.svg',
+  'og': '/teams/og.svg',
+  'falcons': '/teams/fal.svg',
+  'team falcons': '/teams/fal.svg',
+  'astralis': '/teams/astr.svg',
+  'mouz': '/teams/mouz.svg',
+  'cloud9': '/teams/c9.svg',
+  'heroic': '/teams/hero.svg',
+  'koi': '/teams/koi.svg',
+  'm80': '/teams/m80.svg',
 };
 
 const STYLE = `
@@ -49,7 +68,17 @@ const STYLE = `
   height: auto;
   object-fit: contain;
 }
+.card-team-logo img.is-mono { filter: brightness(0); opacity: .82; }
 `;
+
+/** Juknum logos drawn in near-white only, darkened so they read on the light logo box. */
+const MONO_LOGOS = new Set([
+  '/teams/big.svg',
+  '/teams/col.svg',
+  '/teams/furia.svg',
+  '/teams/hero.svg',
+  '/teams/mibr.svg',
+]);
 
 const normalizeTeam = (team: string): string => team.trim().toLowerCase().replace(/\s+/g, ' ');
 
@@ -81,6 +110,7 @@ const decorateCards = (): void => {
     logo.setAttribute('aria-hidden', 'true');
     const img = document.createElement('img');
     img.src = src;
+    if (MONO_LOGOS.has(src)) img.className = 'is-mono';
     img.alt = '';
     img.loading = 'lazy';
     logo.appendChild(img);

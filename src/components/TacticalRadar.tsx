@@ -77,15 +77,25 @@ function WeaponGlyph({ weapon }: { weapon: Weapon }) {
 }
 
 const ArmorGlyph = () => (
-  <svg className="radar-hud-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l8 3v6c0 5-3.4 9-8 11-4.6-2-8-6-8-11V5z" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" /></svg>
+  <img className="radar-hud-icon" src="/icons/hud/kevlar.svg" alt="" aria-hidden="true" draggable={false} />
 );
 const HelmetGlyph = () => (
-  <svg className="radar-hud-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14a8 8 0 0 1 16 0v3H4z" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" /><path d="M4 14h16" fill="none" stroke="currentColor" strokeWidth="2" /></svg>
+  <img className="radar-hud-icon" src="/icons/hud/armor_helmet.svg" alt="" aria-hidden="true" draggable={false} />
 );
-const GrenadeGlyph = ({ kind }: { kind: RadarHudGrenade }) => {
-  if (kind === 'Flash') return <svg className="radar-hud-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="6" fill="none" stroke="currentColor" strokeWidth="2" /><path d="M12 7V3M7 8L5 6M17 8l2-2M4 13H2M22 13h-2" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>;
-  if (kind === 'Smoke') return <svg className="radar-hud-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18a4 4 0 0 1 0-8 5 5 0 0 1 9.5-1.5A3.5 3.5 0 0 1 18 18z" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" /></svg>;
-  return <svg className="radar-hud-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="14" r="6" fill="none" stroke="currentColor" strokeWidth="2" /><path d="M15 7l3-3M14 4h4v4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>;
+const GrenadeGlyph = ({ kind }: { kind: RadarHudGrenade }) => (
+  <img
+    className="radar-hud-icon"
+    src={kind === 'Flash' ? '/icons/hud/flashbang.svg' : kind === 'Smoke' ? '/icons/hud/smokegrenade.svg' : '/icons/hud/hegrenade.svg'}
+    alt={kind}
+    aria-hidden="true"
+    draggable={false}
+  />
+);
+const RADAR_MAP_ICONS: Record<RadarMapId, string> = {
+  Mirage: '/icons/maps/map_icon_de_mirage.svg',
+  Dust2: '/icons/maps/map_icon_de_dust2.svg',
+  Ancient: '/icons/maps/map_icon_de_ancient.svg',
+  Anubis: '/icons/maps/map_icon_de_anubis.svg',
 };
 function HudWeapon({ weapon }: { weapon: Weapon }) {
   const src = KILLFEED_ICONS[weapon];
@@ -718,7 +728,7 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, paused
     <div className="radar-shell">
       <div className="radar-topline">
         <span className="radar-live-tag"><i /> {broadcast ? 'LIVE BROADCAST RADAR' : 'LIVE TACTICAL RADAR'}</span>
-        <strong>{map.name.toUpperCase()}</strong>
+        <strong className="radar-map-name"><img className="radar-map-icon" src={RADAR_MAP_ICONS[mapId]} alt="" draggable={false} />{map.name.toUpperCase()}</strong>
         <span className={`radar-economy ${economy.ours.toLowerCase().replace(/\s+/g, '-')}`}>{economy.ours} · {economy.theirs}</span>
         <span className="radar-tactic radar-stance"><span className="stance-tag">{tactic}</span><span className="stance-tag foe">{foeStance}</span>{ourCounter ? <span className="stance-counter">+3% COUNTER</span> : theirCounter ? <span className="stance-counter foe">−3%</span> : null}</span>
         <span className="radar-round">ROUND {Math.min(round, 24)}</span>
