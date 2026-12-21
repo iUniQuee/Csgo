@@ -41,6 +41,7 @@ import {
   teamDraws,
   teamStrength,
   withForm,
+  type LeagueFixture,
 } from './utils/leagueTable';
 import { ROLE_EDGE, chemistryPower, lineupPower, slotForRole, teamPower, type PowerPlayer } from './utils/tacticalPower';
 import { roleSubStats } from './utils/cardStats';
@@ -1381,11 +1382,11 @@ const promotionCoins = (divisionIndex: number): number => Math.round(divisions[M
 /** Global Elite (Division 15) top-3 bonus: a separate daily reward, not a promotion. */
 const ELITE_DIVISION_BONUS = 22500;
 
-function leagueSlotPairs(league: LeagueState, own?: OwnLineup, teamRating = 0): [string, string][] {
+function leagueSlotPairs(league: LeagueState, own?: OwnLineup, teamRating = 0, earlier: Iterable<LeagueFixture> = []): [string, string][] {
   const slot = league.slot ?? 0;
   const dayKey = league.dayKey ?? leagueDayKey();
   if (isTwoStageSlot(dayKey, slot)) {
-    // Rounds 16–24: rank from every round played before the slot.
+    // Rounds 16–24: rank only from the day's recorded rounds before the slot.
     const rated = league.teams.map((team) => {
       if (team.id !== 'user') return team;
       const next = own
@@ -1393,7 +1394,7 @@ function leagueSlotPairs(league: LeagueState, own?: OwnLineup, teamRating = 0): 
         : team;
       return teamRating > 0 ? { ...next, ovr: teamRating, strength: teamRating } : next;
     });
-    return leagueRoundFixtures(rated, slot, dayKey, league.division, league.season)
+    return leagueRoundFixtures(rated, slot, dayKey, league.division, league.season, earlier)
       .map(({ homeId, awayId }) => [homeId, awayId]);
   }
   const schedule = buildSchedule(league.teams.map((team) => team.id));
@@ -8782,7 +8783,11 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
   const ownLineup: OwnLineup | undefined = squad.length
     ? { lineup: squad.map((player) => ({ ...player })), chemistry, coachTactical }
     : undefined;
-  const pairs = leagueSlotPairs(league, ownLineup, teamRating);
+  const recordedDayKey = league.dayKey ?? leagueDayKey();
+  const recordedFixtures = divisionFixtures.dayKey === recordedDayKey && divisionFixtures.division === league.division
+    ? divisionFixtures.rows
+    : [];
+  const pairs = leagueSlotPairs(league, ownLineup, teamRating, recordedFixtures);
   const leagueOpponentId = pairs.find((pair) => pair.includes('user'))?.find((id) => id !== 'user');
   const localOpponentTeam = league.teams.find((team) => team.id === leagueOpponentId);
   /**
@@ -9310,7 +9315,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
     const serverReplay = kind === 'league' && replay ? replay : null;
     const rivalId = kind === 'challenge' ? challenged?.userId ?? '' : leagueOpponentTeam?.userId ?? leagueOpponentTeam?.id ?? '';
     const ourId = userId ?? 'local';
-    const pair = leagueSlotPairs(league, ownLineup, teamRating).find((entry) => entry.includes('user')) ?? [];
+    const pair = leagueSlotPairs(league, ownLineup, teamRating, recordedFixtures).find((entry) => entry.includes('user')) ?? [];
     const weAreHome = serverReplay && canonicalFixture
       ? serverReplay.homeId === canonicalFixture.ownClubId
       : kind === 'challenge'

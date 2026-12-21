@@ -383,41 +383,10 @@ const twoStagePairsFromRanking = (ranked: string[], slot: number): [string, stri
 };
 
 /**
- * Generate every fixture of rounds 0..beforeSlot-1 in slot order. Rounds 1–15
- * use the round-robin; each second-stage round is paired from the rank of all
- * rounds played before it.
- */
-const earlierFixturesFor = (
-  teams: LeagueTeam[],
-  beforeSlot: number,
-  dayKey: string,
-  division: number,
-  season: number,
-): LeagueFixture[] => {
-  const schedule = buildSchedule(teams.map((team) => team.id));
-  const byId = new Map(teams.map((team) => [team.id, team]));
-  const fixtures: LeagueFixture[] = [];
-  for (let slot = 0; slot < beforeSlot; slot += 1) {
-    const pairs = isTwoStageSlot(dayKey, slot)
-      ? twoStagePairsFromRanking(rankTeamsBeforeSlot(teams, fixtures, slot), slot)
-      : schedule[slot % Math.max(1, schedule.length)] ?? [];
-    pairs.forEach(([homeId, awayId]) => {
-      if (homeId === 'bye' || awayId === 'bye') return;
-      const home = byId.get(homeId);
-      const away = byId.get(awayId);
-      if (!home || !away) return;
-      if (slot < (home.joinRound ?? 0) || slot < (away.joinRound ?? 0)) return;
-      const score = storedFixtureScore(scoreLeagueFixture(home, away, slot, dayKey, division, season));
-      fixtures.push({ round: slot, homeId, awayId, homeScore: score.homeScore, awayScore: score.awayScore });
-    });
-  }
-  return fixtures;
-};
-
-/**
- * Rank the clubs from every fixture before `slot` (rounds 0..slot-1) and pair
- * the ranks by the round's bracket. Without supplied fixtures the earlier
- * rounds are generated in order with the same engine.
+ * Rank the clubs from the recorded fixtures before `slot` (rounds 0..slot-1)
+ * and pair the ranks by the round's bracket. Only supplied recorded fixtures
+ * count; without them the ranking starts from an empty table and no earlier
+ * round is simulated. This matches the server `planAutoRoundFixtures`.
  */
 const twoStagePairsFor = (
   teams: LeagueTeam[],
@@ -427,7 +396,7 @@ const twoStagePairsFor = (
   season: number,
   earlier?: Iterable<LeagueFixture>,
 ): [string, string][] => {
-  const prior = earlier ? [...earlier] : earlierFixturesFor(teams, slot, dayKey, division, season);
+  const prior = earlier ? [...earlier] : [];
   const ranked = rankTeamsBeforeSlot(teams, prior, slot);
   const pairs = twoStagePairsFromRanking(ranked, slot);
   if (pairs.length) return pairs;
@@ -439,8 +408,9 @@ const twoStagePairsFor = (
  * The eight head-to-head fixtures of one :30 round for a 16-club division.
  * Rounds 1–15 use the unchanged round-robin `buildSchedule`; rounds 16–24 on a
  * day from 2026-12-17 use the ranked two-stage pairs from every round played
- * before that slot (rounds 0..slot-1). `earlier` supplies those recorded or
- * simulated fixtures; without it they are generated in order by the same engine.
+ * before that slot (rounds 0..slot-1). `earlier` supplies the recorded
+ * fixtures of the day; without it no earlier round is simulated and the
+ * ranking starts from an empty table.
  */
 export function leagueRoundFixtures(
   teams: LeagueTeam[],
