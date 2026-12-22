@@ -837,7 +837,7 @@ begin
   v_perks := case when jsonb_typeof(v_profile.perks) = 'array' then v_profile.perks else '[]'::jsonb end;
 
   if v_kind in ('quest_scrim', 'quest_packs', 'quest_train') then
-    v_amount := case v_kind when 'quest_scrim' then 100 when 'quest_packs' then 50 else 75 end;
+    v_amount := 100;
     v_ref := v_today;
   elsif v_kind = 'level_reward' then
     v_claim := false;

@@ -1373,8 +1373,8 @@ const clockCountdown = (ms: number): string => { const total = Math.max(0, Math.
 type QuestDefinition = { id: QuestId; title: string; note: string; reward: number; target: number };
 const dailyQuests: QuestDefinition[] = [
   { id: 'scrim', title: 'Play 1 Scrimmage', note: 'Finish a friendly match in the Arena', reward: 100, target: 1 },
-  { id: 'packs', title: 'Open 1 Card Pack', note: 'Open any pack from the Store', reward: 50, target: 1 },
-  { id: 'train', title: 'Train a Player', note: 'Level up a card in My Club', reward: 75, target: 1 },
+  { id: 'packs', title: 'Open 1 Card Pack', note: 'Open any pack from the Store', reward: 100, target: 1 },
+  { id: 'train', title: 'Play 3 Arena matches', note: 'Finish 3 friendly matches in the Arena', reward: 100, target: 3 },
 ];
 const createQuestState = (day = dayKeyOf(Date.now())): QuestState => ({ day, packs: 0, scrim: 0, train: 0, claimed: [], scrimWins: 0, scrims: 0 });
 const questDef = (id: QuestId): QuestDefinition => dailyQuests.find((quest) => quest.id === id) ?? dailyQuests[0];
@@ -5536,6 +5536,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     const scrimNote = asScrim ? ` · ${played}/${SCRIM_DAILY_LIMIT} ${t('daily scrims')}` : '';
     const managerXpGain = won ? MANAGER_XP.scrimWin : MANAGER_XP.scrimLoss;
     bumpQuest('scrim');
+    bumpQuest('train');
     if (!won) {
       setManagerXp((value) => value + managerXpGain);
       setToast(asScrim ? `${t('Scrimmage lost')} · +${managerXpGain} ${t('Manager XP')}${scrimNote}` : `${t('Challenge lost')} · +${managerXpGain} ${t('Manager XP')}`);
@@ -5706,7 +5707,6 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     setSquad((current) => Object.fromEntries(Object.entries(current).map(([role, id]) => [role, consumed.has(id) ? '' : id])) as Record<Role, string>);
     setNewCardIds((current) => current.filter((id) => !consumed.has(id)));
     setToast(`${target.name} ${t('evolved to')} ★${requirement.star} · +1 ${t('OVR')} (${t('cap')} 99) · ${requirement.coins.toLocaleString()} ${t('coins')} + ${requirement.fodder} ${t('fodder')}`);
-    bumpQuest('train');
   };
   const equipClubBadge = (team?: string): void => setProfile((current) => ({ ...current, badge: team }));
   const listOnMarket = async (card: OwnedCard, price: number): Promise<boolean> => {

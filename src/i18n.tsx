@@ -119,6 +119,8 @@ const MN: Record<string, string> = {
   'Open any pack from the Store': 'Дэлгүүрээс дурын багц нээх',
   'Train a Player': 'Тоглогч сургах',
   'Level up a card in My Club': 'Миний цуглуулга дахь картын түвшнийг ахиулах',
+  'Play 3 Arena matches': 'Аренад 3 тоглолт хийх',
+  'Finish 3 friendly matches in the Arena': 'Аренад 3 нөхөрсөг тоглолтыг дуусгах',
   'Claim': 'Авах',
   'Claimed': 'Авсан',
   'Available': 'Боломжтой',
