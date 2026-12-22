@@ -26,6 +26,9 @@
 --     another's history.
 --
 -- Safety:
+--   * Roster lock: once a division has 16 clubs today, a sync must carry the
+--     exact same club_id set and keep every human row; a different 16-club
+--     payload is rejected with ROSTER_LOCKED.
 --   * Only rows of the *current* league day (00:00 UTC+8) are accepted, so no
 --     past or future table can be rewritten.
 --   * Only rows of the season the caller names are accepted, they must carry a
@@ -85,6 +88,69 @@ begin
 
   if jsonb_array_length(p_rows) > 512 then
     raise exception 'A standings sync may carry at most 512 rows.';
+  end if;
+
+  -- Roster lock: a complete 16-club daily table cannot be replaced by a
+  -- different 16 clubs. The club-id set must stay identical; this is what
+  -- stopped a refresh from swapping MonQue in for MOUZ NXT and rewriting the
+  -- whole division. A division with fewer than 16 cached rows may still be
+  -- completed once.
+  if exists (
+    with inc as (
+      select least(14, greatest(0, coalesce(nullif(r ->> 'division', '')::integer, 0))) as division,
+             r ->> 'club_id' as club_id
+        from jsonb_array_elements(p_rows) r
+       where r ->> 'day_key' = v_today
+         and coalesce(nullif(r ->> 'season', '')::integer, v_season) = v_season
+         and coalesce(r ->> 'club_id', '') <> ''
+    ),
+    inc_div as (
+      select division, count(distinct club_id) as n, array_agg(distinct club_id) as ids
+        from inc group by division
+    ),
+    ex_div as (
+      select ls.division, count(*) as n, array_agg(distinct ls.club_id) as ids
+        from public.league_standings ls
+       where ls.season = v_season and ls.day_key = v_today
+       group by ls.division
+    )
+    select 1
+      from inc_div i
+      join ex_div e on e.division = i.division
+     where e.n >= 16 and i.n >= 16
+       and (
+         e.n <> 16 or i.n <> 16
+         or exists (select 1 from unnest(e.ids) c where not (c = any(i.ids)))
+         or exists (select 1 from unnest(i.ids) c where not (c = any(e.ids)))
+       )
+  ) then
+    raise exception 'ROSTER_LOCKED: today''s 16-club roster cannot be replaced by a different club set.'
+      using errcode = 'P0001';
+  end if;
+
+  -- Human seats are server-owned: sync may never remove or relocate a human
+  -- row from a division it is updating.
+  if exists (
+    select 1
+      from public.league_standings ls
+     where ls.season = v_season and ls.day_key = v_today
+       and (ls.user_id is not null or ls.kind in ('human', 'player') or ls.club_id like 'online-%')
+       and exists (
+         select 1 from jsonb_array_elements(p_rows) r
+          where r ->> 'day_key' = v_today
+            and coalesce(nullif(r ->> 'season', '')::integer, v_season) = v_season
+            and least(14, greatest(0, coalesce(nullif(r ->> 'division', '')::integer, 0))) = ls.division
+       )
+       and not exists (
+         select 1 from jsonb_array_elements(p_rows) r
+          where r ->> 'day_key' = v_today
+            and coalesce(nullif(r ->> 'season', '')::integer, v_season) = v_season
+            and least(14, greatest(0, coalesce(nullif(r ->> 'division', '')::integer, 0))) = ls.division
+            and r ->> 'club_id' = ls.club_id
+       )
+  ) then
+    raise exception 'ROSTER_LOCKED: a human club cannot be removed or moved by standings sync.'
+      using errcode = 'P0001';
   end if;
 
   with incoming as (

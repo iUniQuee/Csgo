@@ -128,6 +128,54 @@ begin
     );
   end if;
 
+  -- Roster integrity gate: the closed day may finalize only when every
+  -- division 0..14 has exactly 16 unique clubs, no club appears in two
+  -- divisions, every human seat matches its profile, and every locked fixture
+  -- involves only clubs of its division's roster. A broken day is never ranked
+  -- and never gets a receipt, so promotion/relegation cannot run on corrupt
+  -- tables.
+  if exists (
+    select 1
+      from generate_series(0, 14) g
+      left join (
+        select ls.division, count(*) n, count(distinct ls.club_id) nd
+          from public.league_standings ls
+         where ls.season = v_season and ls.day_key = p_day_key
+         group by ls.division
+      ) c on c.division = g
+     where coalesce(c.n, 0) <> 16 or coalesce(c.nd, 0) <> 16
+  )
+  or exists (
+    select 1
+      from public.league_standings ls
+     where ls.season = v_season and ls.day_key = p_day_key
+     group by ls.club_id
+    having count(*) > 1
+  )
+  or exists (
+    select 1
+      from public.league_standings ls
+      join public.profiles p on p.id = ls.user_id
+     where ls.season = v_season and ls.day_key = p_day_key
+       and p.division is distinct from ls.division
+  )
+  or exists (
+    select 1
+      from public.league_rounds lr
+      cross join lateral (values (lr.home_id), (lr.away_id)) m(club_id)
+     where lr.season = v_season and lr.day_key = p_day_key
+       and not exists (
+         select 1 from public.league_standings ls
+          where ls.season = v_season and ls.day_key = p_day_key
+            and ls.division = lr.division and ls.club_id = m.club_id
+       )
+  ) then
+    return jsonb_build_object(
+      'ok', false, 'reason', 'incomplete-rosters', 'season', v_season,
+      'day_key', p_day_key, 'divisions', 0, 'moved', 0, 'clubs', 0
+    );
+  end if;
+
   -- The last day of a month is also the month's close: every real manager
   -- drops 4 divisions (the monthly rule). The receipt is reserved up front so
   -- a concurrent `apply_monthly_human_relegation` cannot apply the same month

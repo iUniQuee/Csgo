@@ -9,12 +9,10 @@
 --     policy. When a club changes division mid-day, the fixtures already locked
 --     under its old division stay there, and the same rounds are locked again
 --     under the new division.
---   * `move_club_league_rounds` is the narrow server-side cleanup the client
---     calls when it sees a locked fixture whose club now belongs to another
---     division. It deletes that club's rows for that day only in divisions
---     other than its current division, plus stale `league_standings` copies.
---     The client then locks the elapsed rounds again under the current
---     division (the same deterministic 16-club schedule every client sees).
+--   * `move_club_league_rounds` is now a service-role-only cleanup helper for a
+--     server-side division move. Clients cannot execute it and never call it:
+--     a division change is owned by `finalize_league_day`, so an open browser
+--     can no longer delete a club's rounds or standings copies.
 --   * Only the current league day (00:00 UTC+8, same as `leagueDayKey()`) is
 --     accepted, so a past or future day can never be changed.
 --   * No card, squad, portrait, market or `save_data` row is touched.
@@ -40,8 +38,11 @@ declare
   v_rounds    integer := 0;
   v_standings integer := 0;
 begin
-  if auth.uid() is null then
-    raise exception 'Sign in before moving a club league day.' using errcode = '42501';
+  -- Service-role only: no client JWT may move a club's day. Direct SQL runs as
+  -- postgres/service_role, PostgREST service calls carry role service_role.
+  if coalesce(auth.role(), '') <> 'service_role'
+     and coalesce(current_setting('role', true), '') not in ('postgres', 'service_role') then
+    raise exception 'Only the server may move a club league day.' using errcode = '42501';
   end if;
 
   if v_club_id is null or p_day_key is null or p_day_key <> v_today then
@@ -85,6 +86,5 @@ begin
 end;
 $$;
 
-revoke all on function public.move_club_league_rounds(integer, text, text, integer) from public;
-grant execute on function public.move_club_league_rounds(integer, text, text, integer) to authenticated;
+revoke all on function public.move_club_league_rounds(integer, text, text, integer) from public, anon, authenticated;
 grant all on function public.move_club_league_rounds(integer, text, text, integer) to service_role;

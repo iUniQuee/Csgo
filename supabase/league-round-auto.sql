@@ -4,10 +4,11 @@
 -- `league-round-replay` Edge Function. It is idempotent.
 --
 -- What it does:
---   1. Replaces `sync_league_day_from_rounds(season, day_key)`: recomputes the
---      cached human `league_standings` rows from the insert-only `league_rounds`
---      record. It never changes `league_rounds`, `league_round_replay`, AI rows,
---      cards, coins or profiles.
+--   1. Replaces `sync_league_day_from_rounds(season, day_key)`: recomputes all
+--      cached `league_standings` rows (human and AI) from the insert-only
+--      `league_rounds` record, but only for a division whose 16-club roster is
+--      complete and conflict-free. It never changes `league_rounds`,
+--      `league_round_replay`, cards, coins or profiles.
 --   2. Schedules `league-round-replay` (auto mode) at minute 40 of every hour
 --      (UTC). The league clock is UTC+8, whose minute offset is the same, so
 --      this fires the moment a :30–:40 window closes. The function fills every
@@ -44,7 +45,56 @@ begin
     return 0;
   end if;
 
-  with matches as (
+  -- Roster integrity gate. A division is refreshed only when it has exactly
+  -- 16 rows / 16 distinct clubs, no club is listed in two divisions, every
+  -- human row still matches its profile division, and every locked fixture of
+  -- the division involves a club from its own roster. Anything else is skipped
+  -- untouched and counted by `finalize_league_day` as incomplete-rosters.
+  with division_rows as (
+    select ls.division, ls.club_id, ls.user_id
+      from public.league_standings ls
+     where ls.season = v_season and ls.day_key = v_day
+  ),
+  dup_club_divisions as (
+    select distinct ls.division
+      from public.league_standings ls
+     where ls.season = v_season and ls.day_key = v_day
+       and ls.club_id in (
+         select club_id
+           from public.league_standings
+          where season = v_season and day_key = v_day
+          group by club_id
+         having count(*) > 1
+       )
+  ),
+  bad_round_divisions as (
+    select distinct lr.division
+      from public.league_rounds lr
+      cross join lateral (values (lr.home_id), (lr.away_id)) as m(club_id)
+     where lr.season = v_season and lr.day_key = v_day
+       and not exists (
+         select 1 from public.league_standings ls
+          where ls.season = v_season and ls.day_key = v_day
+            and ls.division = lr.division and ls.club_id = m.club_id
+       )
+  ),
+  valid_divisions as (
+    select ls.division
+      from public.league_standings ls
+     where ls.season = v_season and ls.day_key = v_day
+     group by ls.division
+    having count(*) = 16
+       and count(distinct ls.club_id) = 16
+       and not exists (select 1 from dup_club_divisions d where d.division = ls.division)
+       and not exists (select 1 from bad_round_divisions b where b.division = ls.division)
+       and not exists (
+         select 1 from division_rows r
+           join public.profiles p on p.id = r.user_id
+          where r.division = ls.division
+            and p.division is distinct from ls.division
+       )
+  ),
+  matches as (
     -- One row per club per round. A club cannot play two fixtures in a round;
     -- this also keeps any legacy duplicated row from counting twice.
     select distinct on (lr.division, lr.round, m.club_id)
@@ -61,6 +111,7 @@ begin
       ) as m(club_id, gf, ga)
      where lr.season = v_season
        and lr.day_key = v_day
+       and exists (select 1 from valid_divisions v where v.division = lr.division)
      order by lr.division, lr.round, m.club_id, lr.locked_at, lr.home_id, lr.away_id
   ),
   agg as (
@@ -107,16 +158,12 @@ begin
              )
            end as form
       from public.league_standings ls
+      join valid_divisions v on v.division = ls.division
       left join agg a
         on a.division = ls.division
        and a.club_id = ls.club_id
      where ls.season = v_season
        and ls.day_key = v_day
-       and (
-         ls.user_id is not null
-         or ls.kind in ('human', 'player')
-         or ls.club_id like 'online-%'
-       )
   )
   update public.league_standings ls
      set played = c.played,
