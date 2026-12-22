@@ -1697,8 +1697,8 @@ function catchUpLeagueSlots(league: LeagueState, targetSlot: number, teamRating:
   return { league: state, matches, coins };
 }
 
-function settleLiveLeagueSlot(league: LeagueState, slotStart: number, teamRating: number, outcome: 'win' | 'loss' | 'draw', score: { us: number; them: number }, own?: OwnLineup, opponentId?: string | null): { league: LeagueState; coins: number; dayResult: LeagueDayResult | null } {
-  if ((league.lastSlotAt ?? 0) >= slotStart) return { league, coins: 0, dayResult: null };
+function settleLiveLeagueSlot(league: LeagueState, slotStart: number, teamRating: number, outcome: 'win' | 'loss' | 'draw', score: { us: number; them: number }, own?: OwnLineup, opponentId?: string | null): { league: LeagueState; coins: number; dayResult: LeagueDayResult | null; roundRef: string } {
+  if ((league.lastSlotAt ?? 0) >= slotStart) return { league, coins: 0, dayResult: null, roundRef: '' };
   const won = outcome === 'win';
   // The live fixture owns this :30 slot. Settle every earlier round first — a
   // player who starts a 02:30 match on a 00:30 table still gets 01:30 counted.
@@ -1745,7 +1745,10 @@ function settleLiveLeagueSlot(league: LeagueState, slotStart: number, teamRating
   const coins = caught.coins + (won ? LEAGUE_WIN_COINS : outcome === 'draw' ? LEAGUE_DRAW_COINS : LEAGUE_LOSS_COINS);
   // The 23:30 finale only closes the table. Promotion/relegation and the 0/0
   // reset for all 16 clubs land at 00:00 through the league clock.
-  return { league: state, coins, dayResult: null };
+  // One round has one deterministic claim ref, shared with the auto catch-up,
+  // so the same locked round can never pay twice.
+  const roundRef = `league:${base.dayKey ?? leagueDayKey()}:${slot}`;
+  return { league: state, coins, dayResult: null, roundRef };
 }
 
 const roles: Role[] = ['Entry', 'AWPer', 'IGL', 'Rifler', 'Lurker'];
@@ -4407,6 +4410,22 @@ function App() {
     // the recap can report the server's real results for those very rounds.
     const recapDayKey = opening.dayKey ?? dayKeyOf(now);
     const lockedFixtures = standingsService.fetchLockedFixtures(recapDayKey, opening.division, opening.season);
+    // One claim per locked league round: win 150, draw 60, loss 0. The
+    // deterministic ref `league:<day>:<round>` makes every claim idempotent
+    // (a repeat answers ALREADY_CLAIMED, which is ignored), so a caught-up
+    // fixture pays once even when several tabs or reloads replay the same day.
+    const claimLeagueMatches = async (list: LeagueMatchLog[]): Promise<void> => {
+      if (!cloudUserId) return;
+      let latestCoins: number | null = null;
+      for (const match of list) {
+        if (match.coins <= 0) continue;
+        const kind: CoinReason = match.won ? 'league_win' : match.draw ? 'league_draw' : 'league_loss';
+        if (kind === 'league_loss') continue;
+        const reward = await claimRewardOnServer(kind, `league:${match.dayKey}:${match.slot}`, match.coins);
+        if (reward.ok) latestCoins = reward.coins;
+      }
+      if (latestCoins !== null) applyServerCoins(latestCoins);
+    };
     const current = leagueRef.current;
     const result = advanceLeague(current, now, teamRatingRef.current, liveSlotRef.current, canonical, ownLineupRef.current);
     let next = result.league;
@@ -4494,8 +4513,7 @@ function App() {
           const matchCoins = matches.reduce((sum, match) => sum + match.coins, 0);
           if (matchCoins) {
             if (cloudUserId) {
-              const reward = await claimRewardOnServer(leagueCoinReason(matches, false), `league:${recapDayKey}`, matchCoins);
-              if (reward.ok) applyServerCoins(reward.coins);
+              await claimLeagueMatches(matches);
             } else {
               setCoins((value) => value + matchCoins, leagueCoinReason(matches, false), `league:${recapDayKey}`);
             }
@@ -4510,8 +4528,7 @@ function App() {
           coins = matchCoins + eliteDay.coins;
         } else if (coins) {
           if (cloudUserId) {
-            const reward = await claimRewardOnServer(leagueCoinReason(matches, Boolean(result.dayResult?.promoted)), `league:${recapDayKey}`, coins);
-            if (reward.ok) applyServerCoins(reward.coins);
+            await claimLeagueMatches(matches);
           } else {
             setCoins((value) => value + coins, leagueCoinReason(matches, Boolean(result.dayResult?.promoted)), `league:${recapDayKey}`);
           }
@@ -6125,12 +6142,12 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
       setToast(`${t('Not quite. Today\'s pro was')} ${daily.answer.name}. ${t('Come back tomorrow.')}`);
     }
   };
-  const awardArenaWin = async (reward: number, xp: number, message?: string, reason: CoinReason = 'other'): Promise<void> => {
+  const awardArenaWin = async (reward: number, xp: number, message?: string, reason: CoinReason = 'other', roundRef?: string): Promise<void> => {
     const boosted = Math.round(reward * (1 + perkValues.matchPrizePct / 100));
     let finalReward = boosted;
     if (cloudUserId) {
       const kind = reason === 'other' ? 'arena_win' : reason;
-      const ref = kind === 'arena_win' ? '' : `arena:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+      const ref = kind === 'arena_win' ? '' : (roundRef || `arena:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`);
       const result = await claimRewardOnServer(kind, ref, boosted);
       if (!result.ok) { setToast(result.message); return; }
       finalReward = result.amount;
@@ -8668,7 +8685,7 @@ function LeagueStandings({ teams, division, divisionName, zone, teamName, emblem
     </div>
   </div>;
 }
-function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivision, teamRating, chemistry, perks, league, setLeague, onWin, onMvpBonus, squad, scrimWins, scrimsPlayed, onScrimmage, onCareerMatch, recentForm, ecosystem, teamName, emblem, accent, liveSlotRef, tactic, setTactic, coachTactical, onTrade, lastMatchReport, onSaveMatchReport }: { managerTitle?: string; managerName?: string; displayOvr?: number; teamRating: number; chemistry: number; perks: Perk[]; teamName: string; emblem?: EmblemId; accent?: string; league: LeagueState; setLeague: (next: LeagueState) => void;       onWin: (reward: number, xp: number, message?: string, reason?: CoinReason) => void; onMvpBonus: (amount: number) => void; squad: Duelist[]; scrimWins: number; onScrimmage: (won: boolean, asScrim?: boolean, opponentId?: string) => void;   onCareerMatch: (won: boolean, map: RadarMapId, score: { us: number; them: number }, opponent: string, board?: MatchScoreboard, asScrim?: boolean, draw?: boolean) => void; recentForm: MatchForm[]; scrimsPlayed: number; ecosystem: EcoTeam[]; userId: string | null; liveSlotRef: { current: number | null }; tactic: Tactic; setTactic: (tactic: Tactic) => void; coachTactical: number; onTrade: (target: TradeTarget) => void; lastMatchReport: SavedMatchReport | null; onSaveMatchReport: (report: SavedMatchReport) => void; serverDivision?: number | null }) {
+function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivision, teamRating, chemistry, perks, league, setLeague, onWin, onMvpBonus, squad, scrimWins, scrimsPlayed, onScrimmage, onCareerMatch, recentForm, ecosystem, teamName, emblem, accent, liveSlotRef, tactic, setTactic, coachTactical, onTrade, lastMatchReport, onSaveMatchReport }: { managerTitle?: string; managerName?: string; displayOvr?: number; teamRating: number; chemistry: number; perks: Perk[]; teamName: string; emblem?: EmblemId; accent?: string; league: LeagueState; setLeague: (next: LeagueState) => void;       onWin: (reward: number, xp: number, message?: string, reason?: CoinReason, ref?: string) => void; onMvpBonus: (amount: number) => void; squad: Duelist[]; scrimWins: number; onScrimmage: (won: boolean, asScrim?: boolean, opponentId?: string) => void;   onCareerMatch: (won: boolean, map: RadarMapId, score: { us: number; them: number }, opponent: string, board?: MatchScoreboard, asScrim?: boolean, draw?: boolean) => void; recentForm: MatchForm[]; scrimsPlayed: number; ecosystem: EcoTeam[]; userId: string | null; liveSlotRef: { current: number | null }; tactic: Tactic; setTactic: (tactic: Tactic) => void; coachTactical: number; onTrade: (target: TradeTarget) => void; lastMatchReport: SavedMatchReport | null; onSaveMatchReport: (report: SavedMatchReport) => void; serverDivision?: number | null }) {
   const { t } = useI18n();
   // A refresh in the middle of a live map resumes exactly that map.
   const restoredLive = useMemo<LiveMatchSnapshot | null>(() => readLiveMatch(userId), [userId]);
@@ -9608,7 +9625,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
         setLeague(settled.league);
         const leagueXp = won ? MANAGER_XP.leagueWin : drew ? MANAGER_XP.leagueDraw : MANAGER_XP.leagueLoss;
         const leagueLabel = won ? t('League win') : drew ? t('League draw') : t('League loss');
-        onWin(settled.coins, leagueXp, `${leagueLabel}: +${settled.coins.toLocaleString()} ${t('coins')} · +${leagueXp} XP`, won ? 'league_win' : drew ? 'league_draw' : 'league_loss');
+        onWin(settled.coins, leagueXp, `${leagueLabel}: +${settled.coins.toLocaleString()} ${t('coins')} · +${leagueXp} XP`, won ? 'league_win' : drew ? 'league_draw' : 'league_loss', settled.roundRef);
         if (settled.dayResult) setDayResult(settled.dayResult);
         const movementNote = settled.dayResult?.promoted
           ? ` · ${t('PROMOTED to')} ${t(divisions[settled.league.division].name)}!`
