@@ -21,10 +21,14 @@
 --
 -- Idempotency:
 --   * Every write is an absolute target computed from the same fixed day's
---     rows, so replaying a day writes the same divisions again — a club can
---     never be moved twice by a retry or by two clients finishing at once.
---   * `league_finalized_days` is only a receipt (counts + timestamp); it does
---     not gate the pass, so a division that filled in later can still be moved.
+--     rows, so a retry writes the same divisions again.
+--   * `league_finalized_days` is the gate: a day already finalized is a no-op,
+--     so a replay during the new day can never move a club mid-day.
+--
+-- Schedule:
+--   * `finalize_closed_league_day()` finalizes yesterday for every division
+--     from the `league-day-finalize` pg_cron job at 00:05–00:20 UTC+8, before
+--     the new day's first 00:30 round.
 --
 -- Safety:
 --   * Only a day that has already closed (strictly before today in UTC+8) can be
@@ -106,6 +110,21 @@ begin
     return jsonb_build_object(
       'ok', false, 'reason', 'day-not-closed', 'season', v_season,
       'divisions', 0, 'moved', 0, 'clubs', 0
+    );
+  end if;
+
+  -- Finalized once before the new day's first round (server cron at 00:05 UB).
+  -- Any later replay (a stale tab or a late login) is a no-op, so a club can
+  -- never be promoted or relegated again in the middle of the day.
+  select d.divisions, d.moved, d.clubs
+    into v_divisions, v_moved, v_clubs
+    from public.league_finalized_days d
+   where d.season = v_season and d.day_key = p_day_key;
+  if found then
+    return jsonb_build_object(
+      'ok', true, 'season', v_season, 'day_key', p_day_key,
+      'divisions', v_divisions, 'moved', v_moved, 'clubs', v_clubs,
+      'already_finalized', true
     );
   end if;
 
@@ -367,3 +386,88 @@ drop trigger if exists keep_server_league_division on public.league_teams;
 create trigger keep_server_league_division
   before insert or update on public.league_teams
   for each row execute function public.keep_server_league_division();
+
+-- Server-side day close at 00:05–00:20 UTC+8 (16:05–16:20 UTC), before the
+-- new league day's first 00:30 round. No browser has to be open: this pass
+-- finalizes yesterday for every division, and the receipt-gated
+-- `finalize_league_day` makes every retry / late client call a no-op.
+create or replace function public.finalize_closed_league_day()
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  -- League clock is fixed to UTC+8, exactly like `leagueDayKey()`.
+  v_day    text := to_char((now() at time zone 'UTC') + interval '8 hours' - interval '1 day', 'YYYY-MM-DD');
+  v_season integer;
+  v_result jsonb;
+  v_receipt public.league_finalized_days%rowtype;
+begin
+  select coalesce(max(season), 1)
+    into v_season
+    from public.league_standings
+   where day_key = v_day;
+
+  select * into v_receipt
+    from public.league_finalized_days
+   where season = v_season and day_key = v_day;
+  if found then
+    return jsonb_build_object(
+      'ok', true, 'season', v_season, 'day_key', v_day,
+      'divisions', v_receipt.divisions, 'moved', v_receipt.moved,
+      'clubs', v_receipt.clubs, 'already_finalized', true
+    );
+  end if;
+
+  if not exists (
+    select 1 from public.league_standings
+     where season = v_season and day_key = v_day
+       and division between 0 and 14
+  ) then
+    return jsonb_build_object(
+      'ok', false, 'reason', 'no-standings',
+      'season', v_season, 'day_key', v_day
+    );
+  end if;
+
+  -- Refresh the closed day's human rows from the canonical locked rounds so
+  -- the final table includes the last :30–:40 results.
+  if to_regprocedure('public.sync_league_day_from_rounds(integer,text)') is not null then
+    begin
+      perform public.sync_league_day_from_rounds(v_season, v_day);
+    exception when others then
+      null; -- a standings refresh must never block promotion/relegation
+    end;
+  end if;
+
+  -- `finalize_league_day` checks auth.uid(); a cron call has no JWT.
+  perform set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-000000000000"}', true);
+  v_result := public.finalize_league_day(v_season, v_day);
+  perform set_config('request.jwt.claims', '', true);
+  return v_result;
+end;
+$$;
+
+revoke all on function public.finalize_closed_league_day() from public;
+revoke all on function public.finalize_closed_league_day() from anon;
+revoke all on function public.finalize_closed_league_day() from authenticated;
+grant execute on function public.finalize_closed_league_day() to service_role;
+
+create extension if not exists pg_cron;
+
+do $$
+begin
+  perform cron.unschedule('league-day-finalize');
+exception when others then
+  null;
+end;
+$$;
+
+-- 00:05, 00:10, 00:15, 00:20 UTC+8. The first run finalizes; later runs and
+-- any client call hit the receipt gate and change nothing.
+select cron.schedule(
+  'league-day-finalize',
+  '5,10,15,20 16 * * *',
+  $job$ select public.finalize_closed_league_day(); $job$
+);

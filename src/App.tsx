@@ -25,6 +25,7 @@ import {
   hashSeed,
   isTwoStageSlot,
   leagueDayKey,
+  leagueDayStart,
   leagueFixtureScores,
   leaguePoints,
   leagueRoundFixtures,
@@ -4587,8 +4588,16 @@ function App() {
     // canonical 16 clubs and moves all of them once — real managers in
     // `league_teams` + `profiles`, AI clubs in `league_club_divisions`.
     const closedSeason = Math.max(1, Math.floor(Number(opening.season) || 1));
-    const finalizeTasks = [...new Set(result.closedDays)].map((dayKey) =>
-      standingsService.finalizeLeagueDay({ season: closedSeason, dayKey })
+    // The day closes server-side at 00:05 UTC+8, before the 00:30 first round.
+    // A browser may finalize a closed day only inside that same early window;
+    // a late login just adopts the server's division instead of moving clubs
+    // again in the middle of the day.
+    const beforeFirstRound = now < leagueDayStart(now) + SLOT_OFFSET_MIN * 60000;
+    const finalizeTasks = [...new Set(result.closedDays)].map((dayKey) => {
+      const finalize = beforeFirstRound
+        ? standingsService.finalizeLeagueDay({ season: closedSeason, dayKey })
+        : Promise.resolve({ ok: true, season: closedSeason, divisions: 0, moved: 0, clubs: 0 });
+      return finalize
         .then((done) => {
           if (!done.ok) return undefined;
           return standingsService.fetchClubDivisions(closedSeason).then((snapshot) => {
@@ -4602,8 +4611,8 @@ function App() {
             return userId ? leagueService.fetchMyDivision(userId) : null;
           }).then((division) => applyServerDivision(division));
         })
-        .catch((error) => console.warn('[league_standings] Could not finalize the closed day.', error)),
-    );
+        .catch((error) => console.warn('[league_standings] Could not finalize the closed day.', error));
+    });
     // Monthly reset: every real manager drops 4 divisions (Div 15 → 11,
     // Div 5 → 1), whatever their rank; AI clubs do not move.
     // It runs after the closed day's pass, so a daily move and the month drop
@@ -4617,7 +4626,7 @@ function App() {
     const closedMonth = monthKeyOfIndex(monthIndex(clock.monthKey) - 1);
     const monthStart = clock.day === 1;
     const monthUnseen = monthlyDropMonthRef.current !== closedMonth;
-    const applyMonthly = Boolean(sessionRef.current) && monthUnseen && monthStart;
+    const applyMonthly = Boolean(sessionRef.current) && monthUnseen && monthStart && beforeFirstRound;
     if (monthUnseen) monthlyDropMonthRef.current = closedMonth;
     void Promise.allSettled(finalizeTasks).then(async () => {
       if (!applyMonthly || !sessionRef.current) return;
