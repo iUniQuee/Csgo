@@ -2318,7 +2318,7 @@ const coachCopy = (coach: CoachCard): OwnedCoach => {
 const starterCoachCopy = (): OwnedCoach => coachCopy(STARTER_COACH);
 const ELITE_COACHES = COACHES.filter((coach) => !coach.starter);
 /** Every collectible card of the full catalog: players and head coaches. */
-const catalogPlayerTotal = database.length + MAJOR_MVP_CARDS.length + COACHES.length;
+const catalogPlayerTotal = database.length + HLTV_NUMBER_ONE_CHAMPIONS.length + MAJOR_MVP_CARDS.length + COACHES.length;
 const coachFor = (id: string): CoachCard | undefined => COACHES.find((coach) => coach.id === id);
 const COACH_MAX_STARS = 5;
 /** Team wins required for each evolution step: ★1→2, ★2→3, ★3→4, ★4→5. */
@@ -8002,23 +8002,15 @@ function Catalog({ owned, ownedIds, albumLocks, newCardIds, albumBonusClubs, alb
   const [filter, setFilter] = useState<'all' | 'locked' | 'missing'>('all');
   const [category, setCategory] = useState<'male' | 'female' | 'coach'>('male');
   const [query, setQuery] = useState('');
-  // A packed 1 OF 1 champion joins its category's count and tab, with its own
-  // portrait, 1 OF 1 style and serial unchanged. Champions are not in the base
-  // database pool, so add the owned copies that are not already listed there.
-  const ownedOneOfOne = owned.filter((card) => !card.myPro && isOneOfOneCard(card));
-  const oneOfOneFor = (kind: 'male' | 'female'): OwnedCard[] => {
-    const seen = new Set<string>();
-    return ownedOneOfOne.filter((card) => {
-      if ((card.category === 'female' ? 'female' : 'male') !== kind || seen.has(card.id)) return false;
-      seen.add(card.id);
-      return true;
-    });
-  };
   const basePool = category === 'female' ? femaleCatalog : database.filter((card) => card.category !== 'female');
-  const extraOneOfOne: PlayerCard[] = category === 'coach' ? [] : oneOfOneFor(category).filter((card) => !basePool.some((base) => base.id === card.id));
+  // Every 1 OF 1 champion is listed in its category, even when another manager
+  // has claimed it; the claim unlocks the card and adds the puller name.
+  const championPool = HLTV_NUMBER_ONE_CHAMPIONS.map((champion) => championBaseCard(champion) as unknown as PlayerCard);
+  const oneOfOneFor = (kind: 'male' | 'female'): PlayerCard[] =>
+    championPool.filter((card) => (card.category === 'female' ? 'female' : 'male') === kind);
   // Major MVP cards live only in the male catalog, in their own section above OTW.
   const majorPool: PlayerCard[] = category === 'male' ? MAJOR_MVP_CARDS.map((entry) => majorMvpBaseCard(entry) as unknown as PlayerCard) : [];
-  const activePool = [...extraOneOfOne, ...majorPool, ...basePool];
+  const activePool = [...(category === 'coach' ? [] : oneOfOneFor(category)), ...majorPool, ...basePool];
   const maleCount = database.filter((card) => card.category !== 'female').length + oneOfOneFor('male').length + MAJOR_MVP_CARDS.length;
   const femaleCount = femaleCatalog.length + oneOfOneFor('female').length;
   const total = category === 'coach' ? COACHES.length : activePool.length;
@@ -8150,10 +8142,14 @@ function Catalog({ owned, ownedIds, albumLocks, newCardIds, albumBonusClubs, alb
           const ownedCopy = Boolean(copy);
           const locked = Boolean(albumLocks[card.id]);
           const fresh = newCardIds.some((id) => ownedCopy && id.endsWith(`-${card.id}`));
-          const oneOfOnePuller = (tag.name === '1 of 1' || isOneOfOneCard(card)) ? oneOfOnePullers?.get(card.id) : undefined;
+          const oneOfOne = tag.name === '1 of 1' || isOneOfOneCard(card);
+          const oneOfOnePuller = oneOfOne ? oneOfOnePullers?.get(card.id) : undefined;
+          // A 1 OF 1 claimed by another manager is visible in full color with
+          // its puller name; only an unclaimed copy stays locked.
+          const claimedByOther = Boolean(oneOfOnePuller) && !ownedCopy;
           return <div className="catalog-item" key={card.id}>
-            <FutCard card={tag.major && copy ? copy : card} compact locked={!ownedCopy} isNew={fresh} onClick={copy ? () => onInspect(copy) : undefined} />
-            <div className={`catalog-status ${locked ? 'album' : ownedCopy ? 'owned' : ''}`}>{locked ? <><LockKeyhole size={12} /> {t('IN ALBUM')} · {t('tap to unlock')}</> : ownedCopy ? <><BadgeCheck size={12} /> {t('Collected')}</> : <><LockKeyhole size={12} /> {t('Not packed')}</>}</div>
+            <FutCard card={tag.major && copy ? copy : card} compact locked={!ownedCopy && !claimedByOther} isNew={fresh} onClick={copy ? () => onInspect(copy) : undefined} />
+            {!claimedByOther && <div className={`catalog-status ${locked ? 'album' : ownedCopy ? 'owned' : ''}`}>{locked ? <><LockKeyhole size={12} /> {t('IN ALBUM')} · {t('tap to unlock')}</> : ownedCopy ? <><BadgeCheck size={12} /> {t('Collected')}</> : <><LockKeyhole size={12} /> {t('Not packed')}</>}</div>}
             {oneOfOnePuller && <div className="catalog-puller-caption"><span>Pulled by {oneOfOnePuller.puller}</span>{oneOfOnePuller.clubName && <small>{oneOfOnePuller.clubName}</small>}</div>}
           </div>;
         })}</div>
