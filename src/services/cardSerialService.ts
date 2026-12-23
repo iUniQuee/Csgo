@@ -18,6 +18,12 @@ export type SerialClaimResult = 'claimed' | 'taken' | 'unavailable';
 
 export const ONE_OF_ONE_SERIAL = '1 OF 1';
 
+/** The manager who pulled a 1 OF 1 copy, and the club they pulled it for. */
+export type OneOfOnePuller = {
+  puller: string;
+  clubName: string;
+};
+
 let reported = false;
 
 /** True when the serial is in the new NN/total format and matches the card's print run. */
@@ -219,6 +225,42 @@ export function reconcileSerialCards<T extends SerialCardLike>(cards: T[], claim
     next.push(standard as T);
   });
   return changed ? next : cards;
+}
+
+/**
+ * Reads this season's 1 OF 1 claims, keyed by card key. Returns null when the
+ * registry cannot be read, so the catalog falls back to its old state.
+ */
+export async function fetchOneOfOnePullers(season: number): Promise<Map<string, OneOfOnePuller> | null> {
+  const client = getSupabase();
+  if (!client) return null;
+  try {
+    const pullers = new Map<string, OneOfOnePuller>();
+    const pageSize = 1000;
+    for (let from = 0; ; from += pageSize) {
+      const { data, error } = await client
+        .from('card_serial_claims')
+        .select('card_key, puller, club_name')
+        .eq('season', seasonOf(season))
+        .eq('serial', ONE_OF_ONE_SERIAL)
+        .order('id', { ascending: true })
+        .range(from, from + pageSize - 1);
+      if (error) throw error;
+      const rows = Array.isArray(data) ? data : [];
+      rows.forEach((row) => {
+        const typed = row as { card_key?: unknown; puller?: unknown; club_name?: unknown };
+        const cardKey = String(typed.card_key ?? '').trim();
+        const puller = String(typed.puller ?? '').trim();
+        const clubName = String(typed.club_name ?? '').trim();
+        if (cardKey && puller) pullers.set(cardKey, { puller, clubName });
+      });
+      if (rows.length < pageSize) break;
+    }
+    return pullers;
+  } catch (error) {
+    warnUnavailable(error);
+    return null;
+  }
 }
 
 /**

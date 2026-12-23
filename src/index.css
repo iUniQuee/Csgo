@@ -20,6 +20,9 @@
   .catalog-status { @apply mt-2 flex items-center justify-center gap-1 text-[9px] font-bold uppercase tracking-wider text-slate-600; }
   .catalog-status.owned { @apply text-emerald-400; }
   .catalog-status.album { @apply text-amber-300; }
+  .catalog-puller-caption { @apply mt-1 flex flex-col items-center gap-0.5 text-center; }
+  .catalog-puller-caption span { @apply text-[9px] font-bold leading-tight text-slate-300; overflow-wrap: anywhere; }
+  .catalog-puller-caption small { @apply text-[8px] font-semibold leading-tight text-slate-500; overflow-wrap: anywhere; }
   .catalog-item { position: relative; }
   .fut-card.locked { @apply border-slate-600 bg-slate-700 text-slate-400 grayscale; filter: grayscale(.9); opacity: .68; }
   .fut-card.locked:hover { @apply opacity-90; }
