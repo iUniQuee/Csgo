@@ -65,7 +65,8 @@ const report = (message: string, error: unknown): void => {
 
 /**
  * Prefer the current pro portrait over any old snapshot image, and move old
- * Nigma Galaxy snapshots to their new catalog card (female-* / 1 OF 1 ANa).
+ * Nigma Galaxy snapshots to their new catalog card (female-*). Old ANa copies
+ * stay ordinary cards: the 1 OF 1 belongs only to the server claim.
  */
 const withCurrentPortrait = (card: Record<string, unknown>): Record<string, unknown> => {
   const name = typeof card.name === 'string' ? card.name : '';

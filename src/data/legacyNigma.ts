@@ -3,14 +3,15 @@
  *
  * The old lineup rows (ANa, tory, Kat, twenty3, vilga) were dropped from the
  * catalog. tory, Kat and twenty3 now live on Clutchain Fe as `female-*` rows,
- * ANa is the 1 OF 1 HLTV #1 champion, and vilga is no longer in the catalog.
- * Saved owned cards, album locks and market snapshots are matched by name and
- * moved to the new catalog card while their instance, level, XP and career
- * counters stay intact.
+ * ANa is a server-claimed 1 OF 1 HLTV #1 champion, and vilga is no longer in
+ * the catalog. Saved owned cards, album locks and market snapshots are matched
+ * by name and moved to the new catalog card while their instance, level, XP
+ * and career counters stay intact. An old Nigma ANa copy is never upgraded to
+ * the 1 OF 1: that edition belongs only to the server claim.
  */
 import { FEMALE_PLAYERS } from './femalePlayers';
 import { cardTagFor, type CardTagName } from './cardTags';
-import { championPortraitFor, hltvChampionFor, proPortraitFor, type HltvChampion } from './playerPhotos';
+import { championPortraitFor, proPortraitFor, type HltvChampion } from './playerPhotos';
 
 type CardRole = 'AWPer' | 'Entry' | 'IGL' | 'Rifler' | 'Lurker';
 const roleFromEco = (role: string): CardRole => (role === 'Support' ? 'Lurker' : role) as CardRole;
@@ -91,10 +92,6 @@ const FEMALE_BY_NAME = new Map(FEMALE_PLAYERS.map((player, index) => [player.nam
 export const legacyNigmaCardPatch = (name: string): LegacyNigmaCardBase | undefined => {
   const key = String(name ?? '').trim().toLowerCase();
   if (!key) return undefined;
-  if (key === 'ana') {
-    const champion = hltvChampionFor('ANa');
-    return champion ? championBaseCard(champion) : undefined;
-  }
   const entry = FEMALE_BY_NAME.get(key);
   if (!entry) return undefined;
   const { player, id } = entry;

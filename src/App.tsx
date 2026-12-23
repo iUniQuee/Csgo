@@ -6039,10 +6039,10 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
     }
     // Server-wide supply caps: 1 OF 1 is a single global claim per champion.
     // Epic–OTW cards are Standard by default; only a rolled numbered copy asks
-    // the server for a random unused serial from that player's run. A taken
-    // 1 OF 1 falls back to an OTW 95–96 card. When the player's run is fully
-    // claimed the card stays Standard (same tier, never downgraded); offline
-    // or missing registry keeps the locally rolled serial.
+    // the server for a random unused serial from that player's run. A 1 OF 1
+    // is kept only when the server accepts the claim; a taken, offline or
+    // unavailable registry falls back to an OTW 95–96 card. When the player's
+    // run is fully claimed the card stays Standard (same tier, never downgraded).
     let oneOfOneReplaced = false;
     let majorMvpReplaced = false;
     const claimSeason = seasonOneIsLive() ? SEASON_1 : 0;
@@ -6079,7 +6079,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
           ...claimCard,
           card: { ...card, level: 1 },
         });
-        if (claim !== 'taken') continue;
+        if (claim === 'claimed') continue;
         card = { ...pullBand(95, 96), instanceId: card.instanceId };
         generated[index] = card;
         oneOfOneReplaced = true;
