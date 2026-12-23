@@ -423,6 +423,15 @@ begin
 
   get diagnostics v_inserted = row_count;
 
+  -- Refresh league_standings on the server as soon as this round's bot
+  -- fixtures are written, so the table never waits for the next :40 cron or a
+  -- client refresh. A refresh failure must not reject a valid lock.
+  begin
+    perform public.sync_league_day_from_rounds(v_season, p_day_key);
+  exception when others then
+    null;
+  end;
+
   return jsonb_build_object(
     'ok', true,
     'reason', case when v_inserted > 0 then 'locked' else 'already-locked' end,
