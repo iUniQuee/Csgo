@@ -2363,22 +2363,26 @@ begin
     v_card_key := coalesce(nullif(v_card ->> 'id', ''), nullif(v_card ->> 'name', ''), 'unknown');
     v_card_name := coalesce(nullif(v_card ->> 'name', ''), 'Unknown player');
 
-    if coalesce((v_card ->> 'oneOfOne')::boolean, false) or coalesce(v_card ->> 'serial', '') = '1 OF 1' then
+    if coalesce((v_card ->> 'oneOfOne')::boolean, false)
+       or coalesce(v_card ->> 'serial', '') = '1 OF 1'
+       or lower(coalesce(v_card ->> 'rarity', '')) = '1 of 1' then
+      v_claim_id := null;
       if v_claims_available then
-        v_claim_id := null;
         insert into public.card_serial_claims (season, card_key, card_name, serial, user_id, puller, club_name, card_snapshot)
         values (v_season, v_card_key, v_card_name, '1 OF 1', p_user_id, v_puller, v_club, v_card - 'fallbackCard')
         on conflict do nothing
         returning id into v_claim_id;
-        if v_claim_id is null then
-          if v_card ? 'fallbackCard' and jsonb_typeof(v_card -> 'fallbackCard') = 'object' then
-            v_card := v_card -> 'fallbackCard';
-            v_card_key := coalesce(nullif(v_card ->> 'id', ''), nullif(v_card ->> 'name', ''), 'unknown');
-            v_card_name := coalesce(nullif(v_card ->> 'name', ''), 'Unknown player');
-            v_replaced := true;
-          else
-            v_card := v_card - 'oneOfOne' - 'serial';
-          end if;
+      end if;
+      -- A missing registry or a taken claim never grants a 1 OF 1: fall back
+      -- to the OTW card when the roll carries one, otherwise drop the stamp.
+      if v_claim_id is null then
+        if v_card ? 'fallbackCard' and jsonb_typeof(v_card -> 'fallbackCard') = 'object' then
+          v_card := v_card -> 'fallbackCard';
+          v_card_key := coalesce(nullif(v_card ->> 'id', ''), nullif(v_card ->> 'name', ''), 'unknown');
+          v_card_name := coalesce(nullif(v_card ->> 'name', ''), 'Unknown player');
+          v_replaced := true;
+        else
+          v_card := v_card - 'oneOfOne' - 'serial';
         end if;
       end if;
     end if;
