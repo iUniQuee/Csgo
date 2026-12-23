@@ -158,6 +158,8 @@ export type ClubDivisionClub = {
   clubName: string;
   kind: TeamKind;
   userId: string | null;
+  /** Closed day that produced this destination; newer entries win a new-day roster. */
+  dayKey?: string;
 };
 
 /** Canonical club destinations and the closed day that produced them. */
@@ -1320,30 +1322,56 @@ export const standingsService = {
       // A complete day roster is authoritative: the canonical registry is never
       // mixed into it, so a 17-club registry cannot change today's 16 clubs.
       if (cached.length >= 16) return cached.slice(0, 16);
-      const registry = registryByDivision.get(division) ?? [];
-      if (!registry.length) return cached.length ? cached : null;
-      const byId = new Map(cached.map((row) => [row.clubId, row]));
-      return registry.slice(0, 16).map((club) => {
-        const known = byId.get(club.clubId);
-        if (known) return known;
+      const registry = [...(registryByDivision.get(division) ?? [])].sort((a, b) =>
+        (b.dayKey ?? '').localeCompare(a.dayKey ?? '')
+        || Number(Boolean(b.userId)) - Number(Boolean(a.userId))
+        || a.clubId.localeCompare(b.clubId));
+      if (!registry.length && !managers.some((manager) => manager.division === division) && !(opts.own && ownDivision === division)) {
+        return cached.length ? cached : null;
+      }
+      const out: SharedStanding[] = [];
+      const seen = new Set<string>();
+      const add = (row: SharedStanding): void => {
+        if (out.length >= 16 || seen.has(row.clubId)) return;
+        seen.add(row.clubId);
+        out.push(row);
+      };
+      cached.slice(0, 16).forEach(add);
+      const emptyRow = (clubId: string, userId: string | null, clubName: string, managerName: string, kind: TeamKind, ovr: number): SharedStanding => ({
+        season, dayKey, division, clubId, userId, clubName, managerName, kind,
+        ovr: Math.max(1, Math.min(99, Math.round(ovr) || 50)),
+        played: 0, wins: 0, draws: 0, losses: 0, roundDiff: 0, points: 0, form: [], updatedAt: 0,
+      });
+      // Real managers registered in this division are always seated in a new /
+      // short day roster, so a club that joined after today's 16-club roster
+      // was locked enters the very next league day instead of being left out by
+      // stale registry bots.
+      managers.filter((manager) => manager.division === division).forEach((manager) => {
+        const clubId = `online-${manager.userId}`;
+        if (seen.has(clubId)) return;
+        add(emptyRow(clubId, manager.userId, manager.clubName, manager.managerName, 'human', manager.squadOvr));
+      });
+      if (opts.own && ownDivision === division) {
+        const clubId = `online-${opts.own.userId}`;
+        if (!seen.has(clubId)) add(emptyRow(clubId, opts.own.userId, opts.own.clubName, opts.own.managerName, 'player', opts.own.ovr));
+      }
+      registry.forEach((club) => {
+        if (seen.has(club.clubId)) return;
         const local = localBotById.get(club.clubId) ?? localBotByName.get(club.clubName.trim().toLowerCase());
         const manager = club.kind !== 'bot'
           ? managers.find((entry) => entry.userId === club.userId || `online-${entry.userId}` === club.clubId)
           : undefined;
         const userId = club.userId ?? (club.clubId.startsWith('online-') ? club.clubId.slice('online-'.length) : null);
-        return {
-          season,
-          dayKey,
-          division,
-          clubId: club.clubId,
+        add(emptyRow(
+          club.clubId,
           userId,
-          clubName: club.clubName || local?.name || manager?.clubName || 'CLUB',
-          managerName: manager?.managerName || (club.kind === 'bot' ? 'AI MANAGER' : 'MANAGER'),
-          kind: club.kind,
-          ovr: Math.max(1, Math.min(99, Math.round(local?.ovr ?? manager?.squadOvr ?? 50))),
-          played: 0, wins: 0, draws: 0, losses: 0, roundDiff: 0, points: 0, form: [], updatedAt: 0,
-        };
+          club.clubName || local?.name || manager?.clubName || 'CLUB',
+          manager?.managerName || (club.kind === 'bot' ? 'AI MANAGER' : 'MANAGER'),
+          club.kind,
+          local?.ovr ?? manager?.squadOvr ?? 50,
+        ));
       });
+      return out.length ? out.slice(0, 16) : (cached.length ? cached : null);
     };
     const botsFor = (division: number): BotSeat[] => {
       const local = opts.botsByDivision[division] ?? [];
@@ -1742,6 +1770,7 @@ export const standingsService = {
           clubName: text(raw.club_name, clubId),
           kind,
           userId: text(raw.user_id) || null,
+          dayKey: closedDay,
         });
       });
       return { dayKey, divisions, clubs };

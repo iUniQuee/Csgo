@@ -1395,11 +1395,13 @@ function leagueSlotPairs(league: LeagueState, own?: OwnLineup, teamRating = 0, e
         : team;
       return teamRating > 0 ? { ...next, ovr: teamRating, strength: teamRating } : next;
     });
-    return leagueRoundFixtures(rated, slot, dayKey, league.division, league.season, earlier)
-      .map(({ homeId, awayId }) => [homeId, awayId]);
+    const pairs = leagueRoundFixtures(rated, slot, dayKey, league.division, league.season, earlier)
+      .map(({ homeId, awayId }): [string, string] => [homeId, awayId]);
+    return slot < (league.joinRound ?? 0) ? pairs.filter(([home, away]) => home !== 'user' && away !== 'user') : pairs;
   }
   const schedule = buildSchedule(league.teams.map((team) => team.id));
-  return schedule[slot % schedule.length] ?? [];
+  const pairs = schedule[slot % schedule.length] ?? [];
+  return slot < (league.joinRound ?? 0) ? pairs.filter(([home, away]) => home !== 'user' && away !== 'user') : pairs;
 }
 
 /**
@@ -1469,16 +1471,17 @@ function playLeagueSlot(league: LeagueState, teamRating: number, own?: OwnLineup
     user.ovr = teamRating || user.ovr || 60;
     user.strength = teamRating || user.strength || user.ovr;
   }
+  const userActive = pairs.some((pair) => pair.includes('user'));
   const opponentId = pairs.find((pair) => pair.includes('user'))?.find((id) => id !== 'user');
   const opponentTeam = league.teams.find((team) => team.id === opponentId);
   const outcome = applyLeaguePairs(teams, pairs, { season: league.season, dayKey: league.dayKey ?? leagueDayKey(), division: league.division, round: slot, own });
   const done = slot + 1;
-  const draw = outcome.us === outcome.them;
-  const coins = outcome.userWon ? LEAGUE_WIN_COINS : draw ? LEAGUE_DRAW_COINS : LEAGUE_LOSS_COINS;
+  const draw = userActive && outcome.us === outcome.them;
+  const coins = !userActive ? 0 : outcome.userWon ? LEAGUE_WIN_COINS : draw ? LEAGUE_DRAW_COINS : LEAGUE_LOSS_COINS;
   return {
     league: { ...league, teams, slot: done, matchday: done, dayResult: null },
     coins,
-    log: { dayKey: league.dayKey ?? dayKeyOf(Date.now()), slot, opponent: opponentTeam?.name ?? 'BYE WEEK', won: outcome.userWon, draw, us: outcome.us, them: outcome.them, coins },
+    log: { dayKey: league.dayKey ?? dayKeyOf(Date.now()), slot, opponent: userActive ? opponentTeam?.name ?? 'BYE WEEK' : 'BYE WEEK', won: userActive && outcome.userWon, draw, us: outcome.us, them: outcome.them, coins },
   };
 }
 
@@ -1621,6 +1624,12 @@ function advanceLeague(league: LeagueState, now: number, teamRating: number, hol
     } else {
       state = { ...state, dayKey: dayKeyOf(now), teams: state.teams.map(emptyTeamStats), slot: 0, matchday: 0, joinRound: 0, lastSlotAt: midnight, dayResult: null };
     }
+  }
+  // A club that registered after today's 16-club roster was locked sits out
+  // today: it is registered for the next league day (00:30 round 0) and must
+  // not simulate or bank local catch-up rounds while the table is locked.
+  if ((state.joinRound ?? 0) >= SLOTS_PER_DAY) {
+    return { league: state, matches, coins, dayResult, closedDays };
   }
   while (processed < 720) {
     const boundary = slotBoundaryAfter(state.lastSlotAt ?? 0);
@@ -3121,7 +3130,11 @@ const purgeLeagueCache = (userId: string, now = Date.now()): boolean => {
 const rebuildLeagueCache = (league: LeagueState, now = Date.now()): LeagueState => {
   const sameDay = league.dayKey === leagueDayKey(now);
   const round = sameDay ? leagueRoundsElapsed(now) : 0;
-  const teams = simulateLeagueTable(league.teams, round, league.dayKey ?? leagueDayKey(now), league.division, league.season);
+  const joinRound = sameDay ? Math.max(0, Math.min(SLOTS_PER_DAY, league.joinRound ?? 0)) : 0;
+  // A mid-day joiner only counts from its joinRound. Passing 0 here replayed the
+  // whole day for the new club and wrote those fake wins into the cloud mirror.
+  const fromRound = Math.min(round, joinRound);
+  const teams = simulateLeagueTable(league.teams, round, league.dayKey ?? leagueDayKey(now), league.division, league.season, undefined, undefined, fromRound);
   return { ...league, teams };
 };
 /** Beta managers started with 2,500 coins; every Season 1+ club starts at 300. */
@@ -3873,16 +3886,25 @@ function App() {
   const cloudUserId = session && session.provider !== 'local' && isSupabaseConfigured ? session.userId : null;
   /** The signed-in club's canonical row for today — the one record every table shows. */
   const [canonicalSeat, setCanonicalSeat] = useState<SharedStanding | null>(null);
+  // Whether today's division table is already a locked 16-club roster without
+  // this club. A mid-day newcomer then sits out until the next league day.
+  const [ownDaySeat, setOwnDaySeat] = useState<{ key: string; rows: number; hasOwn: boolean }>({ key: '', rows: 0, hasOwn: false });
   // The canonical table is the only record for a club. Read this club's row every
   // minute so the profile and league_teams mirror writes can use it.
   useEffect(() => {
     if (!hydrated || showCreation || !cloudUserId) return;
     let active = true;
     const read = (): void => {
-      void standingsService.fetchDivision(league.division, { season: league.season, dayKey: league.dayKey || undefined })
+      const dayKey = league.dayKey || leagueDayKey();
+      const key = `${league.season}|${dayKey}|${league.division}`;
+      void standingsService.fetchDivision(league.division, { season: league.season, dayKey: dayKey || undefined })
         .then((rows) => {
           if (!active) return;
-          setCanonicalSeat(rows.find((row) => row.userId === cloudUserId) ?? null);
+          const ownRow = rows.find((row) => row.userId === cloudUserId) ?? null;
+          setCanonicalSeat(ownRow);
+          setOwnDaySeat((current) => current.key === key && current.rows === rows.length && current.hasOwn === Boolean(ownRow)
+            ? current
+            : { key, rows: rows.length, hasOwn: Boolean(ownRow) });
         })
         .catch(() => { /* the local room stays authoritative until the table answers */ });
     };
@@ -3890,6 +3912,8 @@ function App() {
     const timer = window.setInterval(read, 60000);
     return () => { active = false; window.clearInterval(timer); };
   }, [hydrated, showCreation, cloudUserId, league.division, league.season, league.dayKey]);
+  const ownDayKey = `${league.season}|${league.dayKey || leagueDayKey()}|${league.division}`;
+  const sittingOutToday = Boolean(cloudUserId && ownDaySeat.key === ownDayKey && ownDaySeat.rows >= ZONE_SIZE && !ownDaySeat.hasOwn);
 
   // Auto-simulated league rounds for the Profile match history: the club's
   // season `league_rounds` rows plus today's elapsed rounds not recorded yet.
@@ -4240,6 +4264,26 @@ function App() {
   }, [hydrated, ecosystem]);
 
   const applyLeague = useCallback((next: LeagueState): void => { leagueRef.current = next; setLeague(next); }, []);
+  // A mid-day newcomer does not fit into a locked 16-club roster. Keep it at
+  // 0-0, sit it out today, and start it from the next league day's round 0.
+  useEffect(() => {
+    if (!hydrated || showCreation || !cloudUserId || !sittingOutToday) return;
+    const current = leagueRef.current;
+    const user = current.teams.find((team) => team.id === 'user');
+    const userClean = !user || ((user.played ?? 0) === 0 && (user.wins ?? 0) === 0 && (user.losses ?? 0) === 0
+      && (user.points ?? 0) === 0 && (user.roundDiff ?? 0) === 0 && (user.form?.length ?? 0) === 0);
+    if ((current.joinRound ?? 0) >= SLOTS_PER_DAY && (current.slot ?? 0) === 0 && userClean) return;
+    applyLeague({
+      ...current,
+      joinRound: SLOTS_PER_DAY,
+      slot: 0,
+      matchday: 0,
+      lastSlotAt: dayStartOf(Date.now()),
+      dayResult: null,
+      movementNotice: null,
+      teams: current.teams.map((team) => (team.id === 'user' ? emptyTeamStats(team) : team)),
+    });
+  }, [hydrated, showCreation, cloudUserId, sittingOutToday, applyLeague]);
   // One record per club: the shared table is the truth. When its row has played
   // at least as many rounds as this device, adopt its numbers — so two devices,
   // or a device that missed the :30 slots, show the same row. The table never
@@ -5194,7 +5238,9 @@ function App() {
       : null;
     const record = seat
       ? { wins: seat.wins, losses: seat.losses + seat.draws, roundDiff: seat.roundDiff, points: seat.points }
-      : { wins: localWins, losses: localLosses, roundDiff: userRow?.roundDiff ?? 0, points: userRow?.points ?? 0 };
+      : sittingOutToday
+        ? { wins: 0, losses: 0, roundDiff: 0, points: 0 }
+        : { wins: localWins, losses: localLosses, roundDiff: userRow?.roundDiff ?? 0, points: userRow?.points ?? 0 };
     const saveData: SaveData = { profile, coins, owned, squad, albumLocks, albumBonusClubs, albumCoachBonusClubs, albumMilestoneClaims, freePacks, coachCard, ownedCoaches, savedCoaches, coachPulls, coachStars: coachStarSave(ownedCoaches, coachStars), coachId: equippedCoachId, coachWins, coachWinLeagueKeys, cardLeagueKeys, tactic, page, newCardIds, managerXp, league, dailyClaimAt, rewardedLevel, lastActiveAt, quests, dailyQuiz: quiz, claimedClubs, career, myProCard: owned.find((card) => card.myPro) ?? null, seasonZero: true, seasonEpoch, pullsRestored, progressRestored,
 streak, achievements, marketListings: savedMarketListings, lastMatchReport, matchHistory, savedAt: Date.now() };
     const snapshot = {
@@ -5279,7 +5325,7 @@ streak, achievements, marketListings: savedMarketListings, lastMatchReport, matc
       })();
     }, 1000);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [hydrated, showCreation, cloudUserId, cloudReadyFor, packBusy, canonicalSeat, profile, managerXp, perks, coins, level, teamRating, league, page, newCardIds, dailyClaimAt, rewardedLevel, iconPity, owned, squad, albumLocks, albumBonusClubs, albumCoachBonusClubs, albumMilestoneClaims, freePacks, coachCard, ownedCoaches, savedCoaches, coachPulls, coachStars, coachWins, coachWinLeagueKeys, cardLeagueKeys, tactic, quests, quiz, claimedClubs, career, streak, achievements, savedMarketListings, lastMatchReport, matchHistory, pullsRestored, progressRestored]);
+  }, [hydrated, showCreation, cloudUserId, cloudReadyFor, packBusy, canonicalSeat, sittingOutToday, profile, managerXp, perks, coins, level, teamRating, league, page, newCardIds, dailyClaimAt, rewardedLevel, iconPity, owned, squad, albumLocks, albumBonusClubs, albumCoachBonusClubs, albumMilestoneClaims, freePacks, coachCard, ownedCoaches, savedCoaches, coachPulls, coachStars, coachWins, coachWinLeagueKeys, cardLeagueKeys, tactic, quests, quiz, claimedClubs, career, streak, achievements, savedMarketListings, lastMatchReport, matchHistory, pullsRestored, progressRestored]);
 
   // Live division: every real manager registered in this division shares one
   // 16-seat table (PLAYER rows) and only the remaining seats are AI clubs.
@@ -8911,7 +8957,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
     ? { ...opponent, name: finished.opponent.name, ovr: finished.opponent.ovr, reward: finished.opponent.reward }
     : opponent;
   const seasonRound = league.slot ?? 0;
-  const localTeams = sortLeague(alignDivisionTable(league.teams, seasonRound, league.dayKey ?? leagueDayKey(), league.division, league.season));
+  const localTeams = sortLeague(alignDivisionTable(league.teams, seasonRound, league.dayKey ?? leagueDayKey(), league.division, league.season, undefined, undefined, league.joinRound ?? 0));
   const sharedOwn = sharedStandings[league.division];
   // The exact AI seat pool the shared table simulates, so the Global Top Clubs
   // leaderboard computes the identical division records.
@@ -8944,9 +8990,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
   // room is painted immediately — the same engine, seed and seats the shared
   // rows are built from — so the League Standings is never briefly empty (that
   // empty-then-loading flash made the Arena feel slow on every visit).
-  const canonicalOwn = sharedOwn && sharedOwn.length > 0 && sharedOwn.some((team) => team.id === 'user')
-    ? sharedOwn
-    : null;
+  const canonicalOwn = sharedOwn && sharedOwn.length >= ZONE_SIZE ? sharedOwn : null;
   const sortedTeams = canonicalOwn ?? localTeams;
   // Follow the club's own division when promotion/relegation moves it.
   useEffect(() => { setStandingsDivision(league.division); }, [league.division]);
