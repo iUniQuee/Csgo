@@ -4,11 +4,13 @@
 -- `league-round-replay` Edge Function. It is idempotent.
 --
 -- What it does:
---   1. Replaces `sync_league_day_from_rounds(season, day_key)`: recomputes all
---      cached `league_standings` rows (human and AI) from the insert-only
---      `league_rounds` record, but only for a division whose 16-club roster is
---      complete and conflict-free. It never changes `league_rounds`,
---      `league_round_replay`, cards, coins or profiles.
+--   1. Replaces `sync_league_day_from_rounds(season, day_key)`: first removes
+--      any stale row whose club now belongs to another division (profile or
+--      registry), then recomputes all cached `league_standings` rows (human
+--      and AI) from the insert-only `league_rounds` record, but only for a
+--      division whose 16-club roster is complete and conflict-free. It never
+--      changes `league_rounds`, `league_round_replay`, cards, coins or
+--      profiles.
 --   2. Schedules `league-round-replay` (auto mode) at minute 40 of every hour
 --      (UTC). The league clock is UTC+8, whose minute offset is the same, so
 --      this fires the moment a :30–:40 window closes. The function fills every
@@ -44,6 +46,30 @@ begin
   if v_day is null then
     return 0;
   end if;
+
+  -- Clean the day's table before validating it: a row whose club now belongs
+  -- to another division (profile for a human, league_club_divisions for a bot)
+  -- is a stale copy left before a finalize or a division move. Only that
+  -- mismatched club's row is deleted; every other club is untouched.
+  delete from public.league_standings ls
+   where ls.season = v_season
+     and ls.day_key = v_day
+     and (
+       (ls.user_id is not null and exists (
+         select 1 from public.profiles p
+          where p.id = ls.user_id and p.division is distinct from ls.division
+       ))
+       or (
+         ls.user_id is null
+         and ls.kind = 'bot'
+         and ls.club_id not like 'online-%'
+         and exists (
+           select 1 from public.league_club_divisions cd
+            where cd.season = v_season and cd.club_id = ls.club_id
+              and cd.division is distinct from ls.division
+         )
+       )
+     );
 
   -- Roster integrity gate. A division is refreshed only when it has exactly
   -- 16 rows / 16 distinct clubs, no club is listed in two divisions, every

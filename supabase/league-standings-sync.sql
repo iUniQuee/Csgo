@@ -90,6 +90,29 @@ begin
     raise exception 'A standings sync may carry at most 512 rows.';
   end if;
 
+  -- Clean stale copies before the roster lock: a row whose club now belongs
+  -- to another division (profile for a human, league_club_divisions for a bot)
+  -- is deleted. Only that mismatched club's row is touched; other clubs stay.
+  delete from public.league_standings ls
+   where ls.season = v_season
+     and ls.day_key = v_today
+     and (
+       (ls.user_id is not null and exists (
+         select 1 from public.profiles p
+          where p.id = ls.user_id and p.division is distinct from ls.division
+       ))
+       or (
+         ls.user_id is null
+         and ls.kind = 'bot'
+         and ls.club_id not like 'online-%'
+         and exists (
+           select 1 from public.league_club_divisions cd
+            where cd.season = v_season and cd.club_id = ls.club_id
+              and cd.division is distinct from ls.division
+         )
+       )
+     );
+
   -- Roster lock: a complete 16-club daily table cannot be replaced by a
   -- different 16 clubs. The club-id set must stay identical; this is what
   -- stopped a refresh from swapping MonQue in for MOUZ NXT and rewriting the

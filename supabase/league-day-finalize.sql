@@ -367,6 +367,37 @@ begin
     end if;
   end if;
 
+  -- A browser can create tomorrow's table in the 00:00–00:05 window before
+  -- this finalize runs, using the old divisions. Realign every existing
+  -- next-day row to the server's final division: if the correct row already
+  -- exists, drop the stale copy in the old division; otherwise move the row.
+  -- This removes the old-division 0/0 copy (for example MonQue in Div 12)
+  -- without touching any other club's row.
+  delete from public.league_standings ls
+  using public.league_club_divisions cd
+  where ls.season = v_season
+    and ls.day_key = to_char(p_day_key::date + 1, 'YYYY-MM-DD')
+    and cd.season = v_season
+    and cd.club_id = ls.club_id
+    and cd.division is distinct from ls.division
+    and exists (
+      select 1 from public.league_standings keep
+       where keep.season = ls.season
+         and keep.day_key = ls.day_key
+         and keep.division = cd.division
+         and keep.club_id = ls.club_id
+    );
+
+  update public.league_standings ls
+     set division = cd.division,
+         updated_at = now()
+    from public.league_club_divisions cd
+   where ls.season = v_season
+     and ls.day_key = to_char(p_day_key::date + 1, 'YYYY-MM-DD')
+     and cd.season = v_season
+     and cd.club_id = ls.club_id
+     and cd.division is distinct from ls.division;
+
   -- One row per club per closed day: the copies the club left in another
   -- division are removed, so League Standings can never list the same club in
   -- two tables and rank it twice.
