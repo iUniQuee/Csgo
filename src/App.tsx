@@ -10209,7 +10209,7 @@ function ArenaPage({ managerTitle, managerName, displayOvr, userId, serverDivisi
         },
       }));
     const remaining = new Map<string, number>();
-    scrimMatches.forEach((entry) => {
+    [...leagueMatches, ...scrimMatches].forEach((entry) => {
       const key = `${entry.form.opponent}|${entry.form.us}|${entry.form.them}`;
       remaining.set(key, (remaining.get(key) ?? 0) + 1);
     });
