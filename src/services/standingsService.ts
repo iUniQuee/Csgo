@@ -2249,59 +2249,89 @@ export const standingsService = {
     if (dayStarted) {
       return { ok: lock.ok, divisions: 15, bots: 0, own: false, locked: lock.added };
     }
-    const lockedByDivision = groupLockedFixtures(lock.fixtures);
     const ownDivision = opts.own ? clampDivision(opts.own.division) : -1;
-    const botRows: SharedStanding[] = [];
-    const ownRows: SharedStanding[] = [];
+    let botRows: SharedStanding[] = [];
+    let ownRows: SharedStanding[] = [];
     /** Every club of every division, the complete cache refresh of this round. */
-    const tableRows: SharedStanding[] = [];
+    let tableRows: SharedStanding[] = [];
+    let lockedByDivision = groupLockedFixtures(lock.fixtures);
     let ok = lock.ok;
     const lockedCount = lock.added;
-    for (let division = 0; division < 15; division += 1) {
-      const divisionManagers = managers.filter((manager) => manager.division === division && manager.userId !== opts.own?.userId);
-      const own = opts.own && ownDivision === division
-        ? {
-          userId: opts.own.userId,
-          clubName: opts.own.clubName,
-          managerName: opts.own.managerName,
-          ovr: opts.own.ovr,
-          strength: opts.own.strength,
-          joinRound: opts.own.joinRound,
-          wins: opts.own.wins,
-          losses: opts.own.losses,
-          roundDiff: opts.own.roundDiff,
-          points: opts.own.points,
-          draws: opts.own.draws,
-        }
-        : null;
-      const rows = buildDivisionStandings({
-        division,
-        dayKey,
-        round,
-        season,
-        fromRound: lock.resets.get(division) ?? 0,
-        bots: opts.botsByDivision[division] ?? [],
-        managers: divisionManagers,
-        own,
-        locked: fixtureLookup(lockedByDivision.get(division) ?? []),
-        lockedFixtures: lockedByDivision.get(division) ?? [],
-        // Exactly the clubs the locked fixtures were computed with: the day's
-        // persisted 16, so every table ranks the same clubs all day.
-        seats: lock.seats.get(division) ?? null,
-      });
-      rows.forEach((row) => {
-        tableRows.push(row);
-        if (row.userId && row.userId === opts.own?.userId) ownRows.push(row);
-        else if (!row.userId) botRows.push(row);
-      });
-    }
+    const buildTables = (current: typeof lock): void => {
+      lockedByDivision = groupLockedFixtures(current.fixtures);
+      botRows = [];
+      ownRows = [];
+      tableRows = [];
+      for (let division = 0; division < 15; division += 1) {
+        const divisionManagers = managers.filter((manager) => manager.division === division && manager.userId !== opts.own?.userId);
+        const own = opts.own && ownDivision === division
+          ? {
+            userId: opts.own.userId,
+            clubName: opts.own.clubName,
+            managerName: opts.own.managerName,
+            ovr: opts.own.ovr,
+            strength: opts.own.strength,
+            joinRound: opts.own.joinRound,
+            wins: opts.own.wins,
+            losses: opts.own.losses,
+            roundDiff: opts.own.roundDiff,
+            points: opts.own.points,
+            draws: opts.own.draws,
+          }
+          : null;
+        const rows = buildDivisionStandings({
+          division,
+          dayKey,
+          round,
+          season,
+          fromRound: current.resets.get(division) ?? 0,
+          bots: opts.botsByDivision[division] ?? [],
+          managers: divisionManagers,
+          own,
+          locked: fixtureLookup(lockedByDivision.get(division) ?? []),
+          lockedFixtures: lockedByDivision.get(division) ?? [],
+          // Exactly the clubs the locked fixtures were computed with: the day's
+          // persisted 16, so every table ranks the same clubs all day.
+          seats: current.seats.get(division) ?? null,
+        });
+        rows.forEach((row) => {
+          tableRows.push(row);
+          if (row.userId && row.userId === opts.own?.userId) ownRows.push(row);
+          else if (!row.userId) botRows.push(row);
+        });
+      }
+    };
     // One refresh for the whole season: the AI rows and the caller's own row are
     // rewritten either way, and with `sync_league_standings` installed the stale
     // rows of managers who have not opened the Arena today are corrected too, so
     // Division Standings and `Дэлхийн шилдэг клубүүд` read the same live records.
-    const currentDivisions = new Map<string, number>();
-    lock.seats.forEach((seats, division) => seats.forEach((seat) => currentDivisions.set(seat.id, division)));
-    if (tableRows.length && !(await this.persistDivisionTable(tableRows, opts.own?.userId, season, currentDivisions, lock.fixtures))) ok = false;
+    const persistTables = async (current: typeof lock): Promise<boolean> => {
+      if (!tableRows.length) return false;
+      const currentDivisions = new Map<string, number>();
+      current.seats.forEach((seats, division) => seats.forEach((seat) => currentDivisions.set(seat.id, division)));
+      return this.persistDivisionTable(tableRows, opts.own?.userId, season, currentDivisions, current.fixtures);
+    };
+    buildTables(lock);
+    const persisted = await persistTables(lock);
+    if (tableRows.length && !persisted) ok = false;
+    // A new league day locks its bot rounds first, while `league_standings` has
+    // no row for the day yet. The replay server refuses the human fixtures then
+    // (FIXTURE_NOT_FOUND), so the human club would sit at 0/0 until the :40
+    // pass. Now that the day table exists, ask the server once more for only
+    // the missing human fixtures. Recorded rounds are never rewritten: the
+    // re-lock keeps every `league_rounds` row and requests only missing pairs.
+    // A day whose human fixtures are all recorded requests and writes nothing.
+    if (persisted && lock.replayNeeded.length) {
+      await this.ensureHumanReplays(lock.replayNeeded, { season, dayKey });
+      const retry = await this.lockCompletedRounds({ botsByDivision: opts.botsByDivision, own: opts.own, managers, now, season });
+      // Only a replay that actually added fixtures triggers a second write.
+      if (retry.fixtures.length !== lock.fixtures.length) {
+        lock = retry;
+        ok = ok && retry.ok;
+        buildTables(lock);
+        if (!(await persistTables(lock))) ok = false;
+      }
+    }
     return { ok, divisions: 15, bots: botRows.length, own: ownRows.length > 0, locked: lockedCount };
   },
 };
