@@ -14,6 +14,7 @@ import {
 } from '../utils/radarTabLedger';
 import type { Rng, SimRole } from '../matchEngine';
 import { adrFromDamage, roundMvp } from '../services/matchStats';
+import { proPortraitFor } from '../data/playerPhotos';
 import { slotPower } from '../utils/tacticalPower';
 import {
   playRadarAwpShot,
@@ -100,6 +101,16 @@ const RADAR_MAP_ICONS: Record<RadarMapId, string> = {
 function HudWeapon({ weapon }: { weapon: Weapon }) {
   const src = KILLFEED_ICONS[weapon];
   return <span className="radar-hud-weapon-icon" title={weapon}>{src ? <img src={src} alt={weapon} draggable={false} /> : <WeaponGlyph weapon={weapon} />}</span>;
+}
+function HudAvatar({ name }: { name: string }) {
+  const [failed, setFailed] = useState(false);
+  const src = failed ? undefined : proPortraitFor(name);
+  const initial = name.trim().charAt(0).toUpperCase() || '?';
+  return (
+    <span className="radar-hud-avatar" aria-hidden="true">
+      {src ? <img src={src} alt="" draggable={false} onError={() => setFailed(true)} /> : initial}
+    </span>
+  );
 }
 type RadarHudRow = {
   agent: Agent;
@@ -696,11 +707,11 @@ export function TacticalRadar({ mapId, ours, theirs, opponentName, round, score,
       <div key={row.agent.id} className={`radar-hud-card ${side}${alive ? '' : ' is-dead'}`}>
         <div className="radar-hud-top">
           {side === 'ct' ? <>
-            <span className="radar-hud-name" title={name}>{name}</span>
+            <span className="radar-hud-who"><HudAvatar key={name} name={name} /><span className="radar-hud-name" title={name}>{name}</span></span>
             <span className="radar-hud-vitals"><b className="radar-hud-hp">{row.hp}</b><span className="radar-hud-money">${row.money}</span></span>
           </> : <>
             <span className="radar-hud-vitals"><span className="radar-hud-money">${row.money}</span><b className="radar-hud-hp">{row.hp}</b></span>
-            <span className="radar-hud-name" title={name}>{name}</span>
+            <span className="radar-hud-who"><span className="radar-hud-name" title={name}>{name}</span><HudAvatar key={name} name={name} /></span>
           </>}
         </div>
         <div className="radar-hud-bar" aria-hidden="true"><i style={{ width: `${row.hp}%` }} /></div>

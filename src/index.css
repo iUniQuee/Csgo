@@ -9228,11 +9228,41 @@ html[lang="mn"] .fut-card.master-card.coach-fut-card .card-body .card-stats.coac
   gap: .4rem;
   min-width: 0;
 }
+.radar-hud-who {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: .28rem;
+}
+.radar-hud-avatar {
+  display: inline-flex;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  /* Keep the 22px avatar inside the old top-row height so the card does not grow. */
+  margin-block: -4px;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border: 1px solid rgba(148, 163, 184, .35);
+  border-radius: 999px;
+  background: #1e293b;
+  color: #e2e8f0;
+  font-size: .56rem;
+  font-weight: 900;
+  line-height: 1;
+}
+.radar-hud-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 20%;
+}
 .radar-hud-name {
   min-width: 0;
   overflow: hidden;
   color: #fff;
-  font-size: .62rem;
+  font-size: .58rem;
   font-weight: 800;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -9309,7 +9339,7 @@ html[lang="mn"] .fut-card.master-card.coach-fut-card .card-body .card-stats.coac
 @media (max-width: 720px) {
   .radar-stage { padding: .35rem .3rem 0; }
   .radar-hud-card { padding: .35rem .4rem .32rem; }
-  .radar-hud-name { font-size: .54rem; }
+  .radar-hud-name { font-size: .5rem; }
   .radar-hud-hp { font-size: .6rem; }
   .radar-hud-money { font-size: .48rem; }
 }
