@@ -2,18 +2,17 @@
  * Automatic server-side replay for missed human league fixtures.
  *
  * Runs from the `:40` cron call (service-role only). For each completed round
- * it derives the canonical fixture pairs from the day's 16-club roster, picks
- * every fixture that involves a real manager club, and runs the exact same
- * deterministic `runLeagueReplay` engine as `league-round-replay`. Fixtures
- * already recorded in `league_rounds` (live result, client replay, AI result)
- * are left untouched, and `save_league_round_replay_atomic` stays the single
- * first-writer-wins store, so repeated calls are idempotent.
+ * it keeps every fixture already recorded in `league_rounds` (live result,
+ * client replay, AI result), pairs only the clubs that still miss a fixture
+ * (from the first-stage ranking for rounds 15–23), and runs the exact same
+ * deterministic `runLeagueReplay` engine as `league-round-replay`. A club
+ * never gets a second fixture in the same round. `save_league_round_replay_atomic`
+ * stays the single first-writer-wins store, so repeated calls are idempotent.
  */
 import {
   AUTO_SLOTS_PER_DAY,
   autoLeagueDayKey,
   autoLeagueRoundsElapsed,
-  isHumanAutoClub,
   planAutoRoundFixtures,
   type AutoFixtureRow,
   type AutoStandingRow,
@@ -200,8 +199,6 @@ export async function handleLeagueRoundAuto(
       for (const division of divisions) {
         const teams = teamsByDivision.get(division) ?? [];
         if (teams.length < 2) continue;
-        const humanIds = new Set(teams.filter(isHumanAutoClub).map((team) => team.clubId));
-        if (!humanIds.size) continue;
         const fromRound = resetByDivision.get(division) ?? 0;
         for (const round of rounds) {
           if (round < fromRound) continue;
@@ -214,7 +211,6 @@ export async function handleLeagueRoundAuto(
           const playedPairs = new Set(rows.map(fixtureKey));
           const pairs = planAutoRoundFixtures({ teams, fixtures, dayKey, division, round });
           for (const pair of pairs) {
-            if (!humanIds.has(pair.homeId) && !humanIds.has(pair.awayId)) continue;
             // A club that already played this round never gets a second fixture.
             if (used.has(pair.homeId) || used.has(pair.awayId)) {
               skipped += 1;

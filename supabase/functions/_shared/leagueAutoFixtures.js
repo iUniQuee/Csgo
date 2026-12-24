@@ -58,7 +58,7 @@ var TWO_STAGE_RANK_PAIRS = [
   [[1, 3], [5, 2], [7, 4], [9, 6], [11, 8], [13, 10], [15, 12], [16, 14]],
   [[1, 2], [3, 4], [5, 6], [7, 8], [9, 10], [11, 12], [13, 14], [15, 16]]
 ];
-var rankedBeforeSlot = (teams, fixtures, beforeSlot) => {
+var rankedBeforeSlot = (teams, fixtures, division, beforeSlot) => {
   const table = new Map(teams.map((team) => [team.clubId, {
     id: team.clubId,
     ovr: Math.max(1, Math.min(99, Math.round(Number(team.ovr) || 50))),
@@ -66,7 +66,7 @@ var rankedBeforeSlot = (teams, fixtures, beforeSlot) => {
     roundDiff: 0,
     wins: 0
   }]));
-  fixtures.filter((fixture) => fixture.round >= 0 && fixture.round < beforeSlot).slice().sort((a, b) => a.round - b.round).forEach((fixture) => {
+  fixtures.filter((fixture) => fixture.division === division && fixture.round >= 0 && fixture.round < beforeSlot).slice().sort((a, b) => a.round - b.round).forEach((fixture) => {
     if (fixture.homeId === "bye" || fixture.awayId === "bye") return;
     const home = table.get(fixture.homeId);
     const away = table.get(fixture.awayId);
@@ -93,23 +93,47 @@ function planAutoRoundFixtures(opts) {
   const slot = clampInt(opts.round, 0, AUTO_SLOTS_PER_DAY - 1);
   const byId = new Map(opts.teams.map((team) => [team.clubId, team]));
   let pairs;
+  let fallbackOrder;
   if (isTwoStageAutoSlot(opts.dayKey, slot)) {
-    const ranked = rankedBeforeSlot(opts.teams, opts.fixtures, slot);
+    // The second-stage bracket uses the true first-stage ranking (rounds 0–14),
+    // not the partial rows of the current round or later second-stage rounds.
+    const ranked = rankedBeforeSlot(opts.teams, opts.fixtures, division, AUTO_TWO_STAGE_START_SLOT);
     const pattern = TWO_STAGE_RANK_PAIRS[slot - AUTO_TWO_STAGE_START_SLOT] ?? [];
     pairs = pattern.flatMap(([homeRank, awayRank]) => {
       const homeId = ranked[homeRank - 1];
       const awayId = ranked[awayRank - 1];
       return homeId && awayId ? [[homeId, awayId]] : [];
     });
+    fallbackOrder = ranked;
   } else {
     const schedule = buildAutoSchedule(opts.teams.map((team) => team.clubId));
     pairs = schedule[slot % Math.max(1, schedule.length)] ?? [];
+    fallbackOrder = [...byId.keys()].sort();
   }
-  return pairs.flatMap(([homeId, awayId]) => {
-    if (homeId === "bye" || awayId === "bye" || homeId === awayId) return [];
-    if (!byId.has(homeId) || !byId.has(awayId)) return [];
-    return [{ division, round: slot, homeId, awayId }];
+  // A club that already has a row in this round keeps it and is never paired
+  // again. Only the clubs still missing a fixture are paired.
+  const used = /* @__PURE__ */ new Set();
+  opts.fixtures.forEach((fixture) => {
+    if (fixture.division !== division || fixture.round !== slot) return;
+    if (fixture.homeId) used.add(fixture.homeId);
+    if (fixture.awayId) used.add(fixture.awayId);
   });
+  const planned = [];
+  const paired = /* @__PURE__ */ new Set();
+  const addPair = (homeId, awayId) => {
+    if (!homeId || !awayId || homeId === awayId) return;
+    if (homeId === "bye" || awayId === "bye") return;
+    if (!byId.has(homeId) || !byId.has(awayId)) return;
+    if (used.has(homeId) || used.has(awayId)) return;
+    if (paired.has(homeId) || paired.has(awayId)) return;
+    paired.add(homeId);
+    paired.add(awayId);
+    planned.push({ division, round: slot, homeId, awayId });
+  };
+  pairs.forEach(([homeId, awayId]) => addPair(homeId, awayId));
+  const remaining = fallbackOrder.filter((id) => !used.has(id) && !paired.has(id) && byId.has(id));
+  for (let index = 0; index + 1 < remaining.length; index += 2) addPair(remaining[index], remaining[index + 1]);
+  return planned;
 }
 export {
   AUTO_SLOTS_PER_DAY,
