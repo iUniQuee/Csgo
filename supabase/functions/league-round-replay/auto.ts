@@ -1,18 +1,31 @@
 /**
- * Automatic server-side replay for missed human league fixtures.
+ * Automatic server-side replay for missed league fixtures.
  *
- * Runs from the `:40` cron call (service-role only). For each completed round
- * it keeps every fixture already recorded in `league_rounds` (live result,
- * client replay, AI result), pairs only the clubs that still miss a fixture
- * (from the first-stage ranking for rounds 15–23), and runs the exact same
- * deterministic `runLeagueReplay` engine as `league-round-replay`. A club
- * never gets a second fixture in the same round. `save_league_round_replay_atomic`
- * stays the single first-writer-wins store, so repeated calls are idempotent.
+ * Runs from the `:40` cron call (service-role only) and can also be called to
+ * repair a finished day. Each round is processed in order, division by
+ * division:
+ *
+ *   • Every fixture already recorded in `league_rounds` is kept as it is. A
+ *     club that already played a round never gets a second fixture.
+ *   • AI-vs-AI fixtures use the same light deterministic auto-sim score as the
+ *     client (`radar-series-v4`) and are written in one insert-only batch
+ *     (`save_league_round_auto_bots`). They store no radar replay row.
+ *   • Human fixtures are planned with the same pairing rules (round-robin for
+ *     rounds 0–14, ranked two-stage bracket for rounds 15–23) and written only
+ *     through `save_league_round_replay_atomic` with the deterministic
+ *     `runLeagueReplay` engine.
+ *
+ * The work is chunked: one invocation runs at most `maxReplays` (default 8)
+ * human replays, then stops before the next round and reports `pending > 0`.
+ * The next `:40` call resumes from the recorded rounds, so a slow day catches
+ * up without hitting the Edge CPU limit or the pg_net timeout.
  */
 import {
   AUTO_SLOTS_PER_DAY,
+  autoFixtureScore,
   autoLeagueDayKey,
   autoLeagueRoundsElapsed,
+  isHumanAutoClub,
   planAutoRoundFixtures,
   type AutoFixtureRow,
   type AutoStandingRow,
@@ -31,6 +44,15 @@ import type {
 
 export type AutoResetRow = { division: number; fromRound: number };
 
+export type AutoBotFixtureRow = {
+  division: number;
+  round: number;
+  homeId: string;
+  awayId: string;
+  homeScore: number;
+  awayScore: number;
+};
+
 export type AutoDeps = {
   getSeason(dayKey: string): Promise<number>;
   getStandings(season: number, dayKey: string): Promise<AutoStandingRow[]>;
@@ -47,6 +69,12 @@ export type AutoDeps = {
     | { ok: true; created: boolean; row: StoredReplayRow | null }
     | { ok: false; reason?: string }
   >;
+  /** Insert-only batch writer for AI-vs-AI fixtures (service role only). */
+  saveBotFixtures?(input: {
+    season: number;
+    dayKey: string;
+    fixtures: AutoBotFixtureRow[];
+  }): Promise<{ ok: boolean; inserted: number; reason?: string }>;
   syncStandings?(season: number, dayKey: string): Promise<boolean>;
   now?(): number;
 };
@@ -56,7 +84,11 @@ type AutoOptions = {
   season: number | null;
   rounds: number[] | null;
   untilRound: number | null;
+  maxReplays: number | null;
 };
+
+const AUTO_MAX_REPLAYS_PER_CALL = 8;
+const AUTO_MAX_REPLAYS_LIMIT = 24;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -74,7 +106,7 @@ const validDayKey = (value: string): boolean => {
 };
 
 export const parseAutoOptions = (raw: unknown): AutoOptions | null => {
-  if (raw === null || raw === undefined) return { dayKey: null, season: null, rounds: null, untilRound: null };
+  if (raw === null || raw === undefined) return { dayKey: null, season: null, rounds: null, untilRound: null, maxReplays: null };
   if (!isRecord(raw)) return null;
   let dayKey: string | null = null;
   const rawDay = raw.dayKey ?? raw.day_key;
@@ -102,7 +134,13 @@ export const parseAutoOptions = (raw: unknown): AutoOptions | null => {
     if (!Number.isFinite(parsed) || parsed < 1 || parsed > AUTO_SLOTS_PER_DAY) return null;
     untilRound = parsed;
   }
-  return { dayKey, season, rounds, untilRound };
+  let maxReplays: number | null = null;
+  if (raw.maxReplays !== undefined && raw.maxReplays !== null && raw.maxReplays !== '') {
+    const parsed = toInt(raw.maxReplays);
+    if (!Number.isFinite(parsed) || parsed < 1 || parsed > AUTO_MAX_REPLAYS_LIMIT) return null;
+    maxReplays = parsed;
+  }
+  return { dayKey, season, rounds, untilRound, maxReplays };
 };
 
 const errorResult = (status: number, code: string, message: string): HandlerResult => ({
@@ -136,7 +174,7 @@ export async function handleLeagueRoundAuto(
     if (dayKey > today) {
       return {
         status: 200,
-        body: { ok: true, season: options.season ?? await deps.getSeason(dayKey), dayKey, rounds: [], created: 0, skipped: 0, synced: false, fixtures: [] },
+        body: { ok: true, season: options.season ?? await deps.getSeason(dayKey), dayKey, rounds: [], created: 0, bots: 0, skipped: 0, failed: 0, pending: 0, complete: true, synced: false, fixtures: [] },
       };
     }
     const season = options.season ?? await deps.getSeason(dayKey);
@@ -159,11 +197,15 @@ export async function handleLeagueRoundAuto(
     let fixtures = await deps.getFixtures(season, dayKey);
 
     const teamsByDivision = new Map<number, AutoStandingRow[]>();
+    const teamsById = new Map<number, Map<string, AutoStandingRow>>();
     standings.forEach((row) => {
       if (!row.clubId) return;
       const division = Math.max(0, Math.min(14, Math.floor(Number(row.division) || 0)));
       const group = teamsByDivision.get(division);
       if (group) group.push(row); else teamsByDivision.set(division, [row]);
+    });
+    teamsByDivision.forEach((teams, division) => {
+      teamsById.set(division, new Map(teams.map((team) => [team.clubId, team])));
     });
     const resetByDivision = new Map<number, number>();
     resets.forEach((row) => {
@@ -177,111 +219,164 @@ export async function handleLeagueRoundAuto(
       created: boolean; homeScore: number; awayScore: number;
     }> = [];
     const warnings: string[] = [];
+    const maxReplays = options.maxReplays ?? AUTO_MAX_REPLAYS_PER_CALL;
+    const divisions = [...teamsByDivision.keys()].sort((a, b) => a - b);
+    const rounds = [...targetRounds].sort((a, b) => a - b);
     let created = 0;
+    let bots = 0;
     let skipped = 0;
     let failed = 0;
+    let pending = 0;
+    let replaysRun = 0;
+    let stopped = false;
 
-    const existingByRound = (rows: AutoFixtureRow[]): Map<string, AutoFixtureRow[]> => {
-      const map = new Map<string, AutoFixtureRow[]>();
-      rows.forEach((row) => {
-        const key = `${row.division}|${row.round}`;
-        const group = map.get(key);
-        if (group) group.push(row); else map.set(key, [row]);
-      });
-      return map;
-    };
+    for (const round of rounds) {
+      if (stopped) break;
+      const botBatch: AutoBotFixtureRow[] = [];
+      const humanPairs: Array<{ division: number; homeRow: AutoStandingRow; awayRow: AutoStandingRow }> = [];
 
-    const processRounds = async (rounds: number[]): Promise<number> => {
-      if (!rounds.length) return 0;
-      const existing = existingByRound(fixtures);
-      let createdInBatch = 0;
-      const divisions = [...teamsByDivision.keys()].sort((a, b) => a - b);
       for (const division of divisions) {
         const teams = teamsByDivision.get(division) ?? [];
         if (teams.length < 2) continue;
-        const fromRound = resetByDivision.get(division) ?? 0;
-        for (const round of rounds) {
-          if (round < fromRound) continue;
-          const rows = existing.get(`${division}|${round}`) ?? [];
-          const used = new Set<string>();
-          rows.forEach((row) => {
-            used.add(row.homeId);
-            used.add(row.awayId);
+        if (round < (resetByDivision.get(division) ?? 0)) continue;
+        const byId = teamsById.get(division);
+        if (!byId) continue;
+        const recorded = fixtures.filter((row) => row.division === division && row.round === round);
+        const used = new Set<string>();
+        recorded.forEach((row) => {
+          used.add(row.homeId);
+          used.add(row.awayId);
+        });
+        const playedPairs = new Set(recorded.map(fixtureKey));
+        const pairs = planAutoRoundFixtures({ teams, fixtures, dayKey, division, round });
+        for (const pair of pairs) {
+          // A club that already played this round never gets a second fixture.
+          if (used.has(pair.homeId) || used.has(pair.awayId)) {
+            skipped += 1;
+            continue;
+          }
+          if (playedPairs.has(fixtureKey(pair))) {
+            skipped += 1;
+            continue;
+          }
+          const homeRow = byId.get(pair.homeId);
+          const awayRow = byId.get(pair.awayId);
+          if (!homeRow || !awayRow) continue;
+          used.add(pair.homeId);
+          used.add(pair.awayId);
+          playedPairs.add(fixtureKey(pair));
+          if (isHumanAutoClub(homeRow) || isHumanAutoClub(awayRow)) {
+            humanPairs.push({ division, homeRow, awayRow });
+            continue;
+          }
+          const score = autoFixtureScore({
+            season,
+            dayKey,
+            division,
+            round,
+            homeId: pair.homeId,
+            awayId: pair.awayId,
+            homeOvr: homeRow.ovr,
+            awayOvr: awayRow.ovr,
           });
-          const playedPairs = new Set(rows.map(fixtureKey));
-          const pairs = planAutoRoundFixtures({ teams, fixtures, dayKey, division, round });
-          for (const pair of pairs) {
-            // A club that already played this round never gets a second fixture.
-            if (used.has(pair.homeId) || used.has(pair.awayId)) {
-              skipped += 1;
-              continue;
-            }
-            if (playedPairs.has(fixtureKey(pair))) {
-              skipped += 1;
-              continue;
-            }
-            const input = replayInputFor(season, dayKey, division, round, pair.homeId, pair.awayId);
-            const stored = await deps.getStoredReplay(input);
-            if (stored) {
-              skipped += 1;
-              continue;
-            }
-            const homeRow = teams.find((team) => team.clubId === pair.homeId);
-            const awayRow = teams.find((team) => team.clubId === pair.awayId);
-            const matchup = homeRow && awayRow
-              ? await resolveReplayMatchup(
-                { clubId: homeRow.clubId, userId: homeRow.userId, kind: homeRow.kind, ovr: homeRow.ovr, clubName: homeRow.clubName ?? null },
-                { clubId: awayRow.clubId, userId: awayRow.userId, kind: awayRow.kind, ovr: awayRow.ovr, clubName: awayRow.clubName ?? null },
-                deps.getClubProfile,
-              )
-              : undefined;
-            const replay = runLeagueReplay(input, matchup);
-            const saved = await deps.saveReplayAtomic(input, replay, null);
-            if (!saved.ok) {
-              failed += 1;
-              warnings.push(`save-refused ${division}/${round}/${pair.homeId}|${pair.awayId}: ${saved.reason ?? 'unknown'}`);
-              continue;
-            }
-            used.add(pair.homeId);
-            used.add(pair.awayId);
-            playedPairs.add(fixtureKey(pair));
-            const row = saved.row;
-            const homeScore = Number(row?.home_score ?? replay.homeScore);
-            const awayScore = Number(row?.away_score ?? replay.awayScore);
-            results.push({
-              division,
-              round,
-              homeId: pair.homeId,
-              awayId: pair.awayId,
-              created: saved.created,
-              homeScore,
-              awayScore,
+          botBatch.push({
+            division,
+            round,
+            homeId: pair.homeId,
+            awayId: pair.awayId,
+            homeScore: score.homeScore,
+            awayScore: score.awayScore,
+          });
+        }
+      }
+
+      if (botBatch.length) {
+        if (!deps.saveBotFixtures) {
+          failed += botBatch.length;
+          warnings.push(`bot-save-unavailable round ${round}: ${botBatch.length}`);
+        } else {
+          const saved = await deps.saveBotFixtures({ season, dayKey, fixtures: botBatch });
+          if (!saved.ok) {
+            failed += botBatch.length;
+            warnings.push(`bot-save-failed round ${round}: ${saved.reason ?? 'unknown'}`);
+          } else {
+            bots += saved.inserted;
+            botBatch.forEach((row) => {
+              fixtures.push({
+                division: row.division, round: row.round,
+                homeId: row.homeId, awayId: row.awayId,
+                homeScore: row.homeScore, awayScore: row.awayScore,
+              });
             });
-            // Later second-stage rounds rank from every fixture before them,
-            // including the rounds this batch has just saved.
-            fixtures.push({
-              division, round, homeId: pair.homeId, awayId: pair.awayId, homeScore, awayScore,
-            });
-            if (saved.created) {
-              created += 1;
-              createdInBatch += 1;
-            } else {
-              skipped += 1;
+            if (saved.inserted !== botBatch.length) {
+              // Another writer filled part of this round; rank later rounds from
+              // the exact record in `league_rounds`.
+              fixtures = await deps.getFixtures(season, dayKey);
             }
           }
         }
       }
-      return createdInBatch;
-    };
 
-    const earlyRounds = targetRounds.filter((round) => round < 15);
-    const lateRounds = targetRounds.filter((round) => round >= 15);
-    const earlyCreated = await processRounds(earlyRounds);
-    if (earlyCreated > 0 && lateRounds.length) {
-      // Newly backfilled first-stage results change the rounds 16–24 ranking.
-      fixtures = await deps.getFixtures(season, dayKey);
+      for (const pair of humanPairs) {
+        if (stopped || replaysRun >= maxReplays) {
+          stopped = true;
+          pending += 1;
+          continue;
+        }
+        const input = replayInputFor(
+          season,
+          dayKey,
+          pair.division,
+          round,
+          pair.homeRow.clubId,
+          pair.awayRow.clubId,
+        );
+        const stored = await deps.getStoredReplay(input);
+        if (stored) {
+          skipped += 1;
+          continue;
+        }
+        const matchup = await resolveReplayMatchup(
+          { clubId: pair.homeRow.clubId, userId: pair.homeRow.userId, kind: pair.homeRow.kind, ovr: pair.homeRow.ovr, clubName: pair.homeRow.clubName ?? null },
+          { clubId: pair.awayRow.clubId, userId: pair.awayRow.userId, kind: pair.awayRow.kind, ovr: pair.awayRow.ovr, clubName: pair.awayRow.clubName ?? null },
+          deps.getClubProfile,
+        );
+        const replay = runLeagueReplay(input, matchup);
+        replaysRun += 1;
+        const saved = await deps.saveReplayAtomic(input, replay, null);
+        if (!saved.ok) {
+          failed += 1;
+          warnings.push(`save-refused ${pair.division}/${round}/${pair.homeRow.clubId}|${pair.awayRow.clubId}: ${saved.reason ?? 'unknown'}`);
+          continue;
+        }
+        const row = saved.row;
+        const homeScore = Number(row?.home_score ?? replay.homeScore);
+        const awayScore = Number(row?.away_score ?? replay.awayScore);
+        results.push({
+          division: pair.division,
+          round,
+          homeId: pair.homeRow.clubId,
+          awayId: pair.awayRow.clubId,
+          created: saved.created,
+          homeScore,
+          awayScore,
+        });
+        // Later second-stage rounds rank from every fixture before them,
+        // including the fixtures this batch has just saved.
+        fixtures.push({
+          division: pair.division, round,
+          homeId: pair.homeRow.clubId, awayId: pair.awayRow.clubId,
+          homeScore, awayScore,
+        });
+        if (saved.created) {
+          created += 1;
+        } else {
+          skipped += 1;
+        }
+      }
+
+      if (stopped) break;
     }
-    await processRounds(lateRounds);
 
     let synced = false;
     if (deps.syncStandings) {
@@ -300,8 +395,11 @@ export async function handleLeagueRoundAuto(
         dayKey,
         rounds: targetRounds,
         created,
+        bots,
         skipped,
         failed,
+        pending,
+        complete: pending === 0 && failed === 0,
         synced,
         fixtures: results,
         warnings,

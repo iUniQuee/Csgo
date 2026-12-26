@@ -7,6 +7,8 @@
  * of `src/utils/leagueTable.ts`) from plain database rows so the automatic
  * replay uses exactly the same home/away pairs every client expects.
  */
+import { leagueFixtureScores, storedFixtureScore, type FixtureScores } from './leagueTable';
+
 export const AUTO_SLOTS_PER_DAY = 24;
 export const AUTO_TWO_STAGE_START_DAY_KEY = '2026-12-17';
 export const AUTO_TWO_STAGE_START_SLOT = 15;
@@ -154,6 +156,32 @@ const rankedBeforeSlot = (teams: AutoStandingRow[], fixtures: AutoFixtureRow[], 
 };
 
 /**
+ * Light deterministic AI-vs-AI score: the same OVR-weighted fixture engine the
+ * client auto-sim uses (`radar-series-v4`). It stores no radar replay row.
+ */
+export function autoFixtureScore(opts: {
+  season: number;
+  dayKey: string;
+  division: number;
+  round: number;
+  homeId: string;
+  awayId: string;
+  homeOvr: number;
+  awayOvr: number;
+}): FixtureScores {
+  return storedFixtureScore(leagueFixtureScores({
+    season: opts.season,
+    dayKey: opts.dayKey,
+    division: opts.division,
+    round: opts.round,
+    homeId: opts.homeId,
+    awayId: opts.awayId,
+    homeStrength: opts.homeOvr,
+    awayStrength: opts.awayOvr,
+  }));
+}
+
+/**
  * The eight canonical fixtures of one division round.
  *
  * Rounds 0–14 use the unchanged round-robin schedule. Rounds 15–23 on/after
@@ -171,6 +199,7 @@ export function planAutoRoundFixtures(opts: {
   const slot = clampInt(opts.round, 0, AUTO_SLOTS_PER_DAY - 1);
   const byId = new Map(opts.teams.map((team) => [team.clubId, team]));
   let pairs: [string, string][];
+  let fallbackOrder: string[];
   if (isTwoStageAutoSlot(opts.dayKey, slot)) {
     const ranked = rankedBeforeSlot(opts.teams, opts.fixtures, slot);
     const pattern = TWO_STAGE_RANK_PAIRS[slot - AUTO_TWO_STAGE_START_SLOT] ?? [];
@@ -179,13 +208,38 @@ export function planAutoRoundFixtures(opts: {
       const awayId = ranked[awayRank - 1];
       return homeId && awayId ? [[homeId, awayId] as [string, string]] : [];
     });
+    fallbackOrder = ranked;
   } else {
     const schedule = buildAutoSchedule(opts.teams.map((team) => team.clubId));
     pairs = schedule[slot % Math.max(1, schedule.length)] ?? [];
+    fallbackOrder = [...byId.keys()].sort();
   }
-  return pairs.flatMap(([homeId, awayId]) => {
-    if (homeId === 'bye' || awayId === 'bye' || homeId === awayId) return [];
-    if (!byId.has(homeId) || !byId.has(awayId)) return [];
-    return [{ division, round: slot, homeId, awayId }];
+  // A club that already has a row in this round keeps it and is never paired
+  // again. Only the clubs still missing a fixture are paired; any clubs left
+  // over (a partial round recorded from an earlier ranking) are paired in rank
+  // order so the round is complete and every club plays once.
+  const used = new Set<string>();
+  opts.fixtures.forEach((fixture) => {
+    if (fixture.division !== division || fixture.round !== slot) return;
+    if (fixture.homeId) used.add(fixture.homeId);
+    if (fixture.awayId) used.add(fixture.awayId);
   });
+  const planned: AutoPair[] = [];
+  const paired = new Set<string>();
+  const addPair = (homeId: string, awayId: string): void => {
+    if (!homeId || !awayId || homeId === awayId) return;
+    if (homeId === 'bye' || awayId === 'bye') return;
+    if (!byId.has(homeId) || !byId.has(awayId)) return;
+    if (used.has(homeId) || used.has(awayId)) return;
+    if (paired.has(homeId) || paired.has(awayId)) return;
+    paired.add(homeId);
+    paired.add(awayId);
+    planned.push({ division, round: slot, homeId, awayId });
+  };
+  pairs.forEach(([homeId, awayId]) => addPair(homeId, awayId));
+  const remaining = fallbackOrder.filter((id) => !used.has(id) && !paired.has(id) && byId.has(id));
+  for (let index = 0; index + 1 < remaining.length; index += 2) {
+    addPair(remaining[index], remaining[index + 1]);
+  }
+  return planned;
 }

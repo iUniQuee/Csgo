@@ -39,37 +39,50 @@ security definer
 set search_path = public
 as $$
 declare
-  v_season integer := greatest(1, coalesce(p_season, 1));
-  v_day    text := nullif(trim(coalesce(p_day_key, '')), '');
-  v_rows   integer := 0;
+  v_season    integer := greatest(1, coalesce(p_season, 1));
+  v_day       text := nullif(trim(coalesce(p_day_key, '')), '');
+  v_rows      integer := 0;
+  v_finalized boolean := false;
 begin
   if v_day is null then
     return 0;
   end if;
 
+  -- A finalized closed day is history: promotion/relegation already moved the
+  -- clubs, so their current profile/registry division must not delete or
+  -- invalidate the row they played in on that day.
+  if to_regclass('public.league_finalized_days') is not null then
+    execute 'select exists (select 1 from public.league_finalized_days f where f.season = $1 and f.day_key = $2)'
+      into v_finalized
+      using v_season, v_day;
+  end if;
+
   -- Clean the day's table before validating it: a row whose club now belongs
   -- to another division (profile for a human, league_club_divisions for a bot)
   -- is a stale copy left before a finalize or a division move. Only that
-  -- mismatched club's row is deleted; every other club is untouched.
-  delete from public.league_standings ls
-   where ls.season = v_season
-     and ls.day_key = v_day
-     and (
-       (ls.user_id is not null and exists (
-         select 1 from public.profiles p
-          where p.id = ls.user_id and p.division is distinct from ls.division
-       ))
-       or (
-         ls.user_id is null
-         and ls.kind = 'bot'
-         and ls.club_id not like 'online-%'
-         and exists (
-           select 1 from public.league_club_divisions cd
-            where cd.season = v_season and cd.club_id = ls.club_id
-              and cd.division is distinct from ls.division
+  -- mismatched club's row is deleted; every other club is untouched. A
+  -- finalized day is skipped: its table is the archived record of that day.
+  if not v_finalized then
+    delete from public.league_standings ls
+     where ls.season = v_season
+       and ls.day_key = v_day
+       and (
+         (ls.user_id is not null and exists (
+           select 1 from public.profiles p
+            where p.id = ls.user_id and p.division is distinct from ls.division
+         ))
+         or (
+           ls.user_id is null
+           and ls.kind = 'bot'
+           and ls.club_id not like 'online-%'
+           and exists (
+             select 1 from public.league_club_divisions cd
+              where cd.season = v_season and cd.club_id = ls.club_id
+                and cd.division is distinct from ls.division
+           )
          )
-       )
-     );
+       );
+  end if;
 
   -- Roster integrity gate. A division is refreshed only when it has exactly
   -- 16 rows / 16 distinct clubs, no club is listed in two divisions, every
@@ -113,12 +126,12 @@ begin
        and count(distinct ls.club_id) = 16
        and not exists (select 1 from dup_club_divisions d where d.division = ls.division)
        and not exists (select 1 from bad_round_divisions b where b.division = ls.division)
-       and not exists (
+       and (v_finalized or not exists (
          select 1 from division_rows r
            join public.profiles p on p.id = r.user_id
           where r.division = ls.division
             and p.division is distinct from ls.division
-       )
+       ))
   ),
   matches as (
     -- One row per club per round. A club cannot play two fixtures in a round;
@@ -236,10 +249,7 @@ values (
   'https://YOUR-PROJECT-REF.supabase.co/functions/v1/league-round-replay',
   'YOUR-SERVICE-ROLE-KEY'
 )
-on conflict (id) do update
-  set function_url = excluded.function_url,
-      service_key  = excluded.service_key,
-      updated_at   = now();
+on conflict (id) do nothing;
 
 -- 3. One helper used by both the cron job and the one-time repair call.
 create or replace function public.invoke_league_round_auto(
@@ -285,6 +295,136 @@ revoke all on function public.invoke_league_round_auto(jsonb) from anon;
 revoke all on function public.invoke_league_round_auto(jsonb) from authenticated;
 grant execute on function public.invoke_league_round_auto(jsonb) to service_role;
 
+-- 3b. Service-role writer for AI-vs-AI fixtures of the auto job.
+--     The automatic :40 pass writes bot fixtures in one insert-only batch with
+--     the light deterministic auto-sim score. It holds the same advisory lock
+--     as every other league_rounds writer, never touches an existing row, and
+--     refuses any pair that involves a real human club (human fixtures come
+--     only from save_league_round_replay_atomic) or a club that already played
+--     this round.
+create or replace function public.save_league_round_auto_bots(
+  p_season   integer,
+  p_day_key  text,
+  p_fixtures jsonb
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_season   integer := greatest(1, coalesce(p_season, 1));
+  v_day      text := nullif(trim(coalesce(p_day_key, '')), '');
+  v_inserted integer := 0;
+  v_total    integer := 0;
+  v_key      record;
+begin
+  if v_day is null or v_day !~ '^\d{4}-\d{2}-\d{2}$' or v_season > 99 then
+    return jsonb_build_object('ok', false, 'reason', 'bad-day');
+  end if;
+  if p_fixtures is null or jsonb_typeof(p_fixtures) <> 'array'
+     or jsonb_array_length(p_fixtures) = 0 or jsonb_array_length(p_fixtures) > 512 then
+    return jsonb_build_object('ok', false, 'reason', 'bad-fixtures');
+  end if;
+  v_total := jsonb_array_length(p_fixtures);
+
+  -- Serialize with every writer of each (division, round) in this batch.
+  for v_key in
+    select distinct
+      least(14, greatest(0, coalesce(f.division, 0))) as division,
+      least(23, greatest(0, coalesce(f.round, 0))) as round
+    from jsonb_to_recordset(p_fixtures) as f(division integer, round integer)
+    order by 1, 2
+  loop
+    perform pg_advisory_xact_lock(
+      hashtextextended(
+        'league_round|' || v_season::text || '|' || v_day || '|'
+        || v_key.division::text || '|' || v_key.round::text,
+        0
+      )
+    );
+  end loop;
+
+  insert into public.league_rounds (
+    season, day_key, division, round, home_id, away_id,
+    home_score, away_score, engine, locked_at
+  )
+  select
+    v_season,
+    v_day,
+    f.division,
+    f.round,
+    trim(f.home_id),
+    trim(f.away_id),
+    f.home_score,
+    f.away_score,
+    coalesce(nullif(trim(f.engine), ''), 'radar-series-v4'),
+    now()
+  from jsonb_to_recordset(p_fixtures) as f(
+    division integer, round integer, home_id text, away_id text,
+    home_score integer, away_score integer, engine text
+  )
+  where f.division between 0 and 14
+    and f.round between 0 and 23
+    and coalesce(trim(f.home_id), '') <> ''
+    and coalesce(trim(f.away_id), '') <> ''
+    and trim(f.home_id) <> trim(f.away_id)
+    and trim(f.home_id) not like 'online-%'
+    and trim(f.away_id) not like 'online-%'
+    and f.home_score between 0 and 13
+    and f.away_score between 0 and 13
+    and (
+      (f.home_score = 13 and f.away_score < 13)
+      or (f.away_score = 13 and f.home_score < 13)
+      or (f.home_score = 12 and f.away_score = 12)
+    )
+    and exists (
+      select 1 from public.league_standings ls
+       where ls.season = v_season and ls.day_key = v_day
+         and ls.division = f.division and ls.club_id = trim(f.home_id)
+    )
+    and exists (
+      select 1 from public.league_standings ls
+       where ls.season = v_season and ls.day_key = v_day
+         and ls.division = f.division and ls.club_id = trim(f.away_id)
+    )
+    and not exists (
+      select 1 from public.league_standings ls
+       where ls.season = v_season and ls.day_key = v_day
+         and ls.division = f.division
+         and ls.club_id in (trim(f.home_id), trim(f.away_id))
+         and (
+           ls.user_id is not null
+           or ls.kind in ('human', 'player')
+           or ls.club_id like 'online-%'
+         )
+    )
+    and not exists (
+      select 1 from public.league_rounds lr
+       where lr.season = v_season and lr.day_key = v_day
+         and lr.division = f.division and lr.round = f.round
+         and (
+           lr.home_id in (trim(f.home_id), trim(f.away_id))
+           or lr.away_id in (trim(f.home_id), trim(f.away_id))
+         )
+    )
+  on conflict (season, day_key, division, round, home_id, away_id) do nothing;
+
+  get diagnostics v_inserted = row_count;
+
+  return jsonb_build_object(
+    'ok', true,
+    'inserted', v_inserted,
+    'skipped', greatest(0, v_total - v_inserted)
+  );
+end;
+$$;
+
+revoke all on function public.save_league_round_auto_bots(integer, text, jsonb) from public;
+revoke all on function public.save_league_round_auto_bots(integer, text, jsonb) from anon;
+revoke all on function public.save_league_round_auto_bots(integer, text, jsonb) from authenticated;
+grant execute on function public.save_league_round_auto_bots(integer, text, jsonb) to service_role;
+
 -- 4. Schedule the :40 automatic replay every hour.
 create extension if not exists pg_cron;
 create extension if not exists pg_net;
@@ -307,14 +447,14 @@ select cron.schedule(
 
 commit;
 
--- 5. One-time repair call for 2026-12-17.
---    Runs the same auto job for that day: every missed human fixture (for
---    example RedBull CS rounds 16, 17, 18 and 19 if its :40 has closed) gets
---    the canonical replay, then league_standings is re-synced.
---    pg_net is asynchronous: this query returns a request id immediately.
-select public.invoke_league_round_auto(
-  '{"auto":true,"dayKey":"2026-12-17","season":1}'::jsonb
-) as repair_request_id;
+-- 5. One-time repair call for 2026-12-17 (already applied; kept as notes).
+--    The same auto job can be invoked for any day with:
+--      select public.invoke_league_round_auto(
+--        '{"auto":true,"dayKey":"YYYY-MM-DD","season":1}'::jsonb
+--      );
+--    pg_net is asynchronous: the query returns a request id immediately.
+--    Do not call it for a day that is already complete unless you only want a
+--    standings refresh; the handler is insert-only and skips recorded pairs.
 
 -- Read-only verification AFTER a few seconds:
 --

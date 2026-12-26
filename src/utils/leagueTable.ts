@@ -328,7 +328,7 @@ const scoreLeagueFixture = (home: LeagueTeam, away: LeagueTeam, slot: number, da
   });
 
 /** `league_rounds` keeps a finished MR12 shape: overtime 16:14 is stored as 13:11. */
-const storedFixtureScore = ({ homeScore, awayScore }: FixtureScores): FixtureScores => {
+export const storedFixtureScore = ({ homeScore, awayScore }: FixtureScores): FixtureScores => {
   const margin = Math.abs(homeScore - awayScore);
   return Math.max(homeScore, awayScore) > 13
     ? (homeScore > awayScore

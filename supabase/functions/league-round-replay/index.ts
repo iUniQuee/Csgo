@@ -253,6 +253,34 @@ Deno.serve(async (req: Request) => {
       getStoredReplay,
       getClubProfile,
       saveReplayAtomic,
+      async saveBotFixtures(input) {
+        const p_fixtures = input.fixtures.map((row) => ({
+          division: row.division,
+          round: row.round,
+          home_id: row.homeId,
+          away_id: row.awayId,
+          home_score: row.homeScore,
+          away_score: row.awayScore,
+          engine: 'radar-series-v4',
+        }));
+        const { data, error } = await admin.rpc('save_league_round_auto_bots', {
+          p_season: input.season,
+          p_day_key: input.dayKey,
+          p_fixtures,
+        });
+        if (error) {
+          const message = error.message ?? 'Bot fixture save failed.';
+          if (/save_league_round_auto_bots|does not exist|schema cache/i.test(message)) {
+            return { ok: false as const, reason: 'run supabase/league-round-auto.sql' };
+          }
+          throw error;
+        }
+        const payload = (Array.isArray(data) ? data[0] : data) as { ok?: boolean; inserted?: number; reason?: string } | null;
+        if (!payload || payload.ok !== true) {
+          return { ok: false as const, reason: payload?.reason ?? 'save-failed' };
+        }
+        return { ok: true as const, inserted: Math.max(0, Math.trunc(toNumber(payload.inserted))) };
+      },
       async syncStandings(season: number, dayKey: string): Promise<boolean> {
         const { error } = await admin.rpc('sync_league_day_from_rounds', {
           p_season: season,
